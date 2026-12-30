@@ -1,6 +1,6 @@
 # Post Quantum Cryptography (PQC)
 
-> **Last updated:** 2026-11-08
+> **Last updated:** 2026-12-30
 >
 > **Status:** LIVING CONTRACT (spend-path hybrid). Address v2 / SLH-DSA-192s
 > message-signing field: [`design/WALLET_MESSAGE_SIGNING.md`](design/WALLET_MESSAGE_SIGNING.md)
@@ -397,7 +397,8 @@ to different payees differ in their outputs, so a repeated draw still gives
 each its own seed. A draw an observer could predict still gives no seed
 without the hedge key. A failed draw is an error and makes no key. It is
 never replaced by zeros, because a transaction seed is key material
-(`shekyl_crypto_pq::rng`).
+(`shekyl_crypto_pq::rng`). The wallet frames that intent and builds those
+outputs from one recipient list (`shekyl_tx_builder::outputs::BuiltSpend::hedged`).
 
 A staking persona's spends are hedged the same way under a key of its own.
 The staking service holds the persona's custody block and not the master

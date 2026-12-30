@@ -340,7 +340,7 @@ impl fmt::Debug for TxKey {
 }
 
 /// The OS's random source failed, so no fresh key was made
-/// ([`TxKey::random`]). Carries the source's own report.
+/// ([`TxKey::hedged`], [`TxKey::random`]). Carries the source's own report.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the OS random source failed: {0}")]
 pub struct RandomnessUnavailable(pub String);

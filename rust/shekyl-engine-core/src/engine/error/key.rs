@@ -195,7 +195,7 @@ pub(crate) enum KeyEngineError {
     Primitive { detail: &'static str },
 
     /// The OS's random source failed while drawing the transaction key, so
-    /// nothing was built (`shekyl_crypto_pq::TxKey::random`).
+    /// nothing was built (`shekyl_crypto_pq::TxKey::hedged`).
     #[error(transparent)]
     Randomness(#[from] shekyl_crypto_pq::tx_key::RandomnessUnavailable),
     /// The transaction builder refused or failed the signing pass; the

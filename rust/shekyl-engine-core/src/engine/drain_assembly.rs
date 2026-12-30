@@ -76,7 +76,7 @@ use super::sign_bridge::assemble_transfer_wire;
 use super::stake_engine::{
     prepare_funding_inputs, split_across_minimum_outputs, PSlot, StakeEngineError,
 };
-use shekyl_tx_builder::outputs::{spend_intent, BuiltSpend, Payee, Recipient};
+use shekyl_tx_builder::outputs::{BuiltSpend, HedgedSpendError, Payee, Recipient};
 
 use crate::engine::error::{ClassifiedFailure, PipelineFailure};
 
@@ -314,23 +314,31 @@ pub(super) fn prepare_drain(
     let funding_gindexes: Vec<GlobalOutputIndex> = prepared.iter().map(|p| p.gindex).collect();
 
     // ── Step 3: both outputs built by the transfer path's builder, so a drain vout is
-    // bit-for-bit an ordinary transfer vout, under a key hedged on this spend
-    // (its key images, its two outputs, its fee) under the persona's hedge
-    // key (`TxKey::hedged`; Rick, 2026-12-29). ──
+    // bit-for-bit an ordinary transfer vout. One recipient list is hedged and
+    // built under the persona's hedge key (`BuiltSpend::hedged`). ──
     let sentinel = sentinel_plaintext();
     let recipient = dest.recipient();
     let recipients = [first, second].map(|amount| Recipient {
         payee: Payee::solo(recipient, &sentinel),
         amount,
     });
-    let tx_key = shekyl_crypto_pq::TxKey::hedged(
+    // The key's secret drops with the binding. Its public half is in the
+    // built `tx_extra`.
+    let (_, built) = BuiltSpend::hedged(
         keys.custody.hedge_key(),
-        &spend_intent(network, &key_images, &recipients, fee),
+        network,
+        &key_images,
+        &recipients,
+        fee,
     )
-    .map_err(|e| DrainAssemblyError::build("drain transaction key", e))?;
-    // The builder places the two at the positions the key derives (R-24).
-    let built = BuiltSpend::build(&tx_key, &recipients)
-        .map_err(|e| DrainAssemblyError::build("drain output construction", e))?;
+    .map_err(|err| match err {
+        HedgedSpendError::Randomness(source) => {
+            DrainAssemblyError::build("drain transaction key", source)
+        }
+        HedgedSpendError::Build(source) => {
+            DrainAssemblyError::build("drain output construction", source)
+        }
+    })?;
     let built_outputs = built.outputs();
     let output_infos: Vec<OutputInfo> = built_outputs.iter().map(|b| b.info.clone()).collect();
     let output_keys: Vec<[u8; 32]> = built_outputs.iter().map(|b| b.output_key).collect();

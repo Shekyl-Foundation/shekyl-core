@@ -19,7 +19,7 @@ use shekyl_crypto_pq::TxKey;
 use shekyl_curve_tree::WidePath;
 use shekyl_network::NetworkId;
 use shekyl_tx_builder::outputs::{
-    spend_intent, BuildSpendError, BuiltSpend, Payee, Recipient, RecipientKeys,
+    BuildSpendError, BuiltSpend, HedgedSpendError, Payee, Recipient, RecipientKeys,
 };
 use shekyl_tx_builder::{
     phase1_payload_hashes, prepare_spend_proof, sign_pqc_auths, tx_prefix_hash_from_parts,
@@ -300,6 +300,18 @@ impl From<BuildSpendError> for KeyEngineError {
             BuildSpendError::Extra(_) => Self::Primitive {
                 detail: "tx_extra does not encode",
             },
+            BuildSpendError::GroupNetwork => Self::Primitive {
+                detail: "a group output names a different network than the spend",
+            },
+        }
+    }
+}
+
+impl From<HedgedSpendError> for KeyEngineError {
+    fn from(err: HedgedSpendError) -> Self {
+        match err {
+            HedgedSpendError::Randomness(source) => Self::Randomness(source),
+            HedgedSpendError::Build(source) => source.into(),
         }
     }
 }
@@ -575,20 +587,14 @@ pub(crate) fn prepare_tx(
         pqc_pubkeys,
     } = spend_side(&signer, tx)?;
 
-    // The transaction key, hedged on this spend: its key images in the
-    // transaction's order, its outputs as the builder is handed them, its
-    // fee (`shekyl_crypto_pq::tx_seed_hedge`). Retained for the OUTBOUND
-    // proof (WI-RPC-3).
-    let tx_key = TxKey::hedged(
-        hedge,
-        &spend_intent(&network_id, &key_images, &recipients, fee),
-    )?;
-
-    // The one builder every spend path uses places each output at the
+    // The transaction key and the outputs, from this one recipient list:
+    // its key images in the transaction's order, these payees and amounts,
+    // and the fee (`BuiltSpend::hedged`). The key is retained for the
+    // OUTBOUND proof (WI-RPC-3). The builder places each output at the
     // position the key derives (R-24), so the change sits anywhere, and
     // writes tx_extra: the tx pubkey, every output's KEM ciphertext, and
     // the `0x07` leaf entries (CEN-I19).
-    let built = BuiltSpend::build(&tx_key, &recipients)?;
+    let (tx_key, built) = BuiltSpend::hedged(hedge, &network_id, &key_images, &recipients, fee)?;
     let built_outputs = built.outputs();
     let tx_extra = built.extra().to_vec();
 

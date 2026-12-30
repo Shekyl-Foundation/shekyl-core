@@ -457,7 +457,7 @@ impl StakeEngineHandle {
         self.actor.ask(msg).await.map_err(collapse_send_error)
     }
 
-    /// [`Self::assemble_emission_claim`] with its key made by the test
+    /// [`Self::assemble_emission_claim`] built under the test's key
     /// ([`AssembleEmissionClaimKeyed`]).
     #[cfg(test)]
     pub(crate) async fn assemble_keyed_emission_claim(

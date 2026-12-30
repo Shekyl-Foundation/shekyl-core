@@ -1759,7 +1759,7 @@ mod emission_claim_assembly {
                     tree_ctx: shape.tree_ctx.clone(),
                     estimates: DifferentialShape::estimates(),
                 },
-                make_key: Box::new(|_, _, _, _| Ok(shekyl_crypto_pq::TxKey::seeded(TX_KEY))),
+                tx_key: shekyl_crypto_pq::TxKey::seeded(TX_KEY),
             })
             .await
             .expect("the handler assembles the differential's claim");
@@ -1880,60 +1880,6 @@ mod emission_claim_assembly {
             tree_ctx: shape.tree_ctx.clone(),
             estimates: DifferentialShape::estimates(),
         }
-    }
-
-    /// The claim's key is made from the claim's own spend: the key images
-    /// its transaction spends, in that order; its two outputs' amounts,
-    /// the public reward then the change; and the fee its bytes pay. The
-    /// handler hands exactly these to the key maker, which in production
-    /// hedges them under the persona's hedge key (`TxKey::hedged`).
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_claims_key_is_made_from_its_own_spend() {
-        let handle = spawn_over(&[0], &[], None);
-        let shape = DifferentialShape::build();
-        type Seen = Option<(Vec<[u8; 32]>, Vec<u64>, u64)>;
-        let seen = std::sync::Arc::new(std::sync::Mutex::new(Seen::None));
-        let record = std::sync::Arc::clone(&seen);
-
-        let reply = handle
-            .assemble_keyed_emission_claim(AssembleEmissionClaimKeyed {
-                claim: differential_claim(&shape),
-                make_key: Box::new(move |_, key_images, amounts, fee| {
-                    *record.lock().expect("the record is not poisoned") =
-                        Some((key_images.to_vec(), amounts.to_vec(), fee));
-                    Ok(shekyl_crypto_pq::TxKey::seeded([0x6bu8; 32]))
-                }),
-            })
-            .await
-            .expect("the claim assembles");
-
-        let (key_images, amounts, fee) = seen
-            .lock()
-            .expect("the record is not poisoned")
-            .take()
-            .expect("the handler made the claim's key");
-        let tx = Transaction::from_bytes(reply.bound_tx.bytes()).expect("the claim parses");
-        assert_eq!(
-            key_images,
-            spent_key_images(&tx),
-            "the key images the claim spends, in its order"
-        );
-        assert_eq!(
-            fee,
-            wire_fee(reply.bound_tx.bytes()),
-            "the fee the claim pays"
-        );
-        let change = shape
-            .backing_record
-            .amount
-            .checked_add(shape.other_record.amount)
-            .expect("the two coins sum")
-            .to_raw();
-        assert_eq!(
-            amounts,
-            vec![reply.total_reward - fee, change],
-            "the public reward, then the change"
-        );
     }
 
     /// The production path draws a fresh key each time: one claim assembled

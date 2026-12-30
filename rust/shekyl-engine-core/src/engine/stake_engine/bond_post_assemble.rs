@@ -43,7 +43,8 @@ use kameo::reply::ReplySender;
 use super::actor::StakeEngine;
 use super::bond::AssembledBondPost;
 use super::helpers::{
-    construct_vouts_to, hedged_vouts_key, prepare_funding_inputs, ConstructedVouts, VoutPayee,
+    construct_hedged_vouts, construct_vouts_to, prepare_funding_inputs, ConstructedVouts,
+    UniformSpend, VoutPayee,
 };
 use super::proving::{answer, prove_spend, Proving, SpendFinish};
 use super::release::AssembledReleasePost;
@@ -181,30 +182,10 @@ pub(crate) fn prepare_bond_post(
     let key_images: Vec<[u8; 32]> = prepared.iter().map(|p| p.key_image).collect();
     let funding_gindexes: Vec<GlobalOutputIndex> = prepared.iter().map(|p| p.gindex).collect();
 
-    // A credit's vouts are confidential change to `P`, under a key hedged
-    // on this spend under the persona's hedge key. A release's are its two
-    // registered outputs: the custody keys' release key, to their exit
-    // destination (`BondSlotKey::BondSpend`).
-    let (tx_key, payee) = match args.slot_key {
-        BondSlotKey::Identity => {
-            let payee = VoutPayee::base(args.keys);
-            let tx_key = hedged_vouts_key(
-                args.keys.custody.hedge_key(),
-                &args.network,
-                &key_images,
-                &payee,
-                &args.amounts,
-                args.fee,
-                "bond-post transaction key",
-            )?;
-            (tx_key, payee)
-        }
-        BondSlotKey::BondSpend => (
-            args.keys.custody.release_tx_key(),
-            VoutPayee::exit(args.keys.custody.exit_destination()),
-        ),
-    };
-
+    // A credit's vouts are confidential change to `P`. One recipient list
+    // is hedged and built under the persona's hedge key. A release's are
+    // its two registered outputs: the custody keys' release key, to their
+    // exit destination (`BondSlotKey::BondSpend`).
     let ConstructedVouts {
         output_infos,
         output_keys,
@@ -213,7 +194,29 @@ pub(crate) fn prepare_bond_post(
         // Every bond-post vout pays one recipient: their places name
         // nothing.
         positions: _,
-    } = construct_vouts_to(&payee, &tx_key, &args.amounts, args.output_site, |_, _| {})?;
+    } = match args.slot_key {
+        BondSlotKey::Identity => {
+            let payee = VoutPayee::base(args.keys);
+            construct_hedged_vouts(
+                &UniformSpend {
+                    hedge: args.keys.custody.hedge_key(),
+                    network: &args.network,
+                    key_images: &key_images,
+                    payee: &payee,
+                    amounts: &args.amounts,
+                    fee: args.fee,
+                },
+                "bond-post transaction key",
+                args.output_site,
+                |_, _| {},
+            )?
+        }
+        BondSlotKey::BondSpend => {
+            let tx_key = args.keys.custody.release_tx_key();
+            let payee = VoutPayee::exit(args.keys.custody.exit_destination());
+            construct_vouts_to(&payee, &tx_key, &args.amounts, args.output_site, |_, _| {})?
+        }
+    };
 
     let prefix_bond_input: Input = wire_bond_post_input(args.vin)?;
     let extra_inputs = vec![prefix_bond_input];

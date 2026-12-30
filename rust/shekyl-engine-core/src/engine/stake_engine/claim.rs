@@ -16,7 +16,9 @@ use shekyl_archival_retention::{
 use shekyl_crypto_pq::archival_p::ArchivalPKeys;
 use shekyl_crypto_pq::multisig::SINGLE_SIG_CANONICAL_LEN;
 use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, SignatureScheme as _};
+#[cfg(test)]
 use shekyl_crypto_pq::TxKey;
+use shekyl_tx_builder::outputs::BuiltOutput;
 use shekyl_tx_builder::{
     open_spend, prepare_backing_membership, prepare_spend_proof,
     tx_prefix_hash_from_parts_with_extra, tx_signable_for, AuthSlots, InputTerm,
@@ -34,7 +36,7 @@ use crate::engine::bond_assembly::{
 use crate::engine::emission_budget::EMISSION_CLAIMS_SIZE_BUDGET;
 use crate::engine::emission_claim::{
     derive_claimable_epochs, emission_input_len, hold_below_own_fee, self_check_claims,
-    size_claims, EmissionClaimError,
+    size_claims, AssembledClaims, EmissionClaimError,
 };
 use crate::engine::emission_source::EmissionClaimSource;
 use crate::engine::p_lane_fee::{BuiltWeightFault, PLaneLeg, PLaneShape, PricedShape};
@@ -43,9 +45,11 @@ use shekyl_curve_generators::ProofLayers;
 use shekyl_tx_weight::InputCount;
 
 use super::actor::StakeEngine;
+#[cfg(test)]
+use super::helpers::construct_vouts_to_base;
 use super::helpers::{
-    construct_vouts_to_base, derive_spend_parts, hedged_vouts_key, prepare_funding_inputs,
-    ConstructedVouts, VoutPayee,
+    construct_hedged_vouts, derive_spend_parts, prepare_funding_inputs, ConstructedVouts,
+    PreparedInput, UniformSpend, VoutPayee,
 };
 use super::proving::{answer, prove_spend, AskingRound, Proving};
 use super::types::*;
@@ -140,43 +144,26 @@ impl Message<AssembleEmissionClaim> for StakeEngine {
         // The keyed half here (steps 1 to 10, and the two proofs'
         // requests); the backing's and the spend's proofs on the prover,
         // while the mailbox answers ([`super::proving`]); the rest when they
-        // come back ([`complete_claim`]).
-        let network = *self.network.id();
-        let half = self.claim_half(msg, |keys, key_images, amounts, fee| {
-            hedged_vouts_key(
-                keys.custody.hedge_key(),
-                &network,
-                key_images,
-                &VoutPayee::base(keys),
-                amounts,
-                fee,
-                "claim transaction key",
-            )
-        });
+        // come back ([`complete_claim`]). The outputs are hedged on the
+        // claim's own spend.
+        let half = self.claim_half(msg);
         self.start_claim(half, ctx)
     }
 }
 
-/// What makes a claim's transaction key in a test: the held bundle, the
-/// spends' key images, the outputs' amounts and the fee in, the key out.
-#[cfg(test)]
-pub(crate) type ClaimKeyMaker = Box<
-    dyn FnOnce(&ArchivalPKeys, &[[u8; 32]], &[u64], u64) -> Result<TxKey, BondAssemblyError> + Send,
->;
-
-/// [`AssembleEmissionClaim`] with its key made by the test, not the hedge.
-/// Two tests need it. The one that compares this handler's bytes with the
-/// driver's assembly
+/// [`AssembleEmissionClaim`] built under a key the test already holds.
+///
+/// The byte-identity test
 /// (`the_drivers_assembly_and_the_handler_emit_identical_bytes`) names one
-/// key for both, because a hedged key draws fresh bytes and two assemblies
-/// are comparable only under one key. The one that reads what the key is
-/// made from (`a_claims_key_is_made_from_its_own_spend`) records the
-/// inputs the handler hands over. Everything else is the production
-/// handler's; only where the key comes from differs.
+/// key for this handler and the chain-ingest driver. A hedged key draws
+/// fresh bytes, and output order is derived from the key, so the two
+/// assemblies are comparable only under one key. The production handler
+/// hedges.
 #[cfg(test)]
 pub(crate) struct AssembleEmissionClaimKeyed {
     pub claim: AssembleEmissionClaim,
-    pub make_key: ClaimKeyMaker,
+    /// The key both assemblies build under.
+    pub tx_key: TxKey,
 }
 
 #[cfg(test)]
@@ -188,8 +175,8 @@ impl Message<AssembleEmissionClaimKeyed> for StakeEngine {
         msg: AssembleEmissionClaimKeyed,
         ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let AssembleEmissionClaimKeyed { claim, make_key } = msg;
-        let half = self.claim_half(claim, make_key);
+        let AssembleEmissionClaimKeyed { claim, tx_key } = msg;
+        let half = self.claim_half_with_key(claim, &tx_key);
         self.start_claim(half, ctx)
     }
 }
@@ -257,24 +244,132 @@ struct ClaimRest {
     tree_depth: u8,
 }
 
+/// A claim priced and opened through its spends, before its outputs exist.
+struct OpenedClaim<'a> {
+    slot: PSlot,
+    keys: &'a ArchivalPKeys,
+    source: EmissionClaimSource,
+    backing: FundingInputContext,
+    claims: AssembledClaims,
+    own: PricedShape,
+    fee: u64,
+    public_reward: u64,
+    total_reward: u64,
+    /// The public reward, then the change: the list the builder is handed.
+    vout_amounts: [u64; 2],
+    prepared: Vec<PreparedInput>,
+    key_images: Vec<[u8; 32]>,
+    spent_gindexes: Vec<GlobalOutputIndex>,
+    tree: TreeContext,
+}
+
+/// The claim's outputs once the reward commit is bound.
+struct SealedOutputs {
+    output_infos: Vec<shekyl_tx_builder::OutputInfo>,
+    output_keys: Vec<[u8; 32]>,
+    view_tags: Vec<Option<u8>>,
+    tx_extra: Vec<u8>,
+    reward_commits: Vec<RewardCommit>,
+    reward_position: usize,
+    output_amounts: Vec<u64>,
+}
+
+/// Record the public-reward output while the builder places it. Index 0 of
+/// the amount list is that output, wherever the key seats it.
+fn note_reward<'a>(
+    public_reward: u64,
+    found: &'a mut Option<RewardCommit>,
+) -> impl FnMut(usize, &BuiltOutput) + 'a {
+    move |idx, output| {
+        if idx == 0 {
+            *found = Some(RewardCommit {
+                commitment: output.commitment,
+                amount_plain: public_reward,
+                one_time_key: output.output_key,
+            });
+        }
+    }
+}
+
+/// Bind the loud reward into the constructed outputs. The reward commit is
+/// the amount-list's first output. Wire amounts are plaintext at that
+/// output's position and zero everywhere else.
+fn seal_outputs(
+    public_reward: u64,
+    constructed: ConstructedVouts,
+    reward: Option<RewardCommit>,
+) -> SealedOutputs {
+    let reward =
+        reward.expect("the public reward is the first amount, so the builder constructs it");
+    let reward_position = constructed.positions[0];
+    let output_amounts: Vec<u64> = (0..constructed.positions.len())
+        .map(|position| {
+            if position == reward_position {
+                public_reward
+            } else {
+                0
+            }
+        })
+        .collect();
+    SealedOutputs {
+        output_infos: constructed.output_infos,
+        output_keys: constructed.output_keys,
+        view_tags: constructed.view_tags,
+        tx_extra: constructed.tx_extra,
+        reward_commits: vec![reward],
+        reward_position,
+        output_amounts,
+    }
+}
+
+/// The claim's outputs under a key the caller holds, built from the same
+/// recipient list the hedged claim builds.
+#[cfg(test)]
+fn pinned_claim_outputs(
+    opened: &OpenedClaim<'_>,
+    tx_key: &TxKey,
+) -> Result<SealedOutputs, BondAssemblyError> {
+    let mut reward = None;
+    let constructed = construct_vouts_to_base(
+        opened.keys,
+        tx_key,
+        &opened.vout_amounts,
+        "claim-output construction",
+        note_reward(opened.public_reward, &mut reward),
+    )?;
+    Ok(seal_outputs(opened.public_reward, constructed, reward))
+}
+
 impl StakeEngine {
-    /// The keyed half of an emission claim: steps 1 to 10, the
-    /// backing's membership request (step 11) and the spend's (step 15),
-    /// and the round that proves them.
-    ///
-    /// `make_key` makes the claim's transaction key from the held bundle,
-    /// the spends' key images, the outputs' amounts and the fee: the
-    /// persona's hedged key in production.
+    /// The keyed half of an emission claim. Its outputs are hedged on
+    /// its own spend: one recipient list, framed and built together
+    /// ([`shekyl_tx_builder::outputs::BuiltSpend::hedged`]).
     fn claim_half(
         &self,
         msg: AssembleEmissionClaim,
-        make_key: impl FnOnce(
-            &ArchivalPKeys,
-            &[[u8; 32]],
-            &[u64],
-            u64,
-        ) -> Result<TxKey, BondAssemblyError>,
     ) -> Result<(PSlot, AskingRound<Box<ClaimProofs>>, ClaimRest), StakeEngineError> {
+        let opened = self.open_claim(msg)?;
+        let outputs = self.hedged_claim_outputs(&opened)?;
+        self.prove_claim(opened, outputs)
+    }
+
+    /// [`Self::claim_half`] under `tx_key`, which the test shares with the
+    /// chain-ingest driver. The recipient list is the claim's own.
+    #[cfg(test)]
+    fn claim_half_with_key(
+        &self,
+        msg: AssembleEmissionClaim,
+        tx_key: &TxKey,
+    ) -> Result<(PSlot, AskingRound<Box<ClaimProofs>>, ClaimRest), StakeEngineError> {
+        let opened = self.open_claim(msg)?;
+        let outputs = pinned_claim_outputs(&opened, tx_key)?;
+        self.prove_claim(opened, outputs)
+    }
+
+    /// Steps 1 to 6: the slot, the priced claims, and the two spends.
+    /// The spends come before the outputs because the transaction key is
+    /// hedged on their key images.
+    fn open_claim(&self, msg: AssembleEmissionClaim) -> Result<OpenedClaim<'_>, StakeEngineError> {
         // ── Step 1: the slot is held, checked as the message arrives (no
         // entry-seam draw — see the message doc). ───────────────────────
         let slot = msg.p_slot;
@@ -368,62 +463,80 @@ impl StakeEngine {
         let prepared = prepare_funding_inputs(keys, vec![backing_ctx, ops.other])?;
         let key_images: Vec<[u8; 32]> = prepared.iter().map(|p| p.key_image).collect();
         let spent_gindexes: Vec<GlobalOutputIndex> = prepared.iter().map(|p| p.gindex).collect();
+        Ok(OpenedClaim {
+            slot,
+            keys,
+            source: ops.source,
+            backing: ops.backing,
+            claims,
+            own,
+            fee,
+            public_reward,
+            total_reward,
+            vout_amounts: [public_reward, change],
+            prepared,
+            key_images,
+            spent_gindexes,
+            tree: msg.tree_ctx,
+        })
+    }
 
-        // ── Step 7: the transaction key, made here from the claim's own
-        // spend: its key images, its two outputs to P's base address and
-        // its fee (`make_key`; the persona's hedge key in production).
-        let vout_amounts = [public_reward, change];
-        let tx_key = make_key(keys, &key_images, &vout_amounts, fee)?;
+    /// The claim's outputs under the persona's hedge key. The list is the
+    /// public reward, then the change, each to P's base address.
+    fn hedged_claim_outputs(
+        &self,
+        opened: &OpenedClaim<'_>,
+    ) -> Result<SealedOutputs, BondAssemblyError> {
+        let mut reward = None;
+        let payee = VoutPayee::base(opened.keys);
+        let constructed = construct_hedged_vouts(
+            &UniformSpend {
+                hedge: opened.keys.custody.hedge_key(),
+                network: self.network.id(),
+                key_images: &opened.key_images,
+                payee: &payee,
+                amounts: &opened.vout_amounts,
+                fee: opened.fee,
+            },
+            "claim transaction key",
+            "claim-output construction",
+            note_reward(opened.public_reward, &mut reward),
+        )?;
+        Ok(seal_outputs(opened.public_reward, constructed, reward))
+    }
 
-        // ── Step 8: outputs. One LOUD reward vout (plaintext amount on the
-        // wire, §5.5) paying the public reward to P's base address, and one
-        // confidential change vout, at the positions the key derives
-        // (R-24). The daemon's ordered reward-commit set is "non-zero wire
-        // amounts, in vout order" (CEN-J24), which fixes no position —
-        // exactly the reward vout here, wherever it sits, so the auth
-        // digest binds one commit.
-
-        let mut reward_commit: Option<RewardCommit> = None;
-        let ConstructedVouts {
+    /// Steps 9 to 15: the signable hash, the two proof requests, and the
+    /// round that proves them.
+    fn prove_claim(
+        &self,
+        opened: OpenedClaim<'_>,
+        outputs: SealedOutputs,
+    ) -> Result<(PSlot, AskingRound<Box<ClaimProofs>>, ClaimRest), StakeEngineError> {
+        let OpenedClaim {
+            slot,
+            keys,
+            source,
+            backing,
+            claims,
+            own,
+            fee,
+            public_reward,
+            total_reward,
+            prepared,
+            key_images,
+            spent_gindexes,
+            tree,
+            ..
+        } = opened;
+        let SealedOutputs {
             output_infos,
             output_keys,
             view_tags,
             tx_extra,
-            positions,
-        } = construct_vouts_to_base(
-            keys,
-            &tx_key,
-            &vout_amounts,
-            "claim-output construction",
-            |idx, constructed| {
-                if idx == 0 {
-                    // The auth digest must bind the commitment the daemon
-                    // reads from the tx's outPk. `build_output`'s C =
-                    // z·G + amount·H is the same formula (and mask) the
-                    // signer emits; the post-sign cross-check below fails
-                    // loudly if they ever diverge.
-                    reward_commit = Some(RewardCommit {
-                        commitment: constructed.commitment,
-                        amount_plain: public_reward,
-                        one_time_key: constructed.output_key,
-                    });
-                }
-            },
-        )?;
-        let reward_commits =
-            vec![reward_commit.expect("vout_amounts is non-empty; index 0 always constructs")];
-        // The reward vout is loud (plaintext amount on the wire) at its
-        // position; the change vout stays confidential (wire amount 0).
-        let reward_position = positions[0];
-        let output_amounts: Vec<u64> = (0..positions.len())
-            .map(|position| {
-                if position == reward_position {
-                    public_reward
-                } else {
-                    0
-                }
-            })
-            .collect();
+            reward_commits,
+            reward_position,
+            output_amounts,
+        } = outputs;
 
         // ── Step 9: the SIGNABLE hash (F-C1c) — the prefix with the
         // emission vin erased WHOLESALE. The wire encoder places ToKey key
@@ -450,7 +563,7 @@ impl StakeEngine {
             self.network.id(),
             signable_prefix,
             AtomicUnits::from_raw(fee),
-            &msg.tree_ctx.reference_block,
+            &tree.reference_block,
             &output_infos,
         );
 
@@ -459,9 +572,9 @@ impl StakeEngine {
         // [`derive_spend_parts`] its spend above uses (one derivation
         // definition; a divergence would fail every claim at the signer's
         // leaf check).
-        let rec = &ops.backing.record;
+        let rec = &backing.record;
         let backing_index = rec.index_in_transaction;
-        let mut parts = derive_spend_parts(keys, rec, &ops.backing.path.leaf)?;
+        let mut parts = derive_spend_parts(keys, rec, &backing.path.leaf)?;
         let backing_pubkey = std::mem::take(&mut parts.pqc_pubkey);
         // Retained for Auth-B signing after the bundle moves into the
         // proving closure.
@@ -471,14 +584,13 @@ impl StakeEngine {
         // the signer re-derives the opening and refuses before proving if the
         // chain's leaf is not this record's derivation (stale/defective tree
         // data, or a record not owned by this persona).
-        let backing_spend = parts.into_spend_input(rec, ops.backing.path);
+        let backing_spend = parts.into_spend_input(rec, backing.path);
 
         // ── Step 11: the backing's membership-only request over the signable
         // hash. The prover makes the proof. The backing secrets end here;
         // Auth-B uses only the retained combined-secret copy.
-        let backing_request =
-            prepare_backing_membership(&backing_spend, &msg.tree_ctx, tx_signable)
-                .map_err(|e| BondAssemblyError::build("membership proving", e))?;
+        let backing_request = prepare_backing_membership(&backing_spend, &tree, tx_signable)
+            .map_err(|e| BondAssemblyError::build("membership proving", e))?;
         drop(backing_spend);
 
         // ── Step 12's public parts: the vin, but for its backing, which the
@@ -546,7 +658,7 @@ impl StakeEngine {
             AtomicUnits::from_raw(fee),
             &[InputTerm::new(AtomicUnits::from_raw(total_reward))],
             &[],
-            &msg.tree_ctx,
+            &tree,
         )
         .map_err(|e| BondAssemblyError::build("proving", e))?;
 
@@ -554,8 +666,8 @@ impl StakeEngine {
         // verifier over the assembled vin (the self-check's backing leg,
         // cause-blind on refusal, CB-5), then the spend's proofs.
         let (prover, asking) = self.prover.for_round();
-        let tree_root = msg.tree_ctx.tree_root;
-        let tree_depth = msg.tree_ctx.tree_depth;
+        let tree_root = tree.tree_root;
+        let tree_depth = tree.tree_depth;
         let proving: Proving<Box<ClaimProofs>> = Box::pin(async move {
             let membership = match prover.prove_backing(backing_request).await {
                 Ok(proved) => {
@@ -585,7 +697,7 @@ impl StakeEngine {
             slot,
             (proving, asking),
             ClaimRest {
-                source: ops.source,
+                source,
                 own,
                 fee,
                 public_reward,
