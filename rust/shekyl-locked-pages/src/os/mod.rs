@@ -16,10 +16,9 @@
 //! an allocation of its own, so a run off its end is out of bounds there
 //! too.
 //!
-//! [`Backing`] names the kind of memory a mapping is made of. There is one
-//! kind today, anonymous pages. `memfd_secret` was ruled out for now
-//! (`LS-Q4`), and the enum is where another kind is added without changing
-//! a caller of the arena.
+//! The module maps anonymous pages. Another kind of memory is added here,
+//! and a caller of the arena does not change. `memfd_secret` stays out
+//! until `LS-Q4`'s reopen conditions hold.
 
 #[cfg(miri)]
 mod heap;
@@ -38,13 +37,6 @@ use windows as platform;
 use core::ptr::NonNull;
 
 use crate::{DumpCause, LockLimit, Step};
-
-/// The kind of memory a mapping is made of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Backing {
-    /// Private anonymous pages: `mmap` on Unix, `VirtualAlloc` on Windows.
-    Anonymous,
-}
 
 /// A step that failed: which step, and the code the system gave (`errno`
 /// on Unix, `GetLastError` or an `HRESULT` on Windows). `code` is `None`
@@ -121,9 +113,10 @@ unsafe impl Sync for Mapping {}
 impl Mapping {
     /// Map a guard page, `body_len` bytes rounded up to whole pages, and a
     /// guard page, with the body readable, writable and zero.
-    pub(crate) fn map(backing: Backing, body_len: usize) -> Result<Self, OsFailure> {
-        let Backing::Anonymous = backing;
-        let page = page_size();
+    pub(crate) fn map(body_len: usize) -> Result<Self, OsFailure> {
+        let Some(page) = page_size() else {
+            return Err(OsFailure::no_code(Step::Map));
+        };
         let too_long = OsFailure::no_code(Step::Map);
         let body = round_up(body_len.max(1), page).ok_or(too_long)?;
         let total = page
@@ -217,8 +210,9 @@ impl Drop for Mapping {
 }
 
 /// The page length, read from the system each time it is asked: 4 KiB on
-/// most hosts, 16 KiB on Apple silicon.
-pub(crate) fn page_size() -> usize {
+/// most hosts, 16 KiB on Apple silicon. `None` when the system will not
+/// say, or says zero. A mapping then refuses rather than assume a length.
+pub(crate) fn page_size() -> Option<usize> {
     platform::page_size()
 }
 
@@ -254,12 +248,16 @@ fn offset_by(body: NonNull<u8>, by: usize) -> NonNull<u8> {
     unsafe { body.add(by) }
 }
 
-/// `len` rounded up to a multiple of `page`, or `None` past `usize`.
-pub(crate) fn round_up(len: usize, page: usize) -> Option<usize> {
-    let extra = len % page;
+/// `len` rounded up to a multiple of `step`, or `None` past `usize`.
+/// `None` when `step` is zero: there is no multiple to round to.
+pub(crate) fn round_up(len: usize, step: usize) -> Option<usize> {
+    if step == 0 {
+        return None;
+    }
+    let extra = len % step;
     if extra == 0 {
         Some(len)
     } else {
-        len.checked_add(page - extra)
+        len.checked_add(step - extra)
     }
 }

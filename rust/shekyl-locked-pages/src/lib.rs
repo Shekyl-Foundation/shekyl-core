@@ -56,7 +56,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 pub use slot::{Locked, LockedBytes};
 
-use os::{Backing, Mapping, OsFailure};
+use os::{Mapping, OsFailure};
 
 /// Every slot starts at a multiple of this many bytes, so a value whose
 /// alignment is at most this sits aligned in its slot. [`Locked`] refuses,
@@ -375,11 +375,11 @@ impl Plan {
     }
 
     /// The bytes this plan locks on this system: its slots, each length's
-    /// run rounded up to whole pages. `None` when it does not fit `usize`.
-    /// The guard pages are mapped but never locked, so they are not
-    /// counted.
+    /// run rounded up to whole pages. `None` when it does not fit `usize`,
+    /// or when the system will not say its page length. The guard pages
+    /// are mapped but never locked, so they are not counted.
     pub fn locked_len(&self) -> Option<usize> {
-        self.layout(os::page_size()).map(|layout| layout.body_len)
+        self.layout(os::page_size()?).map(|layout| layout.body_len)
     }
 
     /// Where each length's run of slots starts, and the body's length.
@@ -390,9 +390,10 @@ impl Plan {
             if count == 0 {
                 continue;
             }
-            // A slot's index is a `u32`.
-            u32::try_from(count).ok()?;
-            let len = stride.checked_mul(count)?;
+            // A slot's index is a [`SlotIndex`], so a count that does not
+            // fit one is a plan that does not fit.
+            let count = SlotCount::from_usize(count)?;
+            let len = stride.checked_mul(count.as_usize())?;
             runs.push(Run {
                 stride,
                 offset: at,
@@ -404,12 +405,50 @@ impl Plan {
     }
 }
 
+/// A `u32` widened to a `usize`. Every host Shekyl builds for has a
+/// `usize` at least this wide; a narrower host cannot build the arena.
+fn usize_from_slot(n: u32) -> usize {
+    usize::try_from(n).expect("a slot index fits a usize")
+}
+
+/// One slot's place in its run. Not a [`SlotCount`]: an index names one
+/// slot, and a count says how many the run holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SlotIndex(u32);
+
+impl SlotIndex {
+    fn as_usize(self) -> usize {
+        usize_from_slot(self.0)
+    }
+}
+
+/// How many slots a run holds. Every index of the run is a [`SlotIndex`],
+/// so a count that does not fit is refused by [`Plan::layout`] and never
+/// becomes a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SlotCount(u32);
+
+impl SlotCount {
+    fn from_usize(count: usize) -> Option<Self> {
+        u32::try_from(count).ok().map(Self)
+    }
+
+    fn as_usize(self) -> usize {
+        usize_from_slot(self.0)
+    }
+
+    /// `0..self`, highest first, so the free list hands out the lowest.
+    fn indices_highest_first(self) -> impl Iterator<Item = SlotIndex> {
+        (0..self.0).rev().map(SlotIndex)
+    }
+}
+
 /// One length's run of slots inside the body.
 #[derive(Clone, Copy, Debug)]
 struct Run {
     stride: usize,
     offset: usize,
-    count: usize,
+    count: SlotCount,
 }
 
 #[derive(Debug)]
@@ -423,7 +462,7 @@ struct Class {
     run: Run,
     /// The indices of the free slots. It was allocated at start with room
     /// for every slot, so giving one back never allocates.
-    free: Mutex<Vec<u32>>,
+    free: Mutex<Vec<SlotIndex>>,
 }
 
 /// The process's locked memory. See the crate's documentation.
@@ -478,8 +517,10 @@ pub fn arena() -> Option<&'static Arena> {
     ARENA.get()
 }
 
-/// The system's page length: 4 KiB on most hosts, 16 KiB on Apple silicon.
-pub fn page_size() -> usize {
+/// The system's page length, in bytes: 4 KiB on most hosts, 16 KiB on
+/// Apple silicon. `None` when the system will not say. A mapping then
+/// refuses ([`Step::Map`]) rather than assume a length.
+pub fn page_size() -> Option<usize> {
     os::page_size()
 }
 
@@ -492,12 +533,15 @@ impl Arena {
     /// Map, lock and mark the whole arena. The process's arena is made by
     /// [`start`]; the crate's tests make others.
     fn new(plan: &Plan, on_refusal: OnRefusal) -> Result<Self, Refusal> {
-        let Some(layout) = plan.layout(os::page_size()) else {
+        let Some(page) = os::page_size() else {
+            return Err(refusal(OsFailure::no_code(Step::Map), None));
+        };
+        let Some(layout) = plan.layout(page) else {
             return Err(refusal(OsFailure::no_code(Step::Map), None));
         };
         let needed = Some(layout.body_len);
-        let mut mapping = Mapping::map(Backing::Anonymous, layout.body_len)
-            .map_err(|failure| refusal(failure, needed))?;
+        let mut mapping =
+            Mapping::map(layout.body_len).map_err(|failure| refusal(failure, needed))?;
         // `map` rounds the body up to a page; with no slots, it is one page.
         let needed = Some(mapping.body_len());
 
@@ -525,11 +569,9 @@ impl Arena {
             .runs
             .into_iter()
             .map(|run| {
-                // `layout` checked every count fits a `u32`.
-                let top = u32::try_from(run.count).unwrap_or(u32::MAX);
-                let mut free = Vec::with_capacity(run.count);
+                let mut free = Vec::with_capacity(run.count.as_usize());
                 // Hand out the lowest index first.
-                free.extend((0..top).rev());
+                free.extend(run.count.indices_highest_first());
                 Class {
                     run,
                     free: Mutex::new(free),
@@ -600,7 +642,7 @@ impl Arena {
     }
 
     /// Take the lowest free slot of `len` bytes.
-    fn take(&self, len: usize) -> Result<(usize, u32), Unavailable> {
+    fn take(&self, len: usize) -> Result<(usize, SlotIndex), Unavailable> {
         let stride = os::round_up(len, SLOT_ALIGN).ok_or(Unavailable::NotPlanned)?;
         let class = self
             .classes
@@ -618,11 +660,11 @@ impl Arena {
 
     /// The address of a slot. `class` and `index` came from [`Arena::take`],
     /// so the slot is inside the body.
-    fn slot_address(&self, class: usize, index: u32) -> core::ptr::NonNull<u8> {
+    fn slot_address(&self, class: usize, index: SlotIndex) -> core::ptr::NonNull<u8> {
         let run = self.classes[class].run;
-        let at = usize::try_from(index)
-            .ok()
-            .and_then(|index| index.checked_mul(run.stride))
+        let at = index
+            .as_usize()
+            .checked_mul(run.stride)
             .and_then(|by| run.offset.checked_add(by))
             .and_then(|offset| self.mapping.at(offset, run.stride));
         // `layout` placed every slot of every run inside the body, and
@@ -638,7 +680,7 @@ impl Arena {
     }
 
     /// Give a wiped slot back.
-    fn give_back(&self, class: usize, index: u32) {
+    fn give_back(&self, class: usize, index: SlotIndex) {
         self.classes[class]
             .free
             .lock()

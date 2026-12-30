@@ -17,7 +17,7 @@ use core::ptr::NonNull;
 
 use zeroize::Zeroize;
 
-use crate::Arena;
+use crate::{Arena, SlotIndex};
 
 /// One slot of `N` bytes, all zero when it is handed out, wiped and given
 /// back when it is dropped.
@@ -29,7 +29,7 @@ use crate::Arena;
 pub struct LockedBytes<const N: usize> {
     arena: &'static Arena,
     class: usize,
-    index: u32,
+    index: SlotIndex,
     bytes: NonNull<[u8; N]>,
 }
 
@@ -46,7 +46,7 @@ unsafe impl<const N: usize> Sync for LockedBytes<N> {}
 impl<const N: usize> LockedBytes<N> {
     /// Wrap the slot `Arena::take` handed out. Its length is at least `N`
     /// (`N` rounded up to `SLOT_ALIGN`), so the bytes lie inside it.
-    pub(crate) fn new(arena: &'static Arena, class: usize, index: u32) -> Self {
+    pub(crate) fn new(arena: &'static Arena, class: usize, index: SlotIndex) -> Self {
         let bytes = arena.slot_address(class, index).cast::<[u8; N]>();
         Self {
             arena,
@@ -107,7 +107,7 @@ impl<const N: usize> core::fmt::Debug for LockedBytes<N> {
 pub struct Locked<T> {
     arena: &'static Arena,
     class: usize,
-    index: u32,
+    index: SlotIndex,
     value: NonNull<T>,
     /// The handle owns a `T`, for the drop checker and auto traits.
     owns: PhantomData<T>,
@@ -127,7 +127,7 @@ impl<T> Locked<T> {
     /// least `size_of::<T>()` bytes, starts at a multiple of `SLOT_ALIGN`,
     /// and `Arena::hold` refused at compile time a `T` aligned to more.
     #[allow(unsafe_code)]
-    pub(crate) fn new(arena: &'static Arena, class: usize, index: u32, value: T) -> Self {
+    pub(crate) fn new(arena: &'static Arena, class: usize, index: SlotIndex, value: T) -> Self {
         let slot = arena.slot_address(class, index).cast::<T>();
         // SAFETY: the slot is free (the arena handed it out once, and a
         // freed slot is given back only after its value was dropped), so

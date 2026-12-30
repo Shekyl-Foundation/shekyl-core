@@ -20,11 +20,12 @@ use crate::{LockLimit, Step};
 // Every request below succeeds under Miri, so most return `Ok` always: the
 // signatures are the platforms', where each can fail.
 
-/// A page length Miri builds with; the arena reads it like any other.
-const PAGE: usize = 4096;
+/// The page length this backing builds with. It is this interpreter's
+/// choice, not a stand-in for a host that would not say.
+const MIRI_PAGE: usize = 4096;
 
-pub(super) fn page_size() -> usize {
-    PAGE
+pub(super) fn page_size() -> Option<usize> {
+    Some(MIRI_PAGE)
 }
 
 /// The body alone, as an allocation of its own: a slot's address then

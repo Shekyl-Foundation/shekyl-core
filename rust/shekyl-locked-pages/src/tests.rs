@@ -44,7 +44,7 @@ fn a_plan_rounds_lengths_to_the_slot_alignment_and_runs_to_pages() {
     let runs: Vec<(usize, usize, usize)> = layout
         .runs
         .iter()
-        .map(|run| (run.stride, run.offset, run.count))
+        .map(|run| (run.stride, run.offset, run.count.as_usize()))
         .collect();
     assert_eq!(runs, vec![(32, 0, 5), (2400, 4096, 1)]);
     assert_eq!(layout.body_len, 8192);
@@ -63,6 +63,9 @@ fn a_plan_too_long_to_map_is_refused_not_wrapped() {
     // A slot index is a `u32`.
     let plan = Plan::new().bytes::<16>(usize::try_from(u64::from(u32::MAX) + 1).expect("64-bit"));
     assert!(plan.layout(4096).is_none());
+
+    // A step of zero is not a length to round to.
+    assert_eq!(os::round_up(8, 0), None);
 }
 
 #[test]
@@ -295,21 +298,21 @@ fn smaps_regions(smaps: &str) -> Vec<SmapsRegion> {
     regions
 }
 
-/// Unix: with a lock limit of zero the arena is refused at the lock, and a
-/// desk wallet's arena runs unprotected and says why. The limit is lowered
-/// in a child process, so no other test runs under it.
-#[cfg(all(unix, not(miri)))]
-#[test]
-fn a_lock_the_limit_does_not_allow_is_refused() {
+/// Run the ignored test `test` in a child of this binary, with `env` set.
+/// The child returns at once without that variable, so each `proof` is
+/// what shows the body ran. A child whose filter matched nothing also
+/// exits 0, which is why the proof is required.
+#[cfg(all(not(miri), any(unix, windows)))]
+fn run_marked_child(test: &str, env: &str, proofs: &[&str]) {
     let output = std::process::Command::new(std::env::current_exe().expect("this test binary"))
         .args([
-            "tests::child_under_a_lock_limit_of_zero",
+            test,
             "--exact",
             "--ignored",
             "--nocapture",
             "--test-threads=1",
         ])
-        .env(ZERO_LIMIT_CHILD, "1")
+        .env(env, "1")
         .output()
         .expect("the child runs");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -319,11 +322,24 @@ fn a_lock_the_limit_does_not_allow_is_refused() {
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );
-    // A child whose filter matched no test also exits 0: the line naming
-    // the child's own test is the proof it ran.
-    assert!(
-        stdout.contains("test tests::child_under_a_lock_limit_of_zero ... ok"),
-        "the child test did not run: {stdout}"
+    for proof in proofs {
+        assert!(
+            stdout.contains(proof),
+            "the child test did not run ({proof}): {stdout}"
+        );
+    }
+}
+
+/// Unix: with a lock limit of zero the arena is refused at the lock, and a
+/// desk wallet's arena runs unprotected and says why. The limit is lowered
+/// in a child process, so no other test runs under it.
+#[cfg(all(unix, not(miri)))]
+#[test]
+fn a_lock_the_limit_does_not_allow_is_refused() {
+    run_marked_child(
+        "tests::child_under_a_lock_limit_of_zero",
+        ZERO_LIMIT_CHILD,
+        &["test tests::child_under_a_lock_limit_of_zero ... ok"],
     );
 }
 
@@ -360,7 +376,7 @@ fn child_under_a_lock_limit_of_zero() {
     assert_eq!(refused.step, Step::Lock);
     assert!(refused.code.is_some(), "the system's code is kept");
     assert_eq!(refused.limit, LockLimit::Bytes(0));
-    assert_eq!(refused.needed, Some(page_size()));
+    assert_eq!(refused.needed, page_size());
 
     let arena = kept(&plan, OnRefusal::RunUnlocked);
     match arena.protection() {
@@ -458,31 +474,16 @@ fn windows_reports_the_body_locked_and_the_guards_inaccessible() {
 #[cfg(all(windows, not(miri)))]
 #[test]
 fn windows_the_dump_step_reads_back_the_error_mode() {
-    let output = std::process::Command::new(std::env::current_exe().expect("this test binary"))
-        .args([
-            "tests::child_under_error_modes",
-            "--exact",
-            "--ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(ERROR_MODE_CHILD, "1")
-        .output()
-        .expect("the child runs");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success(),
-        "the child failed: {:?}\n{stdout}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
     // The child prints the policy it read, which `--nocapture` puts inside
-    // its own `... ok` line; its last line and that print are the proof it
-    // ran.
-    assert!(
-        stdout.contains("hardened; this host's LocalDumps policy:")
-            && stdout.contains("test result: ok. 1 passed"),
-        "the child test did not run: {stdout}"
+    // its own `... ok` line; that print and the result line are the proof
+    // it ran.
+    run_marked_child(
+        "tests::child_under_error_modes",
+        ERROR_MODE_CHILD,
+        &[
+            "hardened; this host's LocalDumps policy:",
+            "test result: ok. 1 passed",
+        ],
     );
 }
 
@@ -509,7 +510,7 @@ fn child_under_error_modes() {
     assert_eq!(cleared, 0, "the child cleared its error mode");
     let not_hardened = Err(DumpCause::NotHardened { mode: 0 });
     assert_eq!(os::dump_decision(), not_hardened);
-    let mut mapping = os::Mapping::map(os::Backing::Anonymous, 1).expect("maps");
+    let mut mapping = os::Mapping::map(1).expect("maps");
     let failure = mapping
         .keep_out_of_dumps()
         .expect_err("a process that is not hardened is refused at the dump step");
@@ -646,27 +647,10 @@ fn a_refusals_message_names_the_key_and_the_fix() {
 #[cfg(all(target_os = "macos", not(miri)))]
 #[test]
 fn macos_a_core_limit_above_zero_is_unprotected() {
-    let output = std::process::Command::new(std::env::current_exe().expect("this test binary"))
-        .args([
-            "tests::child_under_core_limits",
-            "--exact",
-            "--ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(CORE_LIMIT_CHILD, "1")
-        .output()
-        .expect("the child runs");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success(),
-        "the child failed: {:?}\n{stdout}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(
-        stdout.contains("test tests::child_under_core_limits ... ok"),
-        "the child test did not run: {stdout}"
+    run_marked_child(
+        "tests::child_under_core_limits",
+        CORE_LIMIT_CHILD,
+        &["test tests::child_under_core_limits ... ok"],
     );
 }
 
@@ -696,7 +680,7 @@ fn child_under_core_limits() {
     // The dump step itself, on a mapping of its own: the arena records only
     // the first step that fails, and on this host the lock may fail first.
     let dump_step = || {
-        let mut mapping = os::Mapping::map(os::Backing::Anonymous, 1).expect("maps");
+        let mut mapping = os::Mapping::map(1).expect("maps");
         mapping.keep_out_of_dumps().map_err(|failure| failure.step)
     };
     let plan = Plan::new().bytes::<32>(1);

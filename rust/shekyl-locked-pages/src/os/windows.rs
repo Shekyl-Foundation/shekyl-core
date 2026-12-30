@@ -42,20 +42,23 @@ const _: () = assert!(
 
 #[allow(unsafe_code)]
 fn failed(step: Step) -> OsFailure {
-    // SAFETY: reads the calling thread's last-error value.
+    // SAFETY: reads the calling thread's last-error value. `ERROR_SUCCESS`
+    // means the call set no error, which is not a code for the failure.
     let code = unsafe { GetLastError() };
-    OsFailure::with_code(step, i64::from(code))
+    if code == ERROR_SUCCESS {
+        OsFailure::no_code(step)
+    } else {
+        OsFailure::with_code(step, i64::from(code))
+    }
 }
 
 #[allow(unsafe_code)]
-pub(super) fn page_size() -> usize {
+pub(super) fn page_size() -> Option<usize> {
     let mut info = SYSTEM_INFO::default();
-    // SAFETY: `GetSystemInfo` fills the struct it is given.
+    // SAFETY: `GetSystemInfo` fills the struct it is given. A page length
+    // of zero is the struct's own zero, not a length the system reported.
     unsafe { GetSystemInfo(&raw mut info) };
-    usize::try_from(info.dwPageSize)
-        .ok()
-        .filter(|p| *p > 0)
-        .unwrap_or(4096)
+    usize::try_from(info.dwPageSize).ok().filter(|p| *p > 0)
 }
 
 /// Reserve and commit `total` bytes, readable and writable, then take every

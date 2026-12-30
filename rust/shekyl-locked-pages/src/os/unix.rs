@@ -18,24 +18,21 @@ compile_error!(
      child on Linux, FreeBSD and macOS only"
 );
 
-fn errno() -> i64 {
-    i64::from(std::io::Error::last_os_error().raw_os_error().unwrap_or(0))
-}
-
+/// The code the last call reported, or no code when it reported none.
+/// A missing code is not `0`: `0` is a success code.
 fn failed(step: Step) -> OsFailure {
-    OsFailure::with_code(step, errno())
+    match std::io::Error::last_os_error().raw_os_error() {
+        Some(code) => OsFailure::with_code(step, i64::from(code)),
+        None => OsFailure::no_code(step),
+    }
 }
 
 #[allow(unsafe_code)]
-pub(super) fn page_size() -> usize {
+pub(super) fn page_size() -> Option<usize> {
     // SAFETY: `sysconf` reads a configuration value and touches no memory
-    // of ours.
+    // of ours. `-1` is its failure, and it is not a page length.
     let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    // A system that cannot say its page size has none smaller than 4 KiB.
-    usize::try_from(page)
-        .ok()
-        .filter(|p| *p > 0)
-        .unwrap_or(4096)
+    usize::try_from(page).ok().filter(|p| *p > 0)
 }
 
 /// Map `total` bytes, readable and writable, then take every access from
