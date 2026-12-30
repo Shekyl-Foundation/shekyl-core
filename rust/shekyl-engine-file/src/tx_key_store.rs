@@ -63,8 +63,10 @@
 //! asks for it; were one to, it would be refused as damaged, never handed
 //! out.
 
+use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use shekyl_crypto_pq::tx_key::{RandomnessUnavailable, StoredTxKey};
@@ -513,6 +515,67 @@ impl TxKeyStoreFile {
         keys: &TxKeyStoreKeys,
         txid: &[u8; 32],
     ) -> Result<Option<StoredTxKey>, TxKeyStoreError> {
+        let want = keys.lookup_tag(txid);
+        let mut refused = None;
+        let found = self.walk(keys, |index, record| {
+            if record.tag == want {
+                match keys.open(txid, TX_KEY_RECORD_VERSION, &record.sealed) {
+                    Ok(key) => return ControlFlow::Break(key),
+                    Err(_) => refused = refused.or(Some(index)),
+                }
+            }
+            ControlFlow::Continue(())
+        })?;
+        match (found, refused) {
+            (Some(key), _) => Ok(Some(key)),
+            (None, Some(index)) => Err(TxKeyStoreError::RecordRefused { index }),
+            (None, None) => Ok(None),
+        }
+    }
+
+    /// How many of `txids` have no record that opens: the sends whose
+    /// outbound proof the wallet cannot make. One walk of the file, however
+    /// many `txids` there are; the tags are computed once, and a record is
+    /// opened only for a transaction its tag names. No file is every one of
+    /// them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::find`]'s walk: a file replaced since open, or a record it
+    /// cannot frame. A caller reads every one of `txids` as unreadable then.
+    pub fn unreadable(
+        &self,
+        keys: &TxKeyStoreKeys,
+        txids: &[[u8; 32]],
+    ) -> Result<usize, TxKeyStoreError> {
+        let mut wanted: HashMap<LookupTag, Vec<usize>> = HashMap::new();
+        for (at, txid) in txids.iter().enumerate() {
+            wanted.entry(keys.lookup_tag(txid)).or_default().push(at);
+        }
+        let mut readable = vec![false; txids.len()];
+        self.walk(keys, |_, record| {
+            for &at in wanted.get(&record.tag).into_iter().flatten() {
+                if !readable[at]
+                    && keys
+                        .open(&txids[at], TX_KEY_RECORD_VERSION, &record.sealed)
+                        .is_ok()
+                {
+                    readable[at] = true;
+                }
+            }
+            ControlFlow::<()>::Continue(())
+        })?;
+        Ok(readable.iter().filter(|read| !**read).count())
+    }
+
+    /// Hand each whole record up to the confirmed length to `visit`, with
+    /// its index, until `visit` breaks. The header is verified first: the
+    /// file may have been replaced since open. No file is no records.
+    fn walk<B>(
+        &self,
+        keys: &TxKeyStoreKeys,
+        mut visit: impl FnMut(u64, &Frame) -> ControlFlow<B>,
+    ) -> Result<Option<B>, TxKeyStoreError> {
         let len = match self.state {
             State::Absent => return Ok(None),
             State::Present { len, .. } | State::Poisoned { len } => len,
@@ -521,11 +584,9 @@ impl TxKeyStoreFile {
         let on_disk = file.metadata().map_err(io_at(StoreStep::Read))?.len();
         let mut reader = BufReader::new(file);
         read_header(&mut reader, on_disk, keys)?;
-        let want = keys.lookup_tag(txid);
         let end = len.min(on_disk);
         let mut at = header_len();
         let mut index = 0u64;
-        let mut refused = None;
         while at + record_len() <= end {
             let mut frame = [0u8; TX_KEY_RECORD_LEN];
             reader
@@ -538,19 +599,13 @@ impl TxKeyStoreFile {
                     return Err(TxKeyStoreError::UnknownRecordVersion { index, version });
                 }
             };
-            if record.tag == want {
-                match keys.open(txid, TX_KEY_RECORD_VERSION, &record.sealed) {
-                    Ok(key) => return Ok(Some(key)),
-                    Err(_) => refused = refused.or(Some(index)),
-                }
+            if let ControlFlow::Break(out) = visit(index, &record) {
+                return Ok(Some(out));
             }
             at += record_len();
             index += 1;
         }
-        match refused {
-            Some(index) => Err(TxKeyStoreError::RecordRefused { index }),
-            None => Ok(None),
-        }
+        Ok(None)
     }
 
     /// The file's first `len` bytes, its header verified.

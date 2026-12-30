@@ -343,6 +343,77 @@ The state plaintext is opaque to the envelope layer. V3.0 consumes it as
 UTF-8 JSON per the existing `wallet2` state schema, but the envelope
 imposes no constraint on the contents.
 
+### 3.1 `<name>.wallet.txkeys` layout
+
+The keys of the transactions the wallet sent, written only by its key
+actor (Rick, 2026-12-29; `rust/shekyl-engine-file/src/tx_key_store.rs`,
+`rust/shekyl-crypto-pq/src/tx_key_store.rs`). The ledger holds no key
+(`TX_META_BLOCK_VERSION` 4). The file is born at the wallet's first send.
+
+| Range         | Bytes | Field                   | Visibility |
+|---------------|-------|-------------------------|------------|
+| `[0..8)`      | 8     | `magic = "SHEKYLTK"`    | Plaintext. AAD. |
+| `[8..9)`      | 1     | `file_version = 0x01`   | Plaintext. AAD. |
+| `[9..33)`     | 24    | `header_nonce`          | Plaintext. |
+| `[33..49)`    | 16    | `header_tag`            | Poly1305 over an empty plaintext under the seal key. |
+
+Then one record per send, 107 bytes each:
+
+| Bytes | Field            | Visibility |
+|-------|------------------|------------|
+| 2     | `body_len`, u16 LE, 105 | Plaintext. |
+| 1     | `record_version = 0x01` | Plaintext. AAD. |
+| 32    | `lookup_tag`     | cSHAKE256 of the lookup key and the txid. |
+| 24    | `nonce`          | Drawn per record from the system's random source. |
+| 48    | `sealed`         | The 32-byte key and its Poly1305 tag. AAD: `magic ‖ txid ‖ record_version`. |
+
+**Keys.** The seal key and the lookup key are derived once a session from
+the wallet's 64-byte master seed and its network (`SaltForKey`, domains
+`shekyl/tx-key-store-seal-key-v1` and `shekyl/tx-key-store-lookup-key-v1`,
+`docs/design/CRYPTO_DOMAIN_REGISTRY.tsv`), and move into the key actor.
+Vectors: `docs/test_vectors/TX_KEY_STORE_V1.json`.
+
+**Binding.** The seal key is the file's only binding to its wallet: no
+keys-file tag is in the header or in a record. A file sealed under
+another seed or network fails its header. A wallet restored from its seed
+opens its old file and proves its old sends, with no send record.
+
+**Writing.** One record and one data sync per send, before the send's
+record in the ledger and before its bytes leave; a write that fails or is
+not confirmed ends the send with nothing sent. The file never drops a
+record and is never rewritten whole. A retried send writes its key again;
+a proof opens the first record for its txid that opens.
+
+**Reading (rule 44).** The header is verified first; the record count is
+bounded by the file's length before the walk. A short last record, one
+without its length, or one of version 0 is a torn write, dropped at open.
+A last record of an unknown version, and any bad record before the last,
+is a typed refusal. A proof walks the file for its tag, opens the key,
+checks it makes the transaction's public key, and drops it; no key is
+resident.
+
+**Missing or damaged.** No file while the ledger holds sends: the wallet
+opens, its status says `missing` once, and a proof answers
+`PROOF_TX_KEYS_UNAVAILABLE` `missing`. A file that does not open: the
+wallet opens, its status says `damaged`, and it sends nothing until the
+file opens.
+
+**At create.** A `.txkeys` already under the new wallet's name is kept if
+its header verifies under the new wallet's seal key (a restore). Otherwise
+the create is refused (`-29002`, `data.file` `tx-keys`); the file is never
+deleted or renamed.
+
+**Producers.** Every transaction key the wallet makes, and where it is
+kept:
+
+| Producer | Key | Kept |
+|---|---|---|
+| The wallet's own send (`engine/sign_bridge.rs`, `TxKey::random`) | random | Here, sealed under the sending wallet's master seed and network. Every wallet is full (rule 23), so every wallet that sends seals under its own seed. |
+| A multisig intent (`shekyl-crypto-pq/src/multisig_intent.rs`) | `TxKey::from_intent_seed` | Not stored: rebuilt from the group's intent seed. |
+| A persona's release (`engine/bond_watch.rs`) | `TxKey::from_release_seed` | Not stored: rebuilt from the persona's release seed. |
+| A persona's claim, drain or bond post (`engine/drain_assembly.rs` and its siblings) | random | Not stored: the stake engine proves no payment with it. |
+| Genesis (`shekyl-genesis-tool/src/txkey.rs`) | `TxKey::from_genesis_seed` | The daemon's, not a wallet's. |
+
 ## 4. Operational properties
 
 ### 4.1 Write-once seed file

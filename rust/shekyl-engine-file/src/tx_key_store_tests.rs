@@ -258,6 +258,35 @@ fn a_proof_skips_a_record_that_does_not_open_for_a_later_one_that_does() {
     expect_key(&opened.store, 1);
 }
 
+/// The count of sends with no readable key: a send with no record, and one
+/// whose only record does not open, count; a send with a record that opens,
+/// listed twice, counts never. No file counts every send. Red edit: count a
+/// tag match as readable without opening it, or stop at the first match.
+#[test]
+fn the_unreadable_count_opens_each_named_record_in_one_walk() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let none = open(&store_path(dir.path())).expect("open").store;
+    assert_eq!(
+        none.unreadable(&keys(), &[txid(1), txid(2)])
+            .expect("count"),
+        2
+    );
+    drop(none);
+
+    drop(store_with(dir.path(), 3));
+    let path = store_path(dir.path());
+    let mut bytes = fs::read(&path).expect("read");
+    // Record 2's sealed key no longer opens.
+    bytes[TX_KEY_STORE_HEADER_LEN + 2 * TX_KEY_RECORD_LEN - 1] ^= 1;
+    fs::write(&path, &bytes).expect("write");
+    let mut store = open(&path).expect("reopen").store;
+    store
+        .append(&keys(), &txid(3), &key(3))
+        .expect("append again");
+    let asked = [txid(1), txid(2), txid(3), txid(3), txid(9)];
+    assert_eq!(store.unreadable(&keys(), &asked).expect("count"), 2);
+}
+
 /// A last record of version 0, which no build assigns, is a write torn
 /// after its length: dropped like any torn record. Red edit: drop the
 /// version-0 arm.

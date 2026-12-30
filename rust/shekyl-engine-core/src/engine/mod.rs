@@ -433,6 +433,9 @@ pub use fee_estimator::{DaemonFeeEstimator, FeeEstimationContext, FeeEstimator};
 // through public API while unnameable, so neither could be documented.
 pub use fee_policy::{absolute_fee_rate_cap, ValidatedFeeEstimates};
 pub use fee_query::{FeeTierQuote, TxShapeEstimate};
+pub use key_actor::tx_keys::{
+    TxKeyNotStored, TxKeysCause, TxKeysState, TxKeysStatus, TxKeysStatusUnavailable,
+};
 pub use ledger_owner::{LedgerHandle, LedgerStopped, StakingFacts, TransferRecords};
 pub use lifecycle::{CapabilityInput, Credentials, EngineCreateParams, OpenedEngine};
 pub use local_economics::LocalEconomics;
@@ -1034,7 +1037,7 @@ impl<
     /// // The engine does not expose its key owner, so start one over the
     /// // keys re-derived from the same seed and derivation params:
     /// let keys = CheckedKeys::check(rederive_test_blob())?;
-    /// let key = KeyEngineHandle::spawn(keys, ExitKeySets::none(), ProverHandle::spawn());
+    /// let key = KeyEngineHandle::spawn_test_store(keys, ExitKeySets::none(), ProverHandle::spawn());
     /// let refresh = FaultInjecting::new(LocalRefresh::new(key, 0));
     /// let hybrid: Engine<
     ///     SoloSigner, TestDaemon, LedgerHandle, LocalEconomics, FaultInjecting<LocalRefresh>,

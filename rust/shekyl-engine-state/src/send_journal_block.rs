@@ -765,8 +765,7 @@ impl SendJournalBlock {
     /// when the row already records the abandon, refused from terminal
     /// states.
     ///
-    /// State-edge only — the I-2 reference migration that pairs with it
-    /// lives in [`crate::WalletLedger::abandon_send`], which is the
+    /// State-edge only — the pending removal that pairs with it lives in [`crate::WalletLedger::abandon_send`], which is the
     /// production entry point. `lock_baseline` is deliberately
     /// **retained**: an abandoned-but-still-landable send keeps its
     /// carried-input locks (and their rescan re-derivation) until the

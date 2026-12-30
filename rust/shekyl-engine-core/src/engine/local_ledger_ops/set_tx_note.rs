@@ -145,7 +145,7 @@ pub(crate) fn set_tx_note_in(
 mod tests {
     use shekyl_crypto_pq::account::SEED_BYTES;
     use shekyl_engine_file::SafetyOverrides;
-    use shekyl_engine_state::{SetNoteError, TxSecretKey, TX_NOTE_MAX_BYTES};
+    use shekyl_engine_state::{SetNoteError, TX_NOTE_MAX_BYTES};
     use shekyl_types::TxHash;
 
     use crate::engine::lifecycle::EngineCreateParams;
@@ -154,15 +154,12 @@ mod tests {
     use super::SetTxNoteError;
 
     /// Make `txid` a transaction the wallet knows so a note may attach to it —
-    /// a retained tx-secret is the cheapest membership seed
+    /// a pending send is the cheapest membership seed
     /// (`WalletLedger::knows_transaction`). Notes annotate the wallet's own
     /// transactions, so every set-path test seeds one first.
     fn mark_known(engine: &Engine<SoloSigner>, txid: TxHash) {
         engine.ledger.with_state(move |state| {
-            state.ledger.record_retained_tx_key(
-                txid.to_bytes(),
-                TxSecretKey::new(shekyl_crypto_pq::TxKey::seeded([0xAB; 32]).store()),
-            );
+            state.ledger.record_pending_tx(txid.to_bytes());
         });
     }
 

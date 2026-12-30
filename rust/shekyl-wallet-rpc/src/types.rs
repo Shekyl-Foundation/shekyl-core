@@ -11,7 +11,7 @@ use shekyl_engine_core::{Capability, Network};
 use shekyl_rpc_types::Nullable;
 use shekyl_wallet_contract::keyword::Open;
 use shekyl_wallet_contract::wire_words::{
-    ProofDirection, ServingPostureWord, UnspendableReasonWord,
+    ProofDirection, ServingPostureWord, TxKeysStateWord, UnspendableReasonWord,
 };
 use shekyl_wallet_contract::{
     wire_keywords, wire_names, wire_values, StakingOutcome, StakingOutcomeFunds, StakingRecordKind,
@@ -603,11 +603,26 @@ pub struct GetWalletInfoResult {
     /// together with `balance.staked` / `balance.claimable_rewards`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub staking: Option<StakingInfoResult>,
+    /// The transaction-key store: its state, and how many of the wallet's
+    /// sends it cannot prove (IG-Q143).
+    pub tx_keys: TxKeysInfo,
 }
 wire_names!(["wallet"] struct GetWalletInfoResult {
     name, capability, network, address, wallet_height, daemon_height, restore_height, balance,
-    staking,
+    staking, tx_keys,
 });
+
+/// `get_wallet_info`'s `tx_keys`: the store of the keys of the transactions
+/// the wallet sent, beside the wallet in `.wallet.txkeys` (IG-Q143).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TxKeysInfo {
+    /// `present`, `missing` or `damaged`.
+    pub state: TxKeysStateWord,
+    /// How many of the wallet's own sends have no key the wallet can read:
+    /// the payments it cannot prove.
+    pub unprovable_count: u64,
+}
+wire_names!(["tx keys"] struct TxKeysInfo { state, unprovable_count });
 
 /// `get_transfers` result.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

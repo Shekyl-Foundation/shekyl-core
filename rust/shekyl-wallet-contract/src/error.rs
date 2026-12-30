@@ -484,6 +484,10 @@ wallet_rpc_error_codes! {
     /// does not match: a character changed on its way here. Copy the
     /// proof again from its source.
     ProofDamaged = -29306 => "PROOF_DAMAGED",
+    /// `get_tx_proof` OUTBOUND: the wallet cannot read the key of one of
+    /// its sends: its key file is missing or damaged, or holds no record of
+    /// the send (IG-Q142).
+    ProofTxKeysUnavailable = -29307 => "PROOF_TX_KEYS_UNAVAILABLE",
     /// `get_transfer_by_id`: no match.
     UnknownTransferId = -29400 => "UNKNOWN_TRANSFER_ID",
     // -29500 STAKE_NOT_READY is RETIRED (never reuse): it refused a stake
@@ -738,9 +742,15 @@ pub enum WalletRpcError {
     /// No wallet is open on this tenant.
     #[error("wallet not open")]
     WalletClosed,
-    /// Create refused: keys file already exists.
-    #[error("wallet file exists")]
-    WalletFileExists,
+    /// Create refused: a file under the new wallet's name is in the way —
+    /// its keys file, the wallet file a `save_as` would replace, or a
+    /// transaction-key file that is not the new wallet's (Rick, 2026-12-29:
+    /// never deleted or renamed).
+    #[error("{}", wallet_file_exists_message(*file))]
+    WalletFileExists {
+        /// The file in the way.
+        file: FamilyFile,
+    },
     /// Open failed: keys file not found.
     #[error("wallet file not found")]
     WalletFileMissing,
@@ -1358,6 +1368,13 @@ pub enum WalletRpcError {
     /// secret for the txid (it did not send the tx, or another copy did).
     #[error("no retained tx secret for this transaction")]
     ProofTxSecretUnavailable,
+    /// `get_tx_proof` OUTBOUND: the wallet sent this transaction, or its
+    /// key file says so, and cannot read its key (IG-Q142).
+    #[error("{}", tx_keys_unavailable_message(*cause))]
+    ProofTxKeysUnavailable {
+        /// Why the key cannot be read.
+        cause: TxKeysCause,
+    },
     /// `get_tx_proof` INBOUND with no owned outputs in the tx, or
     /// `get_reserve_proof` with zero eligible outputs / unspent total
     /// below the requested amount.
@@ -1689,7 +1706,7 @@ impl WalletRpcError {
             Self::InternalError(_) => WalletRpcErrorCode::InternalError,
             Self::WalletAlreadyOpen => WalletRpcErrorCode::WalletAlreadyOpen,
             Self::WalletClosed => WalletRpcErrorCode::WalletClosed,
-            Self::WalletFileExists => WalletRpcErrorCode::WalletFileExists,
+            Self::WalletFileExists { .. } => WalletRpcErrorCode::WalletFileExists,
             Self::WalletFileMissing => WalletRpcErrorCode::WalletFileMissing,
             Self::InvalidPassword => WalletRpcErrorCode::InvalidPassword,
             Self::WalletSessionEnded => WalletRpcErrorCode::WalletSessionEnded,
@@ -1764,6 +1781,7 @@ impl WalletRpcError {
             Self::AbandonStateForbids { .. } => WalletRpcErrorCode::AbandonStateForbids,
             Self::ProofMalformed => WalletRpcErrorCode::ProofMalformed,
             Self::ProofTxSecretUnavailable => WalletRpcErrorCode::ProofTxSecretUnavailable,
+            Self::ProofTxKeysUnavailable { .. } => WalletRpcErrorCode::ProofTxKeysUnavailable,
             Self::ProofOutputsEmpty => WalletRpcErrorCode::ProofOutputsEmpty,
             Self::ProofTxUnknown => WalletRpcErrorCode::ProofTxUnknown,
             Self::ProofTxUnconfirmed => WalletRpcErrorCode::ProofTxUnconfirmed,
@@ -1920,9 +1938,10 @@ impl WalletRpcError {
             })),
             Self::DerivationSelfCheckFailed { platform } => Some(json!({ "platform": platform })),
             Self::CurveTreeStoreUnusable { cause } => Some(json!({ "cause": cause })),
-            Self::WalletFileUnusable { file } => {
+            Self::WalletFileUnusable { file } | Self::WalletFileExists { file } => {
                 Some(json!({ "file": crate::wire_words::WalletFileWord::from(*file) }))
             }
+            Self::ProofTxKeysUnavailable { cause } => Some(json!({ "cause": cause })),
             Self::DaemonVersionMismatch {
                 wallet_version,
                 daemon_version,
@@ -2119,6 +2138,16 @@ impl From<OpenError> for WalletRpcError {
             OpenError::StakeRngSelfCertFailed => Self::RandomSourceCheckFailed,
             OpenError::DerivationSelfCheckFailed { platform } => {
                 Self::DerivationSelfCheckFailed { platform }
+            }
+            OpenError::TxKeysLeftover { cause } => {
+                tracing::warn!(
+                    file = "tx-keys",
+                    %cause,
+                    "a transaction-key file under the new wallet's name is not its own"
+                );
+                Self::WalletFileExists {
+                    file: FamilyFile::TxKeys,
+                }
             }
             OpenError::PendingStakeVersionUnsupported {
                 path,
@@ -2729,9 +2758,12 @@ fn from_wallet_file_error(err: &WalletFileError) -> WalletRpcError {
         | F::GroupWalletKeysFile
         | F::NotAGroupWalletKeysFile => WalletRpcError::WalletFileVersionUnsupported,
         F::Io(e) => from_io_kind(e.kind()),
-        F::KeysFileAlreadyExists { .. } | F::SaveAsTargetExists { .. } => {
-            WalletRpcError::WalletFileExists
-        }
+        F::KeysFileAlreadyExists { .. } => WalletRpcError::WalletFileExists {
+            file: FamilyFile::Keys,
+        },
+        F::SaveAsTargetExists { .. } => WalletRpcError::WalletFileExists {
+            file: FamilyFile::Wallet,
+        },
         F::DirectoryMissing { .. } => WalletRpcError::WalletDirMissing,
         F::AlreadyLocked { .. } => WalletRpcError::WalletLockedElsewhere,
         // The step's error by its kind, as an untyped one is; a read-only
@@ -2929,57 +2961,67 @@ impl From<shekyl_engine_file::Step> for SaveStep {
 /// before the disk was touched (`-29133`). The whole error, paths and all,
 /// goes to the wallet's log only.
 pub fn from_unsaved_send(err: &PersistenceError, of: SaveOf) -> WalletRpcError {
-    use shekyl_engine_file::Unconfirmed as U;
-    use WalletFileError as F;
     tracing::error!(error = %err, ?of, "the record could not be saved; nothing was sent");
     match err {
         // The wallet's ledger owner stopped: its session ended (`-29006`).
         PersistenceError::LedgerStopped => WalletRpcError::WalletSessionEnded,
-        PersistenceError::WalletFile(file) => match file {
-            F::SaveStep { step, source, .. } => from_save_io((*step).into(), source, of),
-            F::ReadOnly { .. } => WalletRpcError::SaveUnwritable {
-                target: SaveTarget::File,
-                of,
-            },
-            F::HeldOpen(_) => WalletRpcError::SaveFileHeld { of },
-            // Before any file is touched the ledger's own check, its
-            // encoding, the frame or the seal failed; a target with no
-            // parent directory is the caller's; and a state save never
-            // names the rest, so each would be a fault too.
-            F::Io(_)
-            | F::Ledger(_)
-            | F::Payload(_)
-            | F::Envelope(_)
-            | F::UnexpectedPayloadKind { .. }
-            | F::KeysFileAlreadyExists { .. }
-            | F::KeysFileWriteOnceViolation { .. }
-            | F::DirectoryMissing { .. }
-            | F::AlreadyLocked { .. }
-            | F::UnknownNetwork(_)
-            | F::NetworkMismatch { .. }
-            | F::UnknownCapability(_)
-            | F::GroupWalletKeysFile
-            | F::NotAGroupWalletKeysFile
-            | F::SaveAsCrossFilesystem { .. }
-            | F::SaveAsTargetExists { .. }
-            // Raised at open and create alone; a save makes its file private.
-            | F::NotPrivate { .. } => WalletRpcError::SaveInternalFault { of },
+        PersistenceError::WalletFile(file) => from_unsaved_file(file, of),
+        PersistenceError::DurabilityUnconfirmed(why) => from_unconfirmed_save(why, of),
+    }
+}
+
+/// A save of `of` the wallet-file layer refused.
+fn from_unsaved_file(file: &WalletFileError, of: SaveOf) -> WalletRpcError {
+    use WalletFileError as F;
+    match file {
+        F::SaveStep { step, source, .. } => from_save_io((*step).into(), source, of),
+        F::ReadOnly { .. } => WalletRpcError::SaveUnwritable {
+            target: SaveTarget::File,
+            of,
         },
-        PersistenceError::DurabilityUnconfirmed(why) => match why {
-            U::Remote(_) => WalletRpcError::SaveOnNetworkDrive { of },
-            U::FileSystem(name) => WalletRpcError::SaveDurabilityUnconfirmed {
-                file_system: name.clone(),
-                of,
-            },
-            U::ClassicRename => WalletRpcError::SaveRenameUnconfirmed { of },
-            U::DirectoryNotSynced(error) => from_save_io(SaveStep::FolderSync, error, of),
-            U::Flush(error) => from_save_io(SaveStep::Flush, error, of),
-            U::VolumeUnread(error) => from_save_io(SaveStep::VolumeQuery, error, of),
-            // A wallet save stages a fresh file through its creating handle
-            // every time and never resumes one a previous process left, so
-            // it never reports this; if it did, that would be a fault.
-            U::Reopened => WalletRpcError::SaveInternalFault { of },
+        F::HeldOpen(_) => WalletRpcError::SaveFileHeld { of },
+        // Before any file is touched the ledger's own check, its
+        // encoding, the frame or the seal failed; a target with no
+        // parent directory is the caller's; and a state save never
+        // names the rest, so each would be a fault too.
+        F::Io(_)
+        | F::Ledger(_)
+        | F::Payload(_)
+        | F::Envelope(_)
+        | F::UnexpectedPayloadKind { .. }
+        | F::KeysFileAlreadyExists { .. }
+        | F::KeysFileWriteOnceViolation { .. }
+        | F::DirectoryMissing { .. }
+        | F::AlreadyLocked { .. }
+        | F::UnknownNetwork(_)
+        | F::NetworkMismatch { .. }
+        | F::UnknownCapability(_)
+        | F::GroupWalletKeysFile
+        | F::NotAGroupWalletKeysFile
+        | F::SaveAsCrossFilesystem { .. }
+        | F::SaveAsTargetExists { .. }
+        // Raised at open and create alone; a save makes its file private.
+        | F::NotPrivate { .. } => WalletRpcError::SaveInternalFault { of },
+    }
+}
+
+/// A save of `of` that landed with its durability unconfirmed.
+fn from_unconfirmed_save(why: &shekyl_engine_file::Unconfirmed, of: SaveOf) -> WalletRpcError {
+    use shekyl_engine_file::Unconfirmed as U;
+    match why {
+        U::Remote(_) => WalletRpcError::SaveOnNetworkDrive { of },
+        U::FileSystem(name) => WalletRpcError::SaveDurabilityUnconfirmed {
+            file_system: name.clone(),
+            of,
         },
+        U::ClassicRename => WalletRpcError::SaveRenameUnconfirmed { of },
+        U::DirectoryNotSynced(error) => from_save_io(SaveStep::FolderSync, error, of),
+        U::Flush(error) => from_save_io(SaveStep::Flush, error, of),
+        U::VolumeUnread(error) => from_save_io(SaveStep::VolumeQuery, error, of),
+        // A wallet save stages a fresh file through its creating handle
+        // every time and never resumes one a previous process left, so
+        // it never reports this; if it did, that would be a fault.
+        U::Reopened => WalletRpcError::SaveInternalFault { of },
     }
 }
 
@@ -3038,6 +3080,97 @@ fn from_key_error(err: &KeyError) -> WalletRpcError {
             "persona bundle",
             format_args!("slot {slot} has no exit keys"),
         ),
+    }
+}
+
+crate::keyword_set! {
+    /// Why the key of one of the wallet's sends cannot be read:
+    /// `PROOF_TX_KEYS_UNAVAILABLE`'s `data.cause` (IG-Q142).
+    pub enum TxKeysCause {
+        /// The wallet has no transaction-key file.
+        Missing = "missing",
+        /// The file does not open, or the record of this send does not.
+        Damaged = "damaged",
+        /// The file opens and holds no record of this send.
+        Unrecorded = "unrecorded",
+    }
+}
+
+impl From<shekyl_engine_core::engine::TxKeysCause> for TxKeysCause {
+    fn from(cause: shekyl_engine_core::engine::TxKeysCause) -> Self {
+        use shekyl_engine_core::engine::TxKeysCause as C;
+        match cause {
+            C::Missing => Self::Missing,
+            C::Damaged => Self::Damaged,
+            C::Unrecorded => Self::Unrecorded,
+        }
+    }
+}
+
+/// `PROOF_TX_KEYS_UNAVAILABLE`'s message, by cause.
+fn tx_keys_unavailable_message(cause: TxKeysCause) -> String {
+    let why = match cause {
+        TxKeysCause::Missing => {
+            "the wallet has no transaction-key file (.txkeys, beside the wallet file)"
+        }
+        TxKeysCause::Damaged => {
+            "its record in the wallet's transaction-key file (.txkeys) cannot be read"
+        }
+        TxKeysCause::Unrecorded => {
+            "the wallet's transaction-key file (.txkeys) holds no record of it"
+        }
+    };
+    format!("this payment cannot be proven: the wallet sent it, and {why}")
+}
+
+/// `-29002`'s message, by the file in the way.
+fn wallet_file_exists_message(file: FamilyFile) -> String {
+    match file {
+        FamilyFile::TxKeys => "a transaction-key file (.txkeys) under this wallet's name holds \
+                               another wallet's keys, or is not one this build reads. It is \
+                               not removed: move it away, or choose another name"
+            .to_owned(),
+        FamilyFile::Wallet => "the wallet file is already there: choose another name".to_owned(),
+        other => format!(
+            "a .{other} file under this wallet's name is already there: choose another name"
+        ),
+    }
+}
+
+/// A send whose key was not stored, by cause: the save codes the send's
+/// record answers, since it is the same send, the same disk and the same
+/// remedy. Nothing was sent.
+fn from_unstored_tx_key(err: &shekyl_engine_core::engine::TxKeyNotStored) -> WalletRpcError {
+    use shekyl_engine_core::engine::TxKeyNotStored as N;
+    use shekyl_engine_file::tx_key_store::TxKeyStoreError as T;
+    tracing::error!(error = %err, "the send's key could not be stored; nothing was sent");
+    let of = SaveOf::Send;
+    match err {
+        N::OwnerStopped => WalletRpcError::WalletSessionEnded,
+        // The file did not open when the wallet did. Pending Rick's ruling
+        // on its wire answer (2026-12-30).
+        N::Damaged => WalletRpcError::WalletFileUnusable {
+            file: FamilyFile::TxKeys,
+        },
+        N::Store(store) => match store {
+            T::Io { source, .. } => from_save_io(SaveStep::Write, source, of),
+            T::Write(file) => from_unsaved_file(file, of),
+            T::Unconfirmed(why) => from_unconfirmed_save(why, of),
+            // A file the walk refuses, a key the system's random source
+            // could not seal, a store full or poisoned by a write it could
+            // not undo: none is the disk's, and the log has the detail.
+            T::HeaderShort
+            | T::NotAStore
+            | T::UnknownFileVersion(_)
+            | T::OtherWallet
+            | T::TooManyRecords(_)
+            | T::DamagedRecord { .. }
+            | T::UnknownRecordVersion { .. }
+            | T::RecordRefused { .. }
+            | T::Full
+            | T::Randomness(_)
+            | T::Poisoned => WalletRpcError::SaveInternalFault { of },
+        },
     }
 }
 
@@ -3192,6 +3325,7 @@ impl From<SubmitError> for WalletRpcError {
             SubmitError::DispatchNotSaved { source, .. } => {
                 from_unsaved_send(&source, SaveOf::Send)
             }
+            SubmitError::TxKeyNotStored { source, .. } => from_unstored_tx_key(&source),
             // Only the stake engine binds its submit, and it reads this
             // itself: no front end's submit can answer it.
             bound @ SubmitError::BoundIdChanged { .. } => {
@@ -3282,6 +3416,14 @@ impl From<shekyl_engine_core::AbandonTxError> for WalletRpcError {
             // failure, named by its cause (paths stay in the log).
             E::Persistence(e) => e.into(),
         }
+    }
+}
+
+impl From<shekyl_engine_core::engine::TxKeysStatusUnavailable> for WalletRpcError {
+    /// The store's status could not be read because the wallet is closing:
+    /// the session ended (`-29006`).
+    fn from(_: shekyl_engine_core::engine::TxKeysStatusUnavailable) -> Self {
+        Self::WalletSessionEnded
     }
 }
 
@@ -3595,6 +3737,7 @@ impl WalletRpcError {
         SaveTarget::collect(names);
         SaveStep::collect(names);
         FinalityBreachWord::collect(names);
+        TxKeysCause::collect(names);
     }
 }
 

@@ -73,6 +73,7 @@ get_wallet_info	field	wallet	daemon_height
 get_wallet_info	field	wallet	restore_height
 get_wallet_info	field	wallet	balance
 get_wallet_info	field	wallet	staking
+get_wallet_info	field	wallet	tx_keys
 get_wallet_info	field	balance	balance
 get_wallet_info	field	balance	spendable
 get_wallet_info	field	balance	syncing
@@ -104,6 +105,8 @@ get_wallet_info	field	stake	reason
 get_wallet_info	field	stake	outcome
 get_wallet_info	field	stake	at_height
 get_wallet_info	field	stake	funds
+get_wallet_info	field	tx keys	state
+get_wallet_info	field	tx keys	unprovable_count
 get_wallet_info	keyword		full
 get_wallet_info	keyword		mainnet
 get_wallet_info	keyword		testnet
@@ -134,6 +137,9 @@ get_wallet_info	keyword		returned
 get_wallet_info	keyword		none-held
 get_wallet_info	keyword		market
 get_wallet_info	keyword		support-complete-tree
+get_wallet_info	keyword		present
+get_wallet_info	keyword		missing
+get_wallet_info	keyword		damaged
 get_transfers	method		get_transfers
 get_transfers	parameter	tx	direction
 get_transfers	parameter	tx	state
@@ -710,6 +716,7 @@ error	keyword		persona-store
 error	keyword		persona-scan
 error	keyword		outcomes
 error	keyword		multisig
+error	keyword		tx-keys
 error	keyword		daemon
 error	keyword		primitive
 error	keyword		handle-mismatch
@@ -751,6 +758,8 @@ error	keyword		flush
 error	keyword		volume-query
 error	keyword		measured
 error	keyword		record-ended
+error	keyword		damaged
+error	keyword		unrecorded
 error	code		PARSE_ERROR
 error	code		INVALID_REQUEST
 error	code		METHOD_UNKNOWN
@@ -858,6 +867,7 @@ error	code		PROOF_TX_UNKNOWN
 error	code		PROOF_TX_UNCONFIRMED
 error	code		PROOF_DAEMON_SYNCING
 error	code		PROOF_DAMAGED
+error	code		PROOF_TX_KEYS_UNAVAILABLE
 error	code		UNKNOWN_TRANSFER_ID
 error	code		STAKE_IN_FLIGHT
 error	code		STAKE_RECORD_MOVED

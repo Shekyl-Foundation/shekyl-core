@@ -1756,3 +1756,90 @@ async fn an_unfunded_stake_is_taken_up_at_the_next_open() {
     assert!(!plain.has_stake_engine(), "a plain wallet again");
     plain.close(&creds).await.expect("close");
 }
+
+/// A wallet with one stored send key, closed: the key's txid, the public
+/// key it makes, and the store file's path.
+async fn a_wallet_that_stored_a_key(
+    base_path: &std::path::Path,
+    seed: &[u8; SEED_BYTES],
+) -> (shekyl_types::TxHash, [u8; 32], PathBuf) {
+    let creds = Credentials::password_only(b"correct horse battery staple");
+    let params = EngineCreateParams::for_test_full(base_path, &creds, seed);
+    let created = Engine::<SoloSigner>::create(params, dummy_daemon()).expect("create");
+    let txid = shekyl_types::TxHash::from_bytes([0x42; 32]);
+    let key = shekyl_crypto_pq::TxKey::seeded([9; 32]);
+    created
+        .key
+        .store_tx_key(txid, key.store())
+        .await
+        .expect("the key owner writes the key");
+    created.close(&creds).await.expect("close");
+    let path = shekyl_engine_file::paths::txkeys_path_from(base_path);
+    assert!(path.exists(), "the first send wrote the file");
+    (txid, key.public_bytes(), path)
+}
+
+/// A wallet restored from its seed opens the transaction-key file its
+/// earlier self wrote and reads the key of an old send: the seal key,
+/// derived from the seed and the network, is the file's binding (Rick,
+/// 2026-12-29). The restore makes a new keys file, so a binding to the
+/// keys file would refuse it. Red edit: bind the header and each record's
+/// associated data to the keys file again, and the restore refuses the
+/// leftover file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wallet_restored_from_its_seed_opens_its_old_tx_keys_file() {
+    let seed = fixed_seed();
+    let first = make_create_fixture();
+    let (txid, public, old_path) = a_wallet_that_stored_a_key(&first.base_path, &seed).await;
+
+    // The restore: a new wallet from the same seed, beside the old file.
+    let restored_at = make_create_fixture();
+    let new_path = shekyl_engine_file::paths::txkeys_path_from(&restored_at.base_path);
+    std::fs::copy(&old_path, &new_path).expect("the old file beside the new wallet");
+    let creds = Credentials::password_only(b"another password");
+    let params = EngineCreateParams::for_test_full(&restored_at.base_path, &creds, &seed);
+    let restored = Engine::<SoloSigner>::create(params, dummy_daemon())
+        .expect("a restore keeps its own seed's file");
+
+    assert_eq!(
+        restored.key.stored_tx_public_key(txid).await,
+        Some(public),
+        "the restored wallet reads the old send's key"
+    );
+    let status = restored.tx_keys_status().await.expect("the owners answer");
+    assert_eq!(status.state, crate::engine::TxKeysState::Present);
+    assert_eq!(status.unprovable_count, 0);
+}
+
+/// A transaction-key file another seed wrote, found where a wallet is
+/// created, refuses the create by name and is neither deleted nor renamed
+/// (Rick, 2026-12-29); no wallet file is written. Red edit: delete the
+/// leftover check in `create`, and the create succeeds over the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leftover_tx_keys_file_of_another_seed_refuses_the_create_and_stays() {
+    let first = make_create_fixture();
+    let (_, _, old_path) = a_wallet_that_stored_a_key(&first.base_path, &fixed_seed()).await;
+
+    let other = make_create_fixture();
+    let path = shekyl_engine_file::paths::txkeys_path_from(&other.base_path);
+    std::fs::copy(&old_path, &path).expect("another seed's file where a wallet is made");
+    let before = std::fs::read(&path).expect("read the leftover");
+    let creds = Credentials::password_only(b"correct horse battery staple");
+    let seed = fixed_seed_other();
+    let params = EngineCreateParams::for_test_full(&other.base_path, &creds, &seed);
+    let refused = Engine::<SoloSigner>::create(params, dummy_daemon()).err();
+
+    assert!(
+        matches!(refused, Some(OpenError::TxKeysLeftover { .. })),
+        "expected TxKeysLeftover, got {refused:?}"
+    );
+    assert_eq!(
+        std::fs::read(&path).expect("the leftover is still there"),
+        before,
+        "the leftover is untouched"
+    );
+    assert!(
+        !shekyl_engine_file::paths::keys_path_from(&other.base_path).exists(),
+        "a refused create wrote no keys file"
+    );
+}

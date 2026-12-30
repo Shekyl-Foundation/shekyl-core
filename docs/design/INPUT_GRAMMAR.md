@@ -982,6 +982,7 @@ The keys of the transactions a wallet sends are in `<name>.wallet.txkeys`, besid
 | every method that refuses `-29023 WALLET_FILE_UNUSABLE` | `data.file` | value added: `tx-keys` | the `.txkeys` file (IG-Q141) |
 | `get_tx_proof` | — | refusal `PROOF_TX_KEYS_UNAVAILABLE` added (`data.cause`: `missing`, `damaged`, `unrecorded`) | an outbound proof of a send whose key the wallet cannot read (IG-Q142); `-29301` stays for a transaction this wallet did not send |
 | `get_wallet_info` | `tx_keys` | added: `{state, unprovable_count}` | `state` one keyword, `present`, `missing` or `damaged`; `unprovable_count` how many of the wallet's own sends have no key it can read (IG-Q143) |
+| `create_wallet`, `restore_wallet` | `-29002`'s `data.file` | added: one of `wallet`, `keys`, `tx-keys` | the file of this name that is in the way; a leftover `.txkeys` whose header does not verify under the new wallet's seal key, is no store, or is a version this build does not read (Rick, 2026-12-29: never deleted or renamed) |
 
 ## 17. The method census
 

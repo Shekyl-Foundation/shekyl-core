@@ -101,10 +101,11 @@ The long-lived holders, by what holds them:
   keeps the wallet's 32-byte seed (`cap_content`) and the file key for the
   session, and `wrap_key_region_2` beside it; `Engine.state_wrap_key`
   (`engine/sealing_keys.rs:25`).
-- **The wallet, growing.** One `StoredTxKey` per sent transaction, in the
-  ledger's `tx_meta.tx_keys` (`shekyl-engine-state/src/tx_meta_block.rs:239`),
-  kept for outbound proofs and resident while the wallet is open. One
-  `TxKey` per transaction pending (`engine/transfer/types.rs:190`).
+- **The wallet, growing.** One `StoredTxKey` per sent transaction, sealed
+  in the key actor's own file `<name>.wallet.txkeys`
+  (`shekyl-engine-file/src/tx_key_store.rs`), kept for outbound proofs and
+  never resident: a proof opens the one it needs and drops it. One `TxKey`
+  per transaction pending (`engine/transfer/types.rs:190`).
 - **Each persona the stake actor holds** (`stake_engine/actor.rs:45`,
   `held: BTreeMap<PSlot, HeldPersona>`): `PersonaCustodyKeys`
   (`shekyl-crypto-pq/src/archival_p_halves.rs:604`): spend, view, ML-KEM,
@@ -313,10 +314,9 @@ the arena raises its own working-set minimum (`LS-Q5`).
 - (i) Keep them in the arena. No format change; the wallet's arena grows
   by a page per 128 sends.
 - (ii) Keep them out of memory: the ledger loads without them and a proof
-  reads the one it needs from the file. The tx keys leave `TxMetaBlock`
-  for a block of their own, which is a persisted-format change: a new
-  block and `TX_META_BLOCK_VERSION`'s bump (rule 142), and its row in rule
-  148's inventory.
+  reads the one it needs from disk, a persisted-format change:
+  `TX_META_BLOCK_VERSION`'s bump (rule 142) and a row in rule 148's
+  inventory.
 
 **RULED (Rick, 2026-12-29): (ii), out of memory. The ruling for (i) is
 reversed.** The ledger loads without the sent transactions' keys, and a
@@ -324,11 +324,19 @@ proof reads the one it needs from the file. The wallet's arena holds only
 the keys of transactions still pending. The reason: `shekyl-wallet-rpc` is
 a service and refuses to run without its lock (`LS-Q3`), and a busy one
 passes the default 8 MiB at about 261,000 sends under either arena design.
-- **Cost accepted:** a new persisted block, `TX_META_BLOCK_VERSION`'s bump
-  (rule 142) and its row in rule 148's inventory. No migration code.
-- **Before it is built:** a persisted-format change in the wallet's file,
-  so its design is posed with the Wallet lane first, and the posing says
-  who builds it.
+- **Where they are (Rick, 2026-12-29):** a file of their own beside the
+  wallet, `<name>.wallet.txkeys`, written only by the key actor
+  (`engine/key_actor/tx_keys.rs`), not a block in the wallet file. Each
+  send appends one sealed record and syncs once, before the send's record
+  and before the bytes leave; the file never drops a record. Its seal key
+  derives from the seed and the network, so a wallet restored from its
+  seed reads its old file. A proof finds its record by a keyed lookup tag,
+  opens the key, checks it makes the transaction's public key, and drops
+  it; there is no resident index. The format and its threat are
+  `WALLET_FILE_FORMAT_V1.md` §3.1.
+- **Cost accepted:** `TX_META_BLOCK_VERSION` 4, which deletes the keys
+  from the ledger (rule 142), and the file's row in rule 148's inventory
+  (`file/wallet/txkeys`). No migration code.
 
 ## 5. `LS-Q3` — when the lock is refused
 

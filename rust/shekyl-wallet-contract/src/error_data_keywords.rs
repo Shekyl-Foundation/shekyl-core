@@ -196,6 +196,7 @@ fn samples() -> Vec<WalletRpcError> {
         FamilyFile::Pending,
         FamilyFile::Outcomes,
         FamilyFile::Multisig,
+        FamilyFile::TxKeys,
     ];
     let attempts = shekyl_rpc_types::shard_refusal::AttemptOutcome::ALL.to_vec();
     one_of_each! {
@@ -219,7 +220,7 @@ fn samples() -> Vec<WalletRpcError> {
         Unauthorized => [E::Unauthorized],
         WalletAlreadyOpen => [E::WalletAlreadyOpen],
         WalletClosed => [E::WalletClosed],
-        WalletFileExists => [E::WalletFileExists],
+        WalletFileExists => files.map(|file| E::WalletFileExists { file }),
         WalletFileMissing => [E::WalletFileMissing],
         InvalidPassword => [E::InvalidPassword],
         WalletSessionEnded => [E::WalletSessionEnded],
@@ -359,6 +360,9 @@ fn samples() -> Vec<WalletRpcError> {
         }),
         ProofMalformed => [E::ProofMalformed],
         ProofTxSecretUnavailable => [E::ProofTxSecretUnavailable],
+        ProofTxKeysUnavailable => TxKeysCause::MEMBERS
+            .iter()
+            .map(|&cause| E::ProofTxKeysUnavailable { cause }),
         ProofOutputsEmpty => [E::ProofOutputsEmpty],
         ProofTxUnknown => [E::ProofTxUnknown],
         ProofTxUnconfirmed => [E::ProofTxUnconfirmed],
