@@ -382,7 +382,11 @@ opens its old file and proves its old sends, with no send record.
 record in the ledger and before its bytes leave; a write that fails or is
 not confirmed ends the send with nothing sent. The file never drops a
 record and is never rewritten whole. A retried send writes its key again;
-a proof opens the first record for its txid that opens.
+a proof opens the first record for its txid that opens. On the floor device (a
+Raspberry Pi 4, ext4 on its SD card, a release build, 2026-12-30;
+`a_send_s_key_write_on_this_machine`, three runs of 200 writes) a key
+write takes a median of 7.8 to 8.0 ms, at most 16.4 ms at the 99th
+percentile and 33.2 ms at the most.
 
 **Reading (rule 44).** The header is verified first; the record count is
 bounded by the file's length before the walk. A short last record, one
@@ -390,7 +394,9 @@ without its length, or one of version 0 is a torn write, dropped at open.
 A last record of an unknown version, and any bad record before the last,
 is a typed refusal. A proof walks the file for its tag, opens the key,
 checks it makes the transaction's public key, and drops it; no key is
-resident.
+resident. On the same device, opening a file of 100,201 records takes 17 to
+23 ms and a proof's walk to its last record 18 to 19 ms, so the store
+keeps no index (Rick, 2026-12-29: none unless measured to need one).
 
 **Missing or damaged.** No file while the ledger holds sends: the wallet
 opens, its status says `missing` once, and a proof answers
