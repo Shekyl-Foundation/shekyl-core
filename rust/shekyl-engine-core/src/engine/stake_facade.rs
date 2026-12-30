@@ -136,9 +136,9 @@ where
     /// Start the serving host iff this wallet is a staker with an active persona.
     pub async fn start_serving_if_staker(
         engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
-        tor_file: &crate::TorFile,
+        options: &crate::ServingOptions,
     ) -> Result<Option<ServingHandle>, ServingStartError> {
-        Engine::start_serving_if_staker(engine, tor_file).await
+        Engine::start_serving_if_staker(engine, options).await
     }
 }
 

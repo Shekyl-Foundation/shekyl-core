@@ -53,8 +53,9 @@ shekyl-crypto-pq = { path = "../shekyl-crypto-pq", features = ["test-utils"] }
 # `TestReceiptKeySigner` for the conversation test. The SOCKS shim that test
 # shares with the wallet's proving test is `shekyl-p-loopback`, which does
 # not enable `test-signer`. Dev-only — SF-D4 forbids the serve edge on the
-# shipped graph.
-shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer"] }
+# shipped graph. `test-support`: the test binds the endpoint as production
+# binds it, at a place of its own.
+shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer", "test-support"] }
 shekyl-p-loopback = { path = "../shekyl-p-loopback" }
 
 [lints]
