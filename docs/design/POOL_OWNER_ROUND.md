@@ -65,7 +65,7 @@ The RPC submit contract classifies its reply from facts read at one instant: the
 
 **Verdicts.** The owner sends the verdict back when it has one. For a peer's offer it goes to the relay task, which is already an actor (`shekyl-relay/src/owner/actor.rs` at `6e46f31cc7` (lines 1-10)): admitted means decide stem or broadcast, malformed means close the session. For an own offer it carries the facts the reply needs (§2.3).
 
-**The tip.** The attendant tells the owner when the tip moves and waits for the reconcile before it builds the template. The template's selection is asked of the owner and answered only if the pool was judged at that tip, which is today's rule (`pool.rs:207-210`).
+**The tip.** The attendant tells the owner when the tip moves and waits for the reconcile before it builds the template. The template's selection is asked of the owner and answered only if the pool was judged at that tip, which is today's rule (`pool.rs:207-210`). A rewind (a pop, or a switch) forgets the tip the pool was judged at (`Pool::note_committed`). The bodies it returns are judged at the tip it left, which is lighter than a popped block, so without that a template still on the popped block would be answered there, refuse a returned body whose image that block spent, and evict a body valid at the chain's tip (`a_spend_a_pop_returns_is_kept_from_a_template_still_on_the_popped_block`).
 
 **Departures.** The owner emits them. No caller has to remember. Each
 carries why it left (`shekyl_mempool::Departure`: mined, a consensus row,

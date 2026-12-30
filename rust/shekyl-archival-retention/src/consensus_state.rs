@@ -12,7 +12,7 @@ use crate::reward_arithmetic::{
     mul_div_floor, scarcity_micro, work_milli_from_micro, WORK_MILLI_SCALE,
 };
 pub use shekyl_types::archival::SettlementEpochBlocks;
-use shekyl_types::BlockHeight;
+use shekyl_types::{BlockHeight, ChainCount, SettlementEpoch};
 
 mod settlement_schedule;
 pub use settlement_schedule::SettlementSchedule;
@@ -27,6 +27,13 @@ pub use settlement_schedule::SettlementSchedule;
 #[must_use]
 pub fn settlement_epoch_at_height(block_height: u64) -> u64 {
     SettlementSchedule::effective().epoch_at_height(block_height)
+}
+
+/// [`SettlementSchedule::connecting_epoch`] under the process-latched
+/// schedule: the epoch of the next block on a chain of `count` blocks.
+#[must_use]
+pub fn connecting_epoch(count: ChainCount) -> SettlementEpoch {
+    SettlementSchedule::effective().connecting_epoch(count)
 }
 
 /// [`SettlementSchedule::last_settled_epoch_as_of_parent`] under the
@@ -1351,6 +1358,36 @@ mod tests {
         assert_eq!(settlement_epoch_at_height(0), 0);
         assert_eq!(settlement_epoch_at_height(SETTLEMENT_EPOCH_BLOCKS - 1), 0);
         assert_eq!(settlement_epoch_at_height(SETTLEMENT_EPOCH_BLOCKS), 1);
+    }
+
+    /// The connecting epoch of a chain is the epoch of its next block. On a
+    /// chain whose tip is the last block of an epoch it is the next epoch,
+    /// where a release first connects; inside an epoch it is the tip's own.
+    /// The counts are built as production builds them, from the daemon's
+    /// tip (`ChainCount::with_tip`). Red edit: compute the connecting epoch
+    /// from the tip ([`ChainCount::tip`]) instead of
+    /// [`ChainCount::next_height`]; the last block asserts apart.
+    #[test]
+    fn connecting_epoch_is_the_epoch_of_the_next_block() {
+        let schedule = SettlementSchedule::GENESIS;
+        let count = |tip: u64| ChainCount::with_tip(BlockHeight::from_raw(tip)).expect("a count");
+        let mid = schedule.open_height(4) + 10;
+        assert_eq!(schedule.connecting_epoch(count(mid)).to_raw(), 4);
+        let last = schedule.last_block(4);
+        assert_eq!(
+            schedule.epoch_at_height(last),
+            4,
+            "premise: the tip is in 4"
+        );
+        assert_eq!(schedule.connecting_epoch(count(last)).to_raw(), 5);
+        assert_eq!(
+            connecting_epoch(count(last)),
+            schedule.connecting_epoch(count(last))
+        );
+        assert_eq!(
+            schedule.connecting_epoch(ChainCount::from_raw(0)).to_raw(),
+            0
+        );
     }
 
     #[test]

@@ -1480,7 +1480,7 @@ mod tests {
     /// `wallet alarm` runs bare; `acknowledge` takes one incident number
     /// and refuses anything else.
     #[test]
-    fn operator_alarm_and_its_acknowledgment_parse() {
+    fn wallet_alarm_and_its_acknowledgment_parse() {
         assert!(matches!(
             parse("wallet alarm"),
             ResolvedCommand::WalletAlarm
@@ -1493,7 +1493,8 @@ mod tests {
             "wallet alarm acknowledge",
             "wallet alarm acknowledge seven",
             "wallet alarm acknowledge 7 8",
-            "operator alarm now",
+            "wallet alarm now",
+            "operator alarm",
         ] {
             assert!(
                 !matches!(

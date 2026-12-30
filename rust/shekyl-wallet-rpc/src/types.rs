@@ -1655,20 +1655,22 @@ wire_names!(["stake"] enum UnstakeResult tag "verdict" {
     Self::Withdrawn,
 });
 
-/// One pass of `collect_unstaked`, as its `swept` and `queued` arms carry it.
-///
-/// A pass spends every coin that persona holds, so the persona is empty
-/// when this value exists. [`Self::another_pool_remains`] is the completion
-/// fact.
+/// One pass of `collect_unstaked`, as its `swept` and `queued` arms carry it:
+/// the drain of one slot's exit keys. [`Self::another_pool_remains`] is the
+/// completion fact.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SweepPassView {
     /// The pass's transaction hash (lowercase hex).
     pub tx_hash: String,
-    /// What this pass moves to the principal.
+    /// What this pass pays the wallet's own address: everything this sweep
+    /// could spend, less the fee.
     pub swept: AtomicUnitsString,
-    /// Whether any OTHER exited persona still holds an uncollected pool
-    /// (dust-skipped slots count). `false` means the exit lane is fully
-    /// collected; `true` means call `collect_unstaked` again.
+    /// Whether anything is left to collect: another slot's exit keys, or
+    /// this slot's outputs the sweep did not take (still maturing, waiting
+    /// on the tree, in an earlier send, past the input limit, or too small
+    /// to move).
+    /// `false` means the collection is complete; `true` means call
+    /// `collect_unstaked` again later.
     pub another_pool_remains: bool,
 }
 wire_names!(["stake"] struct SweepPassView {
@@ -1678,19 +1680,19 @@ wire_names!(["stake"] struct SweepPassView {
 /// `collect_unstaked` result (PR-C). Internally tagged to match
 /// [`shekyl_engine_core::CollectOutcome`]: the `swept` and `queued` arms
 /// *require* `tx_hash`, `swept` and `another_pool_remains`. A pass spends
-/// every coin that persona holds, so there is no residue field. Omitting
-/// `another_pool_remains` would let one persona's collection read as the
-/// lane being done.
+/// every output the slot's exit keys can spend, so there is no residue
+/// field. Omitting `another_pool_remains` would let one slot's collection
+/// read as the whole collection being done.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum CollectUnstakedResult {
-    /// One sweep pass was sent: the daemon admitted it, or already had it.
+    /// The drain was sent: the daemon admitted it, or already had it.
     Swept(SweepPassView),
-    /// One sweep pass was delivered, and the daemon has not judged it yet.
-    /// The wallet offers the same bytes again until it has.
+    /// The drain was delivered, and the daemon has not judged it yet. The
+    /// wallet offers the same bytes again until it has.
     Queued(SweepPassView),
-    /// The exited pool is already empty — collection is complete and the
-    /// funded-gated retirement proceeds on its own.
+    /// The exit keys were paid and every output on them is spent:
+    /// collection is complete.
     NothingLeft,
 }
 /// A pass with nothing in it. The tag witness encodes it; the server never sends it.

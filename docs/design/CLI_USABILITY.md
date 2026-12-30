@@ -292,4 +292,4 @@ stdout is JSON, and its result is the `stake add` envelope.
 The terminal bond exit is `stake release`. `stake exit` and `unstake`
 are retired spellings that name `stake release` and do not run. The
 wallet-rpc method underneath remains `unstake`. `stake collect` is the
-later sweep of collateral that release already freed.
+later drain of what the release paid to the stake's exit keys.

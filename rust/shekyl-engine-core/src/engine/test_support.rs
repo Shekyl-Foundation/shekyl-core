@@ -118,6 +118,14 @@ pub(crate) const DEFAULT_TEST_SEED: [u8; 32] = [0u8; 32];
 /// Role tag for the [`TestDaemon`] slot in §6.2 master-seed derivation.
 pub(crate) const ROLE_DAEMON: &[u8] = b"role/daemon";
 
+/// The count of a chain whose tip is `tip`, built as production builds it
+/// from the daemon's reported tip ([`ChainCount::with_tip`],
+/// `health_from_daemon_status`). What a cadence leg is fired with.
+pub(crate) fn chain_with_tip(tip: u64) -> ChainCount {
+    ChainCount::with_tip(shekyl_types::BlockHeight::from_raw(tip))
+        .expect("a tip below the last height")
+}
+
 /// Derive a per-component 32-byte seed from a master seed and a role
 /// tag via HKDF-SHA256, per `docs/V3_ENGINE_TRAIT_BOUNDARIES.md` §6.2's
 /// master-seed-derivation contract.
@@ -577,7 +585,7 @@ pub(crate) fn method_name<M: shekyl_rpc_client::RpcMethod>() -> &'static str {
 fn default_health() -> DaemonHealth {
     DaemonHealth {
         p2p: crate::engine::traits::daemon::DaemonP2p::Running { has_peers: true },
-        height: 0,
+        count: shekyl_types::ChainCount::from_raw(0),
         synchronized: true,
         top_hash: shekyl_types::BlockHash::from_bytes([0x11; 32]),
     }

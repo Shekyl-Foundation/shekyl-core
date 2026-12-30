@@ -80,7 +80,7 @@ pub(crate) fn ledger_off_the_top(stamp: Option<LedgerStamp>, top: ObservedTop) -
     let Some((count, hash)) = stamp else {
         return false;
     };
-    let daemon = ChainCount::from_raw(top.count);
+    let daemon = top.count;
     if daemon == ChainCount::ZERO {
         return false;
     }
@@ -149,15 +149,14 @@ impl CadenceLeg for SyncLeg {
         let port = self.port.clone();
         Some(Box::pin(async move {
             if ledger_off_the_top(stamp().await, top) {
-                port.advance(ChainCount::from_raw(top.count));
+                port.advance(top.count);
             }
         }))
     }
 
-    fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
-        // The tip the driver polled is the daemon's block count
-        // (`DaemonHealth::height`), the unit the port's targets are in.
-        self.port.advance(ChainCount::from_raw(tip));
+    fn fire(&mut self, count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+        // The daemon's block count, the unit the port's targets are in.
+        self.port.advance(count);
         let finished = self
             .runner
             .as_ref()

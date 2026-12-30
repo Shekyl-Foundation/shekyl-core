@@ -695,7 +695,6 @@ error	keyword		bad-countersignature
 error	keyword		mismatch
 error	keyword		restricted
 error	keyword		tor-off
-error	keyword		raced
 error	keyword		mainnet
 error	keyword		testnet
 error	keyword		stagenet
@@ -870,11 +869,8 @@ error	code		UNSTAKE_BOND_CONFIRMING
 error	code		UNSTAKE_EXIT_IN_PROGRESS
 error	code		COLLECT_EXIT_MISSING
 error	code		COLLECT_IMMATURE
-error	code		COLLECT_CLAIMS_OWED
 error	code		COLLECT_DUST_REMAINDER
 error	code		COLLECT_PASS_IN_FLIGHT
-error	code		COLLECT_SYNCING
-error	code		COLLECT_DAEMON_UNREACHABLE
 error	code		STAKE_STATE_UNREADABLE
 error	code		SERVING_TOR_UNUSABLE
 error	code		SERVING_IDENTITY_UNAVAILABLE

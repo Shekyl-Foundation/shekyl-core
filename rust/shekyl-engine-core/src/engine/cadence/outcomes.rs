@@ -31,6 +31,8 @@ use crate::engine::traits::{
 };
 use crate::engine::Engine;
 
+use shekyl_types::ChainCount;
+
 use super::{CadenceLeg, WeakEngine};
 
 /// How many records in `block` carry a `spent_elsewhere` outcome.
@@ -117,7 +119,7 @@ where
         WatchedRows::parked_by(CadencePark::Outcomes)
     }
 
-    fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    fn fire(&mut self, _count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let weak = Weak::clone(&self.engine);
         let alarms = Arc::clone(&self.alarms);
         let logged = Arc::clone(&self.logged);
@@ -233,7 +235,9 @@ mod tests {
         };
 
         let before = Arc::new(OperatorAlarms::new());
-        leg_on(&before).fire(1).await;
+        leg_on(&before)
+            .fire(crate::engine::test_support::chain_with_tip(1))
+            .await;
         assert_eq!(live(&before), None, "nothing to report before any outcome");
         assert_eq!(
             before
@@ -283,7 +287,9 @@ mod tests {
         );
 
         let board = Arc::new(OperatorAlarms::new());
-        leg_on(&board).fire(2).await;
+        leg_on(&board)
+            .fire(crate::engine::test_support::chain_with_tip(2))
+            .await;
         assert_eq!(
             live(&board),
             Some(OperatorAlarm::ReservationSpentElsewhere {
@@ -293,7 +299,9 @@ mod tests {
         );
 
         let restarted = Arc::new(OperatorAlarms::new());
-        leg_on(&restarted).fire(3).await;
+        leg_on(&restarted)
+            .fire(crate::engine::test_support::chain_with_tip(3))
+            .await;
         assert_eq!(
             live(&restarted),
             Some(OperatorAlarm::ReservationSpentElsewhere {
@@ -324,7 +332,9 @@ mod tests {
             .map(|admitted| assert!(admitted))
             .expect("seal a new drain");
         let resealed = Arc::new(OperatorAlarms::new());
-        leg_on(&resealed).fire(3).await;
+        leg_on(&resealed)
+            .fire(crate::engine::test_support::chain_with_tip(3))
+            .await;
         assert_eq!(
             live(&resealed),
             Some(OperatorAlarm::ReservationSpentElsewhere {
@@ -343,7 +353,9 @@ mod tests {
             .await
             .expect("acknowledge");
         let after = Arc::new(OperatorAlarms::new());
-        leg_on(&after).fire(4).await;
+        leg_on(&after)
+            .fire(crate::engine::test_support::chain_with_tip(4))
+            .await;
         let row = after
             .board()
             .condition(AlarmCondition::PendingFundsIntegrity);
@@ -414,7 +426,9 @@ mod tests {
         });
         seal_scan(Vec::new()).await;
         let held = Arc::new(OperatorAlarms::new());
-        leg_on(&held).fire(5).await;
+        leg_on(&held)
+            .fire(crate::engine::test_support::chain_with_tip(5))
+            .await;
         assert_eq!(
             live(&held),
             Some(OperatorAlarm::ReservationSpentElsewhere {
@@ -432,7 +446,9 @@ mod tests {
         }])
         .await;
         let matched = Arc::new(OperatorAlarms::new());
-        leg_on(&matched).fire(6).await;
+        leg_on(&matched)
+            .fire(crate::engine::test_support::chain_with_tip(6))
+            .await;
         assert_eq!(live(&matched), None, "a matched stake is not held");
     }
 }
