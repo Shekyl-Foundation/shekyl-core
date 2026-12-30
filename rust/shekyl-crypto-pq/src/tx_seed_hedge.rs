@@ -1,0 +1,166 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The hedge on a wallet's transaction seed ([`crate::tx_key::TxKey::hedged`]).
+//!
+//! A transaction's seed is everything secret its outputs are built from
+//! ([`crate::tx_key`]). A wallet that drew it straight from the OS would
+//! trust one source for all of it. When that source repeats, for example
+//! after a virtual machine is restored from a snapshot, two transactions
+//! get one seed:
+//!
+//! - one `R` on the chain in both, which links them to one sender;
+//! - one KEM root, so a payment proof that discloses the seed of one
+//!   discloses the other's, and every output of the second opens to the
+//!   proof's reader.
+//!
+//! The hedge mixes the OS's draw with the spend it is for, under a key only
+//! the wallet holds:
+//!
+//! ```text
+//! seed = HKDF-SHA-512(salt = hedge_key, ikm = fresh)
+//!            .expand(LABEL_TX_SEED_HEDGE ‖ intent, 32)
+//! ```
+//!
+//! - **`fresh`** is 32 bytes from the OS. A failed draw is an error and
+//!   no key ([`crate::rng`]: a transaction seed is key material, so it
+//!   never falls back to zeros).
+//! - **`hedge_key`** ([`TxSeedHedgeKey`]) is derived once from the master
+//!   seed under the network's `salt_for`, and held by the key owner. An
+//!   observer who can predict `fresh` still does not hold it, so cannot
+//!   predict the seed.
+//! - **`intent`** ([`SpendIntent`]) is the spend's public statement: its key
+//!   images in the order the transaction carries them, each output's payee
+//!   and amount in the order the builder was handed them, and the fee. Two
+//!   transactions that land spend different key images, so a repeated
+//!   `fresh` still gives two seeds. Two builds of one spend to different
+//!   payees differ in their outputs, so a rebuilt send never repeats `R`
+//!   either.
+//!
+//! The intent is public data and is framed as public data is: the signing
+//! envelope's `frame`, bound to the chain's network id, each output's payee
+//! first reduced to a 32-byte digest so the list is fixed-width.
+
+use hkdf::Hkdf;
+use sha2::Sha512;
+use shekyl_network::envelope::{Framed32, IdDomain};
+use shekyl_network::NetworkId;
+use zeroize::Zeroizing;
+
+use crate::account::{Network, SaltForKey, MASTER_SEED_BYTES};
+use crate::tx_key::TX_KEY_LEN;
+
+/// HKDF-SHA-512 info for the hedge key, under `salt_for(network)` with
+/// the master seed as IKM (module docs).
+pub const LABEL_TX_SEED_HEDGE_KEY: &[u8] = b"shekyl/tx-seed-hedge-key-v1";
+
+/// HKDF-SHA-512 info prefix of a hedged seed: `info = label ‖ intent`
+/// (module docs).
+pub const LABEL_TX_SEED_HEDGE: &[u8] = b"shekyl/tx-seed-hedge-v1";
+
+/// A spend's intent: `frame(this domain, network_id, [key images, outputs,
+/// u64_le(fee)])`. The key images field is the concatenation of the 32-byte
+/// images in the transaction's order. The outputs field is the
+/// concatenation of each output's [`SPEND_INTENT_OUTPUT`] digest, in the
+/// order the builder was handed them.
+pub const SPEND_INTENT: IdDomain<3> = IdDomain::new(b"shekyl/tx-spend-intent-v1");
+
+/// One output of a spend's intent: `frame(this domain, network_id, [payee,
+/// u64_le(amount)])`, where `payee` is the builder's encoding of who the
+/// output pays ([`SpendIntent::new`]).
+pub const SPEND_INTENT_OUTPUT: IdDomain<2> = IdDomain::new(b"shekyl/tx-spend-intent-output-v1");
+
+/// The key owner's hedge key (module docs). Moved, never copied: no
+/// `Clone`, no `Debug` bytes, wiped on drop.
+pub struct TxSeedHedgeKey(SaltForKey<32>);
+
+impl core::fmt::Debug for TxSeedHedgeKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("TxSeedHedgeKey([REDACTED])")
+    }
+}
+
+impl TxSeedHedgeKey {
+    /// Derive the key from the master seed, once, when the wallet opens.
+    #[must_use]
+    pub fn derive(master_seed: &[u8; MASTER_SEED_BYTES], network: Network) -> Self {
+        Self(SaltForKey::derive(
+            master_seed,
+            network,
+            LABEL_TX_SEED_HEDGE_KEY,
+        ))
+    }
+
+    /// The key, for [`hedged_seed`].
+    pub(crate) fn key(&self) -> &SaltForKey<32> {
+        &self.0
+    }
+}
+
+/// One output as a spend's intent names it: the builder's encoding of its
+/// payee, and its amount.
+#[derive(Clone, Copy, Debug)]
+pub struct IntentOutput<'a> {
+    /// Who the output pays, as the builder encodes it.
+    pub payee: &'a [u8],
+    /// What it pays, in atomic units.
+    pub amount: u64,
+}
+
+/// A spend's intent (module docs): a public digest, so it orders, compares
+/// and prints as the frame it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpendIntent(Framed32);
+
+impl SpendIntent {
+    /// The intent of a spend on the chain `network`, of `key_images` in the
+    /// transaction's order, paying `outputs` in the order the builder is
+    /// handed them, at `fee`.
+    #[must_use]
+    pub fn new(
+        network: &NetworkId,
+        key_images: &[[u8; 32]],
+        outputs: &[IntentOutput<'_>],
+        fee: u64,
+    ) -> Self {
+        let images = key_images.concat();
+        let outputs: Vec<u8> = outputs
+            .iter()
+            .flat_map(|output| {
+                SPEND_INTENT_OUTPUT
+                    .frame(network, [output.payee, &output.amount.to_le_bytes()])
+                    .into_bytes()
+            })
+            .collect();
+        Self(SPEND_INTENT.frame(network, [&images, &outputs, &fee.to_le_bytes()]))
+    }
+
+    /// The digest's bytes.
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        self.0.as_bytes()
+    }
+}
+
+/// The hedged seed of `intent` under `key` from the OS's draw `fresh`
+/// (module docs). Pure, so the vectors pin it.
+pub(crate) fn hedged_seed(
+    key: &SaltForKey<32>,
+    fresh: &[u8; 32],
+    intent: &[u8; 32],
+) -> Zeroizing<[u8; TX_KEY_LEN]> {
+    let mut info = [0u8; LABEL_TX_SEED_HEDGE.len() + 32];
+    info[..LABEL_TX_SEED_HEDGE.len()].copy_from_slice(LABEL_TX_SEED_HEDGE);
+    info[LABEL_TX_SEED_HEDGE.len()..].copy_from_slice(intent);
+    let mut seed = Zeroizing::new([0u8; TX_KEY_LEN]);
+    Hkdf::<Sha512>::new(Some(key.as_bytes()), fresh)
+        .expand(&info, seed.as_mut())
+        .expect("32 bytes is a valid HKDF-SHA-512 output length");
+    seed
+}
+
+#[cfg(test)]
+#[path = "tx_seed_hedge_tests.rs"]
+mod tests;
