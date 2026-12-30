@@ -254,8 +254,8 @@ impl MiningFacts for HeldStop {
         Box::pin(std::future::pending())
     }
 
-    fn fresh_job(&self) -> Pending<'_, Option<Diagnostic>> {
-        Box::pin(async { Ok(None) })
+    fn fresh_job(&self) -> Pending<'_, Result<(), Diagnostic>> {
+        Box::pin(async { Ok(Ok(())) })
     }
 }
 

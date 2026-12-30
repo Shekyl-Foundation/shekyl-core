@@ -1582,7 +1582,8 @@ can contain either.
   `dev_block_generate`'s first block is mined on a job built after every
   admission made before the call (Rick, 2026-12-29). Before it starts the
   miner, it asks the follower for a pass and waits until a pass begun
-  after the ask has posted its job (`JobAsks`, `MiningFacts::fresh_job`).
+  after the ask has posted its job. The post carries that ask
+  (`JobPost`, `JobAsks`, `MiningFacts::fresh_job`).
   The pass reaches the pool through the pool's owner after every message
   sent to it before the call, so a spend the pool showed is selectable on
   that job. The wait ends on a withdrawal and on a stop, as the wait for

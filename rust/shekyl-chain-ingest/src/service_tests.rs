@@ -1432,7 +1432,15 @@ async fn the_follower_posts_while_synced_and_withdraws_while_behind() {
         "the next tip's job"
     );
     let generation = board.posted().expect("posted").0;
-    assert_eq!(*posting.borrow(), Posting::Posted(generation));
+    match &*posting.borrow() {
+        Posting::Posted(post) => {
+            assert_eq!(
+                post.generation, generation,
+                "the watch names the posted job"
+            );
+        }
+        other => panic!("the watch does not say a job is posted: {other:?}"),
+    }
     let behind = SyncState::Following {
         verified_to: BlockHeight::from_raw(0),
     };
@@ -1932,9 +1940,9 @@ async fn posted_job(
         .wait(
             step,
             posting.wait_for(|now| match now {
-                Posting::Posted(generation) => board
+                Posting::Posted(post) => board
                     .posted()
-                    .is_some_and(|(at, job)| at == *generation && holds(*generation, &job)),
+                    .is_some_and(|(at, job)| at == post.generation && holds(post.generation, &job)),
                 Posting::Withdrawn(_) => false,
             }),
         )
@@ -1993,7 +2001,7 @@ async fn a_body_flushed_between_the_locks_is_left_out_of_the_rebuilt_job() {
         &seated.board,
         deadline,
         "the rebuilt job without the flushed body",
-        |at, job| at != with_body && !lists(job, txid),
+        |at, job| at != with_body.generation && !lists(job, txid),
     )
     .await;
     let builds = calls.load(Ordering::Acquire);

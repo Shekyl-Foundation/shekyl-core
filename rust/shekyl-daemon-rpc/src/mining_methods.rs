@@ -449,7 +449,7 @@ pub async fn dev_block_generate(
             fresh = mining.fresh_job() => fresh.map_err(RpcError::from)?,
             () = watch.stopping() => return Err(stopping()),
         };
-        if let Some(why) = fresh {
+        if let Err(why) = fresh {
             return Err(RpcError::new(ErrorClass::NotReady, why));
         }
     }
@@ -713,13 +713,13 @@ mod tests {
             Box::pin(std::future::pending())
         }
 
-        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
+        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Result<(), Diagnostic>> {
             let answers = self.answers;
             Box::pin(async move {
                 if !answers {
                     std::future::pending::<()>().await;
                 }
-                Ok(None)
+                Ok(Ok(()))
             })
         }
     }
@@ -858,8 +858,8 @@ mod tests {
             Box::pin(async { Ok(Diagnostic::new(codes::SYNCING, "the node is not synced")) })
         }
 
-        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
-            Box::pin(async { Ok(None) })
+        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Result<(), Diagnostic>> {
+            Box::pin(async { Ok(Ok(())) })
         }
     }
 
@@ -1134,8 +1134,8 @@ mod tests {
             Box::pin(async { Ok(Diagnostic::new(codes::SYNCING, "the node is not synced")) })
         }
 
-        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
-            Box::pin(async { Ok(None) })
+        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Result<(), Diagnostic>> {
+            Box::pin(async { Ok(Ok(())) })
         }
     }
 
@@ -1246,8 +1246,8 @@ mod tests {
             unreachable!("a short bound is refused before the wait")
         }
 
-        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
-            Box::pin(async { Ok(None) })
+        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Result<(), Diagnostic>> {
+            Box::pin(async { Ok(Ok(())) })
         }
     }
 
@@ -1349,8 +1349,8 @@ mod tests {
             Box::pin(std::future::pending())
         }
 
-        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
-            Box::pin(async { Ok(None) })
+        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Result<(), Diagnostic>> {
+            Box::pin(async { Ok(Ok(())) })
         }
     }
 
@@ -1466,8 +1466,8 @@ mod tests {
             Box::pin(std::future::pending())
         }
 
-        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Option<Diagnostic>> {
-            Box::pin(async { Ok(None) })
+        fn fresh_job(&self) -> crate::mining_facts::Pending<'_, Result<(), Diagnostic>> {
+            Box::pin(async { Ok(Ok(())) })
         }
     }
 

@@ -638,25 +638,25 @@ impl MiningFacts for MiningControl {
         })
     }
 
-    /// Asks the follower for a pass, and waits on the posting until a
-    /// pass begun after the ask has posted, or until
+    /// Asks the follower for a pass, and waits on the posting until that
+    /// post satisfies the ask ([`Posting::answers`]), or until
     /// [`MiningFacts::refusal`] is `Some`. A closed watch is a stop.
-    fn fresh_job(&self) -> Pending<'_, Option<Diagnostic>> {
+    fn fresh_job(&self) -> Pending<'_, Result<(), Diagnostic>> {
         let mut posting = self.posting.clone();
         let asks = Arc::clone(&self.asks);
         Box::pin(async move {
             let ask = asks.ask();
             let refused = match posting
-                .wait_for(|now| {
-                    now.refusal().is_some()
-                        || (matches!(now, Posting::Posted(_)) && asks.answers(ask))
-                })
+                .wait_for(|now| now.answers(ask) || now.refusal().is_some())
                 .await
             {
                 Ok(now) => now.refusal().cloned(),
                 Err(_) => Some(NoJob::Stopped),
             };
-            Ok(refused.as_ref().map(no_job_diagnostic))
+            Ok(match refused {
+                Some(why) => Err(no_job_diagnostic(&why)),
+                None => Ok(()),
+            })
         })
     }
 
