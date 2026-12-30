@@ -87,7 +87,6 @@ pub(crate) mod tx_keys;
 use super::error::{KeyEngineError, KeyOwnerStopped};
 use super::local_keys::{CheckedKeys, LocalKeys};
 use super::owner_home::OwnerHome;
-use super::pending::TxHash;
 use super::proof_bridge::{self, InboundProofRequest, OutboundProofRequest, ReserveProofRequest};
 use super::proofs::ProofsError;
 use super::prover_owner::ProverHandle;
@@ -98,7 +97,7 @@ use super::traits::key::{
     AccountPublicAddress, KeyEngine, OutputPositions, TxSignatures, TxToSign,
 };
 use key_set::{ExitKeySets, KeySet, OutputCandidates, RecognizeOutputs, RecognizedOutput};
-use tx_keys::{TxKeyNotStored, TxKeysHeld, TxKeysStatus};
+use tx_keys::TxKeysHeld;
 
 // ---------------------------------------------------------------------------
 // Actor
@@ -409,96 +408,9 @@ impl Message<GenerateOutboundProof> for KeyActor {
         msg: GenerateOutboundProof,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let tx_key = self
-            .tx_keys
-            .key_of(&msg.req.txid.to_bytes(), msg.req.sent)?;
+        let tx_key =
+            tx_keys::key_for_proof(self.tx_keys.read(&msg.req.txid.to_bytes()), msg.req.sent)?;
         proof_bridge::generate_outbound_proof(&tx_key, &msg.req)
-    }
-}
-
-/// Actor message: whether the key owner's file holds a key of `txid` that
-/// opens. Sent only by [`KeyEngineHandle::holds_tx_key`].
-pub(crate) struct HoldsTxKey {
-    txid: TxHash,
-}
-
-impl Message<HoldsTxKey> for KeyActor {
-    type Reply = Result<bool, ProofsError>;
-
-    /// The key is opened and dropped here: nothing leaves but the answer.
-    async fn handle(
-        &mut self,
-        msg: HoldsTxKey,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        match self.tx_keys.key_of(&msg.txid.to_bytes(), false) {
-            Ok(_key) => Ok(true),
-            Err(ProofsError::TxSecretUnavailable) => Ok(false),
-            Err(refused) => Err(refused),
-        }
-    }
-}
-
-/// Test-only actor message: the public key the stored key of a send makes,
-/// or `None` when the file holds no record of it. The secret stays here.
-#[cfg(test)]
-pub(crate) struct StoredTxPublicKey {
-    txid: TxHash,
-}
-
-#[cfg(test)]
-impl Message<StoredTxPublicKey> for KeyActor {
-    type Reply = Result<Option<[u8; 32]>, std::convert::Infallible>;
-
-    async fn handle(
-        &mut self,
-        msg: StoredTxPublicKey,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        Ok(self
-            .tx_keys
-            .key_of(&msg.txid.to_bytes(), false)
-            .ok()
-            .map(|key| key.public_bytes()))
-    }
-}
-
-/// Actor message: write a send's key to the key owner's file, before the
-/// send's journal row and its broadcast. Sent only by
-/// [`KeyEngineHandle::store_tx_key`].
-pub(crate) struct StoreTxKey {
-    txid: TxHash,
-    key: shekyl_crypto_pq::tx_key::StoredTxKey,
-}
-
-impl Message<StoreTxKey> for KeyActor {
-    type Reply = Result<(), TxKeyNotStored>;
-
-    /// One sealed record and one sync, on the owner's own thread.
-    async fn handle(
-        &mut self,
-        msg: StoreTxKey,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.tx_keys.store(&msg.txid.to_bytes(), &msg.key)
-    }
-}
-
-/// Actor message: the store's state and how many of `sends` have no key it
-/// can read. Sent only by [`KeyEngineHandle::tx_keys_status`].
-pub(crate) struct TxKeysStatusOf {
-    sends: Vec<[u8; 32]>,
-}
-
-impl Message<TxKeysStatusOf> for KeyActor {
-    type Reply = Result<TxKeysStatus, Infallible>;
-
-    async fn handle(
-        &mut self,
-        msg: TxKeysStatusOf,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        Ok(self.tx_keys.status(&msg.sends))
     }
 }
 
@@ -870,11 +782,11 @@ impl KeyEngineHandle {
     /// of a send's transaction key is this operation.
     ///
     /// The key owner reads the key from its own file
-    /// ([`TxKeysHeld::key_of`]) and signs with it: the key reaches no other
+    /// ([`tx_keys::TxKeysHeld::read`]) and signs with it: the key reaches no other
     /// task, and the owner waits on no other owner. A file with no record
     /// of the send answers by whether the journal holds it (`req.sent`):
     /// `unrecorded` when it does, [`ProofsError::TxSecretUnavailable`] when
-    /// it does not.
+    /// it does not ([`tx_keys::key_for_proof`]).
     ///
     /// Same inherent-method disposition as [`Self::generate_inbound_proof`].
     pub(crate) async fn generate_outbound_proof(
@@ -884,87 +796,7 @@ impl KeyEngineHandle {
         self.actor
             .ask(GenerateOutboundProof { req })
             .await
-            .map_err(|err| match err {
-                SendError::HandlerError(refused) => refused,
-                SendError::ActorNotRunning(_)
-                | SendError::ActorStopped
-                | SendError::MailboxFull(_)
-                | SendError::Timeout(_) => KeyEngineError::KeyActorUnavailable.into(),
-            })
-    }
-
-    /// Whether the key owner's file holds a key of `txid` that opens: asked
-    /// by an outbound proof the journal has no row for, before any daemon
-    /// call.
-    ///
-    /// # Errors
-    ///
-    /// [`ProofsError::TxKeysUnavailable`] when the file is missing or
-    /// damaged, or the records naming `txid` do not open.
-    pub(crate) async fn holds_tx_key(&self, txid: TxHash) -> Result<bool, ProofsError> {
-        self.actor
-            .ask(HoldsTxKey { txid })
-            .await
-            .map_err(|err| match err {
-                SendError::HandlerError(refused) => refused,
-                SendError::ActorNotRunning(_)
-                | SendError::ActorStopped
-                | SendError::MailboxFull(_)
-                | SendError::Timeout(_) => KeyEngineError::KeyActorUnavailable.into(),
-            })
-    }
-
-    /// Write the key of the send `txid` to the key owner's file: one sealed
-    /// record and one sync, before the send's journal row and its broadcast
-    /// (Rick, 2026-12-29).
-    ///
-    /// # Errors
-    ///
-    /// [`TxKeyNotStored`]: the file did not open at the session's start,
-    /// the write failed or was not confirmed, or the owner stopped. Nothing
-    /// is sent.
-    pub(crate) async fn store_tx_key(
-        &self,
-        txid: TxHash,
-        key: shekyl_crypto_pq::tx_key::StoredTxKey,
-    ) -> Result<(), TxKeyNotStored> {
-        self.actor
-            .ask(StoreTxKey { txid, key })
-            .await
-            .map_err(|err| match err {
-                SendError::HandlerError(refused) => refused,
-                SendError::ActorNotRunning(_)
-                | SendError::ActorStopped
-                | SendError::MailboxFull(_)
-                | SendError::Timeout(_) => TxKeyNotStored::OwnerStopped,
-            })
-    }
-
-    /// The public key the stored key of the send `txid` makes, or `None`
-    /// when the file holds no record of it: what a test checks a write
-    /// against, without the secret leaving the owner.
-    #[cfg(test)]
-    pub(crate) async fn stored_tx_public_key(&self, txid: TxHash) -> Option<[u8; 32]> {
-        self.actor
-            .ask(StoredTxPublicKey { txid })
-            .await
-            .expect("the key owner answers")
-    }
-
-    /// The store's state and how many of `sends`, the wallet's own sends,
-    /// have no key it can read (IG-Q143).
-    ///
-    /// # Errors
-    ///
-    /// [`KeyOwnerStopped`] when the key owner has stopped.
-    pub(crate) async fn tx_keys_status(
-        &self,
-        sends: Vec<[u8; 32]>,
-    ) -> Result<TxKeysStatus, KeyOwnerStopped> {
-        self.actor
-            .ask(TxKeysStatusOf { sends })
-            .await
-            .map_err(|_stopped| KeyOwnerStopped)
+            .map_err(|err| tx_keys::transport(err, KeyEngineError::KeyActorUnavailable.into()))
     }
 
     /// Sign the classical half of a wallet message signature (PR-SM-1).
