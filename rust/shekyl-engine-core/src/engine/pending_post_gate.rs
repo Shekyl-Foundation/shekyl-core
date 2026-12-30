@@ -33,7 +33,8 @@
 //! 3. **The claims-first order** (`MARKET_STAKE_ENTRY.md` SL-D13, build
 //!    condition 1): a persona's claim, its exit and its exit drain spend the
 //!    same two coins, so the claims it is owed go first. The epoch-claim leg
-//!    records each evaluation that found none owed
+//!    records each evaluation that found none owed, with the settlement
+//!    epoch of the chain state it read
 //!    ([`PendingPostGate::record_no_claim_owed`]), and the exit and the drain
 //!    each take that record as evidence ([`NoClaimOwed`]).
 //! 4. **The offer book** ([`OfferBook`]): what the node last answered to each
@@ -155,12 +156,20 @@ pub(crate) struct PendingPostGate {
 /// coins at all. A claim already sent is not evidence: it holds the coins
 /// until it confirms, and the leg evaluates the persona again.
 ///
-/// A persona that has stopped earns no new epoch, and its exit is admitted no
-/// earlier than the close that makes its last one claimable, so evidence
-/// taken then does not go stale.
+/// The evidence carries the settlement epoch of the chain state the claim
+/// leg read: the epoch of the block after the tip it read, the basis the
+/// claim source and the release's cooldown both use. A persona that has
+/// stopped earns no new epoch, and its release is first legal in the block
+/// right after the fold that makes its last served epoch claimable (the
+/// cooldown is the slash grace plus one). So evidence read in the epoch the
+/// release connects in, or later, was read after that fold and counted that
+/// epoch; evidence read in an earlier epoch may not have, and the exit
+/// refuses it (`ReleaseNotReady::ClaimsReadInAnEarlierEpoch`;
+/// `STAKE_LIFECYCLE.md` §4, claims first).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NoClaimOwed {
     p_slot: PSlot,
+    read_in: u64,
 }
 
 impl NoClaimOwed {
@@ -169,11 +178,16 @@ impl NoClaimOwed {
         self.p_slot
     }
 
-    /// Evidence no evaluation stands behind, for a test of a seam below the
-    /// order.
+    /// The settlement epoch of the chain state the evaluation read.
+    pub(crate) fn read_in(self) -> u64 {
+        self.read_in
+    }
+
+    /// Evidence no evaluation stands behind, read in `read_in`, for a test of
+    /// a seam below the order.
     #[cfg(test)]
-    pub(crate) fn for_test(p_slot: PSlot) -> Self {
-        Self { p_slot }
+    pub(crate) fn for_test(p_slot: PSlot, read_in: u64) -> Self {
+        Self { p_slot, read_in }
     }
 }
 
@@ -217,25 +231,28 @@ impl PendingPostGate {
         self.foreground_ops.load(Ordering::Acquire) > 0
     }
 
-    /// Record that the epoch-claim leg evaluated `p_slot` at `settled` and
-    /// found no claim owed.
-    pub(crate) fn record_no_claim_owed(&self, p_slot: PSlot, settled: u64) {
+    /// Record that the epoch-claim leg evaluated `p_slot` on a chain state in
+    /// settlement epoch `read_in` (the claim source's own epoch) and found no
+    /// claim owed.
+    pub(crate) fn record_no_claim_owed(&self, p_slot: PSlot, read_in: u64) {
         self.no_claim_owed
             .lock()
             .expect("no-claim-owed lock")
-            .insert(p_slot, settled);
+            .insert(p_slot, read_in);
     }
 
-    /// The evidence that `p_slot` is owed no claim as of the settled epoch
-    /// `settled`, or `None` while the leg has not found so: not evaluated
-    /// since that close, or a claim on its way.
+    /// The evidence that `p_slot` is owed no claim, read in `settled` or a
+    /// later epoch, or `None` while the leg has not found so: not evaluated
+    /// since that close, or a claim on its way. The evidence carries the
+    /// epoch it was read in, which the exit checks against its own.
     pub(crate) fn no_claim_owed(&self, p_slot: PSlot, settled: u64) -> Option<NoClaimOwed> {
         self.no_claim_owed
             .lock()
             .expect("no-claim-owed lock")
             .get(&p_slot)
-            .is_some_and(|evaluated| *evaluated >= settled)
-            .then_some(NoClaimOwed { p_slot })
+            .copied()
+            .filter(|read_in| *read_in >= settled)
+            .map(|read_in| NoClaimOwed { p_slot, read_in })
     }
 }
 
@@ -308,8 +325,18 @@ mod tests {
         let (a, b) = (PSlot::from_raw(3), PSlot::from_raw(4));
         assert_eq!(gate.no_claim_owed(a, 7), None, "never evaluated");
         gate.record_no_claim_owed(a, 7);
-        assert_eq!(gate.no_claim_owed(a, 7), Some(NoClaimOwed { p_slot: a }));
+        assert_eq!(
+            gate.no_claim_owed(a, 7),
+            Some(NoClaimOwed {
+                p_slot: a,
+                read_in: 7
+            })
+        );
         assert_eq!(gate.no_claim_owed(a, 8), None, "a close since");
+        // An evaluation read in a later epoch stands for an earlier close, and
+        // says which epoch it was read in.
+        gate.record_no_claim_owed(a, 9);
+        assert_eq!(gate.no_claim_owed(a, 8).map(NoClaimOwed::read_in), Some(9));
         assert_eq!(gate.no_claim_owed(b, 7), None, "another persona");
     }
 

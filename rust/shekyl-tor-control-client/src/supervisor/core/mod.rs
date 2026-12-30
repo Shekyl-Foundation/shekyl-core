@@ -44,7 +44,7 @@ use backoff::Backoff;
 pub use directories::{
     Counted, DirectoryAnswer, DirectoryFetch, DirectoryReport, Exclusion, OpenUploads,
 };
-pub use guards::GuardFault;
+pub use guards::{GuardExpiry, GuardFault};
 pub use onion_path::{
     OnionPath, PathReading, CHECK_LONGEST, CHECK_SPACING, MISSED_CHECK_LONGEST, READING_WAIT,
 };
@@ -616,7 +616,8 @@ pub enum Input {
     ConsensusClock {
         /// `GETINFO consensus/valid-after`.
         valid_after: u64,
-        /// This machine's wall time when it was read.
+        /// This machine's wall time when it was read, Unix seconds rounded
+        /// down. The guard clock compares a [`GuardExpiry`] with this reading.
         wall: u64,
     },
     /// The descriptor refetch after a first miss (`HSFETCH`) was asked;
@@ -702,13 +703,15 @@ pub enum Input {
     Shutdown,
     /// Tor's sampled view of its network. Ignored unless Running.
     NetworkView(NetworkView),
-    /// [`Action::PinGuards`] was confirmed. The set's earliest expiry, when
-    /// it has one, and the wall it was read beside, both in Unix seconds.
-    /// `None` is a set the clock does not rotate.
+    /// [`Action::PinGuards`] was confirmed. `next_expiry` is the pinned
+    /// set's earliest expiry as a [`GuardExpiry`] (whole Unix seconds,
+    /// rounded up). `None` is a set the clock does not rotate. `wall` is
+    /// the reading beside that expiry, Unix seconds rounded down.
     GuardsPinned {
-        /// The earliest expiry of the pinned set.
-        next_expiry: Option<u64>,
-        /// The wall when the pin was confirmed.
+        /// The earliest expiry of the pinned set, whole seconds rounded up.
+        /// `None` is a set the clock does not rotate.
+        next_expiry: Option<GuardExpiry>,
+        /// The wall when the pin was confirmed, Unix seconds rounded down.
         wall: u64,
     },
     /// Tor refused the pins' `SETCONF`.

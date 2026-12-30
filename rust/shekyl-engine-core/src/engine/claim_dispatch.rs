@@ -198,10 +198,20 @@ pub(crate) enum EmissionClaimRequestError {
 /// fail-closed, the alarm streak, never a silent yield.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ClaimTickOutcome {
-    /// Policy hold (§4): the set is underwater; carry it.
-    Deferred(Vec<(u64, u64)>),
-    /// Nothing claimable — the idle state, not a fault.
-    Idle,
+    /// Policy hold (§4): the set is underwater; carry it. `read_in` is the
+    /// settlement epoch of the chain state the claim read.
+    Deferred {
+        /// `(settlement_epoch, reward)` per held epoch.
+        held: Vec<(u64, u64)>,
+        /// The settlement epoch of the chain state the claim read.
+        read_in: u64,
+    },
+    /// Nothing claimable — the idle state, not a fault — on the chain state
+    /// read in settlement epoch `read_in`.
+    Idle {
+        /// The settlement epoch of the chain state the claim read.
+        read_in: u64,
+    },
     /// Not this tick, and not a fault: a live claim is already in flight
     /// (`ClaimPending`), the node had no room to queue the one just sealed,
     /// user work won an input race (`InputRaced`), or the foreground gauge
@@ -252,10 +262,15 @@ impl EmissionClaimRequestError {
                 | O::Stake(SE::RoundEnded { .. }),
             ) => ClaimTickOutcome::Yield,
             Self::Claim(O::Stake(SE::EmissionClaim(claim)) | O::Shape(claim)) => match claim {
-                C::NoClaimableEpochs => ClaimTickOutcome::Idle,
-                C::ValueDeferred { value_deferred, .. } => {
-                    ClaimTickOutcome::Deferred(value_deferred.clone())
-                }
+                C::NoClaimableEpochs { read_in } => ClaimTickOutcome::Idle { read_in: *read_in },
+                C::ValueDeferred {
+                    value_deferred,
+                    read_in,
+                    ..
+                } => ClaimTickOutcome::Deferred {
+                    held: value_deferred.clone(),
+                    read_in: *read_in,
+                },
                 _ => ClaimTickOutcome::Fault,
             },
             _ => ClaimTickOutcome::Fault,

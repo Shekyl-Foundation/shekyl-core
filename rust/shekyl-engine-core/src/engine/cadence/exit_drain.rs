@@ -34,6 +34,8 @@ use super::super::traits::{
     DaemonEngine, EconomicsEngine, PendingTxEngine, PersistenceEngine, RefreshEngine,
 };
 use super::super::Engine;
+use shekyl_types::ChainCount;
+
 use super::{CadenceLeg, WeakEngine};
 
 /// What one look did for one slot.
@@ -152,7 +154,7 @@ where
         shekyl_operator_alarm::WatchedRows::NONE
     }
 
-    fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    fn fire(&mut self, _count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let weak = Weak::clone(&self.engine);
         Box::pin(async move {
             let Some(engine) = weak.upgrade() else {
