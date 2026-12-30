@@ -1297,6 +1297,14 @@ impl RegtestDaemon {
             ]),
             None => cmd.args(["--tor", "off"]),
         };
+        // This build's regtest daemon logs `sync` at `debug`: the follower's
+        // "posted the template" line is there, with the height and the
+        // bodies each job lists, so a block mined without a transaction
+        // can be read against the jobs posted before it (Rick 2026-12-29).
+        // The released binary is left at its own levels.
+        if matches!(network, SpawnNetwork::Regtest) && !released {
+            cmd.args(["--log-category", "sync=debug"]);
+        }
         if released {
             // The mixed-version peer (alpha.11) predates the owner's
             // rendezvous: its own plaintext admin listener is the only door

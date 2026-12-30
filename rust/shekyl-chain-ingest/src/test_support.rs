@@ -799,6 +799,7 @@ pub fn job_seat(
             keys,
             miner: crate::follower::MinerFeed { found, sync },
             posting,
+            asks: std::sync::Arc::default(),
             witness: std::sync::Arc::new(shekyl_bundle_producer::WitnessRing::new(
                 shekyl_network::HARNESS_NETWORK_ID,
             )),
