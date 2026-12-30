@@ -258,6 +258,17 @@ fn a_proof_skips_a_record_that_does_not_open_for_a_later_one_that_does() {
     expect_key(&opened.store, 1);
 }
 
+/// A last record of version 0, which no build assigns, is a write torn
+/// after its length: dropped like any torn record. Red edit: drop the
+/// version-0 arm.
+#[test]
+fn a_last_record_of_version_zero_is_torn_and_dropped() {
+    let mut frame = [0u8; TX_KEY_RECORD_LEN];
+    frame[..2].copy_from_slice(&TX_KEY_RECORD_BODY_LEN.to_le_bytes());
+    let (dir, opened) = reopen_with_tail(&frame);
+    assert_cut_to_two(&dir, &opened);
+}
+
 /// A last record of an unknown version may be a newer build's key: it is
 /// refused, never cut. Red edit: treat it as torn.
 #[test]

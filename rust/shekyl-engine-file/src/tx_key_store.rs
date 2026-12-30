@@ -50,8 +50,9 @@
 //! [`TxKeyStoreFile::open`] verifies the header before anything else, then
 //! bounds the record count by the file's length before it walks. A last
 //! record that is short or does not carry its length is a torn write and is
-//! dropped (the file is cut to the record before it and synced). A last
-//! record of a version this build does not read is refused: it may be a
+//! dropped (the file is cut to the record before it and synced), and so is
+//! a last record of version 0, which no build assigns. A last record of
+//! any other version this build does not read is refused: it may be a
 //! newer build's key. Any bad record before the last is a typed refusal
 //! naming its index. Nothing here panics on the file's bytes.
 //!
@@ -80,6 +81,10 @@ pub const TX_KEY_STORE_FILE_VERSION: u8 = 1;
 
 /// The record version this build writes and reads.
 pub const TX_KEY_RECORD_VERSION: u8 = 1;
+
+/// The record version no build assigns: a last record carrying it is a
+/// torn write.
+const NEVER_A_VERSION: u8 = 0;
 
 /// The header's length: magic, file version, nonce, tag.
 pub const TX_KEY_STORE_HEADER_LEN: usize = TX_KEY_STORE_MAGIC.len() + 1 + NONCE_LEN + AEAD_TAG_LEN;
@@ -310,7 +315,9 @@ impl TxKeyStoreFile {
                 .map_err(io_at(StoreStep::Read))?;
             let last = remaining == record_len();
             match Frame::parse(&frame) {
-                FrameParse::BadLength if last => {
+                // Version 0 is never assigned: a write torn after its length
+                // and before its version byte (Crypto Audit, 2026-12-30).
+                FrameParse::BadLength | FrameParse::UnknownVersion(NEVER_A_VERSION) if last => {
                     torn = true;
                     break;
                 }
