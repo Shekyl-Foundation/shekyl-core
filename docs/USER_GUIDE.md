@@ -463,16 +463,24 @@ Windows Error Reporting's reporting, as a backstop for the failures the
 process cannot route itself — an allocation failure, heap corruption the
 system detects, a C++ stack check. In the same run those fail-fast exits
 wrote no dump either while the daemon's own error mode stood; the
-backstop is for the case it does not. It does not reach a **LocalDumps**
-policy: on a machine where
+backstop is for the case it does not. A test program hardened as the
+daemon is, under a full-dump policy, wrote no dump for an `abort` or a
+failed allocation either (2026-12-29). Heap corruption the system detects
+wrote no dump on the test machine even without hardening, so that case is
+not shown. The backstop
+does not reach a **LocalDumps** policy: on a machine where
 `HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps`
-is set (by Group Policy or by hand), Windows can still write a memory
-dump of one of *those* failures to that policy's folder (by default
-`$env:LOCALAPPDATA\CrashDumps`). If you run the daemon on such a machine,
-treat that folder as you treat the data directory: a dump holds the
-process's memory, and while the daemon holds no wallet keys, it does
-hold its onion service's secret key, its peer list and its mining
-address.
+exists (by Group Policy or by hand), Windows can still write a dump of a
+failure the process cannot route itself to that policy's folder (by
+default `$env:LOCALAPPDATA\CrashDumps`). At `DumpType` 2 (a full dump) or
+0 (a custom dump) it holds the process's whole memory. At 1, or with no
+`DumpType`, it is a minidump, which still holds some memory near the
+crash. On such a machine, set `DumpType` to 1 in the program's own
+subkey, `LocalDumps\shekyld.exe`. Do not create `LocalDumps` where it
+does not exist: the key alone turns local dumps on for every program.
+Treat the dump folder as you treat the data directory: while the daemon
+holds no wallet keys, it does hold its onion service's secret key, its
+peer list and its mining address.
 
 ### Commands
 
@@ -526,8 +534,10 @@ fault, a stack overflow or a panic ends the process with its code before
 Windows Error Reporting is consulted, as the daemon's does, and the
 installer excludes `shekyl-cli.exe` and `shekyl-wallet-rpc.exe` from
 Windows Error Reporting's reporting beside `shekyld.exe`. Neither reaches
-a **LocalDumps** policy: on a machine with one, treat its folder as
-holding wallet secrets.
+a **LocalDumps** policy: on a machine with one, set `DumpType` to 1 in
+each program's own subkey (`LocalDumps\shekyl-cli.exe`,
+`LocalDumps\shekyl-wallet-rpc.exe`), as for the daemon, and treat the
+dump folder as holding wallet secrets.
 
 ### Creating a new wallet
 
