@@ -76,7 +76,7 @@ use super::sign_bridge::assemble_transfer_wire;
 use super::stake_engine::{
     prepare_funding_inputs, split_across_minimum_outputs, PSlot, StakeEngineError,
 };
-use shekyl_tx_builder::outputs::{BuiltSpend, Payee, Recipient};
+use shekyl_tx_builder::outputs::{spend_intent, BuiltSpend, Payee, Recipient};
 
 use crate::engine::error::{ClassifiedFailure, PipelineFailure};
 
@@ -302,29 +302,7 @@ pub(super) fn prepare_drain(
         .and_then(split_across_minimum_outputs)
         .ok_or(DrainAssemblyError::PaymentUnsplittable)?;
 
-    // ── Step 2: both outputs built by the transfer path's builder, so a drain vout is
-    // bit-for-bit an ordinary transfer vout. ──
-    let tx_key = shekyl_crypto_pq::TxKey::random()
-        .map_err(|e| DrainAssemblyError::build("drain transaction key", e))?;
-
-    let sentinel = sentinel_plaintext();
-    let recipient = dest.recipient();
-    let recipients = [first, second].map(|amount| Recipient {
-        payee: Payee::solo(recipient, &sentinel),
-        amount,
-    });
-    // The builder places the two at the positions the key derives (R-24).
-    let built = BuiltSpend::build(&tx_key, &recipients)
-        .map_err(|e| DrainAssemblyError::build("drain output construction", e))?;
-    let built_outputs = built.outputs();
-    let output_infos: Vec<OutputInfo> = built_outputs.iter().map(|b| b.info.clone()).collect();
-    let output_keys: Vec<[u8; 32]> = built_outputs.iter().map(|b| b.output_key).collect();
-    let view_tags: Vec<Option<u8>> = built_outputs.iter().map(|b| Some(b.view_tag)).collect();
-
-    // ── Step 3: tx_extra, the builder's. ──
-    let tx_extra = built.extra().to_vec();
-
-    // ── Step 4: persona-keyed spend inputs — the shared bond/claim fee-sweep
+    // ── Step 2: persona-keyed spend inputs — the shared bond/claim fee-sweep
     // leg (rule 36: secrets re-derived inside; strict-descending key-image
     // order). This helper is shared with the bond/claim paths, so it returns
     // `BondAssemblyError`; remap into the drain taxonomy so a drain-path failure
@@ -334,6 +312,32 @@ pub(super) fn prepare_drain(
         .map_err(|e| DrainAssemblyError::build("drain funding input preparation", e))?;
     let key_images: Vec<[u8; 32]> = prepared.iter().map(|p| p.key_image).collect();
     let funding_gindexes: Vec<GlobalOutputIndex> = prepared.iter().map(|p| p.gindex).collect();
+
+    // ── Step 3: both outputs built by the transfer path's builder, so a drain vout is
+    // bit-for-bit an ordinary transfer vout, under a key hedged on this spend
+    // (its key images, its two outputs, its fee) under the persona's hedge
+    // key (`TxKey::hedged`; Rick, 2026-12-29). ──
+    let sentinel = sentinel_plaintext();
+    let recipient = dest.recipient();
+    let recipients = [first, second].map(|amount| Recipient {
+        payee: Payee::solo(recipient, &sentinel),
+        amount,
+    });
+    let tx_key = shekyl_crypto_pq::TxKey::hedged(
+        keys.custody.hedge_key(),
+        &spend_intent(network, &key_images, &recipients, fee),
+    )
+    .map_err(|e| DrainAssemblyError::build("drain transaction key", e))?;
+    // The builder places the two at the positions the key derives (R-24).
+    let built = BuiltSpend::build(&tx_key, &recipients)
+        .map_err(|e| DrainAssemblyError::build("drain output construction", e))?;
+    let built_outputs = built.outputs();
+    let output_infos: Vec<OutputInfo> = built_outputs.iter().map(|b| b.info.clone()).collect();
+    let output_keys: Vec<[u8; 32]> = built_outputs.iter().map(|b| b.output_key).collect();
+    let view_tags: Vec<Option<u8>> = built_outputs.iter().map(|b| Some(b.view_tag)).collect();
+
+    // ── Step 4: tx_extra, the builder's. ──
+    let tx_extra = built.extra().to_vec();
 
     // ── Step 5: prefix hash from PUBLIC parts — the plain transfer variant
     // (`tx_prefix_hash_from_parts`, NO `extra_inputs`): a drain carries no bond
@@ -449,7 +453,7 @@ pub(super) fn finish_drain_tx(
     let persona = p_canonical_id_from_hybrid_pubkey(&keys.net().name_id(), &hybrid_pk_bytes);
     // `finalize_bond_tx` is the shared P-1 mint site (bond/claim/drain), so it
     // too returns `BondAssemblyError`; remap into the drain taxonomy for the
-    // same reason as Step 4.
+    // same reason as Step 2.
     let bound_tx = finalize_bond_tx(persona, &wire)
         .map_err(|e| DrainAssemblyError::build("drain finalize", e))?;
 

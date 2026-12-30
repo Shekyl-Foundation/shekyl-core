@@ -225,14 +225,15 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
         "prove a payment. The proof path refuses a record whose key does not make the "
         "transaction's R"),
     ("shekyl-crypto-pq/src/tx_key.rs", "hedged"): (
-        "G1", 1, "a wallet send's seed: HKDF-SHA-512 with the wallet's held hedge key as salt "
-        "(TxSeedHedgeKey, derived once from the master seed under salt_for and "
-        "shekyl/tx-seed-hedge-key-v1), 32 fresh bytes from OsRng as IKM (a failed draw is an "
+        "G1", 1, "a wallet send's or a persona spend's seed: HKDF-SHA-512 with the signer's "
+        "held hedge key as salt (TxSeedHedgeKey, derived once under salt_for: a wallet's "
+        "from the master seed under shekyl/tx-seed-hedge-key-v1, a persona's from its "
+        "custody block's wide spend seed under shekyl/persona-tx-seed-hedge-key-v1), 32 fresh bytes from OsRng as IKM (a failed draw is an "
         "error, never zeros), and the spend's intent in the info "
         "(shekyl/tx-seed-hedge-v1, tx_seed_hedge.rs); no caller passes a seed in"),
     ("shekyl-crypto-pq/src/tx_key.rs", "random"): (
-        "G0", 1, "32 bytes from OsRng on the spot: the coinbase template, and the stake "
-        "engine's persona spends until their hedge key is ruled"),
+        "G0", 1, "32 bytes from OsRng on the spot: the coinbase template, its only "
+        "production caller; every wallet and persona spend is hedged"),
     ("shekyl-crypto-pq/src/output.rs", "solo_output_ahead"): (
         "G1", 1, "the output's ML-DSA seed, derived from the transaction secret's shared secret"),
     ("shekyl-crypto-pq/src/output.rs", "keygen_from_seed_bytes"): (

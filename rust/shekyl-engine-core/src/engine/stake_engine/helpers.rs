@@ -17,8 +17,10 @@ use shekyl_standoff::draw::{draw_entry_gap, GapRng};
 use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 
 use crate::engine::stake_timing::DEFAULT_ENTRY_GAP;
+use shekyl_crypto_pq::tx_seed_hedge::TxSeedHedgeKey;
 use shekyl_curve_tree::{WideLeafChunk, WidePath};
-use shekyl_tx_builder::outputs::{BuiltOutput, BuiltSpend, Payee, Recipient};
+use shekyl_network::NetworkId;
+use shekyl_tx_builder::outputs::{spend_intent, BuiltOutput, BuiltSpend, Payee, Recipient};
 use shekyl_tx_builder::SpendInput;
 use shekyl_types::GlobalOutputIndex;
 use zeroize::Zeroizing;
@@ -134,14 +136,7 @@ pub(crate) fn construct_vouts_to(
     mut capture: impl FnMut(usize, &BuiltOutput),
 ) -> Result<ConstructedVouts, BondAssemblyError> {
     let label = sentinel_plaintext();
-    let recipient = payee.recipient();
-    let recipients: Vec<Recipient<'_>> = amounts
-        .iter()
-        .map(|&amount| Recipient {
-            payee: Payee::solo(recipient, &label),
-            amount,
-        })
-        .collect();
+    let recipients = vout_recipients(payee, &label, amounts);
     let built = BuiltSpend::build(tx_key, &recipients)
         .map_err(|e| BondAssemblyError::build(error_site, e))?;
     let positions: Vec<usize> = (0..amounts.len())
@@ -162,6 +157,44 @@ pub(crate) fn construct_vouts_to(
         tx_extra: built.extra().to_vec(),
         positions,
     })
+}
+
+/// `amounts` as the recipient list the builder is handed, each paying
+/// `payee` under `label`: one definition for [`construct_vouts_to`] and the
+/// intent [`hedged_vouts_key`] hedges on, so the two cannot differ.
+fn vout_recipients<'a>(
+    payee: &'a VoutPayee<'_>,
+    label: &'a [u8; 8],
+    amounts: &[u64],
+) -> Vec<Recipient<'a>> {
+    let recipient = payee.recipient();
+    amounts
+        .iter()
+        .map(|&amount| Recipient {
+            payee: Payee::solo(recipient, label),
+            amount,
+        })
+        .collect()
+}
+
+/// The transaction key of a persona spend paying `amounts` to `payee` at
+/// `fee`, spending `key_images` (in the transaction's order) on the chain
+/// `network`: hedged under the persona's key on that spend's intent
+/// ([`shekyl_crypto_pq::TxKey::hedged`]; Rick, 2026-12-29). The intent's
+/// outputs are the list [`construct_vouts_to`] builds.
+pub(crate) fn hedged_vouts_key(
+    hedge: &TxSeedHedgeKey,
+    network: &NetworkId,
+    key_images: &[[u8; 32]],
+    payee: &VoutPayee<'_>,
+    amounts: &[u64],
+    fee: u64,
+    error_site: &'static str,
+) -> Result<shekyl_crypto_pq::TxKey, BondAssemblyError> {
+    let label = sentinel_plaintext();
+    let recipients = vout_recipients(payee, &label, amounts);
+    shekyl_crypto_pq::TxKey::hedged(hedge, &spend_intent(network, key_images, &recipients, fee))
+        .map_err(|e| BondAssemblyError::build(error_site, e))
 }
 
 /// One record's re-derived spend-side parts — the shared per-record body of

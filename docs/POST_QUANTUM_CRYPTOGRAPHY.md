@@ -397,7 +397,24 @@ to different payees differ in their outputs, so a repeated draw still gives
 each its own seed. A draw an observer could predict still gives no seed
 without the hedge key. A failed draw is an error and makes no key. It is
 never replaced by zeros, because a transaction seed is key material
-(`shekyl_crypto_pq::rng`). The node's coinbase template has no wallet key and
+(`shekyl_crypto_pq::rng`).
+
+A staking persona's spends are hedged the same way under a key of its own.
+The staking service holds the persona's custody block and not the master
+seed, so the persona's hedge key comes from the block's 64-byte wide spend
+seed, never the reduced scalar, under its own label:
+
+```
+persona_hedge_key = HKDF-SHA-512(salt_for(network), custody spend seed (64 B))
+                      .expand("shekyl/persona-tx-seed-hedge-key-v1", 32)
+```
+
+The custody block is per slot, so two slots hold two keys, and a wallet that
+derives a persona and a service that loads its block hold the same one. The
+bond post, the emission claim and the drain each hedge on their own spend.
+The release does not: its key comes from the slot's release seed
+(`from_release_seed`), so any restore can rebuild the outputs the bond post
+registered. The node's coinbase template has no wallet key and
 draws its seed from the OS. Pinned vectors:
 `docs/test_vectors/TX_SEED_HEDGE_V1.json`, from the same oracle.
 
@@ -524,11 +541,12 @@ fast wallet scanning.
 | `kem_root` | `shekyl/tx-seed-kem-root-v1` | 32 B | the IKM of the KEM seed derivation below |
 | output order stream | `shekyl/tx-output-order-v2` &#124;&#124; block\_le64 | 64 B per block | read as little-endian u32 words for the output shuffle |
 
-**A wallet's hedged seed (above):**
+**A wallet's and a persona's hedged seed (above):**
 
 | Value | Info string | Output | Notes |
 |-------|-------------|--------|-------|
 | hedge key | `shekyl/tx-seed-hedge-key-v1` | 32 B | salt `salt_for(network)`, IKM the master seed; held by the key owner |
+| persona hedge key | `shekyl/persona-tx-seed-hedge-key-v1` | 32 B | salt `salt_for(network)`, IKM the custody block's 64-byte wide spend seed; held with the persona's custody keys |
 | seed | `shekyl/tx-seed-hedge-v1` &#124;&#124; intent | 32 B | salt the hedge key, IKM 32 bytes from the OS |
 
 - KAT vectors: `docs/test_vectors/TX_SEED_V1.json`, `docs/test_vectors/TX_SEED_HEDGE_V1.json`, `docs/test_vectors/TX_OUTPUT_ORDER_V2.json`

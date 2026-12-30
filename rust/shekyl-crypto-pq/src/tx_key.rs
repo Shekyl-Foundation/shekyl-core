@@ -23,8 +23,9 @@
 //!
 //! [`TxKey`] holds the seed, and this module is the only place one is made:
 //!
-//! - [`TxKey::hedged`] — every transaction a wallet builds: the OS's draw
-//!   mixed with the spend's intent under a key the wallet holds
+//! - [`TxKey::hedged`] — every transaction a wallet builds, and a
+//!   persona's bond post, emission claim and drain: the OS's draw mixed
+//!   with the spend's intent under a key the signer holds
 //!   ([`crate::tx_seed_hedge`]).
 //! - [`TxKey::random`] — the coinbase template, which no wallet key
 //!   builds.

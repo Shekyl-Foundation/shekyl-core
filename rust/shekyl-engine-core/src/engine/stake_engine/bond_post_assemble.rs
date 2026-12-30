@@ -42,7 +42,9 @@ use kameo::reply::ReplySender;
 
 use super::actor::StakeEngine;
 use super::bond::AssembledBondPost;
-use super::helpers::{construct_vouts_to, prepare_funding_inputs, ConstructedVouts, VoutPayee};
+use super::helpers::{
+    construct_vouts_to, hedged_vouts_key, prepare_funding_inputs, ConstructedVouts, VoutPayee,
+};
 use super::proving::{answer, prove_spend, Proving, SpendFinish};
 use super::release::AssembledReleasePost;
 use super::types::StakeEngineError;
@@ -174,15 +176,29 @@ pub(crate) fn prepare_bond_post(
     args: BondPostAssembleArgs<'_>,
 ) -> Result<(SpendProofRequest, BondPostRest), BondAssemblyError> {
     require_funding_inputs(args.funding.len())?;
-    // A credit's vouts are confidential change to `P`, under a fresh key. A
-    // release's are its two registered outputs: the custody keys' release
-    // key, to their exit destination (`BondSlotKey::BondSpend`).
+    // The funding spends first: a credit's key is hedged on its key images.
+    let prepared = prepare_funding_inputs(args.keys, args.funding)?;
+    let key_images: Vec<[u8; 32]> = prepared.iter().map(|p| p.key_image).collect();
+    let funding_gindexes: Vec<GlobalOutputIndex> = prepared.iter().map(|p| p.gindex).collect();
+
+    // A credit's vouts are confidential change to `P`, under a key hedged
+    // on this spend under the persona's hedge key. A release's are its two
+    // registered outputs: the custody keys' release key, to their exit
+    // destination (`BondSlotKey::BondSpend`).
     let (tx_key, payee) = match args.slot_key {
-        BondSlotKey::Identity => (
-            shekyl_crypto_pq::TxKey::random()
-                .map_err(|e| BondAssemblyError::build("bond-post transaction key", e))?,
-            VoutPayee::base(args.keys),
-        ),
+        BondSlotKey::Identity => {
+            let payee = VoutPayee::base(args.keys);
+            let tx_key = hedged_vouts_key(
+                args.keys.custody.hedge_key(),
+                &args.network,
+                &key_images,
+                &payee,
+                &args.amounts,
+                args.fee,
+                "bond-post transaction key",
+            )?;
+            (tx_key, payee)
+        }
         BondSlotKey::BondSpend => (
             args.keys.custody.release_tx_key(),
             VoutPayee::exit(args.keys.custody.exit_destination()),
@@ -198,10 +214,6 @@ pub(crate) fn prepare_bond_post(
         // nothing.
         positions: _,
     } = construct_vouts_to(&payee, &tx_key, &args.amounts, args.output_site, |_, _| {})?;
-
-    let prepared = prepare_funding_inputs(args.keys, args.funding)?;
-    let key_images: Vec<[u8; 32]> = prepared.iter().map(|p| p.key_image).collect();
-    let funding_gindexes: Vec<GlobalOutputIndex> = prepared.iter().map(|p| p.gindex).collect();
 
     let prefix_bond_input: Input = wire_bond_post_input(args.vin)?;
     let extra_inputs = vec![prefix_bond_input];
