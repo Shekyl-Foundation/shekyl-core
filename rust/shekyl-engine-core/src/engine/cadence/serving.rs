@@ -20,6 +20,8 @@ use super::super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
 };
 use super::super::Engine;
+use shekyl_types::ChainCount;
+
 use super::{CadenceLeg, ServingSlot, WeakEngine};
 
 /// Predicate — **"a serving obligation exists AND the serving task is not
@@ -100,7 +102,7 @@ where
         shekyl_operator_alarm::WatchedRows::NONE
     }
 
-    fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    fn fire(&mut self, _count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let weak = Weak::clone(&self.engine);
         let tor_file = self.tor_file.clone();
         let slot = Arc::clone(&self.slot);

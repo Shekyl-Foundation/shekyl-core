@@ -250,7 +250,9 @@ fn batch_caps_at_fifteen_oldest_first() {
 
 /// Idle refusals: no bond record, an empty window, and an
 /// all-skipped window each refuse `NoClaimableEpochs` — an idle
-/// state, not an error, and cause-blind (no per-epoch payload).
+/// state, not an error, and cause-blind (no per-epoch payload). Each
+/// carries the source's own settled epoch, which the claims-first evidence
+/// records (`STAKE_LIFECYCLE.md` §4).
 #[test]
 fn refuses_idle_when_nothing_claimable() {
     // No bond record.
@@ -258,14 +260,14 @@ fn refuses_idle_when_nothing_claimable() {
     source.bond = None;
     assert!(matches!(
         derive_claimable_epochs(&source),
-        Err(EmissionClaimError::NoClaimableEpochs)
+        Err(EmissionClaimError::NoClaimableEpochs { read_in: 10 })
     ));
 
     // Empty window.
     let source = source_with(10, vec![], vec![]);
     assert!(matches!(
         derive_claimable_epochs(&source),
-        Err(EmissionClaimError::NoClaimableEpochs)
+        Err(EmissionClaimError::NoClaimableEpochs { read_in: 10 })
     ));
 
     // Every epoch skipped (zero share both causes + already claimed).
@@ -280,7 +282,7 @@ fn refuses_idle_when_nothing_claimable() {
     );
     assert!(matches!(
         derive_claimable_epochs(&source),
-        Err(EmissionClaimError::NoClaimableEpochs)
+        Err(EmissionClaimError::NoClaimableEpochs { read_in: 10 })
     ));
 }
 
@@ -670,7 +672,9 @@ fn value_gate_holds_whole_set_below_its_own_fee() {
                 value_deferred,
                 total_reward,
                 fee,
+                read_in,
             }) => {
+                assert_eq!(read_in, derived.read_in);
                 assert_eq!(value_deferred, expected_pairs);
                 assert_eq!(total_reward, total);
                 assert_eq!(fee, total);
@@ -720,7 +724,9 @@ fn value_gate_judges_the_kept_set_after_sizing() {
             value_deferred,
             total_reward,
             fee,
+            read_in,
         }) => {
+            assert_eq!(read_in, derived.read_in);
             assert_eq!(value_deferred.len(), 3, "every candidate holds");
             assert_eq!(total_reward, kept.total_reward);
             assert_eq!(fee, kept.total_reward);
