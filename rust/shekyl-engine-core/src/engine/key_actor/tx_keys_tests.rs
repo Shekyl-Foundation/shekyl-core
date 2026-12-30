@@ -4,12 +4,14 @@
 // BSD-3-Clause
 
 //! The key owner's store: its state at open, what a read answers, and that
-//! a send's key is refused only by a file that did not open. The journal's
-//! part of a proof refusal is [`super::key_for_proof`].
+//! a send's key is refused by a file that did not open. A file that can be
+//! read still opens. The journal's part of a proof refusal is
+//! [`super::key_for_proof`].
 
 use std::path::Path;
 
 use shekyl_crypto_pq::tx_key::TxKey;
+use shekyl_engine_file::tx_key_store::{TxKeyStoreError, TxKeyStoreFile};
 use shekyl_engine_file::Network;
 
 use super::{key_for_proof, TxKeyRead, TxKeyUnread, *};
@@ -121,6 +123,81 @@ fn the_journal_names_an_absent_key_and_the_file_names_an_unread_one() {
         key_for_proof(Err(TxKeyUnread::Damaged), true),
         Err(ProofsError::TxKeysUnavailable(TxKeysCause::Damaged))
     ));
+}
+
+/// A file that can be read and not written is present, and its key reads.
+/// A send that cannot append hears the disk, and the file stays present.
+/// Red edit: hold a `0400` file as `damaged`.
+#[cfg(unix)]
+#[test]
+fn a_read_only_file_is_present_and_its_key_reads() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = path(dir.path());
+    {
+        let mut held = TxKeysHeld::open(path.clone(), keys(), true);
+        held.store(&[1; 32], &TxKey::seeded([3; 32]).store())
+            .expect("stored");
+    }
+    let before = std::fs::read(&path).expect("read");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).expect("chmod");
+    let mut held = TxKeysHeld::open(path.clone(), keys(), true);
+    assert_eq!(held.state(), TxKeysState::Present);
+    assert!(matches!(held.read(&[1; 32]), Ok(TxKeyRead::Key(_))));
+    let refused = held.store(&[2; 32], &TxKey::seeded([5; 32]).store());
+    if refused.is_ok() {
+        // Running as root: permissions do not refuse.
+        return;
+    }
+    assert!(
+        matches!(
+            refused,
+            Err(TxKeyNotStored::Store(TxKeyStoreError::Io { .. }))
+        ),
+        "a read-only append is a disk refusal, got {refused:?}"
+    );
+    assert_eq!(held.state(), TxKeysState::Present);
+    assert_eq!(std::fs::read(&path).expect("read"), before);
+}
+
+/// A file that appears while the session is `missing` is kept: the next
+/// send extends it, and a send that cannot write it still leaves the
+/// session `present`. Red edit: replace the file with a fresh header, or
+/// stay `missing` after the header is there.
+#[cfg(unix)]
+#[test]
+fn a_file_that_appears_while_missing_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file = path(dir.path());
+    let mut held = TxKeysHeld::open(file.clone(), keys(), true);
+    assert_eq!(held.state(), TxKeysState::Missing);
+    {
+        let mut store = TxKeyStoreFile::open(file.clone(), &keys())
+            .expect("open")
+            .store;
+        store
+            .append(&keys(), &[1; 32], &TxKey::seeded([3; 32]).store())
+            .expect("plant");
+    }
+    let before = std::fs::read(&file).expect("read");
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o400)).expect("chmod");
+    let refused = held.store(&[2; 32], &TxKey::seeded([5; 32]).store());
+    if refused.is_ok() {
+        assert_eq!(held.state(), TxKeysState::Present);
+        assert!(matches!(held.read(&[1; 32]), Ok(TxKeyRead::Key(_))));
+        return;
+    }
+    assert!(
+        matches!(
+            refused,
+            Err(TxKeyNotStored::Store(TxKeyStoreError::Io { .. }))
+        ),
+        "the appeared file is not replaced, got {refused:?}"
+    );
+    assert_eq!(held.state(), TxKeysState::Present, "the file is there");
+    assert_eq!(std::fs::read(&file).expect("read"), before);
+    assert!(matches!(held.read(&[1; 32]), Ok(TxKeyRead::Key(_))));
 }
 
 /// A file that opened and then cannot be read is `damaged` on the status,

@@ -348,7 +348,8 @@ imposes no constraint on the contents.
 The keys of the transactions the wallet sent, written only by its key
 actor (Rick, 2026-12-29; `rust/shekyl-engine-file/src/tx_key_store.rs`,
 `rust/shekyl-crypto-pq/src/tx_key_store.rs`). The ledger holds no key
-(`TX_META_BLOCK_VERSION` 4). The file is born at the wallet's first send.
+(`TX_META_BLOCK_VERSION` 4). The file is born at the wallet's first send, or extended when one of
+this wallet is already there.
 
 | Range         | Bytes | Field                   | Visibility |
 |---------------|-------|-------------------------|------------|
@@ -380,7 +381,11 @@ opens its old file and proves its old sends, with no send record.
 
 **Writing.** One record and one data sync per send, before the send's
 record in the ledger and before its bytes leave; a write that fails or is
-not confirmed ends the send with nothing sent. The file never drops a
+not confirmed ends the send with nothing sent. The record is appended at
+the length last confirmed, and only when the file is still that length and
+its header still verifies; otherwise the file is left untouched. A file
+that appears where the session had none is extended when its header
+verifies and left untouched when it does not. The file never drops a
 record and is never rewritten whole. A retried send writes its key again;
 a proof opens the first record for its txid that opens. On the floor device (a
 Raspberry Pi 4, ext4 on its SD card, a release build, 2026-12-30;
@@ -389,8 +394,10 @@ write takes a median of 7.8 to 8.0 ms, at most 16.4 ms at the 99th
 percentile and 33.2 ms at the most.
 
 **Reading (rule 44).** The header is verified first; the record count is
-bounded by the file's length before the walk. A short last record, one
-without its length, or one of version 0 is a torn write, dropped at open.
+bounded by the file's length before the walk. A file that can be read and
+not written still opens. A short last record, one without its length, or
+one of version 0 is a torn write: dropped at open when the file can be
+written, and left in place when it cannot, with reads stopping before it.
 A last record of an unknown version, and any bad record before the last,
 is a typed refusal. A proof walks the file for its tag, opens the key,
 checks it makes the transaction's public key, and drops it; no key is
@@ -400,9 +407,11 @@ keeps no index (Rick, 2026-12-29: none unless measured to need one).
 
 **Missing or damaged.** No file while the ledger holds sends: the wallet
 opens, its status says `missing` once, and a proof answers
-`PROOF_TX_KEYS_UNAVAILABLE` `missing`. A file that does not open: the
-wallet opens, its status says `damaged`, and it sends nothing until the
-file opens.
+`PROOF_TX_KEYS_UNAVAILABLE` `missing`. The next send that leaves a file,
+record or not, moves the status to `present`. A file that does not open:
+the wallet opens, its status says `damaged`, and it sends nothing until the
+file opens. A file that can be read and not written is `present`: proofs
+read it, and a send that cannot append it is a save code.
 
 **At create.** A `.txkeys` already under the new wallet's name is kept if
 its header verifies under the new wallet's seal key (a restore). Otherwise

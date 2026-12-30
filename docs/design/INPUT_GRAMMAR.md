@@ -1335,7 +1335,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | overrun | cuts | ended because the response was not finished within 600 seconds | |
 | keys | tx | the keys of the transactions this wallet sent, in its `.txkeys` file (IG-Q141); the keys file's `data.file` value `keys` is a keyword, not this term | |
 | present | state | the store is there and opens (IG-Q143) | |
-| damaged | state, cause | under `state`, the store's file is there and does not open; under `cause`, the file or a record a proof or a send needs does not open (IG-Q142, IG-Q143, IG-Q144) | |
+| damaged | state, cause | under `state`, the store's file is there and does not open; under `cause`, the file or a record a proof or a send needs does not open, or the file is no longer the one this session opened (IG-Q142, IG-Q143, IG-Q144) | |
 | torn | cause | a write to the transaction-key file could not be undone; the next open drops the torn tail (IG-Q144) | |
 | undrawn | cause | the system's random source did not answer, so a send's key was not sealed (IG-Q144) | |
 | capped | cause | the transaction-key file holds as many records as it may (IG-Q144) | |
@@ -1506,7 +1506,7 @@ Three consequences amend RT-O23's wire (`RPC_CHANNEL.md` §6.4), landed with #10
 - **The same words as the refusal (IG-5).** `missing` and `damaged` are `PROOF_TX_KEYS_UNAVAILABLE`'s causes for the same faults.
 - **What the reader can do.** A user knows a payment proof, not a per-transaction key (rule 81): the count names what the missing keys cost.
 
-**IG-Q144 — a send whose key was not stored — RULED 2026-12-30.** `-29143 TX_KEY_UNSTORED`: the send's key was not written, so nothing was sent. The disk's refusals stay the save codes (`-29120`, `-29128`…`-29134`): the same disk and the same repair. Every other cause is this code. `data.cause` is one keyword: `damaged` (the file did not open, or no longer verifies as this wallet's: make it a file this wallet can read, then open the wallet again), `torn` (a write could not be undone: open the wallet again, and the open drops the torn tail), `undrawn` (the system's random source did not answer, so nothing was sealed: try the send again) or `capped` (the file holds as many records as it may).
+**IG-Q144 — a send whose key was not stored — RULED 2026-12-30.** `-29143 TX_KEY_UNSTORED`: the send's key was not written, so nothing was sent. The disk's refusals stay the save codes (`-29120`, `-29128`…`-29134`): the same disk and the same repair. Every other cause is this code. `data.cause` is one keyword: `damaged` (the file did not open, no longer verifies as this wallet's, or is no longer the file this session opened: make it a file this wallet can read, then open the wallet again), `torn` (a write could not be undone: open the wallet again, and the open drops the torn tail), `undrawn` (the system's random source did not answer, so nothing was sealed: try the send again) or `capped` (the file holds as many records as it may).
 
 - **A missing file is not a send refusal.** The first send creates it. `missing` stays the proof's cause and the status's state (IG-Q142, IG-Q143).
 - **`-29023` stays the file that could not be made this account's alone.** A file that did not open is not that, and a send is not an open.

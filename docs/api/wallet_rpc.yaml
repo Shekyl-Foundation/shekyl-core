@@ -2107,9 +2107,10 @@ components:
                                           stored, so nothing was sent.
                                           data: {"cause": "..."}, one of
                                           damaged (the .txkeys file did not
-                                          open, or no longer verifies: make
-                                          it a file this wallet can read,
-                                          then open the wallet again), torn
+                                          open, or is no longer the file
+                                          this wallet opened: make it a
+                                          file this wallet can read, then
+                                          open the wallet again), torn
                                           (a write could not be undone:
                                           open the wallet again), undrawn
                                           (the system drew no random value:

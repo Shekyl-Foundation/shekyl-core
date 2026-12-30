@@ -36,25 +36,32 @@
 //!
 //! # Writing
 //!
-//! One record and one data sync per send, appended at the end the store
-//! last confirmed ([`TxKeyStoreFile::append`]). The first record creates
-//! the file with its header through the wallet's one atomic replace. Only
-//! a confirmed write is a success; anything else ends the send before its
-//! transaction leaves. A failed append is cut back to the end before it,
-//! so the next send's record never follows a partial one; when that cut
-//! fails too, the store takes no more writes until the wallet opens again,
-//! whose walk drops the partial record.
+//! One record and one data sync per send, appended at the length the store
+//! last confirmed, and only when the file is still that length and its
+//! header still verifies ([`TxKeyStoreFile::append`]). A file that is not
+//! is left untouched. The first record creates the file with its header
+//! through the wallet's one atomic replace, when no file is there. A file
+//! that is there, where this store had none, is extended when its header
+//! verifies under this wallet's seal key and left untouched when it does
+//! not: the store never replaces a file it did not write. Only a confirmed
+//! write is a success; anything else ends the send before its transaction
+//! leaves. A failed append is cut back to the end before it, so the next
+//! send's record never follows a partial one; when that cut fails too, the
+//! store takes no more writes until the wallet opens again, whose walk
+//! drops the partial record.
 //!
 //! # Reading untrusted bytes (rule 44)
 //!
 //! [`TxKeyStoreFile::open`] verifies the header before anything else, then
-//! bounds the record count by the file's length before it walks. A last
-//! record that is short or does not carry its length is a torn write and is
-//! dropped (the file is cut to the record before it and synced), and so is
-//! a last record of version 0, which no build assigns. A last record of
-//! any other version this build does not read is refused: it may be a
-//! newer build's key. Any bad record before the last is a typed refusal
-//! naming its index. Nothing here panics on the file's bytes.
+//! bounds the record count by the file's length before it walks. A file
+//! that can be read and not written still opens. A last record that is
+//! short or does not carry its length is a torn write, and so is a last
+//! record of version 0, which no build assigns: when the file can be
+//! written it is dropped (the file is cut to the record before it and
+//! synced), and when it cannot it is left and reads stop before it. A last
+//! record of any other version this build does not read is refused: it may
+//! be a newer build's key. Any bad record before the last is a typed
+//! refusal naming its index. Nothing here panics on the file's bytes.
 //!
 //! A whole record is not opened at open: its transaction's id is in its
 //! associated data, and the store is not told the ids. A record a crash
@@ -208,6 +215,10 @@ pub enum TxKeyStoreError {
     /// more writes until the wallet opens again.
     #[error("the transaction-key store takes no more writes until the wallet opens again")]
     Poisoned,
+    /// The file on disk is not the length last confirmed. It was replaced
+    /// since this store opened. Nothing was written.
+    #[error("the transaction-key store changed since it was opened")]
+    Changed,
 }
 
 /// A file too large to hold in memory for a rewrite.
@@ -220,6 +231,16 @@ fn hold_error(source: io::Error) -> TxKeyStoreError {
 
 fn io_at(step: StoreStep) -> impl FnOnce(io::Error) -> TxKeyStoreError {
     move |source| TxKeyStoreError::Io { step, source }
+}
+
+/// The write open failed because the file cannot be written. A read of it
+/// may still succeed: a backup left at `0400`, or a file on a read-only
+/// filesystem.
+fn write_open_refused(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+    )
 }
 
 /// What the store knows of its file.
@@ -269,15 +290,19 @@ pub struct OpenedTxKeyStore {
 impl TxKeyStoreFile {
     /// Open the store at `path` for the wallet whose seal key is in `keys`.
     ///
+    /// A file that can be read and not written still opens. Proofs read it.
+    /// A torn tail is cut only when the file can be written; otherwise it
+    /// stays, and reads stop before it.
+    ///
     /// # Errors
     ///
     /// Any [`TxKeyStoreError`] but `Full`, `Randomness`, `Unconfirmed`,
-    /// `Write`, `Poisoned` and `RecordRefused`. A refusal leaves the file
-    /// untouched; only a torn last record is cut, and only after the header
-    /// verified.
+    /// `Write`, `Poisoned`, `Changed` and `RecordRefused`. A refusal leaves
+    /// the file untouched; only a torn last record is cut, and only after
+    /// the header verified, and only when the file can be written.
     pub fn open(path: PathBuf, keys: &TxKeyStoreKeys) -> Result<OpenedTxKeyStore, TxKeyStoreError> {
-        let file = match OpenOptions::new().read(true).write(true).open(&path) {
-            Ok(file) => file,
+        let (file, writable) = match OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(file) => (file, true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Ok(OpenedTxKeyStore {
                     store: Self {
@@ -289,6 +314,10 @@ impl TxKeyStoreFile {
                     dropped_torn: false,
                 });
             }
+            Err(e) if write_open_refused(&e) => match File::open(&path) {
+                Ok(file) => (file, false),
+                Err(read) => return Err(io_at(StoreStep::Open)(read)),
+            },
             Err(e) => return Err(io_at(StoreStep::Open)(e)),
         };
         let len = file.metadata().map_err(io_at(StoreStep::Read))?.len();
@@ -334,13 +363,19 @@ impl TxKeyStoreFile {
         }
         drop(reader);
 
-        if torn {
+        if torn && writable {
             file.set_len(good).map_err(io_at(StoreStep::DropTorn))?;
             file.sync_data().map_err(io_at(StoreStep::DropTorn))?;
             tracing::warn!(
                 file = "tx-keys",
                 records = index,
                 "a torn last record of the transaction-key store was dropped"
+            );
+        } else if torn {
+            tracing::warn!(
+                file = "tx-keys",
+                records = index,
+                "a torn last record of the transaction-key store was left: the file cannot be written"
             );
         }
         Ok(OpenedTxKeyStore {
@@ -353,7 +388,7 @@ impl TxKeyStoreFile {
             },
             present: true,
             records: index,
-            dropped_torn: torn,
+            dropped_torn: torn && writable,
         })
     }
 
@@ -404,6 +439,11 @@ impl TxKeyStoreFile {
     /// - [`TxKeyStoreError::Poisoned`]: an earlier append could not be cut
     ///   back, or this one could not.
     /// - [`TxKeyStoreError::Full`].
+    /// - [`TxKeyStoreError::Changed`]: the file's length is not the length
+    ///   last confirmed. Nothing was written. A file that appeared where
+    ///   this store had none is not this: it is extended when it verifies,
+    ///   and its own refusal ([`TxKeyStoreError::NotAStore`] and the
+    ///   header's) leaves it untouched.
     pub fn append(
         &mut self,
         keys: &TxKeyStoreKeys,
@@ -427,9 +467,20 @@ impl TxKeyStoreFile {
 
         let len = self.confirmed_len(keys)?;
         let mut file = OpenOptions::new()
+            .read(true)
             .write(true)
             .open(&self.path)
             .map_err(io_at(StoreStep::Open))?;
+        let on_disk = file.metadata().map_err(io_at(StoreStep::Read))?.len();
+        // The cursor is the length last confirmed. A file that is no longer
+        // that long was replaced; writing at the old offset would land in
+        // the middle of it, or past its end.
+        if on_disk != len {
+            return Err(TxKeyStoreError::Changed);
+        }
+        file.seek(SeekFrom::Start(0))
+            .map_err(io_at(StoreStep::Read))?;
+        read_header(&mut file, on_disk, keys)?;
         let written = file
             .seek(SeekFrom::Start(len))
             .and_then(|_| file.write_all(&frame))
@@ -459,8 +510,10 @@ impl TxKeyStoreFile {
     }
 
     /// The file's length, once its directory entry is confirmed durable:
-    /// created with its header when absent, rewritten whole when its
-    /// creation or last rewrite was not confirmed.
+    /// the length already confirmed, the file adopted when one appeared
+    /// where this store had none, created with its header when there is
+    /// still no file, or rewritten whole when its creation or last rewrite
+    /// was not confirmed.
     fn confirmed_len(&mut self, keys: &TxKeyStoreKeys) -> Result<u64, TxKeyStoreError> {
         let bytes = match self.state {
             State::Present {
@@ -468,7 +521,10 @@ impl TxKeyStoreFile {
                 confirmed: true,
             } => return Ok(len),
             State::Poisoned { .. } => return Err(TxKeyStoreError::Poisoned),
-            State::Absent => header_bytes(&keys.header_check(TX_KEY_STORE_FILE_VERSION)?).to_vec(),
+            State::Absent => match self.adopt_appeared(keys)? {
+                Some(len) => return Ok(len),
+                None => header_bytes(&keys.header_check(TX_KEY_STORE_FILE_VERSION)?).to_vec(),
+            },
             State::Present {
                 len,
                 confirmed: false,
@@ -491,6 +547,24 @@ impl TxKeyStoreFile {
                 Err(TxKeyStoreError::Unconfirmed(why))
             }
         }
+    }
+
+    /// A file now at the path, where this store had none. Adopt it when it
+    /// is this wallet's, so a restored file is extended and not replaced.
+    /// Leave any other file untouched. `Ok(None)` when there is still no file.
+    fn adopt_appeared(&mut self, keys: &TxKeyStoreKeys) -> Result<Option<u64>, TxKeyStoreError> {
+        let opened = Self::open(self.path.clone(), keys)?;
+        if !opened.present {
+            return Ok(None);
+        }
+        // `open` reports a file it read as present at the length it will
+        // extend: the whole records, a torn tail already cut when the file
+        // could be written.
+        let State::Present { len, .. } = opened.store.state else {
+            unreachable!("a file open() read is present");
+        };
+        *self = opened.store;
+        Ok(Some(len))
     }
 
     /// The key of transaction `txid`, opened, or `None` when no record

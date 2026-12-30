@@ -3156,7 +3156,8 @@ crate::keyword_set! {
     /// Why a send's key was not stored: `-29143`'s `data.cause` (IG-Q144).
     /// One word for each repair.
     pub enum TxKeyUnstoredCause {
-        /// The file did not open, or no longer verifies as this wallet's.
+        /// The file did not open, no longer verifies as this wallet's, or is
+        /// no longer the file this session opened.
         Damaged = "damaged",
         /// A write could not be undone. The next open drops the torn tail.
         Torn = "torn",
@@ -3171,8 +3172,9 @@ crate::keyword_set! {
 fn tx_key_unstored_message(cause: TxKeyUnstoredCause) -> String {
     let why = match cause {
         TxKeyUnstoredCause::Damaged => {
-            "the transaction-key file (.txkeys, beside the wallet file) did not open. Make it \
-             a file this wallet can read, then open the wallet again"
+            "the transaction-key file (.txkeys, beside the wallet file) did not open, or is no \
+             longer the file this wallet opened. Make it a file this wallet can read, then open \
+             the wallet again"
         }
         TxKeyUnstoredCause::Torn => {
             "a write to the transaction-key file (.txkeys) could not be undone. Open the wallet \
@@ -3219,7 +3221,8 @@ fn from_unstored_tx_key(err: &shekyl_engine_core::engine::TxKeyNotStored) -> Wal
             | T::TooManyRecords(_)
             | T::DamagedRecord { .. }
             | T::UnknownRecordVersion { .. }
-            | T::RecordRefused { .. } => tx_key_unstored(TxKeyUnstoredCause::Damaged),
+            | T::RecordRefused { .. }
+            | T::Changed => tx_key_unstored(TxKeyUnstoredCause::Damaged),
         },
     }
 }
@@ -6075,6 +6078,7 @@ mod tests {
             ),
             (N::Store(T::HeaderShort), "damaged", "did not open"),
             (N::Store(T::NotAStore), "damaged", "did not open"),
+            (N::Store(T::Changed), "damaged", "no longer the file"),
         ];
         for (err, cause, sentence) in cases {
             let mapped = from_unstored_tx_key(&err);

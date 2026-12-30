@@ -408,6 +408,125 @@ fn a_leftover_is_kept_only_when_it_is_this_wallets() {
     ));
 }
 
+/// A file that can be read and not written still opens, and its key is read.
+/// Red edit: require a writable open, so a `0400` backup is `damaged`.
+#[cfg(unix)]
+#[test]
+fn a_read_only_file_opens_and_its_key_is_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = store_path(dir.path());
+    store_with(dir.path(), 1);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).expect("chmod");
+    let opened = open(&path).expect("a readable file opens");
+    assert!(opened.present);
+    expect_key(&opened.store, 1);
+}
+
+/// An append writes only at the length last confirmed. A longer file was
+/// replaced; the write is refused and the replacement is left as it is.
+/// Red edit: seek to the remembered length and write there.
+#[test]
+fn an_append_refuses_a_file_whose_length_changed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = store_with(dir.path(), 1);
+    let path = store_path(dir.path());
+    let mut bytes = fs::read(&path).expect("read");
+    bytes.extend_from_slice(&[0; 10]);
+    fs::write(&path, &bytes).expect("replace");
+    assert!(matches!(
+        store.append(&keys(), &txid(2), &key(2)),
+        Err(TxKeyStoreError::Changed)
+    ));
+    assert_eq!(
+        fs::read(&path).expect("read"),
+        bytes,
+        "the replacement is untouched"
+    );
+}
+
+/// A file that appears where the store had none is extended, and the
+/// records it already held still open. Red edit: replace it with a fresh
+/// header.
+#[test]
+fn a_file_that_appears_is_extended_and_not_replaced() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = store_path(dir.path());
+    let mut absent = open(&path).expect("open").store;
+    drop(store_with(dir.path(), 1));
+    absent
+        .append(&keys(), &txid(2), &key(2))
+        .expect("extend the file that appeared");
+    let opened = open(&path).expect("reopen");
+    assert_eq!(opened.records, 2);
+    expect_key(&opened.store, 1);
+    expect_key(&opened.store, 2);
+}
+
+/// A file that appears and is not this store is left as it is. Red edit:
+/// replace it with a header.
+#[test]
+fn a_file_that_appears_and_is_not_a_store_is_left() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = store_path(dir.path());
+    let mut absent = open(&path).expect("open").store;
+    let bytes = b"not a transaction-key store, and long enough to read";
+    fs::write(&path, bytes).expect("plant");
+    assert!(matches!(
+        absent.append(&keys(), &txid(2), &key(2)),
+        Err(TxKeyStoreError::NotAStore)
+    ));
+    assert_eq!(fs::read(&path).expect("read"), bytes);
+    assert!(!absent.is_present());
+}
+
+/// A readable file whose last record is torn still opens. The tail is left
+/// when the file cannot be written, and the whole records still read.
+/// Red edit: fail the open, or cut a file that cannot be written.
+#[cfg(unix)]
+#[test]
+fn a_read_only_torn_tail_is_left_and_its_keys_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("tempdir");
+    drop(store_with(dir.path(), 1));
+    let path = store_path(dir.path());
+    let mut bytes = fs::read(&path).expect("read");
+    bytes.extend_from_slice(&[0x69; 50]);
+    fs::write(&path, &bytes).expect("tear");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).expect("chmod");
+    let opened = open(&path).expect("a readable file opens");
+    expect_key(&opened.store, 1);
+    if opened.dropped_torn {
+        // Running as root: the writable open cut the tail.
+        return;
+    }
+    assert_eq!(
+        fs::metadata(&path).expect("meta").len(),
+        u64::try_from(bytes.len()).expect("len")
+    );
+}
+
+/// A same-length file whose header is no longer this store's is refused
+/// before any byte is written over it.
+#[test]
+fn an_append_refuses_a_file_whose_header_changed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = store_with(dir.path(), 1);
+    let path = store_path(dir.path());
+    let mut bytes = fs::read(&path).expect("read");
+    bytes[0] = b'X';
+    fs::write(&path, &bytes).expect("replace");
+    assert!(matches!(
+        store.append(&keys(), &txid(2), &key(2)),
+        Err(TxKeyStoreError::NotAStore)
+    ));
+    assert_eq!(
+        fs::read(&path).expect("read"),
+        bytes,
+        "the replacement is untouched"
+    );
+}
+
 /// A write the disk refuses leaves the store as it was, and the next one
 /// lands after the last whole record.
 #[cfg(unix)]

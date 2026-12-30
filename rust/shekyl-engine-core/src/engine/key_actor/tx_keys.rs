@@ -16,9 +16,11 @@
 //!
 //! The file opens or not at the session's start, and the wallet opens
 //! either way: a file that does not open is `damaged`, and a wallet that
-//! has sent and has no file is `missing`. Each is said once, at open, and
-//! is the store's state in the wallet's status ([`TxKeysStatus`], IG-Q143).
-//! A wallet that has sent nothing has no file until its first send.
+//! has sent and has no file is `missing`. A file that can be read and not
+//! written still opens. Each is said once, at open, and is the store's
+//! state in the wallet's status ([`TxKeysStatus`], IG-Q143). A wallet that
+//! has sent nothing has no file until its first send. A write that leaves
+//! a file moves `missing` to `present`, whether or not the record landed.
 //!
 //! [`read`](TxKeysHeld::read) answers with a key, with absence, or with why
 //! the file cannot say. Whether the journal holds the send, and which proof
@@ -159,8 +161,9 @@ pub enum TxKeyNotStored {
 enum Session {
     /// The file opened, or the wallet has sent nothing and has no file yet.
     Present(TxKeyStoreFile),
-    /// The wallet had sent and had no file at open. The first stored key
-    /// moves this to [`Session::Present`].
+    /// The wallet had sent and had no file at open. A write that leaves a
+    /// file moves this to [`Session::Present`], whether or not the record
+    /// landed.
     Missing(TxKeyStoreFile),
     /// The file did not open. No write this session.
     Damaged,
@@ -231,20 +234,27 @@ impl TxKeysHeld {
         txid: &[u8; 32],
         key: &StoredTxKey,
     ) -> Result<(), TxKeyNotStored> {
-        let keys = &self.keys;
-        let file = match &mut self.session {
-            Session::Damaged => return Err(TxKeyNotStored::Damaged),
-            Session::Present(file) | Session::Missing(file) => file,
+        let (outcome, present) = {
+            let keys = &self.keys;
+            let file = match &mut self.session {
+                Session::Damaged => return Err(TxKeyNotStored::Damaged),
+                Session::Present(file) | Session::Missing(file) => file,
+            };
+            let outcome = file.append(keys, txid, key);
+            let present = file.is_present();
+            (outcome, present)
         };
-        file.append(keys, txid, key)?;
-        if matches!(self.session, Session::Missing(_)) {
+        // The file exists once its header is written, whether or not the
+        // record landed. `missing` is "there is no file", so a file that
+        // is there is present even when this send was refused.
+        if present && matches!(self.session, Session::Missing(_)) {
             let Session::Missing(file) = std::mem::replace(&mut self.session, Session::Damaged)
             else {
-                unreachable!("the append just ran against the missing file");
+                unreachable!("the session was missing");
             };
             self.session = Session::Present(file);
         }
-        Ok(())
+        outcome.map_err(TxKeyNotStored::from)
     }
 
     /// The key of the transaction `txid`, or its absence when the file is
