@@ -180,17 +180,18 @@ impl Actor for KeyActor {
         Ok(ControlFlow::Break(ActorStopReason::Panicked(err)))
     }
 
-    /// Defense-in-depth wipe at stop. The blob's `ZeroizeOnDrop` also runs when
-    /// the actor struct drops at task-end; the explicit wipe here makes the
-    /// zeroization point observable at fail-stop and is idempotent with the
-    /// drop-glue wipe (the standard double-wipe pattern, harmless on already-
-    /// zero bytes).
+    /// Defense-in-depth wipe at stop. The blob's and the hedge key's
+    /// destructors also run when the actor struct drops at task-end; the
+    /// explicit wipe here makes the zeroization point observable at
+    /// fail-stop and is idempotent with the drop-glue wipe (the standard
+    /// double-wipe pattern, harmless on already-zero bytes).
     async fn on_stop(
         &mut self,
         _actor_ref: WeakActorRef<Self>,
         _reason: ActorStopReason,
     ) -> Result<(), Self::Error> {
         self.local.wipe();
+        self.hedge.wipe();
         Ok(())
     }
 }

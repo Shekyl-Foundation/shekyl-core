@@ -233,6 +233,11 @@ impl<const N: usize> SaltForKey<N> {
     pub fn as_bytes(&self) -> &[u8; N] {
         self.0.as_array()
     }
+
+    /// Wipe the key in place. Drop wipes it again.
+    pub(crate) fn wipe(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
 }
 
 impl SaltForKey<32> {

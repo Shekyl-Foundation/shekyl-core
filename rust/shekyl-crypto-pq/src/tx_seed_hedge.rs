@@ -81,7 +81,8 @@ pub const SPEND_INTENT: IdDomain<3> = IdDomain::new(b"shekyl/tx-spend-intent-v1"
 pub const SPEND_INTENT_OUTPUT: IdDomain<2> = IdDomain::new(b"shekyl/tx-spend-intent-output-v1");
 
 /// The key owner's hedge key (module docs). Moved, never copied: no
-/// `Clone`, no `Debug` bytes, wiped on drop.
+/// `Clone`, no `Debug` bytes. [`TxSeedHedgeKey::wipe`] clears it in place,
+/// and drop clears it again.
 pub struct TxSeedHedgeKey(SaltForKey<32>);
 
 impl core::fmt::Debug for TxSeedHedgeKey {
@@ -116,6 +117,12 @@ impl TxSeedHedgeKey {
     /// The key, for [`hedged_seed`].
     pub(crate) fn key(&self) -> &SaltForKey<32> {
         &self.0
+    }
+
+    /// Wipe the key in place. The key owner's stop calls this; drop wipes
+    /// the same bytes again.
+    pub fn wipe(&mut self) {
+        self.0.wipe();
     }
 }
 

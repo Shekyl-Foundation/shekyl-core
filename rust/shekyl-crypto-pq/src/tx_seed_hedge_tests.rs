@@ -35,6 +35,19 @@ fn base() -> SpendIntent {
     intent(&NET, &[[1; 32], [2; 32]], &[(PAYEE_A, 5), (PAYEE_B, 6)], 9)
 }
 
+/// The stop hook's wipe clears the key. Drop clears it again.
+#[test]
+fn wiping_the_hedge_key_clears_it() {
+    let mut hedge = TxSeedHedgeKey::derive(&[0x11; MASTER_SEED_BYTES], Network::Regtest);
+    assert_ne!(
+        hedge.key().as_bytes(),
+        &[0; 32],
+        "a derived key is not zero"
+    );
+    hedge.wipe();
+    assert_eq!(hedge.key().as_bytes(), &[0; 32]);
+}
+
 /// A repeated draw: each intent still gets its own seed.
 #[test]
 fn a_repeated_draw_gives_each_spend_its_own_seed() {
