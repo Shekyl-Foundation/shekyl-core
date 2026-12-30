@@ -150,7 +150,7 @@ pub(super) async fn a_restart_is_held_until_the_daemon_follows_the_chain(
     daemon: &RegtestDaemon,
     partner: &mut Partner,
     arc: &Arc<RwLock<crate::Engine<crate::SoloSigner>>>,
-    tor_file: &crate::TorFile,
+    options: &crate::ServingOptions,
     p_slot: shekyl_types::PSlot,
 ) {
     /// Longer than any launch standoff draw and the persona's Tor reaching
@@ -166,7 +166,7 @@ pub(super) async fn a_restart_is_held_until_the_daemon_follows_the_chain(
 
     partner.leave(daemon).await;
     let alarms = arc.read().await.operator_alarms();
-    let cadence = crate::Engine::start_cadence(arc, tor_file).await;
+    let cadence = crate::Engine::start_cadence(arc, options).await;
     let held = OperatorAlarm::ServingHeld {
         cause: HoldCause::NoPeers,
     };

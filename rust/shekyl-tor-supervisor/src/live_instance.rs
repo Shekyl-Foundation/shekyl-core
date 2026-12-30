@@ -226,7 +226,7 @@ impl LiveInstance {
             .expect("the forward listener");
         let at = listener.local_addr().expect("the forward address");
         let forward = tokio::spawn(forward(listener, nonces.clone(), poster, heard_tx.clone()));
-        owner.forward(at);
+        owner.forward(crate::Forward::Loopback(at));
         let binary = launch_binary();
         let start = Start {
             host: LiveHost {

@@ -647,7 +647,7 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     let legs: Vec<Box<dyn CadenceLeg>> = production_legs(
         dead,
         &crate::engine::sync::SyncPort::default(),
-        &crate::TorFile::discover(),
+        &crate::ServingOptions::new(crate::TorFile::discover(), crate::ServeSocketPlace::Session),
         &ServingSlot::default(),
         &Arc::new(OperatorAlarms::new()),
         &crate::engine::body_reconcile::ShardAlarms::default(),
@@ -710,7 +710,7 @@ async fn only_the_production_sync_leg_follows_the_top() {
     let mut legs = production_legs(
         dead,
         &crate::engine::sync::SyncPort::default(),
-        &crate::TorFile::discover(),
+        &crate::ServingOptions::new(crate::TorFile::discover(), crate::ServeSocketPlace::Session),
         &ServingSlot::default(),
         &Arc::new(OperatorAlarms::new()),
         &crate::engine::body_reconcile::ShardAlarms::default(),

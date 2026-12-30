@@ -29,7 +29,10 @@
 #     `#[ignore]`d two-process test on the Unix entries: a `shekyld` built
 #     from this tree and a persona's serving task, each on its own Tor; a
 #     kill of either leaves the other alone, and the persona's endpoint
-#     outlives its Tor.
+#     outlives its Tor. A reader on a Tor of its own reads the persona's
+#     shard through its onion, over the Unix serve socket, before the
+#     persona's Tor is killed, and another after its next one
+#     (SERVE_TARGET_SOCKET.md §5.4).
 #
 # The live tests bootstrap against the real Tor network, which times out now
 # and then from a runner. scripts/ci/run_live_tor_tests.sh retries a step once
@@ -93,7 +96,8 @@ jobs:
     # isolation and durable-directory tests, which add up to about 15 min of
     # bootstraps (three instances in child processes, then two starts). The
     # persona step adds a debug `shekyld` and `shekyl-engine-core`'s test
-    # build, and a run of 340 to 730 s on a build VM (four bootstraps).
+    # build, and a run of 340 to 730 s on a build VM (four bootstraps),
+    # plus the two readers' Tors and their reads.
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -389,10 +393,12 @@ jobs:
         # from this tree with its managed Tor and onion, and a persona's
         # serving task with its own, in two processes. Both onions are
         # confirmed by their own probes; killing either Tor leaves the
-        # other's row and Tor alone; the persona's endpoint keeps its port
-        # and is confirmed again through its next Tor. The test names a Tor
-        # by its command line, so it is `cfg(unix)` and Windows has no
-        # entry here. Named, so a rename cannot drop it silently.
+        # other's row and Tor alone; the persona's endpoint keeps its socket
+        # and is confirmed again through its next Tor. After each
+        # confirmation a reader on a Tor of its own reads the persona's
+        # shard through its onion (SERVE_TARGET_SOCKET.md §5.4). The test
+        # names a Tor by its command line, so it is `cfg(unix)` and Windows
+        # has no entry here. Named, so a rename cannot drop it silently.
         if: runner.os != 'Windows'
         run: |
           set -o pipefail

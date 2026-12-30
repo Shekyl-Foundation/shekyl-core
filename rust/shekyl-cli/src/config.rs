@@ -1297,7 +1297,10 @@ mod tests {
             },
             auth: AuthConfig::Disabled,
             kdf: shekyl_crypto_pq::wallet_envelope::KdfParams::default(),
-            tor_file: TorFile::discover(),
+            serving: shekyl_wallet_rpc::server::ServingOptions::new(
+                TorFile::discover(),
+                shekyl_wallet_rpc::server::ServeSocketPlace::Session,
+            ),
         };
         for start in ["first", "restarted"] {
             let server = runtime

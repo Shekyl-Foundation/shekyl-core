@@ -465,11 +465,10 @@ pub struct TenantState {
     pub network: shekyl_engine_core::Network,
     /// The daemon target every wallet connects to.
     pub daemon: DaemonTarget,
-    /// The `tor-file` option: the Tor binary a serving wallet runs, resolved
-    /// once when the server read its options. Unset is
-    /// [`TorFile::discover`](shekyl_engine_core::TorFile::discover), which
-    /// the caller passes.
-    pub tor_file: shekyl_engine_core::TorFile,
+    /// The serving host's options, resolved once when the server read its
+    /// own: the Tor binary a serving wallet runs and the directory its
+    /// serving socket goes in ([`shekyl_engine_core::ServingOptions`]).
+    pub serving: shekyl_engine_core::ServingOptions,
     /// The single tenant (Phase 4b).
     pub tenant: Tenant,
     /// Set once the server starts its graceful shutdown. A request waiting
@@ -482,9 +481,9 @@ pub struct TenantState {
 
 impl TenantState {
     /// Tenant state for one process: wallets in `wallet_dir` on `network`,
-    /// talking to `daemon`, serving with `tor_file`.
+    /// talking to `daemon`, serving with `serving`.
     ///
-    /// `tor_file` is required. An absent option is
+    /// `serving` is required. An absent `tor-file` is
     /// [`TorFile::discover`](shekyl_engine_core::TorFile::discover) at the
     /// call site, so a host that read a path and did not hand it over does
     /// not compile.
@@ -492,13 +491,13 @@ impl TenantState {
         wallet_dir: PathBuf,
         network: shekyl_engine_core::Network,
         daemon: DaemonTarget,
-        tor_file: shekyl_engine_core::TorFile,
+        serving: shekyl_engine_core::ServingOptions,
     ) -> Self {
         Self {
             wallet_dir,
             network,
             daemon,
-            tor_file,
+            serving,
             tenant: Tenant::new(),
             stopping: std::sync::Arc::new(tokio::sync::watch::Sender::new(false)),
         }

@@ -83,6 +83,8 @@ use super::framing::{
     ControlReply, Framed, FramingError, ReplyBudget, ReplyFramer, ORDINARY_REPLY_BYTES,
 };
 use super::launch;
+#[cfg(unix)]
+use super::onion::UnixAddOnion;
 use super::onion::{AddOnion, ServiceId};
 use super::safecookie::verify_server_hash;
 use super::vanguards::{HsLayerPins, RelayFingerprint};
@@ -432,8 +434,12 @@ pub enum Command {
     /// `ADD_ONION ED25519-V3:<key> …` — publish a v3 onion service.
     /// Built from typed parts, so it cannot render a malformed line;
     /// see [`onion`](super::onion) for why that is a type property here rather
-    /// than a validation.
+    /// than a validation. Every port is a loopback TCP target.
     AddOnion(AddOnion),
+    /// `ADD_ONION` whose one port is a Unix socket. A TCP port cannot be
+    /// added to it (`SERVE_TARGET_SOCKET.md` `SH-4`).
+    #[cfg(unix)]
+    AddOnionUnix(UnixAddOnion),
     /// `DEL_ONION <service-id>` — tear the service down. Issued on the actor's
     /// shutdown path as well as on demand.
     DelOnion(ServiceId),
@@ -554,6 +560,8 @@ impl Command {
             Self::SetEvents(events) => ("SETEVENTS", events),
             // Infallible by construction — no validation step exists to fail.
             Self::AddOnion(add) => return Ok(add.to_wire_line()),
+            #[cfg(unix)]
+            Self::AddOnionUnix(add) => return Ok(add.to_wire_line()),
             Self::DelOnion(id) => return Ok(Zeroizing::new(format!("DEL_ONION {}", id.as_str()))),
             Self::HsFetch(id) => return Ok(Zeroizing::new(format!("HSFETCH {}", id.as_str()))),
             Self::HsFetchFrom { service, server } => {
@@ -1674,6 +1682,8 @@ impl Message<Command> for TorControlClient {
         let in_flight = InFlight {
             kind: match &cmd {
                 Command::AddOnion(_) => PendingKind::AddOnion,
+                #[cfg(unix)]
+                Command::AddOnionUnix(_) => PendingKind::AddOnion,
                 _ => PendingKind::Plain,
             },
             bulk: cmd.needs_bulk_reply(),

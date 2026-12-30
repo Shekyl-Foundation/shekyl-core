@@ -1,0 +1,13 @@
+rate 7000 ns1 bytes 3000000 seconds 448.6 rate 6687 longest_gap 1.08
+rate 7000 ns2 bytes 3000000 seconds 449.1 rate 6679 longest_gap 1.08
+rate 7000 ns3 bytes 3000000 seconds 449.5 rate 6674 longest_gap 1.08
+rate 7000 ns4 bytes 3000000 seconds 449.4 rate 6676 longest_gap 1.08
+rate 7000 ns5 bytes 3000000 seconds 448.8 rate 6684 longest_gap 1.08
+rate 7000 ns6 bytes 3000000 seconds 449.0 rate 6682 longest_gap 1.08
+rate 5000 ns1 bytes 3000000 seconds 628.7 rate 4772 longest_gap 1.51  (first check)
+rate 5000 ns2 bytes 3000000 seconds 628.7 rate 4772 longest_gap 5.88  (first check)
+rate 5000 ns3 bytes 3000000 seconds 628.8 rate 4771 longest_gap 1.51  (first check)
+rate 5000 ns4 bytes 3000000 seconds 628.8 rate 4771 longest_gap 1.51  (first check)
+rate 5000 ns5 bytes 3000000 seconds 629.3 rate 4767 longest_gap 1.51  (first check)
+rate 5000 ns6 bytes 3000000 seconds 628.6 rate 4773 longest_gap 1.51  (first check)
+rate 5000 ns2 bytes 3000000 seconds 629.0 rate 4769 longest_gap 1.51  (ns2 again, after its 5.88 s gap)

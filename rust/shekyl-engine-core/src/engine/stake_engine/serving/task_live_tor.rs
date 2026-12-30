@@ -6,7 +6,8 @@
 //! The persona's onion on a real Tor.
 //!
 //! Two runs, both ignored: a daemon and a persona, each on its own Tor,
-//! which `tor-pin-verify` runs by its full name on its Unix entries; and
+//! with the persona's shard read from outside through its onion, which
+//! `tor-pin-verify` runs by its full name on its Unix entries; and
 //! the floor-device falsifier that prints the persona's reachability for an
 //! outside dialer. A third, a Tor restart that leaves the tip alone, is a
 //! function here and a test in the regtest harness. The serving task's
@@ -23,7 +24,16 @@ use shekyl_operator_alarm::{AlarmCondition, Arming, OperatorAlarms};
 use super::super::spawn_serving_task;
 use super::{claim, immediate, pinner, serving_identity, site, store_path};
 #[cfg(unix)]
-use super::{host_is_up, transport_alarm};
+use super::{host_is_up, transport_alarm, BEYOND_THIS_SUITE};
+#[cfg(unix)]
+use crate::engine::stake_engine::serving::task::{SERVING_MAX_STREAMS, SERVING_VIRTUAL_PORT};
+#[cfg(unix)]
+use shekyl_p_host::PersonaServing;
+#[cfg(unix)]
+use shekyl_p_loopback::{
+    fixture_body, fixture_expectation, DiscardTxs, FetchError, FetchTarget, PFetchClient,
+    RequestHeader, ServingEndpoint, FIXTURE_SHARD_ID,
+};
 
 /// How long the persona's onion may take to read confirmed on real Tor: a
 /// bootstrap, a publish, the probe's wait and its bound, and the directory
@@ -36,6 +46,210 @@ const PERSONA_CONFIRM_LIMIT: Duration = Duration::from_secs(900);
 /// that it did not move.
 #[cfg(unix)]
 const UNDISTURBED_FOR: Duration = Duration::from_secs(60);
+
+/// The persona's slot: the one the fixture lane claims ([`claim`]).
+#[cfg(unix)]
+const PERSONA_SLOT: u32 = 0;
+
+/// The tip the persona's cache is stamped at, and the anchor a reader
+/// sends: the pass depth below it, as a requester anchors.
+#[cfg(unix)]
+const STAMPED_TIP: u64 = 9_000;
+
+/// Reads from outside that may complete no exchange before one fails the
+/// test. The persona's own probe has confirmed the onion, so the outside
+/// Tor's first read can still be waiting on the descriptor; a read that
+/// gets a head and then fails is never tried again.
+#[cfg(unix)]
+const READ_ATTEMPTS: u32 = 3;
+
+/// The pause between those reads.
+#[cfg(unix)]
+const READ_PAUSE: Duration = Duration::from_secs(10);
+
+/// The persona's body store, counting the shards the endpoint opens: the
+/// endpoint opens the shard once for each read it answers, so a count
+/// that rose is a read that reached it.
+#[cfg(unix)]
+struct CountedBodies {
+    store: shekyl_p_store::BodyStore,
+    opens: Arc<std::sync::atomic::AtomicU64>,
+}
+
+#[cfg(unix)]
+impl shekyl_p_host::HeldShardSource for CountedBodies {
+    fn open_shard(
+        &self,
+        shard_id: shekyl_types::ShardId,
+    ) -> Result<Option<shekyl_p_store::HeldShard>, shekyl_p_host::ProviderError> {
+        self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        shekyl_p_host::HeldShardSource::open_shard(&self.store, shard_id)
+    }
+
+    fn read_chunk(
+        &self,
+        held: &shekyl_p_store::HeldShard,
+        index: u32,
+    ) -> Result<Vec<u8>, shekyl_p_host::ProviderError> {
+        shekyl_p_host::HeldShardSource::read_chunk(&self.store, held, index)
+    }
+
+    fn report_fault(&self, held: &shekyl_p_store::HeldShard) {
+        shekyl_p_host::HeldShardSource::report_fault(&self.store, held);
+    }
+}
+
+/// A persona that holds the fixture shard and signs with its resident
+/// receipt key, and what a reader from outside needs to read it.
+#[cfg(unix)]
+struct ServedShard {
+    /// The persona's onion and the receipt key its bond would publish.
+    target: FetchTarget,
+    opens: Arc<std::sync::atomic::AtomicU64>,
+    /// Where the persona's serve socket is bound.
+    socket_dir: std::path::PathBuf,
+    /// The stake engine that holds the receipt key.
+    _stake: crate::engine::stake_engine::handle::StakeEngineHandle,
+}
+
+#[cfg(unix)]
+fn serving_the_fixture_shard(
+    sockets: &crate::engine::test_support::TestServing,
+) -> (PersonaServing, ServedShard) {
+    use crate::engine::stake_engine::receipt_test_fixtures::slot;
+    use crate::engine::stake_engine::serving::receipt_key::ResidentReceiptKey;
+    use crate::engine::stake_engine::test_fixtures::{derive_bundle, spawn_over};
+
+    let stake = spawn_over(&[PERSONA_SLOT], &[PERSONA_SLOT], Some(PERSONA_SLOT));
+    let keypair = shekyl_onion_key::OnionKeypair::ephemeral().expect("OS CSPRNG");
+    let endpoint = ServingEndpoint::from_record_bytes(keypair.public_key());
+    let store =
+        shekyl_p_store::BodyStore::open_ephemeral(shekyl_p_store::StoreKey::from_bytes([0x7e; 32]))
+            .expect("ephemeral body store");
+    store
+        .put_shard(
+            shekyl_types::ShardId::from_raw(FIXTURE_SHARD_ID),
+            &fixture_body(),
+        )
+        .expect("hold the fixture shard");
+    let opens = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let tip = Arc::new(shekyl_p_host::DaemonTipCache::new(BEYOND_THIS_SUITE));
+    tip.stamp_synced(shekyl_types::BlockHeight::from_raw(STAMPED_TIP));
+    let socket_place = sockets.options().socket_place;
+    let socket_dir = match &socket_place {
+        shekyl_p_host::ServeSocketPlace::Named(dir) => dir.clone(),
+        other => panic!("the test's socket place is a directory of its own: {other:?}"),
+    };
+    let persona = PersonaServing {
+        slot: slot(PERSONA_SLOT),
+        identity: shekyl_p_host::OnionIdentity::from_keypair(keypair),
+        virtual_port: SERVING_VIRTUAL_PORT,
+        max_streams: SERVING_MAX_STREAMS,
+        key: ResidentReceiptKey::new(&stake, slot(PERSONA_SLOT)),
+        tip,
+        bodies: Arc::new(CountedBodies {
+            store,
+            opens: Arc::clone(&opens),
+        }),
+        network_name: shekyl_network::Network::Regtest.name_id(),
+        socket_place,
+    };
+    let served = ServedShard {
+        target: FetchTarget {
+            endpoint,
+            verifying_key: derive_bundle(PERSONA_SLOT).serving.receipt_sign_pk.clone(),
+        },
+        opens,
+        socket_dir,
+        _stake: stake,
+    };
+    (persona, served)
+}
+
+/// The serve sockets in `dir`: the files named as the endpoint names its
+/// socket that are sockets.
+#[cfg(unix)]
+fn serve_sockets(dir: &std::path::Path) -> usize {
+    use std::os::unix::fs::FileTypeExt;
+    std::fs::read_dir(dir)
+        .expect("read the socket directory")
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.starts_with("shekyl-serve-")
+                && name.ends_with(".sock")
+                && entry.file_type().is_ok_and(|kind| kind.is_socket())
+        })
+        .count()
+}
+
+/// **A reader outside reads the persona's shard through its onion, over
+/// the serve socket** (`SERVE_TARGET_SOCKET.md` §5.4). The reader is the
+/// daemon's fetch client, dialling through a Tor the wallet does not own.
+/// It checks the head, every body byte against the shard's rows, and the
+/// envelope's countersignature under the persona's receipt key, as it
+/// checks any response, over any transport. The persona serves on one Unix
+/// socket in its directory, and its endpoint opened the shard for the
+/// read.
+#[cfg(unix)]
+async fn reads_the_shard(
+    outside: &crate::engine::regtest_e2e::outside_tor::OutsideTor,
+    served: &ServedShard,
+    through: &str,
+) {
+    use std::sync::atomic::Ordering;
+
+    let reader = PFetchClient::new(outside.socks);
+
+    assert_eq!(
+        serve_sockets(&served.socket_dir),
+        1,
+        "the persona serves on one Unix socket in its directory, {through}"
+    );
+    let opened = served.opens.load(Ordering::SeqCst);
+    let anchor = STAMPED_TIP - shekyl_archival_retention::PASS_ANCHOR_DEPTH_BLOCKS.to_raw();
+    for attempt in 1..=READ_ATTEMPTS {
+        let header = RequestHeader::fresh(
+            shekyl_types::BlockHeight::from_raw(anchor),
+            shekyl_types::BlockHash::from_bytes([0xa5; 32]),
+        )
+        .expect("the OS random source");
+        let fetched = reader
+            .fetch_timed(
+                &served.target,
+                &header,
+                &fixture_expectation(FIXTURE_SHARD_ID),
+                Arc::new(DiscardTxs),
+            )
+            .await;
+        match fetched.outcome {
+            Ok(shard) => {
+                assert_eq!(shard.shard_id().to_raw(), FIXTURE_SHARD_ID);
+                assert!(
+                    served.opens.load(Ordering::SeqCst) > opened,
+                    "the read {through} was answered, and the endpoint never opened the shard"
+                );
+                eprintln!(
+                    "a reader outside read shard {FIXTURE_SHARD_ID} {through}, attempt {attempt}, \
+                     dial {:?}, head {:?}, total {:?}",
+                    fetched.times.dial, fetched.times.head, fetched.times.total
+                );
+                return;
+            }
+            Err(e @ FetchError::Stall(_))
+                if fetched.times.head.is_none() && attempt < READ_ATTEMPTS =>
+            {
+                eprintln!("a read {through} completed no exchange ({e}); again");
+                tokio::time::sleep(READ_PAUSE).await;
+            }
+            Err(e) => panic!(
+                "a reader outside could not read the persona's shard {through}, attempt \
+                 {attempt} of {READ_ATTEMPTS}: {e}\nthe reader's Tor log, its end:\n{}",
+                outside.log_tail()
+            ),
+        }
+    }
+}
 
 /// Whether the onion row is armed with nothing live: the persona's own
 /// probe came back through its onion and the directories hold its
@@ -190,14 +404,32 @@ async fn await_onion_row(alarms: &OperatorAlarms, confirmed: bool, limit: Durati
 /// 3. The daemon's Tor is killed. The persona's row stays confirmed and
 ///    its Tor is still there; the daemon's onion comes back.
 ///
+/// After step 1 a reader outside reads the persona's shard through its
+/// onion, on a Tor that neither side owns ([`reads_the_shard`];
+/// `SERVE_TARGET_SOCKET.md` §5.4): the onion forwards to the Unix serve
+/// socket. After step 2 a second reader, on a Tor started once the
+/// persona's next Tor has confirmed the onion, reads it again: the same
+/// socket, through the next Tor. When the persona stops, its socket is
+/// gone.
+///
+/// The second read is not the first reader's. A reader that read the onion
+/// before the restart holds the descriptor the killed Tor published, and
+/// its introduction points refuse the next Tor's onion: the reader is
+/// refused at each, fetches the descriptor again and then reads. On a
+/// build VM its dial took from 6.5 s to past three 60 s dials
+/// (2026-12-29). It is the Tor client's, over a Unix or a TCP target
+/// alike, and it is not what this test asserts.
+///
 /// Fails if a kill named by one root reaches the other's Tor, if either
-/// side's verdict moves when the other's Tor dies, or if the persona's
+/// side's verdict moves when the other's Tor dies, if the persona's
 /// endpoint goes with its Tor (the onion would publish and its probe
-/// never arrive).
+/// never arrive), or if a reader outside cannot read the shard through
+/// the onion, after either Tor.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "live: requires SHEKYLD_BIN and a pinned Tor via SHEKYL_TEST_TOR_BINARY; two Tors, four bootstraps, network"]
+#[ignore = "live: requires SHEKYLD_BIN and a pinned Tor via SHEKYL_TEST_TOR_BINARY; four Tors, six bootstraps, network"]
 async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
+    use crate::engine::regtest_e2e::outside_tor::OutsideTor;
     use crate::engine::regtest_e2e::RegtestDaemon;
     use shekyl_tor_control_client::outside_kill::kill_tor_named_by;
 
@@ -206,11 +438,13 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
     let daemon_root = daemon.tor_root();
 
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let wallet = dir.path().join("wallet");
     let persona_root = dir.path().join("wallet.tor");
-    let tor_file =
-        crate::engine::stake_engine::serving::tor_config::TorFile::from_option(Some(tor_binary))
-            .expect("the pinned Tor is a file");
+    let tor_file = crate::engine::stake_engine::serving::tor_config::TorFile::from_option(Some(
+        tor_binary.clone(),
+    ))
+    .expect("the pinned Tor is a file");
     let tor =
         crate::engine::stake_engine::serving::tor_config::tor_service_config(&wallet, &tor_file)
             .expect("a private directory");
@@ -220,13 +454,14 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
     );
 
     let alarms = Arc::new(OperatorAlarms::new());
+    let (persona, served) = serving_the_fixture_shard(&sockets);
     let handle = spawn_serving_task(
         tor,
-        serving_identity(),
+        persona,
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site(store_path()),
+        site(store_path(), &alarms),
         claim(),
     );
     assert!(
@@ -243,6 +478,10 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
     )
     .await;
     assert_eq!(daemon.onion_state().await.as_deref(), Some("reachable"));
+
+    // A reader outside reads the shard through the onion.
+    let outside = OutsideTor::start(&tor_binary).await;
+    reads_the_shard(&outside, &served, "through the persona's first Tor").await;
 
     // 2. The persona's Tor dies. The endpoint stays and the onion returns.
     assert!(
@@ -281,6 +520,9 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
         Some("reachable"),
         "the daemon's onion moved while the persona's Tor came back"
     );
+    drop(outside);
+    let after = OutsideTor::start(&tor_binary).await;
+    reads_the_shard(&after, &served, "through the persona's next Tor").await;
 
     // 3. The daemon's Tor dies. The persona does not move.
     assert!(
@@ -311,6 +553,11 @@ async fn a_persona_and_a_daemon_each_keep_their_own_tor() {
     assert!(
         !kill_tor_named_by(&persona_root),
         "the persona's Tor outlived its host's shutdown"
+    );
+    assert_eq!(
+        serve_sockets(&served.socket_dir),
+        0,
+        "the persona's serve socket outlived its host's shutdown"
     );
 }
 
@@ -352,6 +599,7 @@ pub(crate) async fn a_tor_restart_leaves_the_tip_alone(tor_binary: std::path::Pa
     const ASK_SEEN: Duration = Duration::from_secs(1);
 
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let wallet = dir.path().join("wallet");
     let persona_root = dir.path().join("wallet.tor");
     let tor_file =
@@ -363,7 +611,7 @@ pub(crate) async fn a_tor_restart_leaves_the_tip_alone(tor_binary: std::path::Pa
 
     let alarms = Arc::new(OperatorAlarms::new());
     let (source, feed) = tip_channel();
-    let serving = serving_identity();
+    let serving = serving_identity(&sockets);
     let tip = Arc::clone(&serving.tip);
     let stamped = tip.height();
     assert!(stamped.is_some(), "the fixture's cache holds a stamp");
@@ -373,7 +621,7 @@ pub(crate) async fn a_tor_restart_leaves_the_tip_alone(tor_binary: std::path::Pa
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        super::site_fed(store_path(), Admission::for_test(), feed),
+        super::site_fed(store_path(), Admission::for_test(), feed, &alarms),
         claim(),
     );
     assert!(
@@ -508,6 +756,7 @@ async fn a_persona_prints_its_reachability_for_an_outside_dialer() {
             .try_init(),
     );
     let dir = tempfile::tempdir().expect("tmp");
+    let sockets = crate::engine::test_support::TestServing::new();
     let tor_file =
         crate::engine::stake_engine::serving::tor_config::TorFile::from_option(Some(tor_binary))
             .expect("the pinned Tor is a file");
@@ -516,7 +765,7 @@ async fn a_persona_prints_its_reachability_for_an_outside_dialer() {
         &tor_file,
     )
     .expect("a private directory");
-    let serving = serving_identity();
+    let serving = serving_identity(&sockets);
     // The address is printed because the dialer needs it. It is this run's
     // own: a key minted above for the test and never used again.
     println!(
@@ -538,7 +787,7 @@ async fn a_persona_prints_its_reachability_for_an_outside_dialer() {
         pinner(false),
         Arc::clone(&alarms),
         immediate(),
-        site(store_path()),
+        site(store_path(), &alarms),
         claim(),
     );
     let ends = tokio::time::Instant::now() + Duration::from_secs(seconds);

@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use shekyl_types::BlockHeight;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 
 use super::{filler, FixtureProvider, PServeEndpoint, MAX_INFLIGHT, OWN_HEIGHT};
 use crate::countersign::{PassSigner, TestReceiptKeySigner};
@@ -52,25 +51,30 @@ impl Heard {
 }
 
 /// An endpoint holding shard 0, with a probe table and a recording sink.
-async fn bind_with_probes() -> (PServeEndpoint, Arc<ProbeTable>, Arc<Heard>) {
+async fn bind_with_probes() -> (
+    crate::test_support::TestEndpoint,
+    Arc<ProbeTable>,
+    Arc<Heard>,
+) {
     let signer: Arc<dyn PassSigner> = Arc::new(TestReceiptKeySigner::ephemeral(
         BlockHeight::from_raw(OWN_HEIGHT),
     ));
     let table = ProbeTable::new();
     let heard = Arc::new(Heard::default());
-    let endpoint = PServeEndpoint::bind_with_probes(
+    let endpoint = crate::test_support::bind_with_probes(
         FixtureProvider::new([(0, filler(128, 5))]),
         signer,
         Probes::new(Arc::clone(&table), Arc::clone(&heard) as Arc<dyn ProbeSink>),
     )
-    .await
-    .expect("bind");
+    .await;
     (endpoint, table, heard)
 }
 
 /// Write `head`, then read to the close.
 async fn send(endpoint: &PServeEndpoint, head: &[u8]) -> Vec<u8> {
-    let mut stream = TcpStream::connect(endpoint.addr()).await.expect("connect");
+    let mut stream = crate::test_support::connect(endpoint.target())
+        .await
+        .expect("connect");
     stream.write_all(head).await.expect("write");
     let mut out = Vec::new();
     stream
@@ -148,20 +152,22 @@ async fn a_probe_meets_the_cap_like_any_caller() {
     // Hold every permit: a connection that sends no head keeps one until
     // the read bound. The cap is full once a connection with no head is
     // refused.
-    let mut held: Vec<TcpStream> = Vec::new();
+    let mut held: Vec<crate::test_support::TestStream> = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let mut full = false;
     while tokio::time::Instant::now() < deadline && !full {
         while held.len() < MAX_INFLIGHT {
             held.push(
-                TcpStream::connect(endpoint.addr())
+                crate::test_support::connect(endpoint.target())
                     .await
                     .expect("connect hold"),
             );
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
         let before = endpoint.refused_count();
-        let mut canary = TcpStream::connect(endpoint.addr()).await.expect("connect");
+        let mut canary = crate::test_support::connect(endpoint.target())
+            .await
+            .expect("connect");
         let mut out = Vec::new();
         tokio::time::timeout(Duration::from_millis(100), canary.read_to_end(&mut out))
             .await
@@ -176,7 +182,9 @@ async fn a_probe_meets_the_cap_like_any_caller() {
     assert!(full, "the cap was never reached");
 
     let before = endpoint.refused_count();
-    let mut stream = TcpStream::connect(endpoint.addr()).await.expect("connect");
+    let mut stream = crate::test_support::connect(endpoint.target())
+        .await
+        .expect("connect");
     // A refused connection may be closed before or while this is written;
     // either way nothing comes back.
     stream.write_all(&probe_request(&NONCE)).await.ok();
@@ -197,7 +205,9 @@ async fn a_probe_meets_the_cap_like_any_caller() {
     while heard.marks().is_empty() && tokio::time::Instant::now() < deadline {
         // Still refused at accept until a permit is back: such a close can
         // reset this write or read, and that is no failure here.
-        let mut stream = TcpStream::connect(endpoint.addr()).await.expect("connect");
+        let mut stream = crate::test_support::connect(endpoint.target())
+            .await
+            .expect("connect");
         stream.write_all(&probe_request(&NONCE)).await.ok();
         let mut out = Vec::new();
         tokio::time::timeout(Duration::from_secs(2), stream.read_to_end(&mut out))
@@ -233,7 +243,11 @@ async fn every_head_read_is_heard_once() {
     assert!(served.starts_with(b"HTTP/1.1 200"), "{served:?}");
     assert_eq!(heard.requests(), 2, "a served request is heard");
 
-    drop(TcpStream::connect(endpoint.addr()).await.expect("connect"));
+    drop(
+        crate::test_support::connect(endpoint.target())
+            .await
+            .expect("connect"),
+    );
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(heard.requests(), 2, "no head, nothing heard");
     assert_eq!(heard.marks(), [MARK]);

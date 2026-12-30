@@ -33,7 +33,6 @@
 //! the host awaits [`Instance::run`].
 
 use std::collections::VecDeque;
-use std::net::SocketAddr;
 use std::sync::Arc;
 
 use shekyl_draw_rng::RelayRng;
@@ -373,7 +372,7 @@ struct Drive<H: InstanceHost, B: Beside> {
     /// The deadline's producer.
     timer: Timer,
     /// The zone host's forward listener, once bound.
-    forward: Option<SocketAddr>,
+    forward: Option<inbox::Forward>,
     /// The onion's ports.
     ports: OnionPorts,
     /// The host's free-space probe, for the pre-spawn space check.
