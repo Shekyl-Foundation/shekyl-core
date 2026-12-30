@@ -52,7 +52,7 @@ use shekyl_crypto_hash::cshake256_32;
 use shekyl_heap_secret::HeapSecret;
 
 use crate::account::{Network, SaltForKey, MASTER_SEED_BYTES};
-use crate::tx_key::{StoredTxKey, TX_KEY_LEN};
+use crate::tx_key::{RandomnessUnavailable, StoredTxKey, TX_KEY_LEN};
 
 /// HKDF-SHA-512 info of the seal key, under `salt_for(network)` over the
 /// master seed.
@@ -209,18 +209,22 @@ impl TxKeyStoreKeys {
 
     /// Seal `key`, the key of transaction `txid`, for a record of
     /// `record_version` in the file bound by `binding`. Each call draws a
-    /// fresh nonce.
-    #[must_use]
+    /// fresh nonce from the OS.
+    ///
+    /// # Errors
+    ///
+    /// [`RandomnessUnavailable`] when the OS random source fails. No
+    /// stand-in nonce is used: a repeated XChaCha20-Poly1305 nonce under
+    /// one key loses both records' confidentiality, so the send ends.
     pub fn seal(
         &self,
         txid: &[u8; 32],
         binding: &WalletBinding,
         record_version: u8,
         key: &StoredTxKey,
-    ) -> SealedTxKey {
-        let mut nonce = [0u8; NONCE_LEN];
-        OsRng.fill_bytes(&mut nonce);
-        self.seal_with_nonce(txid, binding, record_version, key, nonce)
+    ) -> Result<SealedTxKey, RandomnessUnavailable> {
+        let nonce = fresh_nonce()?;
+        Ok(self.seal_with_nonce(txid, binding, record_version, key, nonce))
     }
 
     /// [`Self::seal`] under a caller's nonce, for the pinned vectors
@@ -284,12 +288,19 @@ impl TxKeyStoreKeys {
     }
 
     /// The header check of a file of `file_version` bound by `binding`, with
-    /// a fresh nonce.
-    #[must_use]
-    pub fn header_check(&self, file_version: u8, binding: &WalletBinding) -> HeaderCheck {
-        let mut nonce = [0u8; NONCE_LEN];
-        OsRng.fill_bytes(&mut nonce);
-        self.header_check_with_nonce(file_version, binding, nonce)
+    /// a fresh nonce from the OS.
+    ///
+    /// # Errors
+    ///
+    /// [`RandomnessUnavailable`] when the OS random source fails, as
+    /// [`Self::seal`].
+    pub fn header_check(
+        &self,
+        file_version: u8,
+        binding: &WalletBinding,
+    ) -> Result<HeaderCheck, RandomnessUnavailable> {
+        let nonce = fresh_nonce()?;
+        Ok(self.header_check_with_nonce(file_version, binding, nonce))
     }
 
     /// [`Self::header_check`] under a caller's nonce, for the pinned
@@ -344,6 +355,16 @@ impl TxKeyStoreKeys {
     fn cipher(&self) -> XChaCha20Poly1305 {
         XChaCha20Poly1305::new(self.seal.as_bytes().into())
     }
+}
+
+/// A nonce of the OS's random source, or the source's failure: never a
+/// stand-in (rng.rs's no-panic policy; `archival_p_seal`'s `fresh_nonce`).
+fn fresh_nonce() -> Result<[u8; NONCE_LEN], RandomnessUnavailable> {
+    let mut nonce = [0u8; NONCE_LEN];
+    OsRng
+        .try_fill_bytes(&mut nonce)
+        .map_err(|e| RandomnessUnavailable(e.to_string()))?;
+    Ok(nonce)
 }
 
 /// `magic ‖ txid ‖ binding ‖ record_version`.

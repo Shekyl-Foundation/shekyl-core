@@ -28,7 +28,9 @@ fn key() -> StoredTxKey {
 /// derived, so a record outlives the session that wrote it.
 #[test]
 fn a_key_sealed_in_one_session_opens_in_the_next() {
-    let sealed = TxKeyStoreKeys::derive(&SEED_A, NET).seal(&TXID, &binding(1), 1, &key());
+    let sealed = TxKeyStoreKeys::derive(&SEED_A, NET)
+        .seal(&TXID, &binding(1), 1, &key())
+        .expect("the OS random source");
     let next = TxKeyStoreKeys::derive(&SEED_A, NET);
     let opened = next
         .open(&TXID, &binding(1), 1, &sealed)
@@ -47,7 +49,9 @@ fn a_key_sealed_in_one_session_opens_in_the_next() {
 #[test]
 fn a_record_opens_only_against_what_it_was_sealed_with() {
     let keys = TxKeyStoreKeys::derive(&SEED_A, NET);
-    let sealed = keys.seal(&TXID, &binding(1), 1, &key());
+    let sealed = keys
+        .seal(&TXID, &binding(1), 1, &key())
+        .expect("the OS random source");
     assert!(keys.open(&TXID, &binding(1), 1, &sealed).is_ok());
 
     assert_eq!(
@@ -98,8 +102,12 @@ fn a_record_opens_only_against_what_it_was_sealed_with() {
 #[test]
 fn each_seal_draws_its_own_nonce() {
     let keys = TxKeyStoreKeys::derive(&SEED_A, NET);
-    let one = keys.seal(&TXID, &binding(1), 1, &key());
-    let two = keys.seal(&TXID, &binding(1), 1, &key());
+    let one = keys
+        .seal(&TXID, &binding(1), 1, &key())
+        .expect("the OS random source");
+    let two = keys
+        .seal(&TXID, &binding(1), 1, &key())
+        .expect("the OS random source");
     assert_ne!(one.nonce, two.nonce);
     assert_ne!(one.sealed, two.sealed);
 }
@@ -127,7 +135,9 @@ fn a_lookup_tag_names_one_txid_of_one_wallet() {
 #[test]
 fn a_header_verifies_only_for_its_own_wallet() {
     let keys = TxKeyStoreKeys::derive(&SEED_A, NET);
-    let check = keys.header_check(1, &binding(1));
+    let check = keys
+        .header_check(1, &binding(1))
+        .expect("the OS random source");
     assert!(keys.header_verifies(1, &binding(1), &check));
     assert!(
         !keys.header_verifies(1, &binding(2), &check),
