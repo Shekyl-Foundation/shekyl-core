@@ -690,6 +690,15 @@ pub enum SettlementFault {
     },
     /// A member row survived without its epoch's frozen budget and work.
     MemberEpochUnsettled { persona: shekyl_types::PCanonicalId },
+    /// The slash pass wrote total work without the preceding close's budget.
+    SettledWithoutBudget,
+    /// A member is recorded for an epoch outside its schedule's height domain.
+    UnplaceableMemberEpoch,
+    /// The stored facts cannot form a valid priced member view.
+    InvalidMemberView {
+        persona: shekyl_types::PCanonicalId,
+        cause: shekyl_archival_retention::EpochViewError,
+    },
     /// The settlement beacon's block is not recorded strictly below the
     /// connecting height. The slash grace puts it there on every schedule
     /// that has a response window; a re-pin that does not is this halt,
@@ -1024,6 +1033,9 @@ impl core::fmt::Display for StoreInvariant {
                 SettlementFault::MemberCountMismatch { persona, expected, actual } => write!(f, "member {persona} at epoch {epoch} has {actual} Served rows, expected {}", expected.get()),
                 SettlementFault::MemberMarketInvalid { shard, observed } => write!(f, "member shard {shard} at epoch {epoch} has invalid market count {observed:?}"),
                 SettlementFault::MemberEpochUnsettled { persona } => write!(f, "member {persona} at epoch {epoch} has no frozen epoch facts"),
+                SettlementFault::SettledWithoutBudget => write!(f, "settled epoch {epoch} has no frozen budget"),
+                SettlementFault::UnplaceableMemberEpoch => write!(f, "recorded member epoch {epoch} has no closing height"),
+                SettlementFault::InvalidMemberView { persona, cause } => write!(f, "stored member view for {persona} at epoch {epoch}: {cause}"),
                 SettlementFault::ServedPastHoldings { persona, served } => write!(
                     f,
                     "member {persona} has {served} Served rows at epoch {epoch}, more than a \

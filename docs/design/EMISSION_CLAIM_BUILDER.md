@@ -1,5 +1,15 @@
 # Wallet-side emission claim builder (E4-gate, part 1 of 2)
 
+**Current implementation (PR #2132).** The RPC 4.29 `archival_claim_show` reply
+lists the persona's unclaimed member epochs. Each carries its budget, total
+work and ordered Served shards with their market counts and closing heights.
+The wallet decodes those facts into `PersonaEpochView`. Assembly and self-check
+use the same shard terms and reward calculation as the validator. The
+historical RPC field enumeration in §7 and the delivery plan in §8 record the
+July design. The current wire contract and read order are specified in
+[`CLAIM_VERIFY_PERSONA_VIEW.md`](CLAIM_VERIFY_PERSONA_VIEW.md) (CVP-D5, CVP-D7).
+
+
 **Status: design round 2 — CLOSED (2026-07-09).** §7.1/§7.2/§7.3/§7.4
 ratified and §8 endorsed, with two record-sharpenings applied at
 ratification: the §7.1 single-gather pin is recorded as CB-1(b) itself
@@ -568,7 +578,7 @@ exact field set enumerated against `EpochCloseInputs` +
 query's linkability surface."* This round discharges both. Substrate
 re-verified at `dev` = `21da28864` (post-#282).
 
-### 7.1 The load-bearing discovery: the gather already exists
+### 7.1 The gather at the July review
 
 The daemon-side work is smaller than round 1 assumed. The per-`(P, E)`
 frozen-operand gather is **already landed as a single-sourced function**:
@@ -732,13 +742,11 @@ field the landed struct lacks and drops none):
 | per-epoch holdings descriptor | WS-1 §5: the work channel carries no holdings; the held-and-served set is the credit rows. The vin's holdings field comes from the bond record (part A), the only place verify reads it |
 | tree root / membership path for the backing output | Not this RPC's concern: sourced through the existing spend-path machinery (`curve_tree_decode.rs` / `signing_assembly.rs` family), same as every FCMP++ spend the wallet builds |
 
-**Decode locus.** The Rust response decode lands beside the wire structs
-in `shekyl-archival-retention` (or the engine's daemon-client layer —
-implementer's choice at PR time), producing exactly
-`EmissionEpochSource<'_>` + `ClaimantBondRecord<'_>` — the structs verify
-already consumes. No builder-private mirror of either struct is
-permitted (the §2 step-7 self-check must consume the same decoded values
-the assembly consumed, or the self-check tests a copy).
+**Decode locus.** The July design selected the verification structures for
+the wallet self-check. In the current engine, `EmissionClaimSource::from_reply`
+decodes each RPC member epoch into a `PersonaEpochView`. The selected epochs
+supply the operands for both assembly and self-check. The claimant's bond
+record carries its holdings and already-claimed epochs.
 
 **Disposition: RATIFIED (2026-07-09), with the `k_cover` /
 `frozen_shard_count` exclusion re-recorded as CB-5-structural** (see the

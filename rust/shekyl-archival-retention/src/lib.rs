@@ -128,15 +128,13 @@ pub use claimed_epochs::{
     MAX_CLAIMED_EPOCH_ENTRIES,
 };
 pub use consensus_state::{
-    connecting_epoch, credited_work_milli, epoch_close_compute, epoch_close_due_at_height,
-    epoch_close_height, epoch_market, good_through, last_settled_epoch_as_of_parent,
-    persona_served_work, prune_below_epoch_at_height, r_market_count, settlement_epoch_at_height,
-    settlement_epoch_last_block, settlement_epoch_open_height, shard_age_milli,
-    shard_contribution_micro, shard_work_micro, sigma_work_milli, BadInterval,
-    CreditIndexOutOfRange, CreditPair, EpochCloseBond, EpochCloseInputs, EpochCloseResult,
-    EpochCloseShard, EpochMarket, PersonaEpochView, PersonaServedInputs, PersonaServedWork,
-    PersonaShard, ServeCreditRow, SettlementEpochBlocks, SettlementSchedule, ShardClose,
-    ShardCloseWire, FOUNDATION_EXCLUDED_FROM_MARKET,
+    connecting_epoch, credited_work_milli, epoch_close_due_at_height, epoch_close_height,
+    good_through, last_settled_epoch_as_of_parent, prune_below_epoch_at_height, r_market_count,
+    settle_epoch, settlement_epoch_at_height, settlement_epoch_last_block,
+    settlement_epoch_open_height, shard_age_milli, sigma_work_milli, BadInterval, EpochClock,
+    EpochTerms, EpochViewError, PersonaEpochView, PersonaShard, ServeCreditRow, SettleError,
+    SettledEpoch, SettlementEpochBlocks, SettlementSchedule, ShardClose, ShardCloseWire, WorkMilli,
+    FOUNDATION_EXCLUDED_FROM_MARKET,
 };
 pub use conservation::{verify_conservation_snapshot, ConservationError, ConservationSnapshot};
 pub use constants::{

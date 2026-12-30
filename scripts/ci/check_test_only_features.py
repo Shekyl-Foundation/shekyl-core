@@ -173,6 +173,8 @@ from pathlib import Path
 # declaration that the feature must never reach a shipped binary; adding the
 # feature without a row leaves it ungated, so add both in the same commit.
 TEST_ONLY: dict[tuple[str, str], str] = {
+    ("shekyl-chain-store", "settlement-audit"): "Full-table scans for the CVP-D6 "
+    "post-settlement audit in chain-ingest tests and the TEST_ONLY forge driver",
     ("shekyl-gbp", "tests"): "insecure test generators (`tests::insecure_test_generators`) "
     "for the crate's own tests and shekyl-fcmp-membership's (a dev edge). Generators whose "
     "discrete logarithms are known would forge any proof, so the feature never reaches a "
@@ -733,7 +735,7 @@ PERMANENT: dict[tuple[str, str], str] = {
 # Crates whose feature table must be exhaustively categorized (third limb).
 # Adding a crate here is the declaration that no feature of it may exist
 # uncategorized; every listed crate is clean at registration
-# (`shekyl-chain-store` declares none; `shekyl-tor-control-client`,
+# (`shekyl-chain-store` declared none at registration; `shekyl-tor-control-client`,
 # `shekyl-chain-rules` and `shekyl-p-host` declare only their TEST_ONLY row —
 # `shekyl-chain-rules` joined 2026-09-19 when the fourth limb fired on
 # `harness` in CI, the first cross-crate feature declared after the limb

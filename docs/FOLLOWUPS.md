@@ -47,10 +47,6 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: DRS chain lane; [RPC wire](design/INPUT_GRAMMAR.md) §17
   - Target: pre-genesis (trigger: before mainnet genesis)
 
-- **State `claimant_reward_share` over a persona-sized view, and shape `archival_claim_show` to it (Rick, 2026-12-26).** The read's `epoch` lists carry each epoch's bonds and credits, which no consensus count bounds, so it is the one wallet read with no reply bound. The question: can the share be stated over the persona's credits, each credited shard's holders and credited work, and the epoch's stored Σwork, with the verifier and the wallet calling it on the same inputs? If so, the read carries only that view, every list bounded by a consensus constant, and the wallet reads it under that bound.
-  - Owner: DRS chain lane; [RPC wire](design/INPUT_GRAMMAR.md) §17
-  - Target: pre-genesis
-
 - **Bound every daemon read in the RPC client, not only the wallet's (Rick, 2026-12-26).** The wallet's client offers no unbounded read ([OWNERSHIP_ROUND](design/OWNERSHIP_ROUND.md) package 3); the RPC client's other users still read whole. Before `Rpc` loses its unbounded calls: a cap or paging for the seven replies no client can bound (`chain_alt`, `peer_connections`, `sync_status`, `relay_stats`, `ban_list`, `rpc_client_list`, and `option_show`'s values); caps for `peer_list` and `txpool_list` that a client can know; the CLI console's call by method name; chain-ingest's fetch; the `wss-q1b` bench; and the tunnel, which forwards bodies it does not read.
   - Owner: RPC lane; [RPC wire](design/INPUT_GRAMMAR.md) §17
   - Target: pre-genesis

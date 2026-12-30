@@ -33,7 +33,9 @@ fn assemble_claims(
 }
 
 use shekyl_archival_retention::ShardSet;
-use shekyl_types::ChainCount;
+use shekyl_archival_retention::{
+    epoch_close_height, EpochClock, EpochViewError, SettlementSchedule, ValidArchivalParams,
+};
 
 use shekyl_archival_retention::{
     bond_wire::MAX_HOLDINGS_SHARDS, claimed_epochs_check_and_set, reward_share_floor,
@@ -104,15 +106,15 @@ fn boundary_verdicts_and_share_positivity_select_the_batch() {
         let snap = source
             .epochs
             .iter()
-            .find(|s| s.epoch.to_raw() == c.settlement_epoch)
+            .find(|s| s.epoch().to_raw() == c.settlement_epoch)
             .unwrap();
-        let served = persona_served_work(&snap.work_inputs(SettlementSchedule::effective()));
+        let work = snap.clock().work(snap.shards());
         assert_eq!(
             c.reward,
             reward_share_floor(
-                snap.budget.to_raw(),
-                served.work_milli,
-                snap.sigma_work.to_raw()
+                snap.budget().to_raw(),
+                work.to_raw(),
+                snap.sigma_work().to_raw()
             ),
             "derivation reward must equal verify's recompute"
         );
@@ -123,7 +125,11 @@ fn boundary_verdicts_and_share_positivity_select_the_batch() {
             .map(|e| u64::from(e.scarcity_micro))
             .sum();
         assert_eq!(
-            entry_sum, served.work_micro,
+            entry_sum,
+            snap.shards()
+                .iter()
+                .map(|shard| u64::from(snap.clock().shard_micro(shard)))
+                .sum::<u64>(),
             "the carried row must be the admitting evaluation's (micro-space)"
         );
     }
@@ -315,32 +321,16 @@ fn close_boundary_count_defers_the_youngest_epoch_one_block() {
     );
 }
 
-/// A window epoch with no close height at all (`(E+1)·SEB` overflows
-/// u64) cannot come from an honest daemon — PR 1's decode invariant
-/// pins `E < settlement_epoch_at_height(chain_height)` — so the
-/// derivation refuses it loudly (`SourceInvalid`) instead of deferring
-/// it as transiently `NotFinalized` (it can never finalize). Built
-/// directly: a hostile source, unreachable through the decode path
-/// (the module-doc conversion-guard idiom).
+/// The pricing clock refuses an epoch whose close cannot be represented.
 #[test]
-fn overflowing_close_height_is_source_invalid() {
-    let epoch = u64::MAX - 1;
-    assert!(
-        epoch_close_height(epoch).is_none(),
-        "premise: the close height must not exist"
-    );
-    let mut snap = snapshot(5);
-    snap.epoch = shekyl_types::SettlementEpoch::from_raw(epoch);
-    let mut source = source_with(10, vec![], vec![snap]);
-    // Hostile boundary operands that admit the epoch through the
-    // window predicates (decode refuses this pair; the derivation
-    // must still fail closed on it).
-    source.current_settled_epoch = u64::MAX;
-    source.chain_height = ChainCount::from_raw(u64::MAX);
-    assert!(matches!(
-        derive_claimable_epochs(&source),
-        Err(EmissionClaimError::SourceInvalid { epoch: e }) if e == epoch
-    ));
+fn overflowing_close_height_cannot_form_a_member_view() {
+    let epoch = shekyl_types::SettlementEpoch::from_raw(u64::MAX - 1);
+    assert!(EpochClock::new(
+        epoch,
+        SettlementSchedule::effective(),
+        ValidArchivalParams::SHIPPED
+    )
+    .is_none());
 }
 
 // ── Steps 2 + 5: assembly ───────────────────────────────────────────
@@ -348,17 +338,22 @@ fn overflowing_close_height_is_source_invalid() {
 /// Canonical row form, integer-exact against verify's compares:
 /// credited shards only (ascending `shard_id`, bit set), per-entry
 /// scarcity equal to verify's `ScarcityMismatch` recompute (first-
-/// position id resolution), entry sum equal to verify's
-/// `WorkTotalMismatch` operand, rewards verbatim from the derivation,
+/// position id resolution), rewards verbatim from the derivation,
 /// and the holdings copied by value from the record.
 #[test]
 fn assembles_canonical_rows_rewards_and_holdings() {
-    let mut snap = snapshot(5);
-    snap.shards.push(PersonaShard {
-        shard: shekyl_types::ShardId::from_raw(SHARD_B),
-        close: ShardClose::Open,
-        r_market: shekyl_types::archival::RMarket::from_raw(1),
-    });
+    let snap = snapshot(5);
+    let mut shards = snap.shards().to_vec();
+    shards.push(
+        PersonaShard::new(
+            shekyl_types::ShardId::from_raw(SHARD_B),
+            shekyl_types::archival::RMarket::from_raw(1),
+            ShardClose::Open,
+        )
+        .unwrap(),
+    );
+    let snap =
+        PersonaEpochView::new(snap.clock(), snap.sigma_work(), snap.budget(), shards).unwrap();
     let source = source_with(10, vec![], vec![snap]);
     let derived = derive_claimable_epochs(&source).expect("claimable");
     let assembled = assemble_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET, NO_FEE).expect("fits");
@@ -387,41 +382,7 @@ fn assembles_canonical_rows_rewards_and_holdings() {
     );
     assert!(claim.shard_entries.iter().all(|e| e.serve_credit_bit));
 
-    // Verify's step-4 compares, run over the same view.
-    let snap = &source.epochs[0];
-    let work = persona_served_work(&snap.work_inputs(SettlementSchedule::effective()));
-    let terms: Vec<_> = claim
-        .shard_entries
-        .iter()
-        .map(|entry| u64::from(entry.scarcity_micro))
-        .collect();
-    assert_eq!(terms, work.shard_micro);
-    assert_eq!(terms.iter().sum::<u64>(), work.work_micro);
-}
-
-/// The u64→u32 conversion guard bites **at the builder's conversion
-/// site**, not the encoder's `ScarcityOverflow`. The production
-/// decode path cannot reach it — `verify_view` pins
-/// `age_weight_milli` to the compiled constant, bounding an honest
-/// recompute to `WORK_MICRO_PER_MILLI · (WORK_MILLI_SCALE + weight)`
-/// (const-asserted at module scope) — so the KAT builds the hostile view
-/// directly and drives the same per-epoch row builder the derivation runs.
-#[test]
-fn scarcity_conversion_refuses_at_the_builder() {
-    let mut view = snapshot(4);
-    view.shards[0].close = ShardClose::ClosedAt(shekyl_types::BlockHeight::ZERO);
-    view.shards[0].r_market = shekyl_types::archival::RMarket::from_raw(1);
-    let mut inputs = view.work_inputs(SettlementSchedule::effective());
-    inputs.age_weight_milli = u64::from(u32::MAX);
-    let work = persona_served_work(&inputs);
-    assert!(work.shard_micro[0] > u64::from(u32::MAX));
-    assert!(matches!(
-        work_epoch_claim(&view, work),
-        Err(EmissionClaimError::ScarcityConversion {
-            epoch: 4,
-            shard_id: SHARD_A
-        })
-    ));
+    assert_eq!(claim.shard_entries, source.epochs[0].terms().entries());
 }
 
 /// Bound-or-split at exact byte boundaries: at the projection the
@@ -641,7 +602,7 @@ fn self_check_accepts_assembled_and_refuses_every_mutation() {
             vin.reward_amount_plain[0] += 1;
         }),
         (
-            "credited entries dropped (verify: WorkTotalMismatch)",
+            "credited entries dropped (verify: ServedShardsMismatch)",
             |vin| {
                 vin.work_claim[0].shard_entries.clear();
             },
@@ -713,29 +674,24 @@ fn self_check_accepts_assembled_and_refuses_every_mutation() {
     ));
 }
 
-/// More credited shards than the wire admits: the production encoder
-/// refuses during the sizing measurement (`ShardEntriesExceeded` →
-/// `RowsUnencodable`) — the structural bound is armed, not assumed
-/// from the daemon's cardinality.
+/// The member view refuses a list beyond the wire's holdings bound.
 #[test]
-fn oversized_shard_entries_refuse_rows_unencodable() {
-    let mut snap = snapshot(5);
-    snap.shards = (0..=MAX_HOLDINGS_SHARDS as u64)
-        .map(|id| PersonaShard {
-            shard: shekyl_types::ShardId::from_raw(id),
-            close: ShardClose::Open,
-            r_market: shekyl_types::archival::RMarket::from_raw(1),
+fn oversized_shard_entries_refused_at_construction() {
+    let view = snapshot(5);
+    let shards = (0..=MAX_HOLDINGS_SHARDS as u64)
+        .map(|id| {
+            PersonaShard::new(
+                shekyl_types::ShardId::from_raw(id),
+                shekyl_types::archival::RMarket::from_raw(1),
+                ShardClose::Open,
+            )
+            .unwrap()
         })
         .collect();
-    snap.sigma_work = shekyl_types::archival::SigmaWorkMilli::from_raw(
-        persona_served_work(&snap.work_inputs(SettlementSchedule::effective())).work_milli,
+    assert_eq!(
+        PersonaEpochView::new(view.clock(), view.sigma_work(), view.budget(), shards),
+        Err(EpochViewError::TooManyShards {
+            count: MAX_HOLDINGS_SHARDS + 1
+        })
     );
-    let source = source_with(10, vec![], vec![snap]);
-    let derived = derive_claimable_epochs(&source).expect("admitted");
-    assert!(matches!(
-        assemble_claims(&derived, EMISSION_CLAIMS_SIZE_BUDGET, NO_FEE),
-        Err(EmissionClaimError::RowsUnencodable(
-            EmissionWireError::ShardEntriesExceeded { got }
-        )) if got == MAX_HOLDINGS_SHARDS + 1
-    ));
 }

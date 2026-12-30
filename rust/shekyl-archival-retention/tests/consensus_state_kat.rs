@@ -6,8 +6,8 @@
 //! Consensus-state KAT: `R_market`, `Σwork`, determinism (ARCHIVAL_CONSENSUS_STATE.md).
 
 use shekyl_archival_retention::{
-    epoch_close_compute, r_market_count, sigma_work_milli, BadInterval, EpochCloseInputs,
-    ServeCreditRow, WORK_MILLI_SCALE,
+    r_market_count, settle_epoch, sigma_work_milli, ArchivalParams, BadInterval, EpochClock,
+    ServeCreditRow, SettlementSchedule, ValidArchivalParams, WORK_MILLI_SCALE,
 };
 
 mod common;
@@ -76,24 +76,30 @@ fn consensus_state_kat_v1() {
         "fixture must carry the composed epoch_close section"
     );
 
-    let bonds_owned = common::parse_bonds(&ec["bonds"]);
-    let bonds = common::bonds_as_slice(&bonds_owned);
-    let shards = common::parse_shards(&ec["shards"]);
-    let pairs = common::parse_pairs(&ec["credit_pairs"]);
-
-    let out = epoch_close_compute(&EpochCloseInputs {
-        settlement_epoch: ec["settlement_epoch"].as_u64().expect("epoch"),
-        close_block_height: ec["close_block_height"].as_u64().expect("close height"),
-        settlement_epoch_blocks: shekyl_archival_retention::SettlementEpochBlocks::new(
-            ec["settlement_epoch_blocks"].as_u64().expect("seb"),
-        )
-        .expect("positive epoch length"),
-        age_weight_milli: ec["age_weight_milli"].as_u64().expect("age weight"),
-        bonds: &bonds,
-        shards: &shards,
-        credit_pairs: &pairs,
+    let fixture = common::close_fixture(ec);
+    let params = ValidArchivalParams::new(ArchivalParams {
+        reward_age_weight_milli: ec["age_weight_milli"].as_u64().unwrap(),
+        ..ArchivalParams::SHIPPED
     })
-    .expect("well-formed fixture indices");
+    .unwrap();
+    let schedule = SettlementSchedule::new(
+        shekyl_archival_retention::SettlementEpochBlocks::new(
+            ec["settlement_epoch_blocks"].as_u64().unwrap(),
+        )
+        .unwrap(),
+    );
+    let clock = EpochClock::new(
+        shekyl_types::SettlementEpoch::from_raw(ec["settlement_epoch"].as_u64().unwrap()),
+        schedule,
+        params,
+    )
+    .unwrap();
+    assert_eq!(
+        clock.close_height().to_raw(),
+        ec["close_block_height"].as_u64().unwrap()
+    );
+    let closes: std::collections::BTreeMap<_, _> = fixture.shards.iter().copied().collect();
+    let out = settle_epoch(clock, &fixture.served, |s| Ok::<_, ()>(closes[&s])).unwrap();
 
     let want_r: Vec<u64> = ec["expected"]["r_market_by_shard"]
         .as_array()
@@ -104,8 +110,15 @@ fn consensus_state_kat_v1() {
     let want_sigma = ec["expected"]["sigma_work_milli"]
         .as_u64()
         .expect("sigma_work_milli");
-    assert_eq!(out.r_market_by_shard, want_r);
-    assert_eq!(out.sigma_work_milli, want_sigma);
+    assert_eq!(
+        fixture
+            .shards
+            .iter()
+            .map(|(s, _)| out.prices.get(s).copied().unwrap_or_default().to_raw())
+            .collect::<Vec<_>>(),
+        want_r
+    );
+    assert_eq!(out.sigma_work.to_raw(), want_sigma);
 }
 
 #[test]

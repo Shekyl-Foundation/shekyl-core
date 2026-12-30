@@ -383,6 +383,15 @@ pub fn invariant_of(corrupt: Corrupt) -> StoreInvariant {
                 SettlementCheck::MemberMarketInvalid { shard, observed } => {
                     settlement(SettlementFault::MemberMarketInvalid { shard, observed })
                 }
+                SettlementCheck::SettledWithoutBudget => {
+                    settlement(SettlementFault::SettledWithoutBudget)
+                }
+                SettlementCheck::UnplaceableMemberEpoch => {
+                    settlement(SettlementFault::UnplaceableMemberEpoch)
+                }
+                SettlementCheck::InvalidMemberView { persona, cause } => {
+                    settlement(SettlementFault::InvalidMemberView { persona, cause })
+                }
                 SettlementCheck::MemberEpochUnsettled { persona } => {
                     settlement(SettlementFault::MemberEpochUnsettled { persona })
                 }

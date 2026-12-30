@@ -198,12 +198,15 @@ fn outside_the_window_reaches_the_verifier_as_the_permissive_none() {
     assert_eq!(bond.last_served.as_verify_operand(), None);
 }
 
-/// The fixture record, gathered at block count 30 001.
+/// The fixture record at the first tip that holds the member row.
 fn fixture_source() -> EmissionClaimSource {
+    let member = crate::engine::emission_claim::test_fixtures::snapshot(2);
+    let tip = member.clock().settling_height();
+    let chain_height = ChainCount::with_tip(tip).unwrap();
     EmissionClaimSource {
-        chain_height: ChainCount::from_raw(30001),
-        tip_hash: crate::engine::test_support::test_block_hash_at(30000),
-        current_settled_epoch: 3,
+        chain_height,
+        tip_hash: crate::engine::test_support::test_block_hash_at(tip.to_raw()),
+        current_settled_epoch: connecting_epoch(chain_height).to_raw(),
         bond: Some(BondContext {
             join_settlement_epoch: 1,
             holdings: HoldingsDescriptor {
@@ -219,7 +222,7 @@ fn fixture_source() -> EmissionClaimSource {
             last_served: ServeAnchor::OutsideWindow,
             exit_outputs: shekyl_types::ExitOutputsHash::from_bytes([0x6e; 32]),
         }),
-        epochs: vec![crate::engine::emission_claim::test_fixtures::snapshot(2)],
+        epochs: vec![member],
     }
 }
 
@@ -240,12 +243,16 @@ fn missing_member_lists_are_refused() {
 #[test]
 fn decodes_fixture_field_for_field() {
     let src = decode(&fixture()).unwrap();
-    assert_eq!(src.chain_height, ChainCount::from_raw(30001));
+    let tip = src.epochs[0].clock().settling_height();
+    assert_eq!(src.chain_height, ChainCount::with_tip(tip).unwrap());
     assert_eq!(
         src.tip_hash,
-        crate::engine::test_support::test_block_hash_at(30000)
+        crate::engine::test_support::test_block_hash_at(tip.to_raw())
     );
-    assert_eq!(src.current_settled_epoch, 3);
+    assert_eq!(
+        src.current_settled_epoch,
+        connecting_epoch(src.chain_height).to_raw()
+    );
 
     let bond = src.bond.as_ref().unwrap();
     assert_eq!(bond.join_settlement_epoch, 1);
@@ -268,7 +275,7 @@ fn shard_close_can_be_open() {
     let mut v = fixture();
     v["epoch"][0]["shard"][0]["closing_height"] = Value::Null;
     let src = decode(&v).unwrap();
-    assert_eq!(src.epochs[0].shards[0].close, ShardClose::Open);
+    assert_eq!(src.epochs[0].shards()[0].close(), ShardClose::Open);
 }
 
 #[test]
@@ -277,6 +284,60 @@ fn a_shard_cannot_close_after_the_source_snapshot() {
     let tip = v["height"].as_u64().expect("fixture tip");
     v["epoch"][0]["shard"][0]["closing_height"] = json!(tip + 1);
     assert!(matches!(decode(&v), Err(Refused::Malformed)));
+}
+
+/// Open shards have no close height; their member row still needs the pass
+/// that wrote it. The same payload is admissible at the pass and premature
+/// one block earlier.
+#[test]
+fn an_open_shard_member_view_exists_first_at_its_settling_block() {
+    let source = fixture_source();
+    let settlement = source.epochs[0].clock().settling_height();
+    let mut wire = source_json(&source);
+    wire["epoch"][0]["shard"][0]["closing_height"] = Value::Null;
+    assert!(decode(&wire).is_ok());
+    let before = settlement - shekyl_types::BlockCount::ONE;
+    wire["height"] = json!(before.to_raw());
+    wire["settled_epoch"] = json!(connecting_epoch(ChainCount::with_tip(before).unwrap()).to_raw());
+    assert!(matches!(decode(&wire), Err(Refused::Malformed)));
+}
+
+/// An insufficient denominator is malformed at the wire boundary, before
+/// the wallet can derive a reward or start building a transaction.
+#[test]
+fn a_claim_reply_cannot_price_member_work_above_the_stored_total() {
+    let source = fixture_source();
+    let member = source.epochs[0].terms().work().to_raw();
+    let mut wire = source_json(&source);
+    wire["epoch"][0]["work"] = json!(member);
+    let read = |wire: &Value| {
+        let reply = serde_json::from_value(wire.clone()).expect("well-shaped claim reply");
+        EmissionClaimSource::from_reply(&reply)
+    };
+    assert!(read(&wire).is_ok());
+    wire["epoch"][0]["work"] = json!(member.checked_sub(1).expect("fixture member earned work"));
+    assert!(matches!(
+        read(&wire),
+        Err(EmissionSourceError::Malformed(_))
+    ));
+}
+
+/// The reading tip may be much later than the epoch. A shard that closes
+/// between settlement and that tip was open when the epoch was priced.
+#[test]
+fn a_claim_reply_bounds_shard_placement_at_settlement_even_after_the_chain_advances() {
+    let mut source = fixture_source();
+    let settlement = source.epochs[0].clock().settling_height();
+    let later = settlement + shekyl_types::BlockCount::ONE;
+    let tip = later + shekyl_types::BlockCount::ONE;
+    source.chain_height = ChainCount::with_tip(tip).unwrap();
+    source.current_settled_epoch = connecting_epoch(source.chain_height).to_raw();
+    source.tip_hash = crate::engine::test_support::test_block_hash_at(tip.to_raw());
+    let mut wire = source_json(&source);
+    wire["epoch"][0]["shard"][0]["closing_height"] = json!(settlement.to_raw());
+    assert!(decode(&wire).is_ok());
+    wire["epoch"][0]["shard"][0]["closing_height"] = json!(later.to_raw());
+    assert!(matches!(decode(&wire), Err(Refused::Malformed)));
 }
 
 /// `joined_epoch: null` is "no bond record", and the record's other members
@@ -399,12 +460,13 @@ fn settled_epoch_inconsistent_with_height_is_loud() {
     // Deflated settled: the builder's window floor would lag verify's
     // (whole-batch SelfCheckFailed on an expired admit).
     let mut v = fixture();
-    v["settled_epoch"] = json!(2);
+    let settled = v["settled_epoch"].as_u64().unwrap();
+    v["settled_epoch"] = json!(settled - 1);
     assert!(matches!(decode(&v), Err(Refused::Malformed)));
     // Inflated settled: genuinely claimable epochs would silently skip
     // as WindowExpired (forfeited rewards).
     let mut v = fixture();
-    v["settled_epoch"] = json!(4);
+    v["settled_epoch"] = json!(settled + 1);
     assert!(matches!(decode(&v), Err(Refused::Malformed)));
     // The fixture itself is the consistent pair: the settled epoch is the
     // connecting epoch of the wire's height, the epoch of the next block.
@@ -459,7 +521,8 @@ struct ClaimDaemon {
 }
 
 /// The witness answers at this count, so its tip is one below.
-const WITNESS_COUNT: u64 = 30_001;
+const WITNESS_COUNT: u64 =
+    shekyl_archival_retention::SettlementSchedule::GENESIS.slash_deadline_height(3) + 1;
 
 impl ClaimDaemon {
     fn new(record: Value) -> Self {

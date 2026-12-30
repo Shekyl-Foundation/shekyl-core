@@ -7,16 +7,13 @@
 //! included, and freezes the accrual's post-image as `budget(E)`.
 
 use core::marker::PhantomData;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_archival_retention::{
-    epoch_market, persona_served_work, CreditPair, EpochCloseBond, PersonaServedInputs,
-    PersonaShard, SettlementSchedule, ShardClose,
+    good_through, settle_epoch, EpochClock, SettleError, ShardClose, ValidArchivalParams,
 };
 use shekyl_economics::ClosedShardCount;
-use shekyl_types::archival::{
-    BondRecord, RMarket, ServedCount, SettlementOutcome, SettlementRow, SigmaWorkMilli,
-};
+use shekyl_types::archival::{RMarket, SettlementOutcome, SettlementRow};
 use shekyl_types::{BlockCount, BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
 use shekyl_units::AtomicUnits;
 
@@ -277,50 +274,28 @@ pub fn final_from(closed_at: BlockHeight, reorg_cap: BlockCount) -> Option<Block
     closed_at.checked_add(reorg_cap)
 }
 
-/// The settling pass's credited pairs. Shard slots exist only for shards
-/// named by a settlement; the closed prefix's zero price rows are emitted separately.
-struct EpochSnapshot<'r> {
-    bonds: Vec<EpochCloseBond<'r>>,
-    personas: Vec<PCanonicalId>,
-    shards: Vec<ShardId>,
-    pairs: Vec<CreditPair>,
+/// Shards served by eligible personas, and all other observed shard ids
+/// which must still receive a written zero price.
+#[derive(Default)]
+struct EpochService {
+    members: BTreeMap<PCanonicalId, BTreeSet<ShardId>>,
+    observed: BTreeSet<ShardId>,
 }
 
-fn gather_epoch_snapshot<'r>(
-    records: impl Iterator<Item = (&'r PCanonicalId, &'r BondRecord)>,
-    mut served: impl FnMut(&PCanonicalId) -> Vec<ShardId>,
-) -> EpochSnapshot<'r> {
-    let mut snapshot = EpochSnapshot {
-        bonds: Vec::new(),
-        personas: Vec::new(),
-        shards: Vec::new(),
-        pairs: Vec::new(),
-    };
-    let mut shard_slots = BTreeMap::new();
-    for (persona, record) in records {
-        let credits = served(persona);
-        if credits.is_empty() {
-            continue;
-        }
-        let bond_idx = snapshot.bonds.len();
-        snapshot.bonds.push(EpochCloseBond {
-            join_settlement_epoch: record.join_settlement_epoch.to_raw(),
-            bad_intervals: &record.bad_intervals,
-        });
-        snapshot.personas.push(*persona);
-        for shard in credits {
-            let shard_idx = *shard_slots.entry(shard).or_insert_with(|| {
-                let index = snapshot.shards.len();
-                snapshot.shards.push(shard);
-                index
-            });
-            snapshot.pairs.push(CreditPair {
-                bond_idx,
-                shard_idx,
-            });
+impl EpochService {
+    fn record(
+        &mut self,
+        epoch: SettlementEpoch,
+        persona: PCanonicalId,
+        joined: SettlementEpoch,
+        intervals: &[shekyl_archival_retention::BadInterval],
+        served: BTreeSet<ShardId>,
+    ) {
+        self.observed.extend(&served);
+        if !served.is_empty() && good_through(joined.to_raw(), epoch.to_raw(), intervals) {
+            self.members.insert(persona, served);
         }
     }
-    snapshot
 }
 
 /// The open epoch's accruing budget after adding this block's inflow
@@ -389,10 +364,9 @@ impl super::Transition {
     /// specifically **after the epoch's own slashes**. The caller has run
     /// [`Self::merged`] in this pass, so the map holds every recorded bond.
     /// A record slashed for `epoch` has the bad interval that opens at
-    /// `epoch`, so it is not in the epoch's market, here or when a claim's
-    /// verify re-reads the record later. Gathering before the slashes would
-    /// freeze a `Σwork` no later reader could reproduce whenever a record
-    /// Served on one shard was slashed on another in the same pass.
+    /// `epoch`, excluding it from both the epoch's market and the frozen
+    /// membership that later claims read. A persona can serve one shard
+    /// and be slashed on another in the same pass.
     ///
     /// It runs for every settled epoch, Served pairs or none: an epoch
     /// with none gets a zero for each shard and a zero `Σwork` (`ARW-Q4`),
@@ -402,20 +376,25 @@ impl super::Transition {
         view: &V,
         epoch: SettlementEpoch,
     ) -> Result<(), ViewRead<V::Fault>> {
-        let universe = gather_universe(view, self.schedule, self.reorg_cap, epoch)?;
-        let settled = &self.settled;
-        let served = |persona: &PCanonicalId| -> Vec<ShardId> {
-            settled_for(settled, epoch, persona)
+        let clock = EpochClock::new(epoch, self.schedule, ValidArchivalParams::SHIPPED)
+            .expect("the settling block reached this epoch's deadline");
+        let universe = gather_universe(view, clock, self.reorg_cap)?;
+        let mut service = EpochService::default();
+        for (&persona, post) in &self.posts {
+            let served = settled_for(&self.settled, epoch, &persona)
                 .filter(|(_, row)| row.outcome() == SettlementOutcome::Served)
                 .map(|(shard, _)| shard)
-                .collect()
-        };
-        let records = self
-            .posts
-            .iter()
-            .map(|(persona, post)| (persona, &post.record));
-        let snapshot = gather_epoch_snapshot(records, served);
-        let gathered = fold_epoch(self.schedule, epoch, &snapshot, universe.count(), |shard| {
+                .collect();
+            let record = &post.record;
+            service.record(
+                epoch,
+                persona,
+                record.join_settlement_epoch,
+                &record.bad_intervals,
+                served,
+            );
+        }
+        let gathered = fold_epoch(clock, service, universe.count(), |shard| {
             shard_close(view, shard, &universe)
         })?;
         self.gathers.push(gathered);
@@ -446,96 +425,59 @@ pub(super) fn settled_for<'a>(
 /// final** as of the block that runs the epoch's slash pass
 /// ([`ClosedUniverse::final_before`]; `SO-D11f`).
 ///
-/// One function for the two readers of the gather. The pass freezes what
-/// it folds over this; the claim's reads use this same historical universe to price its shards. The height is the epoch's slash deadline — the
-/// connecting height of the first block whose count passes it, which is
-/// the block that settles the epoch — read off the schedule and not off
-/// whichever block the caller is in, so the two cannot name different
-/// universes.
+/// Both the pass and the claim price a shard at the same settlement horizon.
+/// The reorg cap determines which closed shards were final at that height.
 ///
 /// # Errors
 ///
 /// As [`ClosedUniverse::before`].
 pub(crate) fn gather_universe<'id, V: ChainView<'id>>(
     view: &V,
-    schedule: SettlementSchedule,
+    clock: EpochClock,
     reorg_cap: BlockCount,
-    epoch: SettlementEpoch,
 ) -> Result<ClosedUniverse<'id>, ViewRead<V::Fault>> {
-    let settling = BlockHeight::from_raw(schedule.slash_deadline_height(epoch.to_raw()));
-    ClosedUniverse::final_before(view, settling, reorg_cap)
+    ClosedUniverse::final_before(view, clock.settling_height(), reorg_cap)
 }
 
 /// Freeze the same per-member terms a claim will read. Close heights are
 /// needed only for distinct shards with a positive market count.
 fn fold_epoch<F>(
-    schedule: SettlementSchedule,
-    epoch: SettlementEpoch,
-    snapshot: &EpochSnapshot<'_>,
+    clock: EpochClock,
+    service: EpochService,
     closed: ClosedShardCount,
-    mut close_of: impl FnMut(ShardId) -> Result<ShardClose, ViewRead<F>>,
+    close_of: impl FnMut(ShardId) -> Result<ShardClose, ViewRead<F>>,
 ) -> Result<EpochGather, ViewRead<F>> {
-    let market = epoch_market(epoch, &snapshot.bonds, &snapshot.shards, &snapshot.pairs)
-        .expect("the settling pass assigned each bond and shard index");
-    let height = schedule
-        .close_height(epoch.to_raw())
-        .expect("the later slash deadline fits");
-    let mut prices = BTreeMap::new();
-    let mut terms = Vec::with_capacity(snapshot.shards.len());
-    for (&shard, r_market) in market.shard_counts() {
-        prices.insert(shard, r_market);
-        terms.push(if r_market.to_raw() == 0 {
-            None
-        } else {
-            Some(PersonaShard {
-                shard,
-                r_market,
-                close: close_of(shard)?,
-            })
-        });
-    }
-    let mut members = Vec::new();
-    let mut sigma = 0u64;
-    for (&persona, served_indices) in snapshot.personas.iter().zip(market.served_by_bond()) {
-        let Some(indices) = served_indices else {
-            continue;
-        };
-        let served = indices.len() as u64;
-        let count = ServedCount::new(served).map_err(|_| {
+    let epoch = clock.epoch();
+    let settled = settle_epoch(clock, &service.members, close_of).map_err(|fault| match fault {
+        SettleError::Close(fault) => fault,
+        SettleError::ServedPastHoldings { persona, served } => {
             ViewRead::Corrupt(Corrupt::SettlementIntegrity {
                 epoch,
                 check: SettlementCheck::ServedPastHoldings { persona, served },
             })
-        })?;
-        let shards: Vec<_> = indices
-            .iter()
-            .map(|&index| terms[index].expect("a member counted in this shard's market"))
-            .collect();
-        let work = persona_served_work(&PersonaServedInputs {
-            close_block_height: BlockHeight::from_raw(height),
-            settlement_epoch_blocks: schedule.blocks(),
-            age_weight_milli: shekyl_archival_retention::archival_params().reward_age_weight_milli,
-            shards: &shards,
-        });
-        sigma = sigma.saturating_add(work.work_milli);
-        members.push((persona, count));
+        }
+    })?;
+    let mut prices = settled.prices;
+    for shard in service.observed {
+        prices.entry(shard).or_default();
     }
-    members.sort_unstable_by_key(|(persona, _)| *persona);
+    // The closed prefix includes unserved shards. Merge it linearly with
+    // the sparse prices to preserve the canonical journal order.
     let mut prices = prices.into_iter().peekable();
     let mut r_market: Vec<_> = (0..closed.get())
         .map(ShardId::from_raw)
         .map(|shard| {
             prices
                 .next_if(|(id, _)| *id == shard)
-                .unwrap_or((shard, RMarket::from_raw(0)))
+                .unwrap_or((shard, RMarket::default()))
         })
         .collect();
     r_market.extend(prices);
     Ok(EpochGather {
         epoch,
         r_market,
-        sigma_work: SigmaWorkMilli::from_raw(sigma),
-        members,
+        sigma_work: settled.sigma_work,
+        members: settled.members.into_iter().collect(),
     })
 }
 

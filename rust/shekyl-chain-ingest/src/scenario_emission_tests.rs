@@ -32,7 +32,7 @@
 //! the backing and the fee — paid by the funding spend, which is why the
 //! spend pays a [`Recipient`] and the tree [`Spender::own`]s what it
 //! paid. The reward is the close's own arithmetic re-run over the rows
-//! the test knows it fed: `epoch_close_compute` over the one bond, the
+//! the test knows it fed: `settle_epoch` over the one bond, the
 //! one shard and the one Served pair must equal the close the fold wrote,
 //! and `reward_share_floor` over the persona's work, persisted `Σwork` and budget is
 //! the amount the claim names. A reward of zero would stop the test
@@ -65,9 +65,7 @@
 //! against the wallet-side root as a self-check, as the spend's FCMP does.
 
 use shekyl_archival_retention::{
-    emission_vin_verify_auth, emission_vin_verify_backing, epoch_close_compute,
-    persona_served_work, reward_share_floor, CreditPair, EpochCloseBond, EpochCloseInputs,
-    EpochCloseShard, ShardClose, ShardWorkEntry, WorkEpochClaim, RELEASE_COOLDOWN_EPOCHS,
+    emission_vin_verify_auth, emission_vin_verify_backing, WorkEpochClaim, RELEASE_COOLDOWN_EPOCHS,
 };
 use shekyl_chain_rules::{
     judge_lone_against, judge_lone_stateless, AdmissionPolicy, CenRow, ClaimProofs, EmissionProofs,
@@ -273,56 +271,22 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
     // where the fill closed it and long final, one Served pair. Ages are
     // read at the epoch's own close height. The pass's rows must be this
     // arithmetic, and the claim below is built from it.
-    let bonds = [EpochCloseBond {
-        join_settlement_epoch: join_epoch.to_raw(),
-        bad_intervals: &[],
-    }];
-    let shards = [EpochCloseShard {
-        shard_id: 0,
-        close: ShardClose::ClosedAt(closed.close_height),
-    }];
-    let pairs = [CreditPair {
-        bond_idx: 0,
-        shard_idx: 0,
-    }];
-    let inputs = EpochCloseInputs::under_schedule(
+    let view = crate::emission_assembly::single_member_epoch(
         settled_schedule(),
-        served.to_raw(),
-        count_at_close,
-        &bonds,
-        &shards,
-        &pairs,
-        shekyl_archival_retention::archival_params(),
+        served,
+        persona.id(),
+        closed.close_height,
+        close.budget(),
     );
-    let result = epoch_close_compute(&inputs).expect("the pair indexes its bond and shard");
-    let market = inputs.market().unwrap();
-    let served_shards = market.member_shards(0).expect("the server is a member");
-    let work = persona_served_work(&inputs.work_inputs(&served_shards));
-    let reward = reward_share_floor(
-        close.budget().to_raw(),
-        work.work_milli,
-        result.sigma_work_milli,
-    );
-    assert!(
-        reward > 0,
-        "the one server of the one shard is owed the epoch's budget share \
-         (budget {}, Σwork {})",
-        close.budget().to_raw(),
-        result.sigma_work_milli
-    );
-    let [scarcity] = work.shard_micro[..] else {
-        panic!("expected one served shard")
-    };
+    let reward = view.terms().reward().to_raw();
+    assert!(reward > 0, "the single server is owed a share");
+
     let terms = ClaimTerms {
         holdings: shard_set(vec![0]),
         settlement_epochs: vec![served.to_raw()],
         work_claim: vec![WorkEpochClaim {
             epoch: served.to_raw(),
-            shard_entries: vec![ShardWorkEntry {
-                shard_id: 0,
-                serve_credit_bit: true,
-                scarcity_micro: u32::try_from(scarcity).expect("a per-entry term fits (F-C)"),
-            }],
+            shard_entries: view.terms().entries().to_vec(),
         }],
         reward_amount_plain: vec![reward],
     };
@@ -392,8 +356,8 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         .iter()
         .map(|(shard, r)| (shard.to_raw(), r.to_raw()))
         .collect();
-    assert_eq!(r_market, vec![(0, result.r_market_by_shard[0])]);
-    assert_eq!(gather.sigma_work().to_raw(), result.sigma_work_milli);
+    assert_eq!(r_market, vec![(0, view.shards()[0].r_market().to_raw())]);
+    assert_eq!(gather.sigma_work().to_raw(), view.sigma_work().to_raw());
     // CVP-D2: the pass stores the member it counted, with its count of
     // Served rows at the epoch: one, on shard 0.
     assert_eq!(
@@ -476,7 +440,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
                 .iter()
                 .find(|e| e.id.0 == served.to_raw())
                 .expect("the served epoch is in the window");
-            assert_eq!(row.work.0, result.sigma_work_milli);
+            assert_eq!(row.work.0, view.sigma_work().to_raw());
             assert_eq!(row.budget.to_atomic_units(), close.budget());
             assert_eq!(row.closing_height.0, count_at_close);
             assert_eq!(
@@ -484,7 +448,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
                 &[ServedShard {
                     id: Integer(0),
                     closing_height: Nullable(Some(Height(closed.close_height.to_raw()))),
-                    served_count: Count(result.r_market_by_shard[0]),
+                    served_count: Count(view.shards()[0].r_market().to_raw()),
                 }]
             );
             assert!(source
@@ -504,7 +468,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
             assert_eq!(listed.freeze_height.0, closed.close_height.to_raw());
             assert_eq!(
                 listed.served_count.0,
-                Some(Count(result.r_market_by_shard[0]))
+                Some(Count(view.shards()[0].r_market().to_raw()))
             );
             assert!(coverage.unfinal.is_empty());
             drop(facts);

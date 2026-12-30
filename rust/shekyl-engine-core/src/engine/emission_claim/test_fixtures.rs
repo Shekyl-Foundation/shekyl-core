@@ -5,8 +5,8 @@
 
 use crate::engine::emission_source::{BondContext, EmissionClaimSource, ServeAnchor};
 use shekyl_archival_retention::{
-    epoch_close_height, persona_served_work, settlement_epoch_at_height, HoldingsDescriptor,
-    HoldingsKind, PersonaEpochView, PersonaShard, SettlementSchedule, ShardClose, ShardSet,
+    epoch_close_height, settlement_epoch_at_height, EpochClock, HoldingsDescriptor, HoldingsKind,
+    PersonaEpochView, PersonaShard, SettlementSchedule, ShardClose, ShardSet, ValidArchivalParams,
     EMISSION_KAT_SHAPE,
 };
 use shekyl_rpc_types::wire::archival as reply;
@@ -21,41 +21,61 @@ pub(crate) const SHARD_B: u64 = EMISSION_KAT_SHAPE.shard_b;
 /// fixture's denominator is exactly what a real close would have stored.
 pub(crate) fn snapshot(epoch: u64) -> PersonaEpochView {
     let shape = EMISSION_KAT_SHAPE;
-    let close = epoch_close_height(epoch).expect("fixture epoch closes");
-    let shard = |id, offset, count| PersonaShard {
-        shard: shekyl_types::ShardId::from_raw(id),
-        close: ShardClose::ClosedAt(BlockHeight::from_raw(close - offset)),
-        r_market: shekyl_types::archival::RMarket::from_raw(count),
+    let clock = EpochClock::new(
+        shekyl_types::SettlementEpoch::from_raw(epoch),
+        SettlementSchedule::effective(),
+        ValidArchivalParams::SHIPPED,
+    )
+    .unwrap();
+    let shard = |id, offset, count| {
+        PersonaShard::new(
+            shekyl_types::ShardId::from_raw(id),
+            shekyl_types::archival::RMarket::from_raw(count),
+            ShardClose::ClosedAt(BlockHeight::from_raw(
+                clock.close_height().to_raw() - offset,
+            )),
+        )
+        .unwrap()
     };
     let a = shard(shape.shard_a, shape.shard_a_freeze_offset, 2);
     let b = shard(shape.shard_b, shape.shard_b_freeze_offset, 1);
-    let mut view = PersonaEpochView {
-        epoch: shekyl_types::SettlementEpoch::from_raw(epoch),
-        close_height: BlockHeight::from_raw(close),
-        sigma_work: shekyl_types::archival::SigmaWorkMilli::from_raw(0),
-        budget: shekyl_units::AtomicUnits::from_raw(BUDGET),
-        shards: vec![a, b],
-    };
-    let work = |v: &PersonaEpochView| {
-        persona_served_work(&v.work_inputs(SettlementSchedule::effective())).work_milli
-    };
-    let other_work = work(&view);
-    view.shards.pop();
-    view.sigma_work = shekyl_types::archival::SigmaWorkMilli::from_raw(other_work + work(&view));
-    view
+    let total = clock.work(&[a, b]).to_raw() + clock.work(&[a]).to_raw();
+    PersonaEpochView::new(
+        clock,
+        shekyl_types::archival::SigmaWorkMilli::from_raw(total),
+        shekyl_units::AtomicUnits::from_raw(BUDGET),
+        vec![a],
+    )
+    .unwrap()
 }
 
-/// A member's share is zero for a zero denominator or a zero budget.
+/// A zero denominator requires zero member work. A zero budget permits any member work.
 pub(crate) fn zero_share_snapshot(epoch: u64, zero_sigma: bool) -> PersonaEpochView {
-    let mut view = snapshot(epoch);
+    let view = snapshot(epoch);
     if zero_sigma {
-        // With enough co-holders the member's shard term floors to zero.
-        view.shards[0].r_market = shekyl_types::archival::RMarket::from_raw(u64::MAX);
-        view.sigma_work = shekyl_types::archival::SigmaWorkMilli::from_raw(0);
+        let shard = view.shards()[0];
+        let negligible = PersonaShard::new(
+            shard.shard(),
+            shekyl_types::archival::RMarket::from_raw(u64::MAX),
+            shard.close(),
+        )
+        .unwrap();
+        PersonaEpochView::new(
+            view.clock(),
+            shekyl_types::archival::SigmaWorkMilli::from_raw(0),
+            view.budget(),
+            vec![negligible],
+        )
+        .unwrap()
     } else {
-        view.budget = shekyl_units::AtomicUnits::from_raw(0);
+        PersonaEpochView::new(
+            view.clock(),
+            view.sigma_work(),
+            shekyl_units::AtomicUnits::from_raw(0),
+            view.shards().to_vec(),
+        )
+        .unwrap()
     }
-    view
 }
 
 /// A source at the smallest tip reporting `current_settled_epoch` —
@@ -131,17 +151,17 @@ fn amount(value: u64) -> shekyl_units::wire::AtomicUnitsString {
 pub(crate) fn epoch_reply(e: &PersonaEpochView) -> reply::EpochView {
     use shekyl_rpc_types::kinds::{Count, Height, Milli};
     reply::EpochView {
-        id: integer(e.epoch.to_raw()),
-        closing_height: Height(e.close_height.to_raw()),
-        work: Milli(e.sigma_work.to_raw()),
-        budget: amount(e.budget.to_raw()),
+        id: integer(e.epoch().to_raw()),
+        closing_height: Height(e.close_height().to_raw()),
+        work: Milli(e.sigma_work().to_raw()),
+        budget: amount(e.budget().to_raw()),
         shard: e
-            .shards
+            .shards()
             .iter()
             .map(|s| reply::ServedShard {
-                id: integer(s.shard.to_raw()),
-                served_count: Count(s.r_market.to_raw()),
-                closing_height: match s.close {
+                id: integer(s.shard().to_raw()),
+                served_count: Count(s.r_market().to_raw()),
+                closing_height: match s.close() {
                     ShardClose::ClosedAt(h) => Some(Height(h.to_raw())),
                     ShardClose::Open => None,
                 }

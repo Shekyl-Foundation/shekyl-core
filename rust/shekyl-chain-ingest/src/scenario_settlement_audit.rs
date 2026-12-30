@@ -7,9 +7,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use shekyl_archival_retention::{good_through, persona_served_work, reward_share_floor};
+use shekyl_archival_retention::{good_through, reward_share_floor};
 use shekyl_chain_rules::{
-    persona_epoch_views, ArchivalDelta, AtHeight, ChainView, EpochFloor, RuleSet,
+    member_epoch_view, ArchivalDelta, AtHeight, ChainView, EpochFloor, RuleSet,
 };
 use shekyl_chain_store::store::{ReadSnapshot, SnapshotView};
 use shekyl_types::{shards_closed_by, ArchivalLength, BlockCount, BlockHash, BlockHeight, ShardId};
@@ -110,14 +110,34 @@ pub(super) fn check(
             for &shard in &served {
                 *market.entry(shard).or_insert(0u64) += 1;
             }
-            let facts = persona_epoch_views(&view, rules, persona, &epochs, floor).unwrap();
-            let [facts] = facts.as_slice() else {
-                panic!("expected one member epoch")
-            };
-            assert!(facts.shards.iter().map(|s| s.shard).eq(served.into_iter()));
-            let work = persona_served_work(&facts.work_inputs(schedule)).work_milli;
+            let facts = member_epoch_view(&view, rules, persona, epoch, floor)
+                .unwrap()
+                .expect("stored member view");
+            assert!(facts
+                .shards()
+                .iter()
+                .map(|shard| shard.shard())
+                .eq(served.into_iter()));
+            let work = facts.terms().work().to_raw();
+            let micro: u128 = facts
+                .terms()
+                .entries()
+                .iter()
+                .map(|entry| u128::from(entry.scarcity_micro))
+                .sum();
+            assert_eq!(
+                u128::from(work),
+                micro / u128::from(shekyl_archival_retention::WORK_MICRO_PER_MILLI),
+                "member work floors once at {epoch}"
+            );
             total += u128::from(work);
-            paid += u128::from(reward_share_floor(budget.to_raw(), work, sigma.to_raw()));
+            let share = reward_share_floor(budget.to_raw(), work, sigma.to_raw());
+            assert_eq!(
+                facts.terms().reward().to_raw(),
+                share,
+                "member share at {epoch}"
+            );
+            paid += u128::from(share);
         }
         assert_eq!(snapshot.epoch_members(epoch, floor).unwrap(), members);
         assert_eq!(members.into_iter().collect::<Vec<_>>(), gather.members());

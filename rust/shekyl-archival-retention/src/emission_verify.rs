@@ -39,7 +39,7 @@
 //! concern, by design.
 
 use crate::claimed_epochs::{claim_window_floor, claimed_epochs_contains};
-use crate::consensus_state::{persona_served_work, PersonaEpochView, SettlementSchedule};
+use crate::consensus_state::{PersonaEpochView, SettlementSchedule};
 use crate::emission_wire::{ArchivalRewardEmissionVin, EmissionAuthRole, RewardCommit, WireError};
 use shekyl_crypto_pq::signature::{
     HybridEd25519MlDsa, HybridPublicKey, HybridSignature, SignatureScheme,
@@ -96,6 +96,10 @@ pub enum EmissionVerifyError {
     #[error("epoch {epoch} already claimed")]
     EpochAlreadyClaimed { epoch: u64 },
 
+    /// The supplied view was priced under a different epoch geometry.
+    #[error("epoch {epoch}: member view uses a different settlement schedule")]
+    MemberScheduleMismatch { epoch: u64 },
+
     /// The member and the claim name different sets of Served shards.
     #[error("epoch {epoch}: claim entries differ from the member's Served shards")]
     ServedShardsMismatch { epoch: u64 },
@@ -109,20 +113,6 @@ pub enum EmissionVerifyError {
         claimed: u64,
         recomputed: u64,
     },
-
-    /// Step 4: the per-shard entries (micro) do not sum to the recomputed
-    /// `work_P(E)` micro total — an omitted (or padded) credited shard. Compared
-    /// in micro-space, before the single floor to milli.
-    #[error("epoch {epoch}: work claim total {claimed} != recomputed {recomputed}")]
-    WorkTotalMismatch {
-        epoch: u64,
-        claimed: u64,
-        recomputed: u64,
-    },
-
-    /// A member contributes one nonnegative term to the stored denominator.
-    #[error("epoch {epoch} member work {work} exceeds stored total {total}")]
-    MemberWorkExceedsTotal { epoch: u64, work: u64, total: u64 },
 
     /// Step 5 (R1.B zero-tolerance): claimed `reward_amount_plain` differs
     /// from the three-channel recompute
@@ -304,8 +294,8 @@ pub fn emission_vin_verify_claims_under(
 
 /// A canonical claim within the schedule's finalized, unexpired window.
 pub struct ClaimWindow<'vin> {
-    vin: &'vin ArchivalRewardEmissionVin,
     schedule: SettlementSchedule,
+    vin: &'vin ArchivalRewardEmissionVin,
 }
 
 /// The live record agrees with the claim and every cited epoch is unclaimed.
@@ -383,51 +373,38 @@ impl RecordedClaim<'_> {
         let mut total_reward = 0u64;
         for (i, source) in epoch_sources.enumerate() {
             let epoch = vin.settlement_epochs[i];
-            if source.epoch.to_raw() != epoch {
+            if source.epoch().to_raw() != epoch {
                 return Err(EmissionVerifyError::EpochSourceMisaligned {
                     index: i,
                     claimed: epoch,
-                    marshaled: source.epoch.to_raw(),
+                    marshaled: source.epoch().to_raw(),
                 });
             }
+            if !source.clock().uses(schedule) {
+                return Err(EmissionVerifyError::MemberScheduleMismatch { epoch });
+            }
             let entries = &vin.work_claim[i].shard_entries;
-            if entries.len() != source.shards.len()
+            let terms = source.terms();
+            let canonical = terms.entries();
+            if entries.len() != canonical.len()
                 || !entries
                     .iter()
-                    .zip(&source.shards)
-                    .all(|(entry, served)| entry.shard_id == served.shard.to_raw())
+                    .zip(canonical)
+                    .all(|(given, priced)| given.shard_id == priced.shard_id)
             {
                 return Err(EmissionVerifyError::ServedShardsMismatch { epoch });
             }
-            let work = persona_served_work(&source.work_inputs(schedule));
-            let mut entry_sum = 0u64;
-            for (entry, expected) in entries.iter().zip(work.shard_micro) {
-                let claimed = u64::from(entry.scarcity_micro);
-                if claimed != expected {
+            for (given, priced) in entries.iter().zip(canonical) {
+                if given.scarcity_micro != priced.scarcity_micro {
                     return Err(EmissionVerifyError::ScarcityMismatch {
                         epoch,
-                        shard_id: entry.shard_id,
-                        claimed,
-                        recomputed: expected,
+                        shard_id: given.shard_id,
+                        claimed: u64::from(given.scarcity_micro),
+                        recomputed: u64::from(priced.scarcity_micro),
                     });
                 }
-                entry_sum += claimed;
             }
-            if entry_sum != work.work_micro {
-                return Err(EmissionVerifyError::WorkTotalMismatch {
-                    epoch,
-                    claimed: entry_sum,
-                    recomputed: work.work_micro,
-                });
-            }
-            let expected_reward = source
-                .reward_for(work.work_milli)
-                .map_err(|fault| EmissionVerifyError::MemberWorkExceedsTotal {
-                    epoch,
-                    work: fault.work,
-                    total: fault.total,
-                })?
-                .to_raw();
+            let expected_reward = terms.reward().to_raw();
             let claimed_reward = vin.reward_amount_plain[i];
             if claimed_reward != expected_reward {
                 return Err(EmissionVerifyError::RewardMismatch {

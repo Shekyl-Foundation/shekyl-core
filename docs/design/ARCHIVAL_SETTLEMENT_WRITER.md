@@ -1913,7 +1913,7 @@ pass settles.
 
 The claimable family's floor is the claim window's own floor,
 `claim_window_floor` (`EpochFamily::oldest_read`). CEN-J25's window,
-`emission_epoch_facts` and the failure window's walk all take the
+the claimant's member-view reads and the failure window's walk all take the
 claimable `EpochFloor`, so the window, the reads and the walk's stop are
 one value. The retention crate's `settlement_retention_floor`, the walk's
 ruled bound, is held equal to it at every height by
@@ -2024,17 +2024,17 @@ bundle bytes.
   floor; every height
   that can follow a batch reads at or above what it retired.
 
-### 17.8 Open
+### 17.8 Claim verification
 
-- **#1102's `emission_epoch_facts`** is routed through the same gather:
-  the claimable floor and the claim window. Each claimed
-  epoch answers with one `EmissionEpochStanding`: `Expired` (below the
-  claimable floor, with the window's floor; nothing is read, since its rows
-  may be retired), `Unsettled` (the rows it has), or `Settled` (the rows and
-  the snapshot). The submit shim carries the same state into its facts
-  (`EpochClaimStanding`), and the verifier refuses an expired epoch as
-  `EpochClaimExpired` at that floor before E7, so a submission is never
-  refused as a missing budget row and never becomes a `ShimFault`.
+The verifier checks the claim window before reading the epoch's budget,
+total work or member row. An expired epoch is refused at the claim floor.
+For an admitted epoch, the member's served count bounds settlement lookups.
+The verifier then reads each named shard's market count and branch-local
+closing height. The RPC discovers the same member's served shards through
+its persona index and lists only unclaimed member epochs. The slash pass
+continues to settle the whole market. The verifier's read order and the
+RPC contract are specified in [`CLAIM_VERIFY_PERSONA_VIEW.md`](CLAIM_VERIFY_PERSONA_VIEW.md)
+(CVP-D3 to CVP-D7).
 
 ## 18. `SO-D12u` — a section's byte bound — RULED 2026-12-12, BUILT
 

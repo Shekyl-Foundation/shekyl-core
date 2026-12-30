@@ -5,56 +5,31 @@
 
 //! Construct an emission claim from the stored facts on the branch the forge is extending.
 
-use shekyl_archival_retention::{
-    persona_served_work, PersonaEpochView, SettlementSchedule, ShardWorkEntry, WorkEpochClaim,
-};
+use shekyl_archival_retention::{PersonaEpochView, WorkEpochClaim};
 use shekyl_chain_ingest::chain_drive::{
     priced_emission_claim, spender_owning_before, EmissionClaimParts,
 };
 use shekyl_chain_ingest::emission_assembly::{pair_paid_by, ClaimTerms};
 use shekyl_chain_ingest::scenario_archival::shard_set;
 use shekyl_chain_ingest::scenario_shard::mine_to;
-use shekyl_chain_rules::{persona_epoch_views, EpochFloor};
+use shekyl_chain_rules::persona_claim_source;
 use shekyl_chain_store::store::SnapshotView;
 use shekyl_harness_spender::Owner;
 use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch};
 
 use super::{Built, BuiltKind, Forge, ForgeFault};
 
-fn terms(
-    view: &PersonaEpochView,
-    schedule: SettlementSchedule,
-    held: Vec<u64>,
-) -> Result<ClaimTerms, ForgeFault> {
-    let work = persona_served_work(&view.work_inputs(schedule));
-    let reward = view
-        .reward_for(work.work_milli)
-        .map_err(|fault| ForgeFault::Plan(format!("epoch {}: {fault}", view.epoch)))?
-        .to_raw();
+fn terms(view: &PersonaEpochView, held: Vec<u64>) -> Result<ClaimTerms, ForgeFault> {
+    let terms = view.terms();
+    let reward = terms.reward().to_raw();
     if reward == 0 {
         return Err(ForgeFault::Plan(format!(
             "epoch {} has no payable reward",
-            view.epoch
+            view.epoch()
         )));
     }
-    let shard_entries = view
-        .shards
-        .iter()
-        .zip(work.shard_micro)
-        .map(|(served, micro)| {
-            Ok(ShardWorkEntry {
-                shard_id: served.shard.to_raw(),
-                serve_credit_bit: true,
-                scarcity_micro: u32::try_from(micro).map_err(|_| {
-                    ForgeFault::Plan(format!(
-                        "shard {} work exceeds the claim wire",
-                        served.shard
-                    ))
-                })?,
-            })
-        })
-        .collect::<Result<_, ForgeFault>>()?;
-    let epoch = view.epoch.to_raw();
+    let shard_entries = terms.entries().to_vec();
+    let epoch = view.epoch().to_raw();
     Ok(ClaimTerms {
         holdings: shard_set(held),
         settlement_epochs: vec![epoch],
@@ -101,7 +76,6 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
         return Ok(());
     }
     let rules = forge.rules().in_force(connecting);
-    let floor = EpochFloor::under(connecting, forge.schedule);
     let epoch = forge
         .scenario()
         .with_store(move |store, _| {
@@ -109,24 +83,23 @@ pub(super) async fn step(forge: &mut Forge, slot: u32) -> Result<(), ForgeFault>
                 .begin_read()
                 .map_err(|fault| ForgeFault::Plan(fault.to_string()))?;
             let view = SnapshotView::new(&snap);
-            let mut epochs = persona_epoch_views(
-                &view,
-                &rules,
-                &persona_id,
-                &std::collections::BTreeSet::from([served]),
-                floor,
-            )
-            .map_err(|fault| ForgeFault::Plan(format!("claim view: {fault:?}")))?;
-            epochs.pop().ok_or_else(|| {
-                ForgeFault::Plan(format!(
-                    "persona {persona_id} has no member row at epoch {served}"
-                ))
-            })
+            persona_claim_source(&view, &rules, &persona_id, connecting)
+                .map_err(|fault| ForgeFault::Plan(format!("claim view: {fault:?}")))?
+                .and_then(|source| {
+                    source
+                        .epochs
+                        .into_iter()
+                        .find(|epoch| epoch.epoch() == served)
+                })
+                .ok_or_else(|| {
+                    ForgeFault::Plan(format!(
+                        "persona {persona_id} has no member row at epoch {served}"
+                    ))
+                })
         })
         .await?;
     let terms = terms(
         &epoch,
-        forge.schedule,
         held.iter().map(|closed| closed.shard.to_raw()).collect(),
     )?;
 

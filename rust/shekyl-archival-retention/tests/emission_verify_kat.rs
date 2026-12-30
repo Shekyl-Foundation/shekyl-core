@@ -8,8 +8,8 @@
 //!
 //! Every rejection KAT is an armed trigger against a §7.1 step over a
 //! production-shaped fixture: the honest claim is **built from the same
-//! sourcing functions the verify recomputes with** (`persona_served_work`,
-//! `epoch_close_compute`, `reward_share_floor`), so an accept asserts the
+//! sourcing functions the verify recomputes with** (`EpochClock::work`,
+//! `settle_epoch`, `reward_share_floor`), so an accept asserts the
 //! numerator-is-a-denominator-term identity, and each single-field mutation
 //! must flip the verdict to its specific error. The positive membership-only
 //! proof path is pinned in `shekyl-fcmp`'s KATs and the FFI roundtrip — not
@@ -20,19 +20,19 @@ use shekyl_archival_retention::emission_verify::{
     emission_vin_verify_claims, emission_vin_verify_claims_under, AuthVerified, BackingVerified,
     ClaimantBondRecord, EmissionVerifyContext, EmissionVerifyError,
 };
-use shekyl_archival_retention::CreditPair as Pair;
 use shekyl_archival_retention::{
-    epoch_close_compute, epoch_close_height, persona_served_work, reward_share_floor,
-    ArchivalRewardEmissionVin, EpochCloseBond, EpochCloseInputs, EpochCloseShard,
-    HoldingsDescriptor, HoldingsKind, MembershipOnlyBacking, PersonaEpochView,
+    epoch_close_height, settle_epoch, ArchivalRewardEmissionVin, EpochClock, EpochViewError,
+    HoldingsDescriptor, HoldingsKind, MembershipOnlyBacking, PersonaEpochView, PersonaShard,
     SettlementEpochBlocks, SettlementSchedule, ShardClose, ShardSet, ShardWorkEntry,
-    WorkEpochClaim, ARCHIVAL_REWARD_AGE_WEIGHT_MILLI, MAX_CLAIM_AGE_W,
+    ValidArchivalParams, WorkEpochClaim, MAX_CLAIM_AGE_W,
 };
 use shekyl_archival_retention::{EmissionAuthRole, RewardCommit, EMISSION_KAT_SHAPE};
 use shekyl_crypto_pq::multisig::{SINGLE_KEY_CANONICAL_LEN, SINGLE_SIG_CANONICAL_LEN};
 use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, HybridSecretKey, SignatureScheme};
 use shekyl_types::BlockHeight;
 use shekyl_types::TxSignableHash;
+use shekyl_types::{archival::SigmaWorkMilli, PCanonicalId, SettlementEpoch, ShardId};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Claimed settlement epoch for the base fixture.
 const E: u64 = 5;
@@ -50,82 +50,74 @@ const SHARD_B: u64 = EMISSION_KAT_SHAPE.shard_b;
 /// work = its shard-A term only.
 struct Fixture {
     epoch: u64,
-    bonds: Vec<EpochCloseBond<'static>>,
-    shards: Vec<EpochCloseShard>,
-    pairs: Vec<Pair>,
+    claimant_intervals: Vec<shekyl_archival_retention::BadInterval>,
 }
 
 impl Fixture {
     fn new(epoch: u64) -> Self {
-        let shape = EMISSION_KAT_SHAPE;
-        let close = epoch_close_height(epoch).expect("fixture epoch closes");
         Self {
             epoch,
-            bonds: vec![
-                EpochCloseBond {
-                    join_settlement_epoch: shape.join_settlement_epoch,
-                    bad_intervals: &[],
-                },
-                EpochCloseBond {
-                    join_settlement_epoch: shape.join_settlement_epoch,
-                    bad_intervals: &[],
-                },
-            ],
-            shards: vec![
-                EpochCloseShard {
-                    shard_id: shape.shard_a,
-                    close: ShardClose::ClosedAt(BlockHeight::from_raw(
-                        close - shape.shard_a_freeze_offset,
-                    )),
-                },
-                EpochCloseShard {
-                    shard_id: shape.shard_b,
-                    close: ShardClose::ClosedAt(BlockHeight::from_raw(
-                        close - shape.shard_b_freeze_offset,
-                    )),
-                },
-            ],
-            pairs: shape
-                .credit_pairs
-                .iter()
-                .map(|&(bond_idx, shard_idx)| Pair {
-                    bond_idx,
-                    shard_idx,
-                })
-                .collect(),
+            claimant_intervals: Vec::new(),
         }
     }
 
-    fn inputs(&self) -> EpochCloseInputs<'_> {
-        EpochCloseInputs {
-            settlement_epoch: self.epoch,
-            close_block_height: epoch_close_height(self.epoch).expect("close height"),
-            settlement_epoch_blocks: SettlementSchedule::GENESIS.blocks(),
-            age_weight_milli: ARCHIVAL_REWARD_AGE_WEIGHT_MILLI,
-            bonds: &self.bonds,
-            shards: &self.shards,
-            credit_pairs: &self.pairs,
+    fn clock(&self, schedule: SettlementSchedule) -> EpochClock {
+        EpochClock::new(
+            SettlementEpoch::from_raw(self.epoch),
+            schedule,
+            ValidArchivalParams::SHIPPED,
+        )
+        .unwrap()
+    }
+
+    fn view_for(&self, member: usize) -> PersonaEpochView {
+        let shape = EMISSION_KAT_SHAPE;
+        let clock = self.clock(SettlementSchedule::GENESIS);
+        let at = clock.close_height().to_raw();
+        let shards = [SHARD_A, SHARD_B].map(ShardId::from_raw);
+        let closes: BTreeMap<_, _> = shards
+            .into_iter()
+            .zip(
+                [shape.shard_a_freeze_offset, shape.shard_b_freeze_offset]
+                    .map(|offset| ShardClose::ClosedAt(BlockHeight::from_raw(at - offset))),
+            )
+            .collect();
+        let personas = [1, 2].map(|n| PCanonicalId::from_bytes([n; 32]));
+        let mut served: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        for (bond, shard) in shape.credit_pairs {
+            if bond == shape.claimant_bond_idx
+                && !shekyl_archival_retention::good_through(
+                    shape.join_settlement_epoch,
+                    self.epoch,
+                    &self.claimant_intervals,
+                )
+            {
+                continue;
+            }
+            served
+                .entry(personas[bond])
+                .or_default()
+                .insert(shards[shard]);
         }
+        let out = settle_epoch(clock, &served, |s| Ok::<_, ()>(closes[&s])).unwrap();
+        let rows = served[&personas[member]]
+            .iter()
+            .map(|s| PersonaShard::new(*s, out.prices[s], closes[s]).unwrap())
+            .collect();
+        PersonaEpochView::new(
+            clock,
+            out.sigma_work,
+            shekyl_units::AtomicUnits::from_raw(BUDGET),
+            rows,
+        )
+        .unwrap()
     }
-
-    /// The persisted `Σwork(E)` this fixture's close would have stored —
-    /// derived through the same sourcing function the verify recomputes with.
-    fn persisted_sigma(&self) -> u64 {
-        epoch_close_compute(&self.inputs())
-            .unwrap()
-            .sigma_work_milli
-    }
-
     fn honest_claim(&self) -> (u64, u64) {
         let view = source(self);
-        let work = persona_served_work(&view.work_inputs(SettlementSchedule::GENESIS));
-        let reward = reward_share_floor(BUDGET, work.work_milli, self.persisted_sigma());
-        assert!(reward > 0);
-        (work.work_milli, reward)
+        (view.terms().work().to_raw(), view.terms().reward().to_raw())
     }
-
     fn honest_scarcity_micro(&self) -> u64 {
-        persona_served_work(&source(self).work_inputs(SettlementSchedule::GENESIS)).shard_micro[0]
+        u64::from(source(self).terms().entries()[0].scarcity_micro)
     }
 }
 
@@ -204,18 +196,7 @@ impl Ctx {
 }
 
 fn source(fx: &Fixture) -> PersonaEpochView {
-    let inputs = fx.inputs();
-    PersonaEpochView {
-        epoch: shekyl_types::SettlementEpoch::from_raw(fx.epoch),
-        close_height: BlockHeight::from_raw(inputs.close_block_height),
-        sigma_work: shekyl_types::archival::SigmaWorkMilli::from_raw(fx.persisted_sigma()),
-        budget: shekyl_units::AtomicUnits::from_raw(BUDGET),
-        shards: inputs
-            .market()
-            .unwrap()
-            .member_shards(EMISSION_KAT_SHAPE.claimant_bond_idx)
-            .expect("claimant is a member"),
-    }
+    fx.view_for(EMISSION_KAT_SHAPE.claimant_bond_idx)
 }
 
 // ---------------------------------------------------------------------------
@@ -288,10 +269,9 @@ fn a_claim_after_the_claimants_release_verifies() {
 
     // The gather after the release: the claimant's interval log carries the
     // clean close; nothing else in `E`'s rows moved.
-    let log: &'static [_] = Box::leak(Box::new([released.interval_close]));
     let mut after = Fixture::new(E);
-    after.bonds[EMISSION_KAT_SHAPE.claimant_bond_idx].bad_intervals = log;
-    assert_eq!(after.persisted_sigma(), before.persisted_sigma());
+    after.claimant_intervals.push(released.interval_close);
+    assert_eq!(source(&after).sigma_work(), source(&before).sigma_work());
 
     let mut vin = honest_vin(&after);
     vin.holdings = released.post_holdings.clone();
@@ -372,14 +352,28 @@ fn finalization_boundary_under_a_passed_schedule() {
     );
 
     ctx.height = short_close + 1;
-    let mut short_view = source(&fx);
-    short_view.close_height = BlockHeight::from_raw(short_close);
-    short_view.shards[0].close = ShardClose::ClosedAt(BlockHeight::from_raw(short_close));
-    let work = persona_served_work(&short_view.work_inputs(short));
-    short_view.sigma_work = shekyl_types::archival::SigmaWorkMilli::from_raw(work.work_milli);
+    assert!(matches!(
+        emission_vin_verify_claims_under(short, &vin, &ctx.as_context(), &[&source(&fx)]),
+        Err(EmissionVerifyError::MemberScheduleMismatch { epoch: E })
+    ));
+
+    let clock = fx.clock(short);
+    let row = PersonaShard::new(
+        ShardId::from_raw(SHARD_A),
+        source(&fx).shards()[0].r_market(),
+        ShardClose::ClosedAt(clock.close_height()),
+    )
+    .unwrap();
+    let total = SigmaWorkMilli::from_raw(clock.work(&[row]).to_raw());
+    let short_view = PersonaEpochView::new(
+        clock,
+        total,
+        shekyl_units::AtomicUnits::from_raw(BUDGET),
+        vec![row],
+    )
+    .unwrap();
     let mut short_vin = vin.clone();
-    short_vin.work_claim[0].shard_entries[0].scarcity_micro =
-        work.shard_micro[0].try_into().unwrap();
+    short_vin.work_claim[0].shard_entries = short_view.terms().entries().to_vec();
     short_vin.reward_amount_plain[0] = BUDGET;
     ctx.vout_sum = BUDGET - ctx.fee;
     emission_vin_verify_claims_under(short, &short_vin, &ctx.as_context(), &[&short_view])
@@ -480,13 +474,16 @@ fn dedup_read_only_rejects_claimed_epoch() {
 #[test]
 fn member_work_cannot_exceed_the_stored_total() {
     let fx = Fixture::new(E);
-    let vin = honest_vin(&fx);
-    let ctx = Ctx::accepting(&fx);
-    let mut view = source(&fx);
-    view.sigma_work = shekyl_types::archival::SigmaWorkMilli::from_raw(fx.honest_claim().0 - 1);
+    let view = source(&fx);
+    let total = SigmaWorkMilli::from_raw(view.terms().work().to_raw() - 1);
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[&view]),
-        Err(EmissionVerifyError::MemberWorkExceedsTotal { epoch: E, .. })
+        PersonaEpochView::new(
+            fx.clock(SettlementSchedule::GENESIS),
+            total,
+            view.budget(),
+            view.shards().to_vec()
+        ),
+        Err(EpochViewError::WorkAboveTotal { .. })
     ));
 }
 
@@ -516,9 +513,7 @@ fn wrong_claimant_rejects() {
     let vin = honest_vin(&fx);
     let ctx = Ctx::accepting(&fx);
 
-    let mut src = source(&fx);
-    let inputs = fx.inputs();
-    src.shards = inputs.market().unwrap().member_shards(1).unwrap();
+    let src = fx.view_for(1);
     assert!(matches!(
         emission_vin_verify_claims(&vin, &ctx.as_context(), &[&src]),
         Err(EmissionVerifyError::ServedShardsMismatch { epoch: E })
@@ -614,24 +609,14 @@ fn work_claim_entry_polarity() {
 #[test]
 fn no_credit_claimant_rejects() {
     let fx = Fixture::new(E);
-    let ctx = Ctx::accepting(&fx);
-
-    let mut src = source(&fx);
-    src.shards.clear();
-
-    // Asserting a credit bit with no credit row → step 4.
-    let vin = honest_vin(&fx);
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[&src]).unwrap_err(),
-        EmissionVerifyError::ServedShardsMismatch { epoch: E }
-    ));
-
-    // Truthful zero-work claim, positive reward → step 5 (recompute is 0).
-    let mut vin = honest_vin(&fx);
-    vin.work_claim[0].shard_entries.clear();
-    assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[&src]).unwrap_err(),
-        EmissionVerifyError::RewardMismatch { recomputed: 0, .. }
+        PersonaEpochView::new(
+            fx.clock(SettlementSchedule::GENESIS),
+            SigmaWorkMilli::from_raw(0),
+            shekyl_units::AtomicUnits::from_raw(BUDGET),
+            vec![]
+        ),
+        Err(EpochViewError::EmptyShards)
     ));
 }
 

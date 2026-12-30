@@ -133,7 +133,7 @@ pub use bundle::{
     SupportCarry, SupportSeat, SupportStepFault, WindowClosed,
 };
 pub(crate) use claim_view::claimed_epoch_view;
-pub use claim_view::persona_epoch_views;
+pub use claim_view::{member_epoch_view, persona_claim_source, PersonaClaimSource};
 pub(crate) use close::accrue;
 pub use close::{closed_and_final, final_close_height, final_from, shard_close, ClosedUniverse};
 pub(crate) use count::CountMemo;

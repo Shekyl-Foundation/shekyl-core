@@ -336,6 +336,7 @@ pub(super) fn shard_close_row<T: ReadTables>(
 }
 
 /// All placements in shard order, including an extra row beyond the closed prefix.
+#[cfg(any(test, feature = "settlement-audit"))]
 pub(super) fn shard_close_rows<T: ReadTables>(
     txn: &T,
 ) -> Result<Vec<(ShardId, BlockHeight)>, ReadFault> {
@@ -401,6 +402,7 @@ pub(super) fn market_member<T: ReadTables>(
 }
 
 /// Enumerate the complete stored member set for a post-commit settlement audit.
+#[cfg(any(test, feature = "settlement-audit"))]
 pub(super) fn epoch_members<T: ReadTables>(
     txn: &T,
     epoch: SettlementEpoch,

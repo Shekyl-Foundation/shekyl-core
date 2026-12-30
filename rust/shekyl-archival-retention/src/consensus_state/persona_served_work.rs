@@ -3,149 +3,383 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! One persona's work at one epoch, over its own view
-//! (`CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D1).
-//!
-//! The work and the reward are two functions, in the order the data has:
-//! at the settling block `Σwork(E)` is the sum of the members' work, so the
-//! function that computes a member's work cannot take the total.
-//! [`persona_served_work`] is the work; [`crate::reward_share_floor`] is
-//! the reward, called once `Σwork(E)` exists. The slash pass, the verify
-//! (CEN-J25), the wallet's claim builder and the chain forge each call
-//! this one function over the same inputs.
+//! Frozen facts and emission terms for one member at one epoch (CVP-D1).
 
-use shekyl_types::archival::{RMarket, SettlementEpochBlocks};
-use shekyl_types::{BlockHeight, ShardId};
+use core::num::NonZeroU64;
 
-use super::{shard_work_micro, ShardClose};
+use shekyl_types::archival::{RMarket, SettlementEpochBlocks, SigmaWorkMilli};
+use shekyl_types::{BlockHeight, SettlementEpoch, ShardId};
+use shekyl_units::AtomicUnits;
+
+use super::{SettlementSchedule, ShardClose};
 use crate::reward_arithmetic::work_milli_from_micro;
+use crate::{reward_share_floor, scarcity_micro, ShardWorkEntry, ValidArchivalParams};
 
-/// One shard a persona was Served on at the epoch, with the two stored
-/// facts its term reads.
+/// An epoch's pricing height, settlement horizon and validated price parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EpochClock {
+    epoch: SettlementEpoch,
+    close_height: BlockHeight,
+    settling_height: BlockHeight,
+    blocks: SettlementEpochBlocks,
+    age_weight_milli: u64,
+}
+
+impl EpochClock {
+    /// Construct the pricing clock, or return `None` if the epoch cannot close.
+    pub fn new(
+        epoch: SettlementEpoch,
+        schedule: SettlementSchedule,
+        params: ValidArchivalParams,
+    ) -> Option<Self> {
+        Some(Self {
+            epoch,
+            close_height: BlockHeight::from_raw(schedule.close_height(epoch.to_raw())?),
+            settling_height: BlockHeight::from_raw(schedule.slash_deadline_height(epoch.to_raw())),
+            blocks: schedule.blocks(),
+            age_weight_milli: params.params().reward_age_weight_milli,
+        })
+    }
+
+    pub(crate) fn uses(self, schedule: SettlementSchedule) -> bool {
+        self.blocks == schedule.blocks()
+    }
+
+    /// The epoch being priced.
+    pub const fn epoch(self) -> SettlementEpoch {
+        self.epoch
+    }
+    /// The budget close at which age is priced.
+    pub const fn close_height(self) -> BlockHeight {
+        self.close_height
+    }
+    /// The slash pass at which membership is frozen.
+    pub const fn settling_height(self) -> BlockHeight {
+        self.settling_height
+    }
+
+    /// The wire term of a positively priced served shard. A validated age
+    /// weight bounds the undivided term to u32 even at maximum age and a
+    /// market of one (`ArchivalParams::validate`).
+    pub fn shard_micro(self, shard: &PersonaShard) -> u32 {
+        let age = shard.close.age_milli(self.close_height, self.blocks.get());
+        let micro = scarcity_micro(shard.holders.get(), age, self.age_weight_milli);
+        u32::try_from(micro).expect("validated age weight bounds every scarcity term")
+    }
+
+    /// Sum per-shard micro-units and floor the member's work once.
+    pub fn work<'a>(self, shards: impl IntoIterator<Item = &'a PersonaShard>) -> WorkMilli {
+        WorkMilli::from_terms(shards.into_iter().map(|shard| self.shard_micro(shard)))
+    }
+}
+
+/// One served shard with its positive market size and branch-local placement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PersonaShard {
-    /// The shard.
-    pub shard: ShardId,
-    /// `archival_r_market[(shard, E)]`: the epoch's member count on it,
-    /// this persona among them.
-    pub r_market: RMarket,
-    /// The shard's close: `archival_shard_close[shard]` when the shard is
-    /// below the epoch's closed-shard count, [`ShardClose::Open`]
-    /// otherwise (CVP-D4).
-    pub close: ShardClose,
+    shard: ShardId,
+    holders: NonZeroU64,
+    close: ShardClose,
 }
 
-/// The stored operands for one member's share at one settled epoch.
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl PersonaShard {
+    /// Refuse a served shard whose recorded market omits its own claimant.
+    pub fn new(
+        shard: ShardId,
+        r_market: RMarket,
+        close: ShardClose,
+    ) -> Result<Self, EpochViewError> {
+        let holders =
+            NonZeroU64::new(r_market.to_raw()).ok_or(EpochViewError::EmptyMarket { shard })?;
+        Ok(Self::from_count(shard, holders, close))
+    }
+    /// The settling fold already holds a positive count.
+    pub const fn from_count(shard: ShardId, holders: NonZeroU64, close: ShardClose) -> Self {
+        Self {
+            shard,
+            holders,
+            close,
+        }
+    }
+    /// The shard the persona served.
+    pub const fn shard(self) -> ShardId {
+        self.shard
+    }
+    /// The frozen number of holders who served.
+    pub const fn r_market(self) -> RMarket {
+        RMarket::from_raw(self.holders.get())
+    }
+    /// The closing block, or the shard's open state at settlement.
+    pub const fn close(self) -> ShardClose {
+        self.close
+    }
+}
+
+/// A member's work, floored once to milli-units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkMilli(u64);
+
+impl WorkMilli {
+    fn from_terms(terms: impl Iterator<Item = u32>) -> Self {
+        Self(work_milli_from_micro(
+            terms.map(u64::from).fold(0, u64::saturating_add),
+        ))
+    }
+    /// The count in milli-units.
+    pub const fn to_raw(self) -> u64 {
+        self.0
+    }
+}
+
+/// Why recorded facts cannot form a member view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum EpochViewError {
+    /// An eligible member must have served at least one shard.
+    #[error("member has no served shards")]
+    EmptyShards,
+    /// The member claims more shards than a holdings descriptor can hold.
+    #[error("member has {count} served shards, past the holdings bound")]
+    TooManyShards { count: usize },
+    /// A shard repeats or precedes the previous id.
+    #[error("served shards are out of order at {shard}")]
+    ShardOrder { shard: ShardId },
+    /// Membership entails a positive market on each served shard.
+    #[error("served shard {shard} has an empty market")]
+    EmptyMarket { shard: ShardId },
+    /// A claimed close lies beyond the snapshot which froze the epoch.
+    #[error("shard {shard} closed at {close}, after settlement at {settling}")]
+    CloseAfterSettlement {
+        shard: ShardId,
+        close: BlockHeight,
+        settling: BlockHeight,
+    },
+    /// A member's contribution cannot exceed the sum of all contributions.
+    #[error("member work {work:?} exceeds stored total {total:?}")]
+    WorkAboveTotal {
+        work: WorkMilli,
+        total: SigmaWorkMilli,
+    },
+}
+
+/// The wire entries, work and payable reward from the same frozen view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EpochTerms {
+    entries: Vec<ShardWorkEntry>,
+    work: WorkMilli,
+    reward: AtomicUnits,
+}
+impl EpochTerms {
+    /// Canonical, credited wire entries.
+    pub fn entries(&self) -> &[ShardWorkEntry] {
+        &self.entries
+    }
+    /// The member's contribution to the denominator.
+    pub const fn work(&self) -> WorkMilli {
+        self.work
+    }
+    /// The reward over the stored denominator and budget.
+    pub const fn reward(&self) -> AtomicUnits {
+        self.reward
+    }
+}
+
+/// The validated, ordered, priced member view.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PersonaEpochView {
-    /// The settlement epoch containing the credited work.
-    pub epoch: shekyl_types::SettlementEpoch,
-    /// The schedule height at which shard age is measured.
-    pub close_height: BlockHeight,
-    /// The total market work written by the settling pass.
-    pub sigma_work: shekyl_types::archival::SigmaWorkMilli,
-    /// The budget frozen at epoch close.
-    pub budget: shekyl_units::AtomicUnits,
-    /// The member's Served shards in increasing ID order.
-    pub shards: Vec<PersonaShard>,
-}
-
-/// Inconsistent frozen operands: one member's work exceeds the whole market.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("member work {work} exceeds stored total {total}")]
-pub struct WorkAboveTotal {
-    /// The recomputed member term.
-    pub work: u64,
-    /// The stored denominator.
-    pub total: u64,
+    clock: EpochClock,
+    sigma_work: SigmaWorkMilli,
+    budget: AtomicUnits,
+    shards: Vec<PersonaShard>,
+    terms: EpochTerms,
 }
 
 impl PersonaEpochView {
-    /// Price a recomputed member term against the frozen budget and total.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`WorkAboveTotal`] when the term cannot be part of this epoch's total.
-    pub fn reward_for(&self, work_milli: u64) -> Result<shekyl_units::AtomicUnits, WorkAboveTotal> {
-        let total = self.sigma_work.to_raw();
-        if work_milli > total {
-            return Err(WorkAboveTotal {
-                work: work_milli,
-                total,
+    /// Validate the frozen facts and bind the member's share to them.
+    pub fn new(
+        clock: EpochClock,
+        sigma_work: SigmaWorkMilli,
+        budget: AtomicUnits,
+        shards: Vec<PersonaShard>,
+    ) -> Result<Self, EpochViewError> {
+        if shards.is_empty() {
+            return Err(EpochViewError::EmptyShards);
+        }
+        if shards.len() > crate::MAX_HOLDINGS_SHARDS {
+            return Err(EpochViewError::TooManyShards {
+                count: shards.len(),
             });
         }
-        Ok(shekyl_units::AtomicUnits::from_raw(
-            crate::reward_share_floor(self.budget.to_raw(), work_milli, total),
-        ))
-    }
-
-    /// Recompute work using the caller's consensus schedule.
-    #[must_use]
-    pub fn work_inputs(&self, schedule: super::SettlementSchedule) -> PersonaServedInputs<'_> {
-        PersonaServedInputs {
-            close_block_height: self.close_height,
-            settlement_epoch_blocks: schedule.blocks(),
-            age_weight_milli: crate::archival_params().reward_age_weight_milli,
-            shards: &self.shards,
+        let mut previous = None;
+        let mut entries = Vec::with_capacity(shards.len());
+        for shard in &shards {
+            if previous.is_some_and(|id| shard.shard <= id) {
+                return Err(EpochViewError::ShardOrder { shard: shard.shard });
+            }
+            if let ShardClose::ClosedAt(close) = shard.close {
+                if close > clock.settling_height {
+                    return Err(EpochViewError::CloseAfterSettlement {
+                        shard: shard.shard,
+                        close,
+                        settling: clock.settling_height,
+                    });
+                }
+            }
+            entries.push(ShardWorkEntry {
+                shard_id: shard.shard.to_raw(),
+                serve_credit_bit: true,
+                scarcity_micro: clock.shard_micro(shard),
+            });
+            previous = Some(shard.shard);
         }
-    }
-}
-
-/// What [`persona_served_work`] reads.
-#[derive(Debug, Clone, Copy)]
-pub struct PersonaServedInputs<'a> {
-    /// The epoch's close height: the height a shard's age is read at.
-    pub close_block_height: BlockHeight,
-    /// The schedule's epoch length (`SettlementSchedule::blocks`).
-    pub settlement_epoch_blocks: SettlementEpochBlocks,
-    /// The age weight, thousandths (`ArchivalParams::reward_age_weight_milli`).
-    pub age_weight_milli: u64,
-    /// The persona's Served shards. The caller has established each as
-    /// Served; this function takes no credit bit and no membership flag.
-    pub shards: &'a [PersonaShard],
-}
-
-/// A persona's work at an epoch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PersonaServedWork {
-    /// Each shard's term, micro-units, in input order: what a claim's entry
-    /// states as its scarcity.
-    pub shard_micro: Vec<u64>,
-    /// The terms' sum, micro-units.
-    pub work_micro: u64,
-    /// The sum floored to milli-units once: the persona's term of
-    /// `Σwork(E)`.
-    pub work_milli: u64,
-}
-
-/// The persona's work at the epoch: [`shard_work_micro`] per shard, summed
-/// in micro-units and floored to milli-units once.
-#[must_use]
-pub fn persona_served_work(inputs: &PersonaServedInputs<'_>) -> PersonaServedWork {
-    let shard_micro: Vec<u64> = inputs
-        .shards
-        .iter()
-        .map(|shard| {
-            let age_milli = shard.close.age_milli(
-                inputs.close_block_height,
-                inputs.settlement_epoch_blocks.get(),
-            );
-            shard_work_micro(
-                shard.r_market.to_raw(),
-                age_milli,
-                inputs.age_weight_milli,
-                true,
-            )
+        let work = WorkMilli::from_terms(entries.iter().map(|entry| entry.scarcity_micro));
+        if work.to_raw() > sigma_work.to_raw() {
+            return Err(EpochViewError::WorkAboveTotal {
+                work,
+                total: sigma_work,
+            });
+        }
+        let reward = AtomicUnits::from_raw(reward_share_floor(
+            budget.to_raw(),
+            work.to_raw(),
+            sigma_work.to_raw(),
+        ));
+        Ok(Self {
+            clock,
+            sigma_work,
+            budget,
+            shards,
+            terms: EpochTerms {
+                entries,
+                work,
+                reward,
+            },
         })
-        .collect();
-    let work_micro = shard_micro.iter().copied().fold(0u64, u64::saturating_add);
-    PersonaServedWork {
-        shard_micro,
-        work_micro,
-        work_milli: work_milli_from_micro(work_micro),
+    }
+
+    /// The schedule and parameters used to price this view.
+    pub const fn clock(&self) -> EpochClock {
+        self.clock
+    }
+    /// The epoch the member served.
+    pub const fn epoch(&self) -> SettlementEpoch {
+        self.clock.epoch
+    }
+    /// The epoch's budget-close height.
+    pub const fn close_height(&self) -> BlockHeight {
+        self.clock.close_height
+    }
+    /// The frozen denominator.
+    pub const fn sigma_work(&self) -> SigmaWorkMilli {
+        self.sigma_work
+    }
+    /// The frozen reward budget.
+    pub const fn budget(&self) -> AtomicUnits {
+        self.budget
+    }
+    /// The member's served shards, in ascending ID order.
+    pub fn shards(&self) -> &[PersonaShard] {
+        &self.shards
+    }
+    /// The claim terms priced at construction.
+    pub const fn terms(&self) -> &EpochTerms {
+        &self.terms
     }
 }
 
 #[cfg(test)]
 #[path = "persona_served_work_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod member_view_tests {
+    use super::*;
+    use shekyl_types::BlockCount;
+
+    fn clock() -> EpochClock {
+        EpochClock::new(
+            SettlementEpoch::from_raw(1),
+            SettlementSchedule::GENESIS,
+            ValidArchivalParams::SHIPPED,
+        )
+        .unwrap()
+    }
+    fn shard(id: u64, count: u64, close: ShardClose) -> PersonaShard {
+        PersonaShard::new(ShardId::from_raw(id), RMarket::from_raw(count), close).unwrap()
+    }
+    fn view(
+        clock: EpochClock,
+        shards: Vec<PersonaShard>,
+        total: u64,
+    ) -> Result<PersonaEpochView, EpochViewError> {
+        PersonaEpochView::new(
+            clock,
+            SigmaWorkMilli::from_raw(total),
+            AtomicUnits::from_raw(1_000),
+            shards,
+        )
+    }
+
+    #[test]
+    fn the_work_floors_once_over_the_summed_terms() {
+        let clock = clock();
+        // Two sevenths of one full open-shard term. Each has 857
+        // micro-units left after its own floor. Together they carry one milli.
+        let shards = vec![shard(1, 7, ShardClose::Open), shard(2, 7, ShardClose::Open)];
+        assert_eq!(clock.shard_micro(&shards[0]), 142_857);
+        assert_eq!(clock.work(&shards).to_raw(), 285);
+        let priced = view(clock, shards, 285).unwrap();
+        assert_eq!(priced.terms().work().to_raw(), 285);
+        assert_eq!(priced.terms().reward(), priced.budget());
+    }
+
+    #[test]
+    fn the_slash_pass_bounds_close_placement_and_the_budget_close_prices_age() {
+        let clock = clock();
+        assert!(clock.settling_height() > clock.close_height());
+        let at_settlement = shard(1, 1, ShardClose::ClosedAt(clock.settling_height()));
+        assert_eq!(
+            clock.shard_micro(&at_settlement),
+            clock.shard_micro(&shard(1, 1, ShardClose::Open))
+        );
+        assert!(view(clock, vec![at_settlement], u64::MAX).is_ok());
+        let late = clock.settling_height() + BlockCount::ONE;
+        assert_eq!(
+            view(
+                clock,
+                vec![shard(1, 1, ShardClose::ClosedAt(late))],
+                u64::MAX
+            ),
+            Err(EpochViewError::CloseAfterSettlement {
+                shard: ShardId::from_raw(1),
+                close: late,
+                settling: clock.settling_height()
+            })
+        );
+    }
+
+    #[test]
+    fn the_member_requires_unique_ordered_positive_market_shards_and_sufficient_total() {
+        let clock = clock();
+        let a = shard(1, 1, ShardClose::Open);
+        let b = shard(2, 1, ShardClose::Open);
+        assert_eq!(
+            PersonaShard::new(a.shard(), RMarket::from_raw(0), a.close()),
+            Err(EpochViewError::EmptyMarket { shard: a.shard() })
+        );
+        assert_eq!(view(clock, vec![], 0), Err(EpochViewError::EmptyShards));
+        for ill_ordered in [vec![a, a], vec![b, a]] {
+            assert_eq!(
+                view(clock, ill_ordered, u64::MAX),
+                Err(EpochViewError::ShardOrder { shard: a.shard() })
+            );
+        }
+        let work = clock.work(&[a, b]);
+        let below = work.to_raw() - 1;
+        assert_eq!(
+            view(clock, vec![a, b], below),
+            Err(EpochViewError::WorkAboveTotal {
+                work,
+                total: SigmaWorkMilli::from_raw(below)
+            })
+        );
+    }
+}

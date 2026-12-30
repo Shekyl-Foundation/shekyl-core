@@ -21,22 +21,19 @@
 //! - The emission of a range is the supply accumulator's growth across it
 //!   (`coins_generated`, CEN-G12's paid reward); its fees are each listed
 //!   body's `ct.fee`, read off the recorded transaction.
-//! - The claim source is the claim verify's own citing gate and gather
-//!   (`emission_epoch_facts`, CEN-J23) over every window epoch, and the
-//!   record read the release verify reads (`release_last_served`, folded
-//!   by `whole_record_last_served`). An epoch the gate does not admit is
-//!   listed without a snapshot (`SO-D11g`).
+//! - The claim source reads the persona's unclaimed member epochs and their
+//!   Served shards through `persona_claim_source` (CVP-D7). It takes the frozen
+//!   budget and work from the same snapshot as the bond's release information
+//!   (`release_last_served` and `whole_record_last_served`).
 //! - The coverage list is the shards a join can hold — closed and final,
 //!   the byte-cut universe CEN-J15 judges (`ClosedUniverse::final_before`)
 //!   — with the market's counts at the slash pass's watermark.
 //! - The longhash is RandomX under the seed CEN-D3 names, over a cache
 //!   the daemon's cache store already holds. `pow` never derives one.
 
-use shekyl_archival_retention::{
-    claim_window_floor, whole_record_last_served, ShardClose, ShardCoverageIn,
-};
+use shekyl_archival_retention::{whole_record_last_served, ShardClose, ShardCoverageIn};
 use shekyl_chain_rules::{
-    final_from, persona_epoch_views, release_last_served, seed_height, shard_close, AtHeight,
+    final_from, persona_claim_source, release_last_served, seed_height, shard_close, AtHeight,
     ChainView, Claimable, ClosedUniverse, EpochFloor, SettlementSchedule,
 };
 use shekyl_chain_store::store::{
@@ -625,53 +622,33 @@ impl ChainReadFacts for StoreFacts {
         let rule_set = self.rules.in_force(at);
         let schedule = rule_set.settlement_schedule();
         let settled = schedule.epoch_at(at);
-        let bond = match view.bond_record(persona).map_err(store_fault)? {
-            None => None,
-            Some(record) => {
-                let maxima =
-                    release_last_served(&view, &rule_set, persona, &record).map_err(store_fault)?;
-                Some(ClaimantBond {
-                    join_settlement_epoch: record.join_settlement_epoch,
-                    holdings_kind: record.holdings.kind(),
-                    held_shards: match &record.holdings {
-                        Holdings::ShardSet(held) => {
-                            held.as_slice().iter().map(|h| h.shard).collect()
-                        }
-                        Holdings::CompleteTree => Vec::new(),
-                    },
-                    claimed_settlement_epochs: record.claimed_settlement_epochs.clone(),
-                    bonded_total: record.bonded_total,
-                    bad_interval_count: record.bad_intervals.len(),
-                    last_served: whole_record_last_served(&maxima),
-                    exit_outputs: record.exit_outputs,
-                })
-            }
-        };
-        let epochs = if let Some(record) = &bond {
-            let oldest = claim_window_floor(
-                settled.to_raw(),
-                shekyl_archival_retention::archival_params(),
-            );
-            let unclaimed = (oldest..settled.to_raw())
-                .map(SettlementEpoch::from_raw)
-                .filter(|epoch| {
-                    record
-                        .claimed_settlement_epochs
-                        .binary_search(epoch)
-                        .is_err()
-                })
-                .collect();
-            persona_epoch_views(
-                &view,
-                &rule_set,
-                persona,
-                &unclaimed,
-                EpochFloor::under(at, schedule),
-            )
-            .map_err(derivation_fault)?
-        } else {
-            Vec::new()
-        };
+        let (bond, epochs) =
+            match persona_claim_source(&view, &rule_set, persona, at).map_err(derivation_fault)? {
+                None => (None, Vec::new()),
+                Some(source) => {
+                    let record = source.record;
+                    let maxima = release_last_served(&view, &rule_set, persona, &record)
+                        .map_err(store_fault)?;
+                    (
+                        Some(ClaimantBond {
+                            join_settlement_epoch: record.join_settlement_epoch,
+                            holdings_kind: record.holdings.kind(),
+                            held_shards: match &record.holdings {
+                                Holdings::ShardSet(held) => {
+                                    held.as_slice().iter().map(|h| h.shard).collect()
+                                }
+                                Holdings::CompleteTree => Vec::new(),
+                            },
+                            claimed_settlement_epochs: record.claimed_settlement_epochs.clone(),
+                            bonded_total: record.bonded_total,
+                            bad_interval_count: record.bad_intervals.len(),
+                            last_served: whole_record_last_served(&maxima),
+                            exit_outputs: record.exit_outputs,
+                        }),
+                        source.epochs,
+                    )
+                }
+            };
         Ok(ClaimSource {
             chain_height: count_at(tip),
             tip_hash,

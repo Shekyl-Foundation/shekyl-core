@@ -17,8 +17,7 @@ use crate::fee_model::Floor;
 use crate::window_stuffer::holds;
 use serde_json::json;
 use shekyl_archival_retention::{
-    credited_work_milli, reward_share_floor, shard_age_milli, shard_work_micro,
-    work_milli_from_micro,
+    credited_work_milli, reward_share_floor, scarcity_micro, shard_age_milli, work_milli_from_micro,
 };
 use shekyl_economics::split_block_emission;
 use shekyl_types::BlockHeight;
@@ -173,11 +172,10 @@ impl History {
                 width,
             );
             credited_work_milli(
-                work_milli_from_micro(shard_work_micro(
+                work_milli_from_micro(scarcity_micro(
                     HOLDERS,
                     age,
                     params.archival().reward_age_weight_milli,
-                    true,
                 )),
                 true,
             )
@@ -406,11 +404,10 @@ fn age_cohorts_include_the_boundary_and_exclude_younger_shards() {
             BlockHeight::from_raw(h),
             width,
         );
-        work_milli_from_micro(shard_work_micro(
+        work_milli_from_micro(scarcity_micro(
             3,
             age,
             params.archival().reward_age_weight_milli,
-            true,
         ))
     };
     assert_eq!(

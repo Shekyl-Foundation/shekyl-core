@@ -853,19 +853,19 @@ pub fn curve_show(
 }
 
 /// Render the same frozen member view that consensus prices.
-fn claim_epoch(epoch: PersonaEpochView) -> archival::EpochView {
+fn claim_epoch(epoch: &PersonaEpochView) -> archival::EpochView {
     archival::EpochView {
-        id: Integer(epoch.epoch.to_raw()),
-        closing_height: Height(epoch.close_height.to_raw()),
-        work: Milli(epoch.sigma_work.to_raw()),
-        budget: amount(epoch.budget.to_raw()),
+        id: Integer(epoch.epoch().to_raw()),
+        closing_height: Height(epoch.close_height().to_raw()),
+        work: Milli(epoch.sigma_work().to_raw()),
+        budget: amount(epoch.budget().to_raw()),
         shard: epoch
-            .shards
-            .into_iter()
+            .shards()
+            .iter()
             .map(|served| archival::ServedShard {
-                id: Integer(served.shard.to_raw()),
-                served_count: Count(served.r_market.to_raw()),
-                closing_height: match served.close {
+                id: Integer(served.shard().to_raw()),
+                served_count: Count(served.r_market().to_raw()),
+                closing_height: match served.close() {
                     ShardClose::ClosedAt(height) => Some(Height(height.to_raw())),
                     ShardClose::Open => None,
                 }
@@ -912,7 +912,7 @@ pub fn archival_claim_show(
         failure_count: usize_count(bond.map_or(0, |b| b.bad_interval_count)),
         served_epoch: bond.and_then(|b| b.last_served).map(Integer).into(),
         exit_outputs: bond.map(|b| hash(b.exit_outputs.to_bytes())).into(),
-        epoch: source.epochs.into_iter().map(claim_epoch).collect(),
+        epoch: source.epochs.iter().map(claim_epoch).collect(),
     })
 }
 

@@ -90,8 +90,8 @@ pub struct ShardWorkEntry {
     /// Fixed-point scarcity in **micro-units** (`× 1_000_000`) — the per-shard
     /// term summed in micro and floored to milli once at the aggregate
     /// (`ARCHIVAL_WORK_PRECISION_AND_ESCALATION.md` F-B, D1 fix). Carried at
-    /// micro precision so the verify body's aggregate compare runs in
-    /// micro-space *before* the single floor. Per-entry max `≈ 3.5×10⁶` (F-C),
+    /// micro precision so the verifier can compare each entry with its
+    /// canonical term before checking the reward over the once-floored work. Per-entry max `≈ 3.5×10⁶` (F-C),
     /// well within `u32`.
     pub scarcity_micro: u32,
 }

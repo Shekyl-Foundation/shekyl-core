@@ -18,26 +18,7 @@
 //! strict finalization at the next block's height. Frozen membership already
 //! accounts for the join epoch and the slash pass at settlement.
 //!
-//! Each epoch supplies the persona's Served shards in strictly increasing order.
-//! [`persona_served_work`] computes their scarcity terms and floors their sum
-//! once. [`shekyl_archival_retention::reward_share_floor`] divides that work's share of the frozen budget
-//! by the stored total. A zero share is skipped. Each positive share contributes
-//! one ordered wire entry per Served shard and every entry has its credit bit set.
-//!
-//! - **The u64→u32 conversion guard.** The recompute chain is `u64`; the
-//!   wire's `scarcity_micro` is `u32`. The builder refuses at its own
-//!   conversion site ([`EmissionClaimError::ScarcityConversion`]) rather
-//!   than relying on the encoder's `ScarcityOverflow` — the encoder
-//!   catching it would mean the builder emitted an invalid value and got
-//!   saved downstream, in the wrong component. Under the compiled
-//!   constants pipeline the guard is structurally unreachable
-//!   (`verify_view` pins `age_weight_milli`; `age_milli ≤ 1000`; so
-//!   scarcity `≤ WORK_MILLI_SCALE + ARCHIVAL_REWARD_AGE_WEIGHT_MILLI` —
-//!   const-asserted below, so a constant bump that could cross the wire
-//!   field's width fails the build and reopens this analysis rather than
-//!   silently arming the path). The KAT drives the refusal with a
-//!   hostile-constants view built directly, because no daemon input can
-//!   reach it through the decode path.
+//! Each sealed member view supplies ordered credited entries and a reward over the frozen denominator.
 //!
 //! - **Rewards.** `reward_amount_plain[i]` is the derivation's recomputed
 //!   share, verbatim — the builder never invents an amount (§2 step 5).
@@ -92,37 +73,15 @@
 //! The 15-epoch batch is selected oldest first so epochs nearest expiry go first.
 
 use shekyl_archival_retention::{
-    claimed_epochs_contains, emission_vin_verify_claims, epoch_close_height,
-    epoch_is_claim_expired, epoch_is_not_settled, persona_served_work, ArchivalRewardEmissionVin,
-    EmissionVerifyContext, EmissionWireError, HoldingsDescriptor, MembershipOnlyBacking,
-    PersonaEpochView, PersonaServedWork, SettlementSchedule, ShardWorkEntry, WorkEpochClaim,
+    claimed_epochs_contains, emission_vin_verify_claims, epoch_is_claim_expired,
+    epoch_is_not_settled, ArchivalRewardEmissionVin, EmissionVerifyContext, EmissionWireError,
+    HoldingsDescriptor, MembershipOnlyBacking, PersonaEpochView, WorkEpochClaim,
     MAX_BACKING_PROOF_BYTES, MAX_SETTLEMENT_EPOCHS_PER_EMISSION,
 };
 use shekyl_crypto_pq::multisig::{SINGLE_KEY_CANONICAL_LEN, SINGLE_SIG_CANONICAL_LEN};
 use tracing::error;
 
 use super::emission_source::{BondContext, EmissionClaimSource};
-
-// The compiled-constants bound behind the conversion guard's structural-
-// unreachability claim (module doc): an honest recompute through
-// `verify_view` satisfies `scarcity_micro ≤ WORK_MICRO_PER_MILLI ·
-// (WORK_MILLI_SCALE + weight)` (age is depth-fraction-bounded to
-// `WORK_MILLI_SCALE`, so `g ≤ WORK_MILLI_SCALE + weight`, and `r_market ≥ 1`
-// for a nonzero term makes `scarcity_micro = floor(WORK_MICRO_PER_MILLI · g /
-// r) ≤ WORK_MICRO_PER_MILLI · g`). A weight bump that could cross the wire
-// field's width must fail this build, not silently arm the runtime refusal.
-//
-// Evaluated in `u128`: every operand is a **config-generated** `u64`, so the
-// drift this guard exists to catch is precisely the drift that could overflow a
-// `u64` product first — and a const-eval overflow reports "attempt to compute …
-// which would overflow" instead of the message below, i.e. the guard would fail
-// to explain itself exactly when it fires. `u128` cannot overflow from `u64`
-// operands, so the diagnostic is preserved for any value the config can produce.
-//
-// The age weight is a field of `ArchivalParams`, so the check is that set's:
-// `ArchivalParams::validate` refuses a weight whose scarcity could cross the
-// `u32` wire field (`AgeWeightPastWireField`), and the shipped set is
-// const-asserted to pass it.
 
 /// Builder refusals (CB-5 taxonomy, the arms this module constructs).
 ///
@@ -147,25 +106,9 @@ pub enum EmissionClaimError {
         /// The source's `current_settled_epoch`.
         read_in: u64,
     },
-    /// The daemon's gather rows are internally inconsistent (a credit
-    /// pair or the claimant index references outside the bond/shard
-    /// arrays; duplicate credited shards; an id-resolved recompute that
-    /// disagrees with the pair-indexed accumulation; a reward sum
-    /// overflowing `u64`; a window epoch whose close height does not
-    /// exist) — malformed input from an untrusted daemon, refused loudly
-    /// (`44-decoding-untrusted-bytes.mdc`), never
-    /// skipped-and-continued: a
-    /// daemon that mis-serializes one epoch cannot be trusted for the
-    /// window.
-    #[error("epoch {epoch}: claim-source rows are internally inconsistent")]
+    /// The selected reward amounts exceed the representable total.
+    #[error("epoch {epoch}: the sum of claim rewards exceeds u64")]
     SourceInvalid { epoch: u64 },
-    /// The recomputed per-shard scarcity does not fit the wire's `u32`
-    /// field. The builder refuses at its own conversion site — never
-    /// relying on the encoder's `ScarcityOverflow` to be saved
-    /// downstream (module doc; structurally unreachable under the
-    /// compiled constants, const-asserted above).
-    #[error("epoch {epoch} shard {shard_id}: recomputed scarcity exceeds the u32 wire field")]
-    ScarcityConversion { epoch: u64, shard_id: u64 },
     /// The whole candidate set is held because the claim's reward does not
     /// exceed its own fee — **a policy outcome, not a fault**
     /// (`ENGINE_CADENCE_DRIVER.md` §4 value-defer: claiming rewards worth
@@ -335,8 +278,8 @@ pub struct ClaimableEpochs<'src> {
 ///
 /// Per window epoch, in ascending (window) order:
 ///
-/// Check window, dedup and finalization before pricing each member's view.
-/// Keep epochs with a positive reward and construct their entries from that same work.
+/// Check the window, dedup and finalization. Keep payable epochs and emit the entries
+/// already priced by the sealed member view.
 ///
 /// Selection is oldest-first (window order) up to
 /// [`MAX_SETTLEMENT_EPOCHS_PER_EMISSION`]; younger claimable epochs
@@ -361,7 +304,7 @@ pub fn derive_claimable_epochs(
     let mut skipped: Vec<(u64, EpochSkip)> = Vec::new();
 
     for snap in &source.epochs {
-        let epoch = snap.epoch.to_raw();
+        let epoch = snap.epoch().to_raw();
 
         // Boundary verdicts — the read-only predicates (module doc), in
         // the connect mutator's check order; no inline boundary
@@ -382,50 +325,28 @@ pub fn derive_claimable_epochs(
             skipped.push((epoch, EpochSkip::AlreadyClaimed));
             continue;
         }
-        // Verify's step-1 strict finalization at the earliest inclusion
-        // height — consumed via the same `epoch_close_height` the verify
-        // body calls (never inline arithmetic). The connect window admits
-        // `E` one count before verify accepts it (module doc "Step 7"), so
-        // the equality count defers one block. A window epoch with no
-        // close height at all (`(E+1)·SEB` overflows u64) cannot come from
-        // an honest daemon — the decode invariant pins `E < settled =
-        // settlement_epoch_at_height(chain_height)`, which bounds
-        // `h_close(E) ≤ chain_height` — so refuse loudly rather than defer
-        // as transiently not-finalized (fail-closed on untrusted input).
-        let Some(h_close) = epoch_close_height(epoch) else {
-            return Err(EmissionClaimError::SourceInvalid { epoch });
-        };
-        // Verify's operand is the block carrying the tx; assembled now,
-        // that is the chain count's next height (`ChainCount::next_height`
-        // — the typed form of "the count IS the earliest inclusion height").
-        if source.chain_height.next_height().to_raw() <= h_close {
+        if source.chain_height.next_height() <= snap.close_height() {
             skipped.push((epoch, EpochSkip::NotFinalized));
             continue;
         }
 
-        let work = persona_served_work(&snap.work_inputs(SettlementSchedule::effective()));
-        let reward = snap
-            .reward_for(work.work_milli)
-            .map_err(|_| EmissionClaimError::SourceInvalid { epoch })?
-            .to_raw();
+        let terms = snap.terms();
+        let reward = terms.reward().to_raw();
         if reward == 0 {
             skipped.push((epoch, EpochSkip::ZeroShare));
             continue;
         }
 
-        // Batch cap — deliberately *after* the share recompute: every
-        // window epoch gets the full loud validation of the untrusted
-        // gather (a malformed over-cap epoch is `SourceInvalid` now, not
-        // on the next claim tx), and `BatchDeferred` keeps its documented
-        // meaning — "claimable, deferred" — which a hoisted check would
-        // dilute to "unevaluated". The discarded recomputes are bounded
-        // (≤ `W − 15` epochs per derivation).
+        // A payable share beyond this batch remains available in the next claim.
         if claimable.len() == MAX_SETTLEMENT_EPOCHS_PER_EMISSION {
             skipped.push((epoch, EpochSkip::BatchDeferred));
             continue;
         }
 
-        let claim = work_epoch_claim(snap, work)?;
+        let claim = WorkEpochClaim {
+            epoch,
+            shard_entries: terms.entries().to_vec(),
+        };
         claimable.push(ClaimableEpoch {
             settlement_epoch: epoch,
             claim,
@@ -627,32 +548,6 @@ pub(crate) fn emission_input_len(
         .ok_or(EmissionClaimError::EmissionInputUnencodable)
 }
 
-/// Encode one entry per Served shard, checking the wire's scarcity width.
-fn work_epoch_claim(
-    view: &PersonaEpochView,
-    work: PersonaServedWork,
-) -> Result<WorkEpochClaim, EmissionClaimError> {
-    let epoch = view.epoch.to_raw();
-    let shard_entries = view
-        .shards
-        .iter()
-        .zip(work.shard_micro)
-        .map(|(served, micro)| {
-            let shard_id = served.shard.to_raw();
-            Ok(ShardWorkEntry {
-                shard_id,
-                serve_credit_bit: true,
-                scarcity_micro: u32::try_from(micro)
-                    .map_err(|_| EmissionClaimError::ScarcityConversion { epoch, shard_id })?,
-            })
-        })
-        .collect::<Result<_, EmissionClaimError>>()?;
-    Ok(WorkEpochClaim {
-        epoch,
-        shard_entries,
-    })
-}
-
 /// **The** builder vin construction site: the assembled claims content
 /// inside a vin whose cryptographic legs are zeroed at caller-chosen
 /// sizes. The sizing measurement uses the structural maxima
@@ -726,7 +621,7 @@ pub fn self_check_claims(
     // same 1:1 alignment the consensus dispatch hands the verifier.
     let mut snaps: Vec<&PersonaEpochView> = Vec::with_capacity(vin.settlement_epochs.len());
     for &epoch in &vin.settlement_epochs {
-        match source.epochs.iter().find(|s| s.epoch.to_raw() == epoch) {
+        match source.epochs.iter().find(|s| s.epoch().to_raw() == epoch) {
             Some(snap) => snaps.push(snap),
             None => {
                 error!(

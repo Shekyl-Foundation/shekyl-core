@@ -1,11 +1,10 @@
 # The emission claim verified over a persona-sized view
 
-**Status:** OPEN, Round 1 (revised 2026-12-27), being built (Rick,
-2026-12-28: the build starts now, both halves in one PR, from `dev`).
-The PR connects both the validator and wallet to the persona view, including the
-claim-source RPC, the store's branch-local member and shard-close rows, and the
-shared work calculation used by the settling pass and forge. The persisted-state
-audit, branch tests and trace publications are tracked on PR #2132. Round 0's three
+**Status:** Implementation in PR #2132. The validator, store, claim-source
+RPC, wallet and forge use the claimant's member view. The PR carries the
+post-settlement audit, branch tests and small-chain trace. Hosted trace
+publication and replay at the accepted consensus revision remain merge
+requirements. CVP-Q4 and CVP-Q5 remain open (§9). Round 0's three
 questions are ruled (§9). Rick approved the direction on 2026-12-26 with
 five changes (member rows only, entries strictly increasing, the check
 order, the settling block's cost, the per-height length's retention),
@@ -160,70 +159,26 @@ The reward needs `Σwork(E)`. At the settling block that total is the
 sum of the members' work, so the function that computes the work cannot
 take the total. Two functions, in the order the data already has.
 
-`persona_served_work`, in `shekyl-archival-retention` beside
-`as_of_e_served_work`, takes `PersonaServedInputs`:
+The pass builds an `EpochClock` from the settlement epoch, the rule
+set's schedule and validated archival parameters. The clock places the
+epoch close and settling block and prices a served shard using its
+positive market count and branch-local close. Work is the sum of those
+micro-unit terms, floored once to milli-units per member.
 
-- `close_block_height: BlockHeight`, the epoch's close height;
-- `settlement_epoch_blocks: SettlementEpochBlocks`, from the schedule
-  the caller holds (`SettlementSchedule::blocks`);
-- `age_weight_milli`, from `ArchivalParams`, the `u64`
-  `shard_work_micro` already takes;
-- `shards: &[PersonaShard]`, each `PersonaShard` a `ShardId`, an
-  `RMarket` and a `ShardClose`.
+The slash pass selects the personas eligible at the settling block.
+`settle_epoch` takes their served shard sets, counts holders, reads the
+close once for each positively priced shard and sums the members' work
+into `SigmaWorkMilli`. The pass also writes zero market counts for
+unserved closed shards and observed shards with no eligible holders.
+The known-answer vectors and generated epoch tests call this same fold.
 
-Every shard in the slice is one the caller has already established as
-Served. The function does not take a credit bit or a membership flag.
-It calls `shard_work_micro` per shard. `RMarket::to_raw` crosses only
-into that function's `u64` count. `SettlementEpochBlocks::get` crosses
-only into `ShardClose::age_milli`, whose epoch-length parameter is
-already `u64` and whose height is already `BlockHeight`. It sums the micro
-terms and floors once with `work_milli_from_micro`. It returns
-`PersonaServedWork`: the per-shard micro terms in input order,
-`work_micro`, and `work_milli`. `EpochCloseInputs` keeps its
-grandfathered bare heights. This struct does not copy them.
-
-`reward_share_floor` is the reward, unchanged. A caller that has
-`Σwork(E)` — the claim path, reading the stored row — calls it with
-the budget, `work_milli`, and the stored total. A member row means the
-persona is a member, so `credited_work_milli(work_milli, true)` is the
-identity and this path does not call it.
-
-The pass composes them in `epoch_close_compute`:
-
-1. `epoch_market` replaces the membership and `R_market` half of
-   `as_of_e_served_work`. It returns each gathered persona's membership
-   (`good_through`) and each shard's `RMarket`. The work loops leave
-   with `as_of_e_served_work`; `epoch_market` does not grow a second copy.
-2. For each member, one `persona_served_work` over that member's Served
-   shards, with the counts and closes from this gather.
-3. `Σwork(E)` is the sum of those `work_milli` values, as a
-   `SigmaWorkMilli`. `sigma_work_milli` stays: the staking sim, the
-   economics sim and the consensus-state KATs fold a masked slice
-   through it. The pass does not.
-
-The production callers of `persona_served_work` are the pass, the
-verify body (`emission_verify.rs`, CEN-J25), the wallet's claim builder
-(`emission_claim.rs`, fed from `archival_claim_show`), and the chain
-forge's `terms`. Each claim caller then calls `reward_share_floor`
-with the stored total. The wallet's pre-submit check calls
-`emission_vin_verify_claims`, so it follows the verify and is not a
-second caller. The stake engine copies the builder's terms
-(`stake_engine/claim.rs`) and does not compute a share.
-
-The forge's `terms` (`chain-forge/executor/claim.rs`) stops calling
-`epoch_close_compute` over a one-bond gather. After `write_new` the
-pass's rows are in the chain. `terms` reads `sigma_work` and, for each
-credited shard, `r_market`, the reads `executor/checks.rs` already
-makes, builds `PersonaShard`s with those counts and the shard's
-`ShardClose`, and calls `persona_served_work` once. A one-member plan
-does not re-derive the count by gathering.
-
-`claimant_reward_share` is deleted. The tests that call it
-(`support_trees.rs`, `scenario_emission_tests.rs`,
-`archival_pop_roundtrip_tests.rs`, the engine fixtures, the emission
-KATs) call `persona_served_work` and `reward_share_floor`. They are
-tests moving with the function, not a production caller and not a
-reason to keep the old one.
+The store reader and wallet decoder each build a `PersonaEpochView`.
+Its constructor validates the ordered served shards, their placement by
+settlement and the member's work against the total. It binds the
+canonical entries, work and floored reward to that view in `EpochTerms`.
+The wallet and forge emit those terms. The verifier compares the claim
+with them. An inconsistent view is a settlement integrity fault in the
+store and a malformed source in the wallet.
 
 **CVP-D2: the close stores membership, for members only.** Membership is
 computed at the gather and is not stored today. The slash pass adds one
@@ -458,21 +413,21 @@ step refuses before the next runs:
    absent (`BondMissing`), if the claim's holdings differ from the
    record's (`HoldingsMismatch`), or if an epoch is already claimed
    (`EpochAlreadyClaimed`).
-5. **Per cited epoch, the citing rows** (CEN-J23): `archival_budget[E]`
-   and `archival_sigma_work[E]`. Refused if either is absent, as today.
-6. **Per cited epoch, the member row**: `archival_market_member[(P, E)]`.
-   Refused if absent.
+5. **Per cited epoch, the citing rows** (CEN-J23). Read the budget, total
+   and member rows. An absent total and absent membership describes an
+   unsettled epoch. A total without a budget or membership without a
+   total is a settlement integrity fault (SI-25).
+6. **Membership**. A settled epoch with no row for this persona is
+   refused under CEN-J23.
 7. **Per cited epoch, the entry count**: the number of entries must
    equal `served`. Refused otherwise, with no entry read.
 8. **Per entry, the reads**: `archival_settlement[(P, s, E)]` must be
    Served; then `E`'s closed-shard count (once per epoch), and for the
    entry `archival_r_market[(s, E)]` and, below the count,
    `archival_shard_close[s]`.
-9. **The amounts** (CEN-J25): `persona_served_work` over the persona's
-   shards, then `reward_share_floor` over the stored `Σwork(E)` and the
-   budget. Each entry's scarcity (`ScarcityMismatch`), the epoch's work
-   (`WorkTotalMismatch`), the reward (`RewardMismatch`), and the rewards
-   against the loud output plus the fee (`MintMismatch`).
+9. **The amounts** (CEN-J25). Compare each credited shard and its
+   scarcity with the sealed terms and compare the claimed reward with
+   the priced share. The sum of rewards must pay the loud output and fee.
 10. **The backing** (CEN-J25): the membership-only FCMP++ proof, which
     binds the backing key to a leaf of the tree, then Auth-B, that key's
     hybrid signature over the backing-role message.
@@ -554,8 +509,8 @@ refused, and every epoch at or before the join is one.
 **CVP-D6.** The test runs after the block that settles `E` commits. It
 reads through the store's chain view, the same reads J23 makes, not the
 transition's pending map, so it tests what was stored. For every persona
-with a member row at `E`, it builds `PersonaServedInputs` from the stored
-rows, calls `persona_served_work`, calls `reward_share_floor` with the
+with a member row at `E`, it builds a sealed member view from the stored
+rows, reads its terms and checks `reward_share_floor` with the
 stored `Σwork(E)` and the budget, and asserts:
 
 - the sum of `work_milli` equals `archival_sigma_work[E]`;
@@ -585,7 +540,7 @@ Red edits that must fail it:
 - the pass writes a row for a non-member;
 - the pass writes a `ServedCount` other than the Served-row count;
 - the prune drops any `R_market` row before the claim floor;
-- `persona_served_work` floors per shard instead of once;
+- the shared work calculation floors per shard instead of once;
 - a close row is written at a height whose fold did not cross that
   shard's end.
 

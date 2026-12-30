@@ -235,57 +235,46 @@ fn member_view(
     epoch: &reply::EpochView,
     tip: BlockHeight,
 ) -> Result<PersonaEpochView, EmissionSourceError> {
-    let id = epoch.id.0;
-    if shekyl_archival_retention::epoch_close_height(id) != Some(epoch.closing_height.0) {
+    use shekyl_archival_retention::{EpochClock, SettlementSchedule, ValidArchivalParams};
+    let id = shekyl_types::SettlementEpoch::from_raw(epoch.id.0);
+    let clock = EpochClock::new(
+        id,
+        SettlementSchedule::effective(),
+        ValidArchivalParams::SHIPPED,
+    )
+    .filter(|clock| clock.close_height().to_raw() == epoch.closing_height.0)
+    .ok_or_else(|| {
+        EmissionSourceError::Malformed(format!("epoch {id} has inconsistent closing height"))
+    })?;
+    if clock.settling_height() > tip {
         return Err(EmissionSourceError::Malformed(format!(
-            "epoch {id} has inconsistent closing height"
+            "epoch {id} settles at {} beyond the snapshot tip {tip}",
+            clock.settling_height()
         )));
     }
-    if epoch.shard.is_empty()
-        || !epoch
-            .shard
-            .windows(2)
-            .all(|pair| pair[0].id.0 < pair[1].id.0)
-    {
-        return Err(EmissionSourceError::Malformed(format!(
-            "epoch {id} requires strictly increasing Served shards"
-        )));
-    }
+    let malformed = |cause| EmissionSourceError::Malformed(format!("epoch {id}: {cause}"));
     let shards = epoch
         .shard
         .iter()
         .map(|row| {
-            if row.served_count.0 == 0 {
-                return Err(EmissionSourceError::Malformed(format!(
-                    "epoch {id} has a Served shard with zero market count"
-                )));
-            }
-            let close = match row.closing_height.0 {
-                None => ShardClose::Open,
-                Some(height) if height.0 <= tip.to_raw() => {
-                    ShardClose::ClosedAt(BlockHeight::from_raw(height.0))
-                }
-                Some(height) => {
-                    return Err(EmissionSourceError::Malformed(format!(
-                        "epoch {id} shard {} closes at {} after the snapshot tip {tip}",
-                        row.id.0, height.0
-                    )))
-                }
-            };
-            Ok(PersonaShard {
-                shard: shekyl_types::ShardId::from_raw(row.id.0),
-                r_market: shekyl_types::archival::RMarket::from_raw(row.served_count.0),
+            let close = row.closing_height.0.map_or(ShardClose::Open, |height| {
+                ShardClose::ClosedAt(BlockHeight::from_raw(height.0))
+            });
+            PersonaShard::new(
+                shekyl_types::ShardId::from_raw(row.id.0),
+                shekyl_types::archival::RMarket::from_raw(row.served_count.0),
                 close,
-            })
+            )
+            .map_err(malformed)
         })
         .collect::<Result<_, _>>()?;
-    Ok(PersonaEpochView {
-        epoch: shekyl_types::SettlementEpoch::from_raw(id),
-        close_height: BlockHeight::from_raw(epoch.closing_height.0),
-        sigma_work: shekyl_types::archival::SigmaWorkMilli::from_raw(epoch.work.0),
-        budget: epoch.budget.to_atomic_units(),
+    PersonaEpochView::new(
+        clock,
+        shekyl_types::archival::SigmaWorkMilli::from_raw(epoch.work.0),
+        epoch.budget.to_atomic_units(),
         shards,
-    })
+    )
+    .map_err(malformed)
 }
 
 impl EmissionClaimSource {
@@ -347,7 +336,7 @@ impl EmissionClaimSource {
             .iter()
             .map(|epoch| member_view(epoch, tip))
             .collect::<Result<Vec<_>, _>>()?;
-        let epoch_ids: Vec<u64> = epochs.iter().map(|e| e.epoch.to_raw()).collect();
+        let epoch_ids: Vec<u64> = epochs.iter().map(|e| e.epoch().to_raw()).collect();
         require_strictly_increasing(&epoch_ids, "epoch.id")?;
         if epoch_ids.iter().any(|id| {
             bond.as_ref().is_none_or(|record| {

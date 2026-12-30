@@ -513,6 +513,21 @@ fn a_settlement_integrity_fault_is_si25_under_the_check_it_failed() {
     let epoch = shekyl_types::SettlementEpoch::from_raw(3);
     let persona = shekyl_types::PCanonicalId::from_bytes([0xa1; 32]);
     let shard = shekyl_types::ShardId::from_raw(7);
+    let expected = shekyl_types::archival::ServedCount::new(1).unwrap();
+    let observed_market = Some(shekyl_types::archival::RMarket::from_raw(0));
+    let clock = shekyl_archival_retention::EpochClock::new(
+        epoch,
+        shekyl_archival_retention::SettlementSchedule::GENESIS,
+        shekyl_archival_retention::ValidArchivalParams::SHIPPED,
+    )
+    .unwrap();
+    let cause = shekyl_archival_retention::PersonaEpochView::new(
+        clock,
+        shekyl_types::archival::SigmaWorkMilli::from_raw(0),
+        shekyl_units::AtomicUnits::from_raw(0),
+        Vec::new(),
+    )
+    .expect_err("a member view requires a Served shard");
     for (check, observed) in [
         (
             SettlementCheck::IssuedIndexDigest,
@@ -535,6 +550,44 @@ fn a_settlement_integrity_fault_is_si25_under_the_check_it_failed() {
                 persona,
                 served: 4_097,
             },
+        ),
+        (
+            SettlementCheck::MemberCountMismatch {
+                persona,
+                expected,
+                actual: 0,
+            },
+            SettlementFault::MemberCountMismatch {
+                persona,
+                expected,
+                actual: 0,
+            },
+        ),
+        (
+            SettlementCheck::MemberMarketInvalid {
+                shard,
+                observed: observed_market,
+            },
+            SettlementFault::MemberMarketInvalid {
+                shard,
+                observed: observed_market,
+            },
+        ),
+        (
+            SettlementCheck::MemberEpochUnsettled { persona },
+            SettlementFault::MemberEpochUnsettled { persona },
+        ),
+        (
+            SettlementCheck::SettledWithoutBudget,
+            SettlementFault::SettledWithoutBudget,
+        ),
+        (
+            SettlementCheck::UnplaceableMemberEpoch,
+            SettlementFault::UnplaceableMemberEpoch,
+        ),
+        (
+            SettlementCheck::InvalidMemberView { persona, cause },
+            SettlementFault::InvalidMemberView { persona, cause },
         ),
         (
             SettlementCheck::BeaconNotRecorded,

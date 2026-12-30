@@ -7,10 +7,13 @@
 //! The verifier names shards on the wire. The RPC discovers the same set
 //! through the persona's settlement index. Both price the verified set here.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, num::NonZeroU64};
 
-use shekyl_archival_retention::{emission_wire::WorkEpochClaim, PersonaEpochView, PersonaShard};
-use shekyl_types::archival::{ServedCount, SettlementOutcome, SigmaWorkMilli};
+use shekyl_archival_retention::{
+    claim_window_floor, emission_wire::WorkEpochClaim, EpochClock, PersonaEpochView, PersonaShard,
+    ValidArchivalParams,
+};
+use shekyl_types::archival::{BondRecord, ServedCount, SettlementOutcome, SigmaWorkMilli};
 use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
 use shekyl_units::AtomicUnits;
 
@@ -18,75 +21,97 @@ use super::close::{gather_universe, shard_close};
 use crate::fault::{Corrupt, SettlementCheck, ViewRead};
 use crate::{ChainView, Claimable, EpochFloor, RuleSet};
 
-struct FrozenEpoch {
-    epoch: SettlementEpoch,
-    close_height: BlockHeight,
-    budget: AtomicUnits,
-    sigma_work: SigmaWorkMilli,
+/// The outcome of the same three point reads on the validator and RPC paths.
+enum Membership {
+    AwaitingSettlement,
+    Nonmember,
+    Member(FrozenEpoch),
 }
 
-impl FrozenEpoch {
+struct FrozenEpoch {
+    clock: EpochClock,
+    budget: AtomicUnits,
+    sigma_work: SigmaWorkMilli,
+    count: ServedCount,
+}
+
+impl Membership {
     fn read<'id, V: ChainView<'id>>(
         view: &V,
         rules: &RuleSet,
+        persona: &PCanonicalId,
         epoch: SettlementEpoch,
         floor: EpochFloor<Claimable>,
-    ) -> Result<Option<Self>, ViewRead<V::Fault>> {
-        let Some(close_height) = rules.settlement_schedule().close_height(epoch.to_raw()) else {
-            return Ok(None);
-        };
-        let Some(budget) = view.budget(epoch, floor).map_err(ViewRead::View)? else {
-            return Ok(None);
-        };
-        let Some(sigma_work) = view.sigma_work(epoch, floor).map_err(ViewRead::View)? else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            epoch,
-            close_height: BlockHeight::from_raw(close_height),
-            budget,
-            sigma_work,
-        }))
+    ) -> Result<Self, ViewRead<V::Fault>> {
+        let budget = view.budget(epoch, floor).map_err(ViewRead::View)?;
+        let total = view.sigma_work(epoch, floor).map_err(ViewRead::View)?;
+        let member = view
+            .market_member(persona, epoch, floor)
+            .map_err(ViewRead::View)?;
+        let corrupt = |check| ViewRead::Corrupt(Corrupt::SettlementIntegrity { epoch, check });
+        match (budget, total, member) {
+            // The budget is written at the close, before the slash pass writes
+            // either membership or work. Both pre-pass states are reachable.
+            (_, None, None) => Ok(Self::AwaitingSettlement),
+            (_, None, Some(_)) => Err(corrupt(SettlementCheck::MemberEpochUnsettled {
+                persona: *persona,
+            })),
+            (None, Some(_), _) => Err(corrupt(SettlementCheck::SettledWithoutBudget)),
+            (Some(_), Some(_), None) => Ok(Self::Nonmember),
+            (Some(budget), Some(sigma_work), Some(count)) => {
+                let clock = EpochClock::new(
+                    epoch,
+                    rules.settlement_schedule(),
+                    ValidArchivalParams::SHIPPED,
+                )
+                .ok_or_else(|| corrupt(SettlementCheck::UnplaceableMemberEpoch))?;
+                Ok(Self::Member(FrozenEpoch {
+                    clock,
+                    budget,
+                    sigma_work,
+                    count,
+                }))
+            }
+        }
     }
+}
 
+impl FrozenEpoch {
     fn price<'id, V: ChainView<'id>>(
         self,
         view: &V,
         rules: &RuleSet,
+        persona: &PCanonicalId,
         floor: EpochFloor<Claimable>,
         served: impl ExactSizeIterator<Item = ShardId>,
     ) -> Result<PersonaEpochView, ViewRead<V::Fault>> {
-        let universe = gather_universe(
-            view,
-            rules.settlement_schedule(),
-            rules.reorg_cap(),
-            self.epoch,
-        )?;
+        let epoch = self.clock.epoch();
+        let invalid = |cause| {
+            ViewRead::Corrupt(Corrupt::SettlementIntegrity {
+                epoch,
+                check: SettlementCheck::InvalidMemberView {
+                    persona: *persona,
+                    cause,
+                },
+            })
+        };
+        let universe = gather_universe(view, self.clock, rules.reorg_cap())?;
         let mut shards = Vec::with_capacity(served.len());
         for shard in served {
-            let observed = view
-                .r_market(shard, self.epoch, floor)
-                .map_err(ViewRead::View)?;
-            let r_market =
-                observed
-                    .filter(|count| count.to_raw() != 0)
-                    .ok_or(ViewRead::Corrupt(Corrupt::SettlementIntegrity {
-                        epoch: self.epoch,
-                        check: SettlementCheck::MemberMarketInvalid { shard, observed },
-                    }))?;
-            shards.push(PersonaShard {
+            let observed = view.r_market(shard, epoch, floor).map_err(ViewRead::View)?;
+            let holders = observed
+                .and_then(|count| NonZeroU64::new(count.to_raw()))
+                .ok_or(ViewRead::Corrupt(Corrupt::SettlementIntegrity {
+                    epoch,
+                    check: SettlementCheck::MemberMarketInvalid { shard, observed },
+                }))?;
+            shards.push(PersonaShard::from_count(
                 shard,
-                r_market,
-                close: shard_close(view, shard, &universe)?,
-            });
+                holders,
+                shard_close(view, shard, &universe)?,
+            ));
         }
-        Ok(PersonaEpochView {
-            epoch: self.epoch,
-            close_height: self.close_height,
-            sigma_work: self.sigma_work,
-            budget: self.budget,
-            shards,
-        })
+        PersonaEpochView::new(self.clock, self.sigma_work, self.budget, shards).map_err(invalid)
     }
 }
 
@@ -100,27 +125,21 @@ pub(crate) fn claimed_epoch_view<'id, V: ChainView<'id>>(
     floor: EpochFloor<Claimable>,
 ) -> Result<Option<PersonaEpochView>, ViewRead<V::Fault>> {
     let epoch = SettlementEpoch::from_raw(claim.epoch);
-    let Some(frozen) = FrozenEpoch::read(view, rules, epoch, floor)? else {
-        return Ok(None);
-    };
-    let Some(count) = view
-        .market_member(persona, epoch, floor)
-        .map_err(ViewRead::View)?
-    else {
+    let Membership::Member(frozen) = Membership::read(view, rules, persona, epoch, floor)? else {
         return Ok(None);
     };
     let shards = claim
         .shard_entries
         .iter()
         .map(|entry| ShardId::from_raw(entry.shard_id));
-    if !all_served(count, shards.clone(), |shard| {
+    if !all_served(frozen.count, shards.clone(), |shard| {
         view.settlement_row(persona, shard, epoch, floor)
             .map(|row| row.is_some_and(|row| row.outcome() == SettlementOutcome::Served))
             .map_err(ViewRead::View)
     })? {
         return Ok(None);
     }
-    frozen.price(view, rules, floor, shards).map(Some)
+    frozen.price(view, rules, persona, floor, shards).map(Some)
 }
 
 /// The member count bounds settlement lookups even if a signed claim is padded.
@@ -140,54 +159,100 @@ fn all_served<E>(
     Ok(true)
 }
 
-/// Read one persona's unclaimed member epochs from the supplied claim window.
-/// The caller derives the unclaimed window from the bond record in this view.
+/// A bond record and its unclaimed member views from the same snapshot.
+pub struct PersonaClaimSource {
+    /// The record used to select unclaimed epochs.
+    pub record: BondRecord,
+    /// Member epochs in ascending order, inside the current claim window.
+    pub epochs: Vec<PersonaEpochView>,
+}
+
+/// Read a claimant's record and derive the bounded set of unclaimed member epochs.
 ///
 /// # Errors
 ///
-/// Propagates store faults and inconsistent frozen rows. A nonmember has no
-/// view, and an unsettled epoch has no members.
-pub fn persona_epoch_views<'id, V: ChainView<'id>>(
+/// Propagates snapshot faults and inconsistent frozen rows.
+pub fn persona_claim_source<'id, V: ChainView<'id>>(
     view: &V,
     rules: &RuleSet,
     persona: &PCanonicalId,
-    epochs: &BTreeSet<SettlementEpoch>,
+    connecting: BlockHeight,
+) -> Result<Option<PersonaClaimSource>, ViewRead<V::Fault>> {
+    let Some(record) = view.bond_record(persona).map_err(ViewRead::View)? else {
+        return Ok(None);
+    };
+    let schedule = rules.settlement_schedule();
+    let settled = schedule.epoch_at(connecting).to_raw();
+    let oldest = claim_window_floor(settled, shekyl_archival_retention::archival_params());
+    let unclaimed = (oldest..settled)
+        .map(SettlementEpoch::from_raw)
+        .filter(|epoch| {
+            record
+                .claimed_settlement_epochs
+                .binary_search(epoch)
+                .is_err()
+        });
+    let epochs = member_views(
+        view,
+        rules,
+        persona,
+        unclaimed,
+        EpochFloor::under(connecting, schedule),
+    )?;
+    Ok(Some(PersonaClaimSource { record, epochs }))
+}
+
+/// Read one settled member's stored facts, including already claimed epochs,
+/// for the post-settlement audit.
+///
+/// # Errors
+///
+/// Propagates snapshot faults and inconsistent frozen rows.
+pub fn member_epoch_view<'id, V: ChainView<'id>>(
+    view: &V,
+    rules: &RuleSet,
+    persona: &PCanonicalId,
+    epoch: SettlementEpoch,
+    floor: EpochFloor<Claimable>,
+) -> Result<Option<PersonaEpochView>, ViewRead<V::Fault>> {
+    Ok(member_views(view, rules, persona, [epoch], floor)?.pop())
+}
+
+fn member_views<'id, V: ChainView<'id>>(
+    view: &V,
+    rules: &RuleSet,
+    persona: &PCanonicalId,
+    epochs: impl IntoIterator<Item = SettlementEpoch>,
     floor: EpochFloor<Claimable>,
 ) -> Result<Vec<PersonaEpochView>, ViewRead<V::Fault>> {
-    let mut members: Vec<(FrozenEpoch, ServedCount)> = Vec::new();
-    for &epoch in epochs {
-        let Some(count) = view
-            .market_member(persona, epoch, floor)
-            .map_err(ViewRead::View)?
-        else {
-            continue;
-        };
-        let frozen = FrozenEpoch::read(view, rules, epoch, floor)?.ok_or(ViewRead::Corrupt(
-            Corrupt::SettlementIntegrity {
-                epoch,
-                check: SettlementCheck::MemberEpochUnsettled { persona: *persona },
-            },
-        ))?;
-        members.push((frozen, count));
+    let mut members = Vec::new();
+    for epoch in epochs {
+        if let Membership::Member(member) = Membership::read(view, rules, persona, epoch, floor)? {
+            members.push(member);
+        }
     }
-    let member_epochs = members.iter().map(|(frozen, _)| frozen.epoch).collect();
+    if members.is_empty() {
+        return Ok(Vec::new());
+    }
+    let member_epochs: BTreeSet<_> = members.iter().map(|frozen| frozen.clock.epoch()).collect();
     let mut served = view
         .served_at(persona, &member_epochs, floor)
         .map_err(ViewRead::View)?;
     let mut views = Vec::with_capacity(members.len());
-    for (frozen, expected) in members {
-        let shards = served.remove(&frozen.epoch).unwrap_or_default();
-        if shards.len() != usize::from(expected.get()) {
+    for frozen in members {
+        let epoch = frozen.clock.epoch();
+        let shards = served.remove(&epoch).unwrap_or_default();
+        if shards.len() != usize::from(frozen.count.get()) {
             return Err(ViewRead::Corrupt(Corrupt::SettlementIntegrity {
-                epoch: frozen.epoch,
+                epoch,
                 check: SettlementCheck::MemberCountMismatch {
                     persona: *persona,
-                    expected,
+                    expected: frozen.count,
                     actual: shards.len(),
                 },
             }));
         }
-        views.push(frozen.price(view, rules, floor, shards.into_iter())?);
+        views.push(frozen.price(view, rules, persona, floor, shards.into_iter())?);
     }
     Ok(views)
 }
