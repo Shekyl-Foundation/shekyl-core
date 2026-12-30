@@ -12,7 +12,7 @@
 //! (a slot, a [`NoExitOwed`] witness, a fee snapshot), one assembled drain dispatched through the
 //! audited posture→submitter choke point ([`BroadcastSubmitter::for_wallet`] →
 //! [`submit_bound`]) out. When a drain fires is its callers' (the exit legs,
-//! the ended-plan drain and `collect_unstaked`); this method fires once per
+//! the slashed persona's drain and the ended-plan drain); this method fires once per
 //! call, never on a loop of its own.
 //!
 //! Mirrors [`Engine::submit_emission_claim`](super::claim_dispatch)'s shape: a
@@ -73,7 +73,6 @@ use shekyl_engine_state::pending_post_block::{
 use super::pscan::offer::{settle_answer, FIRST_OFFER};
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_types::BlockHeight;
-use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::bond_assembly::SpentRecordsDurablyPruned;
@@ -87,16 +86,11 @@ use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine
 use super::transaction_submitter::{BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess};
 use super::Engine;
 
-/// What one dispatched drain did: what the principal was paid, and the
-/// network's verdict. `collect_unstaked` reads both.
+/// What one dispatched drain did: the network's verdict.
 #[derive(Debug)]
 pub(crate) struct DrainReceipt {
     /// The daemon's submit verdict (network-exposed / queued / already mined).
     pub submit: SubmitSuccess,
-    /// What the principal was paid. The drain spends every coin the witness
-    /// covers, or it refuses, so this is the whole of what that persona held
-    /// less the fee.
-    pub payment: AtomicUnits,
 }
 
 /// Why the drain request refused, at any rung: before the pipeline (no stake
@@ -191,18 +185,6 @@ pub(crate) enum DrainRequestError {
     /// nothing was sealed or sent.
     #[error(transparent)]
     LedgerStopped(#[from] super::ledger_owner::LedgerStopped),
-}
-
-impl DrainRequestError {
-    /// The signer's own fault, on either road an assembly refusal takes.
-    pub(crate) const fn sign_fault(&self) -> Option<shekyl_tx_builder::SignFault> {
-        match self {
-            Self::Stake(stake) | Self::Drain(DrainOrchestrationError::Stake(stake)) => {
-                stake.sign_fault()
-            }
-            _ => None,
-        }
-    }
 }
 
 impl DrainRequestError {
@@ -471,10 +453,7 @@ where
             .map_err(|e| DrainRequestError::state("node's answer", e))?;
         let submit = sent?;
 
-        Ok(DrainReceipt {
-            submit,
-            payment: orchestrated.payment,
-        })
+        Ok(DrainReceipt { submit })
     }
 }
 

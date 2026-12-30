@@ -645,3 +645,77 @@ fn a_bundle_not_taken_leaves_only_that_bundle_unrecorded() {
     assert!(own.has(session, &second), "the bundle it was sent is kept");
     assert!(own.has(other, &first), "another session keeps its record");
 }
+
+/// A body request the session's table had no place for reaches the model
+/// as unsent for that cause, for the request it was: the model frees the
+/// span and marks nothing (Rick, 2026-12-28). Never as a cap that did not
+/// read, which would stop body planning or stall a branch, and never
+/// through a deadline, whose expiry excludes the session as a body source.
+///
+/// Red edit: map `UnsentNotice::NoPlace` to `UnsentCause::Store`.
+#[test]
+fn a_body_request_with_no_place_is_told_as_unsent_for_no_place() {
+    use super::UnsentNotice;
+    use crate::session::Session;
+    use shekyl_chain_sync::{Event, UnsentCause};
+    use shekyl_p2p_session::SocketId;
+
+    let session = Session::new(SocketId::from_ffi(5).expect("an id"));
+    let notice = UnsentNotice::NoPlace {
+        session,
+        request: 41,
+    };
+    assert!(
+        matches!(
+            notice.event(),
+            Event::Unsent {
+                session: told,
+                request: 41,
+                cause: UnsentCause::NoPlace,
+            } if told == session
+        ),
+        "{:?}",
+        notice.event()
+    );
+}
+
+/// Two room samples with nothing raised between them are one sample: the
+/// sample reads the door when the delivery loop reaches it, so the second
+/// ask, beside the first, reads that same door. An event between them is a
+/// different sample. A later batch's sample is its own and is not in this
+/// queue.
+///
+/// Red edit: in [`Raised::push`], drop the check against the last item, or
+/// collapse every room in the queue rather than only one sitting at the
+/// back. The first makes two asks of one door two samples; the second
+/// drops the sample that follows an event.
+#[test]
+fn a_room_sample_beside_another_with_nothing_between_is_one_sample() {
+    use super::{Raised, RaisedItem};
+    use crate::session::Session;
+    use shekyl_chain_sync::Event;
+    use shekyl_p2p_session::SocketId;
+
+    let mut raised = Raised::new();
+    raised.push(RaisedItem::Room);
+    raised.push(RaisedItem::Room);
+    assert!(
+        matches!(raised.items.as_slice(), [RaisedItem::Room]),
+        "two asks of one door: {:?}",
+        raised.items.len()
+    );
+    let session = Session::new(SocketId::from_ffi(5).expect("an id"));
+    raised.push(RaisedItem::Event(Event::SessionClosed { session }));
+    raised.push(RaisedItem::Room);
+    assert!(
+        matches!(
+            raised.items.as_slice(),
+            [
+                RaisedItem::Room,
+                RaisedItem::Event(Event::SessionClosed { .. }),
+                RaisedItem::Room,
+            ]
+        ),
+        "a sample after an event is its own"
+    );
+}

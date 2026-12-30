@@ -95,6 +95,7 @@ use self::sync::SyncLeg;
 use super::body_reconcile::{ShardAlarmReport, ShardAlarms};
 
 pub(crate) use self::claim::EpochClaimLeg;
+pub(crate) use self::exit_drain::ExitDrain;
 pub(crate) use self::release::stopped_drain_owed;
 
 /// Wall-clock interval between tip polls (rule 175: rationale + bounds).

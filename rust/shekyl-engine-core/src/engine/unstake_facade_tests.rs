@@ -20,6 +20,7 @@ use shekyl_engine_state::pscan_state::{
 };
 use shekyl_engine_state::{PendingBondPost, PendingPostState};
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, SettlementEpoch};
+use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock as TokioRwLock;
 
 use crate::engine::test_support::{dummy_daemon, fixed_seed};
@@ -106,15 +107,13 @@ fn exited(id: u8) -> BTreeMap<PCanonicalId, SettlementEpoch> {
     m
 }
 
-/// This bites against the resolution ladder falling through to a
-/// different persona's irreversible post — the exact mis-selection the
-/// two-verb split exists to prevent: with persona 1 exited (payouts
-/// immature or not) and persona 2 still bonded, `unstake` must resolve
-/// persona 2 ONLY as a deliberate post target, and `collect` must
-/// resolve persona 1 ONLY — neither verb ever answers with the other's
-/// persona. It does NOT cover the seam's own admission races.
+/// This bites against the resolution ladder falling through to an exited
+/// persona: with persona 1 exited and persona 2 still bonded, `unstake`
+/// resolves persona 2 ONLY. `collect` names no persona at all; it reads the
+/// exit keys (`collect_opening`). It does NOT cover the seam's own
+/// admission races.
 #[test]
-fn the_two_resolutions_never_trade_personas() {
+fn unstake_never_resolves_an_exited_persona() {
     let state = pscan(
         vec![bond_match(1, JOIN), bond_match(2, JOIN)],
         exited(1),
@@ -128,11 +127,6 @@ fn the_two_resolutions_never_trade_personas() {
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),
         UnstakeTarget::Stop(PSlot::from_raw(2)),
-    );
-    // `collect` sees persona 1 (slot 1) — the only observed exit.
-    assert_eq!(
-        resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
-        CollectTarget::Sweep(PSlot::from_raw(1), persona(1)),
     );
 }
 
@@ -221,12 +215,12 @@ fn in_progress_states_are_named_before_nothing_staked() {
 }
 
 /// This bites against an incomplete slot index reading as "nothing
-/// staked" / "nothing to collect" — a bonded staker must never be told
+/// staked" — a bonded staker must never be told
 /// they hold nothing over a missing index row (the staking-read
 /// fail-closed posture, applied to resolution). It does NOT cover cache
 /// (re)population.
 #[test]
-fn a_live_or_exited_persona_missing_from_the_index_fails_closed() {
+fn a_live_persona_missing_from_the_index_fails_closed() {
     let state = pscan(
         vec![bond_match(1, JOIN)],
         Vec::new().into_iter().collect(),
@@ -237,107 +231,6 @@ fn a_live_or_exited_persona_missing_from_the_index_fails_closed() {
     assert!(
         resolve_unstake_target(&ev).is_err(),
         "a live bond with no index row is an error, not NothingStaked"
-    );
-
-    let state = pscan(vec![bond_match(1, JOIN)], exited(1), Vec::new(), Vec::new());
-    let ev = evidence(Some(state), None, &[]);
-    assert!(
-        resolve_collect_target(&ev, &BTreeSet::new()).is_err(),
-        "an observed exit with no index row is an error, not NoExit"
-    );
-}
-
-/// This bites against multi-exit resolution skipping an emptied slot's
-/// completion (`NothingLeft` must require EVERY exited slot empty) and
-/// against slot-order drift (lowest exited slot with rows sweeps
-/// first). It does NOT cover spendability (maturity is the pipeline's).
-#[test]
-fn collect_resolves_lowest_exited_slot_with_rows_and_completes_on_empty() {
-    let mut both = exited(1);
-    both.extend(exited(2));
-    let state = pscan(
-        Vec::new(),
-        both.clone(),
-        Vec::new(),
-        vec![funding(2, 9, 400)], // slot 1 already swept; slot 2 holds rows
-    );
-    let ev = evidence(Some(state), None, &[(1, 1), (2, 2)]);
-    assert_eq!(
-        resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
-        CollectTarget::Sweep(PSlot::from_raw(2), persona(2)),
-    );
-
-    let state = pscan(Vec::new(), both, Vec::new(), Vec::new());
-    let ev = evidence(Some(state), None, &[(1, 1), (2, 2)]);
-    assert_eq!(
-        resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
-        CollectTarget::NothingLeft
-    );
-
-    let ev = evidence(
-        Some(pscan(Vec::new(), BTreeMap::new(), Vec::new(), Vec::new())),
-        None,
-        &[],
-    );
-    assert_eq!(
-        resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
-        CollectTarget::NoExit
-    );
-}
-
-/// A coin somebody else sent to an exited persona is never collected
-/// (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3): a pool of nothing else is a
-/// finished collection, for its own slot and for the lane. Red edit: read the
-/// pool's rows rather than the persona's own coins, and the collection never
-/// completes.
-#[test]
-fn a_strangers_coin_does_not_hold_the_collection_open() {
-    let stray = PFundingOutputRecord {
-        lineage: MintLineageOutput::ExternalTransfer,
-        ..funding(1, 9, 400)
-    };
-    let mut both = exited(1);
-    both.extend(exited(2));
-    let state = pscan(Vec::new(), both, Vec::new(), vec![stray]);
-    let ev = evidence(Some(state), None, &[(1, 1), (2, 2)]);
-    assert_eq!(
-        resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
-        CollectTarget::NothingLeft
-    );
-    assert!(!other_exited_pools_remain(&ev, PSlot::from_raw(2)));
-}
-
-/// A persona found slashed to zero has exited for `collect_unstaked` as a
-/// released one has: its coins are the sweep's target though the scan still
-/// holds its bond post and no release. With no finding saved it has not
-/// exited. Red edit: read only the scan's releases in `exited_personas`, and
-/// a fully slashed persona's coins can never be collected.
-#[test]
-fn a_persona_found_slashed_is_collected() {
-    let state = || {
-        pscan(
-            vec![bond_match(1, JOIN)],
-            BTreeMap::new(),
-            Vec::new(),
-            vec![funding(1, 7, 500)],
-        )
-    };
-    let mut block = PendingPostBlock::empty();
-    assert!(block.note_slashed_exit(shekyl_engine_state::SlashedExit {
-        p_slot: PSlot::from_raw(1),
-        persona: persona(1),
-        noted_at: BlockHeight::from_raw(4_000),
-    }));
-    let ev = evidence(Some(state()), Some(block), &[(1, 1)]);
-    assert_eq!(
-        resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
-        CollectTarget::Sweep(PSlot::from_raw(1), persona(1)),
-    );
-
-    let ev = evidence(Some(state()), Some(PendingPostBlock::empty()), &[(1, 1)]);
-    assert_eq!(
-        resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
-        CollectTarget::NoExit,
     );
 }
 
@@ -350,60 +243,67 @@ fn a_persona_found_slashed_is_collected() {
 ///    the sealed evidence (the anti-shape on each side: a wire slot
 ///    would steer the exit; the active persona would strand rotated
 ///    personas).
-/// 2. **Production witness mints:** the SP-R0 witness is
-///    `arm1_watch_pruning_live` (never `for_test`), and the sweep's
-///    witness is minted ONLY from `NoExitOwed::for_released` or
-///    `NoExitOwed::for_slashed` on the same evidence the resolution read,
-///    never from an ended plan, whose drain is the plan tick's.
-/// 3. **The sweep rides the drain seam** (`submit_drain`), and the façade
-///    sends no exit: `unstake` stops the persona, and the exit is the
+/// 2. **Collect drains the exit keys:** `collect.rs` runs the cadence's own
+///    drain (`drain_exit_slot`) and never the persona-key drain seam
+///    (`submit_drain`, `NoExitOwed`): a release paid the exit keys.
+/// 3. **The façade sends no exit**: `unstake` stops the persona, and the exit is the
 ///    cadence release leg's (`SINGLE_STAKE_ENTRY.md` SV-Q5).
 #[test]
 fn facade_cannot_steer_slot_or_mint_test_witnesses() {
-    let (production, _tests) = include_str!("unstake_facade.rs")
-        .split_once("\n#[cfg(test)]")
-        .expect("unstake_facade.rs has a #[cfg(test)] section to exclude from the scan");
-    let code: String = production
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("//") && !l.trim_start().starts_with("//!"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let production_of = |path: &str| {
+        let (production, _tests) = include_str!("unstake_facade.rs")
+            .split_once("\n#[cfg(test)]")
+            .expect("unstake_facade.rs has a #[cfg(test)] section to exclude from the scan");
+        // `path` selects the file. Both are read here so a rename of either
+        // is a compile failure of this test, not a silent empty scan.
+        let source = match path {
+            "unstake_facade.rs" => production,
+            "collect.rs" => {
+                include_str!("collect.rs")
+                    .split_once("\n#[cfg(test)]")
+                    .expect("collect.rs has a #[cfg(test)] section")
+                    .0
+            }
+            other => panic!("unknown production file {other}"),
+        };
+        source
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//") && !l.trim_start().starts_with("//!"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let code = production_of("unstake_facade.rs");
+    let collect = production_of("collect.rs");
 
     assert!(
-        !code.contains("p_slot:"),
-        "the façade must not take or bind a wire slot parameter"
+        !code.contains("p_slot:") && !collect.contains("p_slot:"),
+        "neither verb takes or binds a wire slot parameter"
     );
     assert!(
-        !code.contains(".active_persona()"),
+        !code.contains(".active_persona()") && !collect.contains(".active_persona()"),
         "neither verb may resolve the active persona — rotated-away \
          personas must stay exitable and collectable"
     );
     assert!(
-        code.contains("SpentRecordsDurablyPruned::arm1_watch_pruning_live()")
-            && !code.contains("SpentRecordsDurablyPruned::for_test()"),
-        "production mints the live SP-R0 witness only"
+        collect.contains(".drain_exit_slot("),
+        "collect runs the drain the cadence runs, from the exit keys"
     );
     assert!(
-        code.contains("NoExitOwed::for_released") && code.contains("NoExitOwed::for_slashed"),
-        "the sweep's witness is the observed exit's or the saved full slash's"
+        !code.contains("NoExitOwed")
+            && !code.contains("submit_drain(")
+            && !collect.contains("NoExitOwed")
+            && !collect.contains("submit_drain("),
+        "collect never drains a persona's own keys: a release paid the exit keys"
     );
     assert!(
-        !code.contains("NoExitOwed::for_ended_plan"),
-        "an ended plan's drain is the plan tick's, not collect's"
-    );
-    assert!(
-        code.contains("Engine::submit_drain("),
-        "collect rides the drain seam"
-    );
-    assert!(
-        !code.contains("submit_release"),
+        !code.contains("submit_release") && !collect.contains("submit_release"),
         "unstake sends no exit; the release leg does once the cooldown ends"
     );
 }
 
 /// Lowest-slot-first is explicit (`sort_unstable_by_key`), not a BTreeMap
-/// iteration accident: reverse insertion order still posts/collects the
-/// lowest slot. Bitten red by dropping the sort.
+/// iteration accident: reverse insertion order still stops the lowest
+/// slot. Bitten red by dropping the sort.
 #[test]
 fn lowest_slot_is_independent_of_cache_insertion_order() {
     let state = pscan(
@@ -417,21 +317,6 @@ fn lowest_slot_is_independent_of_cache_insertion_order() {
         resolve_unstake_target(&ev).expect("resolvable"),
         UnstakeTarget::Stop(PSlot::from_raw(3)),
         "lowest live slot posts first, regardless of cache insertion order"
-    );
-
-    let mut both = exited(2);
-    both.extend(exited(1));
-    let state = pscan(
-        Vec::new(),
-        both,
-        Vec::new(),
-        vec![funding(9, 1, 400), funding(3, 2, 400)],
-    );
-    let ev = evidence(Some(state), None, &[(9, 2), (3, 1)]);
-    assert_eq!(
-        resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
-        CollectTarget::Sweep(PSlot::from_raw(3), persona(1)),
-        "lowest exited slot with rows sweeps first"
     );
 }
 
@@ -577,9 +462,9 @@ async fn a_staker_with_nothing_bonded_is_not_collapsed_to_not_staker() {
 //
 // The ladder still targets the lowest slot; eligibility is what narrowed. Unstake excludes a persona whose exit is already sealed (so a
 // multi-bonded wallet advances instead of re-targeting the in-flight one, and
-// a held seal on the lowest slot cannot strand the rest); collect skips a slot
-// the caller has proven permanently unsweepable (so a stuck dust slot cannot
-// strand a higher collectable pool).
+// a held seal on the lowest slot cannot strand the rest). A not-now refusal
+// on one exit-key slot does not answer the collection while a later slot
+// can still send (`collect`).
 
 /// A persona with a SEALED (dispatched, unconfirmed) exit is still in the
 /// confirmed-bond set — the exit is not yet observed — but must not be an
@@ -891,141 +776,6 @@ fn every_broadcast_seal_is_taken_through_seal_reporting() {
             "{name} takes no seal through mutate_reporting"
         );
     }
-}
-
-/// Collect resolution honours a skip set: a slot the caller proved
-/// permanently unsweepable falls through to the next exited pool, and when
-/// every candidate is skipped resolution reports nothing left (the loop turns
-/// that into the dust residual, not completion).
-#[test]
-fn collect_skips_a_slot_the_caller_proved_unsweepable() {
-    let mut exited_both = exited(1);
-    exited_both.insert(persona(2), SettlementEpoch::from_raw(9));
-    let state = pscan(
-        vec![bond_match(1, JOIN), bond_match(2, JOIN)],
-        exited_both,
-        Vec::new(),
-        vec![funding(1, 7, 500), funding(2, 8, 500)],
-    );
-    let ev = evidence(Some(state), None, &[(1, 1), (2, 2)]);
-    assert_eq!(
-        resolve_collect_target(&ev, &BTreeSet::new()).expect("resolvable"),
-        CollectTarget::Sweep(PSlot::from_raw(1), persona(1)),
-        "no skip: the lowest exited slot with a pool"
-    );
-    let skip: BTreeSet<PSlot> = [PSlot::from_raw(1)].into_iter().collect();
-    assert_eq!(
-        resolve_collect_target(&ev, &skip).expect("resolvable"),
-        CollectTarget::Sweep(PSlot::from_raw(2), persona(2)),
-        "slot 1 skipped: advance to the next exited pool, never strand it"
-    );
-    let skip_all: BTreeSet<PSlot> = [PSlot::from_raw(1), PSlot::from_raw(2)]
-        .into_iter()
-        .collect();
-    assert_eq!(
-        resolve_collect_target(&ev, &skip_all).expect("resolvable"),
-        CollectTarget::NothingLeft,
-        "all candidates skipped: nothing resolvable (the loop reports the dust residual)"
-    );
-}
-
-/// The completion fact is `other_exited_pools_remain`: with two exited
-/// personas, sweeping the first must not read as lane-wide completion
-/// while the second still holds funds (including a dust-skipped slot,
-/// whose pool is uncollected even if unsweepable today). A pass spends
-/// every coin its persona holds, so this persona being empty is the
-/// outcome, not a field. Red before the field existed: the CLI said
-/// "nothing further remains" over slot B's funds.
-#[test]
-fn per_slot_zero_does_not_forge_lane_wide_completion() {
-    let mut exited_both = exited(1);
-    exited_both.insert(persona(2), SettlementEpoch::from_raw(9));
-    // Both exited; both still hold rows.
-    let ev = evidence(
-        Some(pscan(
-            vec![bond_match(1, JOIN), bond_match(2, JOIN)],
-            exited_both.clone(),
-            Vec::new(),
-            vec![funding(1, 7, 500), funding(2, 8, 500)],
-        )),
-        None,
-        &[(1, 1), (2, 2)],
-    );
-    assert!(
-        other_exited_pools_remain(&ev, PSlot::from_raw(1)),
-        "sweeping slot 1: slot 2's exited pool remains — the lane is not done"
-    );
-    assert!(
-        other_exited_pools_remain(&ev, PSlot::from_raw(2)),
-        "symmetric: sweeping slot 2 while slot 1 still holds rows"
-    );
-
-    // Slot 2's pool emptied: sweeping slot 1 IS lane-wide completion.
-    let ev_one = evidence(
-        Some(pscan(
-            vec![bond_match(1, JOIN), bond_match(2, JOIN)],
-            exited_both,
-            Vec::new(),
-            vec![funding(1, 7, 500)],
-        )),
-        None,
-        &[(1, 1), (2, 2)],
-    );
-    assert!(
-        !other_exited_pools_remain(&ev_one, PSlot::from_raw(1)),
-        "no other exited pool holds rows: the lane completes with this slot"
-    );
-
-    // A LIVE (non-exited) persona's rows never count: persona 2 bonded but
-    // not exited is `unstake`'s concern, not an uncollected pool.
-    let ev_live = evidence(
-        Some(pscan(
-            vec![bond_match(1, JOIN), bond_match(2, JOIN)],
-            exited(1),
-            Vec::new(),
-            vec![funding(1, 7, 500), funding(2, 8, 500)],
-        )),
-        None,
-        &[(1, 1), (2, 2)],
-    );
-    assert!(
-        !other_exited_pools_remain(&ev_live, PSlot::from_raw(1)),
-        "a live persona's funding is not an uncollected exit pool"
-    );
-}
-
-/// The signer's fault keeps its type from the assembly to every public
-/// staking error, on each road a refusal takes. A stake signs nothing at
-/// its request (`SINGLE_STAKE_ENTRY.md` SV-Q1), and an unstake sends no
-/// exit (SV-Q5), so neither has such a road.
-/// Red edit: drop the `sign_fault` check from any one of the mappings.
-#[test]
-fn a_signer_fault_keeps_its_type_through_every_staking_lane() {
-    use crate::engine::bond_assembly::BondAssemblyError;
-    use crate::engine::drain_assembly::DrainAssemblyError;
-    use crate::engine::stake_engine::StakeEngineError;
-    use shekyl_tx_builder::{InternalSignFault, SignFault};
-
-    let fault = SignFault::Internal(InternalSignFault::MembershipSelfCheck);
-    let drain = || StakeEngineError::DrainAssembly(DrainAssemblyError::Signer(fault));
-
-    let finalized = DrainAssemblyError::build("drain finalize", BondAssemblyError::Signer(fault));
-    assert!(matches!(
-        flatten_collect_error(DrainRequestError::Drain(DrainOrchestrationError::Stake(
-            StakeEngineError::DrainAssembly(finalized)
-        ))),
-        CollectUnstakedError::Signer(f) if f == fault
-    ));
-    assert!(matches!(
-        flatten_collect_error(DrainRequestError::Drain(DrainOrchestrationError::Stake(
-            drain()
-        ))),
-        CollectUnstakedError::Signer(f) if f == fault
-    ));
-    assert!(matches!(
-        flatten_collect_error(DrainRequestError::Stake(drain())),
-        CollectUnstakedError::Signer(f) if f == fault
-    ));
 }
 
 /// The assembly constructor keeps a signer fault and stringifies everything

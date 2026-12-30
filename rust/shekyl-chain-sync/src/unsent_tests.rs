@@ -7,8 +7,10 @@
 //! read (`ARCHIVAL_SETTLEMENT_WRITER.md` §18.5): the session is not
 //! blamed, a branch whose cap does not read waits for its state to move
 //! and is a stall until then, and a store that does not read stops body
-//! planning without one. A branch block whose claim no valid block makes
-//! (§18.4) is invalid: it is refused as a refused promotion's block is.
+//! planning without one. One the session's table had no place for marks
+//! nothing: its span is planned again. A branch block whose claim no valid
+//! block makes (§18.4) is invalid: it is refused as a refused promotion's
+//! block is.
 
 use std::time::Instant;
 
@@ -18,7 +20,7 @@ use shekyl_types::{BlockHash, BlockHeight, ChainCount};
 
 use super::{adopt_formed, cap, formed_on, NoDraw};
 use crate::model::{Event, Sync};
-use crate::{CapUnread, CloseCause, Command, PeerClaim, SpanOn};
+use crate::{CloseCause, Command, PeerClaim, SpanOn, UnsentCause};
 
 /// The session that serves the branch in [`adopt_formed`].
 const PEER: u8 = 9;
@@ -32,8 +34,8 @@ const REFUSED_AT: u64 = 24;
 /// What the owner reports of the branch's first span.
 #[derive(Clone, Copy)]
 enum Report {
-    /// Its cap did not read.
-    Unread(CapUnread),
+    /// It was not sent, for this cause.
+    Unread(UnsentCause),
     /// The branch block at [`REFUSED_AT`], supplied by [`SUPPLIER`], claims
     /// what no valid block claims.
     Refused,
@@ -52,10 +54,17 @@ struct Seen {
     bound: bool,
     /// The span it holds then is a new request, not the one reported.
     rebound: bool,
+    /// It still holds the request reported unsent.
+    holds_reported: bool,
+    /// The first span planned again after the report, at once or on the
+    /// seat report that follows.
+    again: Option<SpanOn>,
     /// A body request was planned in the step that took the report.
     asked_at_once: bool,
     /// After the report, with nothing moved but a seat report.
     stalled: bool,
+    /// Body planning stopped for an unreadable store after the report.
+    unreadable: bool,
     uncapped: Option<BlockHeight>,
     asked_on_room: bool,
     /// The span planned once the entry has taken the branch's first block.
@@ -216,7 +225,11 @@ fn unsent(report: Report) -> Seen {
         let excluded = peer.bodies.excluded();
         let bound = !peer.spans.is_empty();
         let rebound = peer.spans.iter().any(|span| span.id != id);
-        let asked_on_room = body_request(&drive(&mut sync, Event::Room { seats: 4 })).is_some();
+        let holds_reported = peer.spans.iter().any(|span| span.id == id);
+        let unreadable = sync.unreadable;
+        let on_room = body_request(&drive(&mut sync, Event::Room { seats: 4 }));
+        let asked_on_room = on_room.is_some();
+        let again = body_request(&out).or(on_room).map(|(_, on)| on);
         let stalled = sync.stalled();
         let uncapped = sync.uncapped();
         sync.accepted.insert(base);
@@ -227,8 +240,11 @@ fn unsent(report: Report) -> Seen {
             excluded,
             bound,
             rebound,
+            holds_reported,
+            again,
             asked_at_once,
             stalled,
+            unreadable,
             uncapped,
             asked_on_room,
             asked_once_held,
@@ -246,7 +262,7 @@ fn unsent(report: Report) -> Seen {
 /// does.
 #[test]
 fn an_uncapped_branch_span_leaves_its_session_a_body_source() {
-    let seen = unsent(Report::Unread(CapUnread::Branch));
+    let seen = unsent(Report::Unread(UnsentCause::Branch));
     assert!(matches!(seen.first, SpanOn::Branch { held: None, .. }));
     assert!(!seen.excluded, "a session never asked is blamed");
     assert!(!seen.bound, "the span stays bound to the session");
@@ -262,7 +278,7 @@ fn an_uncapped_branch_span_leaves_its_session_a_body_source() {
 /// again).
 #[test]
 fn an_uncapped_branch_waits_until_it_holds_a_block() {
-    let seen = unsent(Report::Unread(CapUnread::Branch));
+    let seen = unsent(Report::Unread(UnsentCause::Branch));
     assert!(!seen.asked_at_once, "asked again in the same step");
     assert!(!seen.asked_on_room, "asked again with nothing moved");
     assert!(
@@ -282,7 +298,7 @@ fn an_uncapped_branch_waits_until_it_holds_a_block() {
 /// flight again and sync is not stalled.
 #[test]
 fn an_uncapped_branch_is_a_stall_naming_its_fork() {
-    let seen = unsent(Report::Unread(CapUnread::Branch));
+    let seen = unsent(Report::Unread(UnsentCause::Branch));
     assert!(seen.stalled, "nothing moves, and no stall is reported");
     assert_eq!(seen.uncapped, Some(BlockHeight::from_raw(10)));
 }
@@ -290,17 +306,45 @@ fn an_uncapped_branch_is_a_stall_naming_its_fork() {
 /// A store that does not read takes the unreadable path: body planning
 /// stops, as for `Outcome::StoreUnreadable`, and that is not a stall.
 ///
-/// Red edit: mark the span uncapped for `CapUnread::Store` too; sync is
+/// Red edit: mark the span uncapped for `UnsentCause::Store` too; sync is
 /// then stalled.
 #[test]
 fn an_unread_store_stops_body_planning_without_a_stall() {
-    let seen = unsent(Report::Unread(CapUnread::Store));
+    let seen = unsent(Report::Unread(UnsentCause::Store));
     assert!(!seen.excluded);
     assert!(!seen.bound);
     assert!(!seen.stalled, "an unread store is a stall");
     assert_eq!(seen.uncapped, None);
     assert!(!seen.asked_on_room);
     assert_eq!(seen.asked_once_held, None, "planning restarted");
+}
+
+/// A request the session's table had no place for blames nobody and marks
+/// nothing: the span leaves the session, which stays a body source and is
+/// not closed; the store is not taken as unreadable, the branch is not
+/// uncapped, sync is no stall, and the span is planned again.
+///
+/// Red edits: take `UnsentCause::NoPlace` as `Store` in `on_unsent` (body
+/// planning stops), or return before taking the span (it stays bound to a
+/// request that was never sent, and its blocks are never asked again: the
+/// planner moves on past them).
+#[test]
+fn a_request_with_no_place_frees_its_span_and_marks_nothing() {
+    let seen = unsent(Report::Unread(UnsentCause::NoPlace));
+    assert!(!seen.excluded, "a session never asked is blamed");
+    assert!(seen.closed.is_empty(), "closed {:?}", seen.closed);
+    assert!(!seen.unreadable, "a missing place is an unread store");
+    assert_eq!(seen.uncapped, None, "a missing place uncaps the branch");
+    assert!(!seen.stalled, "a missing place is a stall");
+    assert!(
+        !seen.holds_reported,
+        "the span stays with a request never sent"
+    );
+    assert_eq!(
+        seen.again.map(SpanOn::blocks),
+        Some(seen.first.blocks()),
+        "the span's blocks are not planned again"
+    );
 }
 
 /// A branch block whose claim no valid block makes is invalid (§18.4): it
