@@ -3,8 +3,9 @@
 **Status:** RULED 2026-12-09 (Rick) — **SV-Q1…SV-Q6 ruled; SV-Q7
 PROPOSED, not ruled**, built against a named constant
 ([`126-sub-pr-design-discipline`](../../.cursor/rules/126-sub-pr-design-discipline.mdc)).
-§3 poses two questions the rulings leave open (SV-Q5's verb surface, and
-the GF-7 residual's disposition); the build does not wait for them.
+§3 poses two questions the rulings left open: SV-Q5's verb surface,
+ruled 2026-12-25 (§3.3), and the GF-7 residual's disposition; the build
+does not wait for them.
 The build lands on the same pull request as this document
 (`feat/single-stake-entry`); §7 says where each part landed.
 
@@ -240,14 +241,15 @@ here, for the funding send of a live plan only: offering the same bytes
 again is a status query over a record already on disk, and the plan is
 the user's decision to send them. §5.3 gains a line naming the exception.
 
-### 3.3 Open: `collect_unstaked` under an automatic drain
+### 3.3 RULED 2026-12-25: `collect_unstaked` under an automatic drain
 
-SV-Q5 makes the exit's drain automatic. `collect_unstaked`
-(`engine/unstake_facade.rs:759`) is today the user's sweep of a released
-persona's collateral. The rulings do not say whether the verb stays as a
-manual path beside the automatic drain or is deleted. The build makes the
-drain automatic and leaves the verb as it is; the question is Rick's.
-Falsify by a ruling naming the verb's fate.
+SV-Q5 makes the exit's drain automatic. Whether `collect_unstaked` stays
+beside it is ruled in `INPUT_GRAMMAR.md` IG-Q135 (Rick, 2026-12-25): the
+verb stays, and runs on request the drain the wallet sends by itself at
+an attended open. A release pays the slot's exit keys
+(`STAKING_SERVICE.md` §7), so that drain is the exit-key drain
+(`engine/cadence/exit_drain.rs`), and `collect_unstaked`
+(`engine/unstake_facade.rs`) runs it for one slot.
 
 ### 3.4 Open: the GF-7 change-co-presence residual
 
@@ -444,8 +446,8 @@ crash or a sleep is the wrong one.
     serves, so the CEN-J16 cooldown runs from a served epoch. The run
     checks that the wallet waits and posts the Release itself once J16
     admits it: never before the cooldown's end, and within one dispatch
-    tick after it. Then the pool is swept back to the principal and
-    `collect_unstaked` reads it empty. It runs through `shekyl-wallet-rpc`
+    tick after it. Then the exit keys are drained back to the wallet and
+    `collect_unstaked` answers that nothing is left. It runs through `shekyl-wallet-rpc`
     and through the desktop wallet, whose cadence driver posts the same
     Release. The serving walk's rig cannot show the wait: no producer
     reads its persona, so the persona has no served epoch and its cooldown

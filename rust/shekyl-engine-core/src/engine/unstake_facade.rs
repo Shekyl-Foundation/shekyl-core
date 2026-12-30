@@ -6,8 +6,8 @@
 //! The **public** exit façade (PR-C): the composed `unstake` verb, discharged
 //! across two named actions on [`StakeFacade`] —
 //! [`StakeFacade::unstake`] (the irreversible **stop**, `SINGLE_STAKE_ENTRY.md`
-//! SV-Q5) and [`StakeFacade::collect_unstaked`] (the **terminal sweep** of the
-//! released collateral to principal).
+//! SV-Q5) and [`StakeFacade::collect_unstaked`] (the drain of the released
+//! stake from its exit keys to the wallet's own address).
 //!
 //! ## What `unstake` does
 //!
@@ -15,18 +15,21 @@
 //! user step. The persona serves out its cooldown (CEN-J16: the cooldown
 //! elapsed and its slashes settled), and the cadence driver's release leg
 //! (`cadence/release.rs`) then sends its `Release` exit on its own, once
-//! consensus admits it. A stop is never undone: the stopped persona is not
-//! served again, at this open or any later one.
+//! consensus admits it. The `Release` spends the persona's two coins with
+//! its bond and pays the slot's exit keys (`STAKING_SERVICE.md` §7), so the
+//! persona's keys are empty after it and the persona retires on its own. A
+//! stop is never undone: the stopped persona is not served again, at this
+//! open or any later one.
 //!
 //! ## Why two verbs, not one
 //!
 //! A verb overload is an ergonomics question **until its resolution ladder
 //! can fall through to an irreversible action**. A single `unstake` that
-//! "posts if nothing is exited, else sweeps" mis-fires exactly when the
-//! caller's mental model and the engine's state have diverged: with persona
-//! A exited but its payouts still immature and persona B still bonded, a
-//! "finish A" call finds nothing sweepable, falls through, and posts **B's**
-//! irreversible exit. Multi-bonded is a routine state (the archival model
+//! "stops if nothing is exited, else collects" mis-fires exactly when the
+//! caller's mental model and the engine's state have diverged: with stake A
+//! released but its payout still immature and persona B still bonded, a
+//! "finish A" call finds nothing to collect, falls through, and stops **B**
+//! for good. Multi-bonded is a routine state (the archival model
 //! rotates while bonded — `emission_source.rs`), so the fallback is a trap,
 //! not an edge. Two verbs, each refusing outside its own state, cannot
 //! mis-select the irreversible step. The frozen §2 method surface
@@ -35,39 +38,37 @@
 //!
 //! ## The wire never names a slot
 //!
-//! Both verbs resolve their persona engine-side (the `first_stake`
-//! precedent: the user never names a slot). `unstake` picks the **first
-//! eligible live-bonded slot** — the [`live_bonded_personas`] set (confirmed
+//! Both verbs resolve their slot engine-side (the `first_stake` precedent:
+//! the user never names a slot). `unstake` picks the **first eligible
+//! live-bonded slot** — the [`live_bonded_personas`] set (confirmed
 //! JoinMarket bond, not pending-release, not retired), minus any persona
 //! already stopped or whose exit is already sealed in flight, intersected
 //! with the persisted slot↔id cache, lowest slot first; a multi-bonded
-//! wallet stops one persona per invocation. `collect_unstaked` picks the first slot
-//! whose persona has an **observed confirmed exit**
-//! ([`PScanState::pending_releases`]). Neither verb resolves the *active*
-//! persona: the one being exited or collected is routinely not it, and an
+//! wallet stops one persona per invocation. `unstake` never resolves the
+//! *active* persona: the one being exited is routinely not it, and an
 //! active-only verb would strand every rotated-away persona's collateral
-//! (the `submit_release` slot rationale, one level up).
+//! (the `submit_release` slot rationale, one level up). `collect_unstaked`
+//! names no persona at all: it drains the lowest slot whose exit keys can
+//! spend now.
 //!
-//! ## Why the sweep takes everything
+//! ## What `collect_unstaked` does
 //!
-//! The funded retirement gate (`pscan/task.rs` `dispatch_retires` /
-//! `RetireOutcome::SkippedFunded`) fires only on an empty slot, and the exit
-//! always leaves outputs on it: its payout pair. The terminal sweep is what
-//! empties it. It spends the persona's two coins and pays the principal
-//! everything past the fee, which is the wallet's own quote
-//! ([`p_lane_fee`](super::p_lane_fee::p_lane_fee)), so no caller's amount
-//! could name the figure. It is reachable only under a [`NoExitOwed`]
-//! witness, and it is the only drain a persona has (`MARKET_STAKE_ENTRY.md`
-//! SL-D13).
+//! It runs the drain the wallet runs by itself at each chain advance
+//! (`cadence/exit_drain.rs`), now (`INPUT_GRAMMAR.md` IG-Q135, ruled
+//! 2026-12-25). The procedure — which slots, in which order, and which
+//! wait is the reply — is [`collect`]. One ordinary sweep of a slot's
+//! spendable exit-key outputs goes to the wallet's own address, less the
+//! fee. The persona's keys are not touched; a fully slashed persona's pair,
+//! which has no release, is the release leg's to drain.
 //!
 //! ## Completion is a reported fact, never an implication
 //!
-//! One call sends back one exited persona's coins, all of them, so a call
-//! may not finish the collection: another exited persona can still hold a
-//! pool. [`CollectOutcome::Swept`] means this persona was emptied. The
-//! completion fact is [`SweepPass::another_pool_remains`]: another exited
-//! persona's uncollected pool means call again. The caller cannot infer
-//! that from the payment.
+//! One call drains one slot's exit keys, so a call may not finish the
+//! collection: another slot can still hold outputs, this slot can still be
+//! maturing or waiting on the tree, or the sweep can leave candidates the
+//! input limit did not take. [`CollectOutcome::Swept`] means this slot was
+//! drained. The completion fact is [`SweepPass::another_pool_remains`].
+//! The caller cannot infer that from the payment.
 //!
 //! ## Failure disposition (the irreversible-path posture)
 //!
@@ -80,6 +81,9 @@
 //! seal-before-send dispositions), and the leg looks again at the next
 //! block or settlement close.
 
+#[path = "collect.rs"]
+mod collect;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -91,13 +95,7 @@ use shekyl_types::{PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
-use super::backing_set::PersonaPairError;
-use super::bond_assembly::SpentRecordsDurablyPruned;
-use super::drain_dispatch::DrainRequestError;
-use super::drain_orchestrator::{DrainError, DrainOrchestrationError, NoExitOwed};
-use super::error::PersistenceError;
-use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
-use super::fee_snapshot::map_daemon_engine_fee_error;
+use super::error::{PersistenceError, SendError, SubmitError};
 use super::pending::TxHash;
 use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::signer::EngineSignerKind;
@@ -106,7 +104,6 @@ use super::stake_stage::StageMismatch;
 use super::staking_read::live_bonded_personas;
 
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
-use super::transaction_submitter::{BroadcastSubmitError, SubmitSuccess};
 use super::{Engine, LedgerHandle, StakingReadError};
 
 /// How long `unstake` waits for a stopped persona's host to come down: the
@@ -121,7 +118,8 @@ pub enum UnstakeOutcome {
     /// The persona was stopped (`SINGLE_STAKE_ENTRY.md` SV-Q5): its stop is
     /// saved, and it is not served again. Its exit is sent on its own once
     /// its cooldown has elapsed and its slashes have settled; once that exit
-    /// is observed, [`StakeFacade::collect_unstaked`] takes over.
+    /// is observed, its payout is on the exit keys, which the wallet drains
+    /// by itself and [`StakeFacade::collect_unstaked`] drains on request.
     Stopped {
         /// Whether the persona's host was seen to shut down, its onion with
         /// it, within the wait `unstake` gives it. When not, the serving leg
@@ -202,155 +200,81 @@ pub enum UnstakeError {
     LedgerStopped(#[from] super::ledger_owner::LedgerStopped),
 }
 
-/// One collection of a released persona.
+/// One collection: the drain of one slot's exit keys.
 ///
-/// A pass spends every coin that persona holds, or it refuses, so the
-/// persona is empty when this value exists. [`Self::another_pool_remains`]
-/// is the completion fact: another exited persona can still hold a pool.
+/// The drain spends the candidates those keys can spend now, or the input
+/// limit's count of the largest.
+/// [`Self::another_pool_remains`] is the completion fact: something
+/// uncollected remains.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SweepPass {
-    /// The locally computed tx id of the pass.
+    /// The locally computed tx id of the drain.
     pub tx_hash: TxHash,
-    /// What this pass moves to the principal: every coin the persona holds
-    /// less the fee.
+    /// What the drain pays the wallet's own address: everything this sweep
+    /// could spend, less the fee.
     pub swept: AtomicUnits,
-    /// Whether any OTHER exited persona still holds an uncollected pool
-    /// (a dust-skipped slot counts). `false` means the exit lane is fully
-    /// collected; `true` means run `collect_unstaked` again for the next
-    /// persona. Normally `false` — one persona stakes at a time — and
-    /// `true` only in the rotation-residue exception (sequential exits left
-    /// uncollected).
+    /// Whether anything uncollected remains: another slot, or this slot's
+    /// outputs the sweep did not take (still maturing, waiting on the tree,
+    /// in an earlier send, or past the input limit). `false` means the
+    /// collection is complete; `true` means run `collect_unstaked` again
+    /// later. Normally `false` — one persona stakes at a time.
     pub another_pool_remains: bool,
 }
 
 /// What one `collect_unstaked` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CollectOutcome {
-    /// One sweep pass was sent: the daemon admitted it, or already had it.
+    /// The drain was sent: the daemon admitted it, or already had it.
     Swept(SweepPass),
-    /// One sweep pass was delivered, and the daemon has not judged it yet.
-    /// The wallet offers the same bytes again until it has
-    /// (`pscan/offer.rs`).
+    /// The drain was delivered, and the daemon has not judged it yet. The
+    /// send journal holds it, and the wallet offers the same bytes again
+    /// until it has.
     Queued(SweepPass),
-    /// The exited persona's pool is already empty — collection is complete,
-    /// and the funded-gated retirement proceeds on its own (`pscan/task.rs`
-    /// `dispatch_retires`; an active persona retires after the next
-    /// rotation).
+    /// The exit keys were paid and every output on them is spent:
+    /// collection is complete.
     NothingLeft,
 }
 
-/// Why [`StakeFacade::collect_unstaked`] refused. The sweep IS the
-/// firewall's P→principal value-out leg, so — unlike [`UnstakeError`] —
-/// every rendering here inherits the drain path's **scalar-free** contract:
-/// no amount, no gindex, no output count.
+/// Why [`StakeFacade::collect_unstaked`] refused. The collection is an
+/// ordinary sweep from a slot's exit keys to the wallet's own address, so a
+/// refusal of the build or the submit is the send path's own
+/// ([`Self::Send`], [`Self::NotSent`]); the arms before them are the
+/// collection's judgement of what the exit keys hold.
 #[derive(Debug, thiserror::Error)]
 pub enum CollectUnstakedError {
     /// This wallet runs no stake engine.
     #[error("this wallet is not a staker: no stake engine is running")]
     NotStaker,
-    /// No persona has an observed confirmed exit — there is nothing to
-    /// collect. Unstake first; a just-dispatched exit must also confirm
-    /// (and be observed by the wallet's own scan) before collection.
+    /// No release has paid this wallet's exit keys — there is nothing to
+    /// collect. Unstake first; the release is sent on its own once the
+    /// cooldown ends, and must confirm and be scanned before collection.
     #[error(
         "no confirmed exit awaits collection — unstake first, or wait for the \
          exit to confirm and the wallet to observe it"
     )]
     NoExitToCollect,
-    /// The exit is observed, but nothing in the pool is spendable **yet**
-    /// (the payouts, or the last pass's residue, have not matured at the
-    /// reference height). Wait and call again.
+    /// The release's outputs are on the exit keys and not spendable **yet**
+    /// (not mature at the tip). Wait and call again.
     #[error("the released collateral is not spendable yet — wait for maturity and retry")]
     NothingSpendableYet,
-    /// The exited persona may still be owed a claim, which spends the coins
-    /// this would collect (`MARKET_STAKE_ENTRY.md` SL-D13, build
-    /// condition 1). The wallet claims and then collects on its own; wait for
-    /// the claim to confirm.
-    #[error(
-        "the exited persona's last rewards are still being claimed — the wallet \
-         returns them with the collateral once they confirm"
-    )]
-    ClaimsOwed,
-    /// The spendable residue cannot fund a valid pass — the fee plus the
-    /// 2-atomic-unit minimum the zero-change two-output split can pay
-    /// (T-DS-6). The named dust residual: it stays in `P` (and the funded
-    /// retirement gate stays held by it) until the fee falls. `fee + 1` is still dust: net 1
-    /// cannot form the two nonzero outputs a drain-all pays.
+    /// What the exit keys hold cannot pay the drain's fee. It stays on the
+    /// exit keys until the fee falls.
     #[error(
         "the remaining residue is too small to move (it cannot fund the fee \
-         plus a payable amount); it stays in the persona's pool"
+         plus a payable amount); it stays on the stake's exit keys"
     )]
     DustRemainder,
-    /// A previous pass (or another drain) is still in flight for this
-    /// persona — one live drain per persona; wait for it to settle.
-    #[error("a sweep pass is already in flight for this persona; wait for it to settle")]
+    /// A drain this wallet sent is still in flight and holds the outputs;
+    /// wait for it to settle.
+    #[error("a sweep pass is already in flight for this stake; wait for it to settle")]
     PassInFlight,
-    /// The pass's inputs are no longer current — retry against a fresh
-    /// snapshot.
-    #[error(
-        "this pass's inputs are no longer current — another live record holds \
-         one, or a reservation was released mid-assembly; retry"
-    )]
-    InputRaced,
-    /// No submittable curve-tree reference can be anchored yet — transient;
-    /// let the wallet sync and retry.
-    #[error("no submittable reference can be anchored: {detail}")]
-    Unanchorable {
-        /// The anchoring helper's own (scalar-free) reason.
-        detail: String,
-    },
-    /// The node named its own remedy while preparing the sweep. The fault
-    /// is the sentence; this is not the retry-as-unreachable arm.
-    #[error("{0}")]
-    Daemon(shekyl_rpc_client::DaemonFault),
-    /// A daemon query needed to prepare the sweep failed transiently — the
-    /// dispatch-tip clock read. Pre-seal, so nothing propagated: check the
-    /// daemon and retry. Distinct from `Unanchorable` (the wallet's reference
-    /// is syncing) and from `Engine` (an internal fault): the remedy here is
-    /// "the daemon is unreachable", not "wait for sync".
-    #[error("the daemon could not be reached to prepare the sweep: {detail}")]
-    DaemonUnreachable {
-        /// Which daemon query failed, and the transport's own reason.
-        detail: String,
-    },
-    /// The daemon fee-estimate query failed — check the daemon connection
-    /// and retry.
-    #[error("sweep fee estimate failed: {0}")]
-    FeeEstimate(FeeEstimatorError),
-    /// The daemon *answered* the fee query and the wallet refused the
-    /// answer (sanity ceiling) — retrying the connection does not help.
-    #[error("sweep fee estimate refused by the wallet's sanity ceiling ({reason})")]
-    FeeUnreasonable {
-        /// Which interim check refused.
-        reason: &'static str,
-        /// Offending per-weight rate (atomic units) — a chain fact.
-        rate: u64,
-        /// The violated bound — a chain fact.
-        bound: u64,
-    },
-    /// The assembled pass's dispatch failed at (or behind) the submit choke
-    /// point. The sealed record stays live; do **not** re-fire blindly.
-    #[error("sweep broadcast: {detail}")]
-    Submit {
-        /// The transport failure's rendering.
-        detail: String,
-    },
-    /// The sweep pass's seal was saved, but the save was not confirmed on disk,
-    /// so nothing was sent; the seal was removed and the lane is open again
-    /// (Rick, 2026-11-19). The cause is the save's, and names its fix.
-    #[error("the sweep was not sent: {0}")]
-    SealNotSaved(#[source] PersistenceError),
-    /// The wallet's signer refused the sweep: `-29119`, or the code of the
-    /// fault the user can act on. Nothing was sent.
-    #[error("the signer refused the sweep: {0}")]
-    Signer(shekyl_tx_builder::SignFault),
-    /// A non-transient engine fault. Fail closed; not retryable by waiting.
-    #[error("engine state ({context}): {detail}")]
-    Engine {
-        /// Which stage refused.
-        context: &'static str,
-        /// The stage's own (scalar-free) rendering.
-        detail: String,
-    },
+    /// The drain could not be built: the send path's refusal.
+    #[error("the collection was not built: {0}")]
+    Send(SendError),
+    /// The drain was built and not sent: the send path's refusal. Its
+    /// reservation was discarded, so its outputs are free again.
+    #[error("the collection was not sent: {0}")]
+    NotSent(SubmitError),
     /// The wallet is closing: its ledger answers no more questions, so
     /// nothing was saved or sent.
     #[error("{0}; nothing was saved")]
@@ -502,103 +426,6 @@ fn in_flight_target(pending: &PendingPostBlock) -> UnstakeTarget {
     } else {
         UnstakeTarget::NothingStaked
     }
-}
-
-/// The `collect_unstaked` resolution verdict.
-#[derive(Debug, PartialEq, Eq)]
-enum CollectTarget {
-    /// Sweep this slot (the first slot with an observed confirmed exit and
-    /// a nonempty pool).
-    Sweep(PSlot, PCanonicalId),
-    /// Exits are observed but every exited slot's pool is already empty —
-    /// collection is complete.
-    NothingLeft,
-    /// No observed confirmed exit exists.
-    NoExit,
-}
-
-/// The personas that have exited: an observed on-chain exit
-/// ([`PScanState::pending_releases`]), or a whole bond found slashed at the
-/// wallet's reorg depth ([`PendingPostBlock::slashed_exits`];
-/// `MARKET_STAKE_ENTRY.md` SL-D13, "A fully slashed persona exits with no
-/// release").
-fn exited_personas(
-    pscan: &PScanState,
-    pending: Option<&PendingPostBlock>,
-) -> BTreeSet<PCanonicalId> {
-    pscan
-        .pending_releases()
-        .keys()
-        .copied()
-        .chain(
-            pending
-                .into_iter()
-                .flat_map(|p| p.slashed_exits().iter().map(|e| e.persona)),
-        )
-        .collect()
-}
-
-/// Resolve what `collect_unstaked` should do from the sealed evidence.
-///
-/// Exited personas come from [`exited_personas`] (the observed on-chain
-/// exits and the final full slashes); the same fail-closed index rule as
-/// [`resolve_unstake_target`] applies. "Pool is nonempty" reads the
-/// persisted coins the persona's own transactions paid it — a coin anyone
-/// else sent there is never returned (`MARKET_STAKE_ENTRY.md` SL-D13,
-/// condition 3). Spendability (maturity, reservations) is the pipeline's
-/// call, not resolution's.
-fn resolve_collect_target(
-    evidence: &ExitEvidence,
-    skip: &BTreeSet<PSlot>,
-) -> Result<CollectTarget, &'static str> {
-    let Some(pscan) = evidence.pscan.as_ref() else {
-        return Ok(CollectTarget::NoExit);
-    };
-    let exited = exited_personas(pscan, evidence.pending.as_ref());
-    if exited.is_empty() {
-        return Ok(CollectTarget::NoExit);
-    }
-
-    let exited_slots = address_personas(
-        &evidence.id_by_slot,
-        |id| exited.contains(id),
-        exited.len(),
-        "an exited persona is missing from the slot index; refusing to \
-         resolve a collection over an incomplete index",
-    )?;
-
-    // Lowest exited slot with a pool, skipping any the caller has proven
-    // permanently unsweepable this call (coins worth less than the fee).
-    // Resolution stays fee-blind — it cannot tell dust from a real pool — so
-    // the skip set, not a fee check here, is what lets a stuck low slot fall
-    // through to a higher collectable one.
-    for (slot, id) in &exited_slots {
-        if skip.contains(slot) {
-            continue;
-        }
-        if pscan.own_coins(*slot).next().is_some() {
-            return Ok(CollectTarget::Sweep(*slot, *id));
-        }
-    }
-    Ok(CollectTarget::NothingLeft)
-}
-
-/// Whether any exited persona OTHER than `swept` still holds funding rows.
-/// This is the completion fact (a dust-skipped slot counts: its pool is
-/// uncollected even if unsweepable today). Runs only after
-/// [`resolve_collect_target`] returned a sweep target, so the fail-closed
-/// index-completeness check over the exited set has already passed and a
-/// plain map walk cannot silently miss an exited persona.
-fn other_exited_pools_remain(evidence: &ExitEvidence, swept: PSlot) -> bool {
-    let Some(pscan) = evidence.pscan.as_ref() else {
-        return false;
-    };
-    let exited = exited_personas(pscan, evidence.pending.as_ref());
-    evidence
-        .id_by_slot
-        .iter()
-        .filter(|(&slot, id)| slot != swept && exited.contains(id))
-        .any(|(&slot, _)| pscan.own_coins(slot).next().is_some())
 }
 
 /// Address a set of persona ids through the slot cache. Fail closed if any
@@ -782,183 +609,6 @@ where
         }
         None
     }
-
-    /// Sweep one pass of an exited persona's released collateral to this
-    /// wallet's principal — the composed `unstake`'s second, separate,
-    /// FCMP-private leg (never in the same transaction as the post).
-    ///
-    /// The persona is the first slot with an observed confirmed exit and a
-    /// nonempty pool (engine-resolved; no wire parameter). The pass's
-    /// payment is the persona's two coins less the fee — exactly zero change,
-    /// which is what lets the funded retirement gate finally fire — computed
-    /// by the pipeline under a [`NoExitOwed`] witness; no caller
-    /// amount exists to get wrong. The reply's completion fact is
-    /// [`SweepPass::another_pool_remains`].
-    pub async fn collect_unstaked(
-        engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
-    ) -> Result<CollectOutcome, CollectUnstakedError> {
-        // Non-staker first, exactly as `unstake` and the drain façade do: an
-        // empty snapshot otherwise resolves to `NoExitToCollect` (-29523) and
-        // the seam's shared `NotStaker` (-29513) never lands. Same lifted
-        // `has_stake_engine` predicate `submit_drain`'s NotStaker rests on.
-        let (gate, ledger) = {
-            let g = engine.read().await;
-            if !g.has_stake_engine() {
-                return Err(CollectUnstakedError::NotStaker);
-            }
-            (g.pending_gate.clone(), g.ledger.clone())
-        };
-        let synced = ledger.synced_height().await?;
-        // The close the claims-first evidence must stand at. A wallet that has
-        // scanned no block has no exit to collect, which the resolution says.
-        let settled = synced.map_or(0, |tip| {
-            shekyl_archival_retention::settlement_epoch_at_height(tip.to_raw())
-        });
-        // User-initiated foreground post: register on the gauge for the whole
-        // pass (evidence read through every sweep's seal), so the cadence
-        // driver's claim leg yields instead of racing the sweep for the same
-        // persona funding set (ENGINE_CADENCE_DRIVER.md §3 — "user work
-        // always wins"). Registration lives here at the user-intent boundary,
-        // not inside `submit_drain`: the shared seam also serves the
-        // stopped-release leg, which is background work and must not read as
-        // foreground.
-        let _foreground = ForegroundSession::enter(UserPendingPost::CollectUnstaked, &gate);
-        let evidence = read_exit_evidence(&engine).await.map_err(|e| match e {
-            StakingReadError::LedgerStopped(stopped) => {
-                CollectUnstakedError::LedgerStopped(stopped)
-            }
-            e => CollectUnstakedError::Engine {
-                context: "exit evidence",
-                detail: e.to_string(),
-            },
-        })?;
-        // The fee snapshot is the P-lane rate's source — persona-independent, so it
-        // is fetched once and reused across the loop. It is memoised (fetched
-        // on first need) so a `PassInFlight` answer still lands before any
-        // fee I/O.
-        let mut fee_estimates: Option<ValidatedFeeEstimates> = None;
-        // Exited slots proven unsweepable this call — coins worth less than
-        // the drain's fee. Skipping them lets a lower stuck slot fall
-        // through to a higher collectable pool instead of stranding it.
-        let mut skip: BTreeSet<PSlot> = BTreeSet::new();
-
-        loop {
-            let (slot, p_id) = match resolve_collect_target(&evidence, &skip).map_err(|detail| {
-                CollectUnstakedError::Engine {
-                    context: "collection resolution",
-                    detail: detail.to_owned(),
-                }
-            })? {
-                CollectTarget::Sweep(slot, id) => (slot, id),
-                // Nothing left to sweep. If we skipped dust slots to get here,
-                // every exited pool was permanently unsweepable dust — the
-                // stranded-residual answer (-29525), not the completion one.
-                CollectTarget::NothingLeft if skip.is_empty() => {
-                    return Ok(CollectOutcome::NothingLeft)
-                }
-                CollectTarget::NothingLeft => return Err(CollectUnstakedError::DustRemainder),
-                CollectTarget::NoExit => return Err(CollectUnstakedError::NoExitToCollect),
-            };
-
-            // A sweep already in flight is visible in the evidence we already
-            // loaded; surface `PassInFlight` (-29526) here rather than after a
-            // daemon fee round trip whose failure would mask it as -29102 and
-            // send the person to debug a healthy daemon. The seam still rechecks atomically under the write lock,
-            // so this is an advisory fast-answer, not the authoritative
-            // serialization.
-            if evidence
-                .pending
-                .as_ref()
-                .is_some_and(|b| b.has_live_drain_for(&p_id))
-            {
-                return Err(CollectUnstakedError::PassInFlight);
-            }
-
-            // Claims first: the drain spends the coins a claim would.
-            let claims = gate
-                .no_claim_owed(slot, settled)
-                .ok_or(CollectUnstakedError::ClaimsOwed)?;
-            // The boundary's witness: minted from the same evidence the
-            // resolution read. The seam re-resolves exited-ness from its own
-            // basis load and refuses a divergence — the witness proposes, the
-            // seam disposes.
-            let slashed = evidence
-                .pending
-                .as_ref()
-                .is_some_and(|b| b.has_slashed_exit_for(&p_id));
-            let witness = match (evidence.pending.as_ref(), evidence.pscan.as_ref()) {
-                (Some(b), _) if slashed => NoExitOwed::for_slashed(b, p_id, claims),
-                (_, Some(s)) => NoExitOwed::for_released(s, p_id, claims),
-                (_, None) => None,
-            }
-            .ok_or(CollectUnstakedError::Engine {
-                context: "sweep witness",
-                detail: "the resolved persona lost its observed exit between reads".to_owned(),
-            })?;
-
-            // The daemon's fee snapshot — fetched and validated once,
-            // memoised, no override. It is the rate every slot's sweep is
-            // priced from, each on its own weight (`PLaneLeg::Drain` in the
-            // drain pipeline); a fee would be wrong for every slot but the
-            // first, whose weight it was quoted for.
-            let fee_estimates = match fee_estimates {
-                Some(estimates) => estimates,
-                None => {
-                    let daemon = { engine.read().await.daemon().clone() };
-                    let quoted = daemon.get_fee_estimates().await.map_err(|e| {
-                        CollectUnstakedError::FeeEstimate(map_daemon_engine_fee_error(e))
-                    })?;
-                    let validated =
-                        ValidatedFeeEstimates::try_new(quoted).map_err(|e| match e {
-                            FeeEstimatorError::DaemonFeeUnreasonable(v) => {
-                                CollectUnstakedError::FeeUnreasonable {
-                                    reason: v.reason(),
-                                    rate: v.rate(),
-                                    bound: v.bound(),
-                                }
-                            }
-                            other => CollectUnstakedError::FeeEstimate(other),
-                        })?;
-                    fee_estimates = Some(validated);
-                    validated
-                }
-            };
-
-            let pruning = SpentRecordsDurablyPruned::arm1_watch_pruning_live();
-            let receipt =
-                match Engine::submit_drain(engine.clone(), slot, witness, fee_estimates, &pruning)
-                    .await
-                {
-                    Ok(receipt) => receipt,
-                    // This slot's coins are dust, and they are all it has: skip it,
-                    // so a lower stuck slot cannot strand a higher pool. The dust
-                    // refusal comes before the seal, so a skipped attempt leaves
-                    // no record.
-                    Err(DrainRequestError::Drain(DrainOrchestrationError::Plan(
-                        DrainError::SweepDustPool,
-                    ))) => {
-                        skip.insert(slot);
-                        continue;
-                    }
-                    Err(other) => return Err(flatten_collect_error(other)),
-                };
-
-            let (outcome, tx_hash): (fn(SweepPass) -> CollectOutcome, TxHash) = match receipt.submit
-            {
-                SubmitSuccess::Queued { hash } => (CollectOutcome::Queued, hash),
-                SubmitSuccess::Broadcast { hash, .. }
-                | SubmitSuccess::AlreadyInChain { hash, .. } => (CollectOutcome::Swept, hash),
-            };
-            return Ok(outcome(SweepPass {
-                tx_hash,
-                swept: receipt.payment,
-                // Another exited persona's pool (dust-skipped included)
-                // means "run collect_unstaked again". This persona is
-                // empty: the pass spent every coin it holds.
-                another_pool_remains: other_exited_pools_remain(&evidence, slot),
-            }));
-        }
-    }
 }
 
 /// Read the sealed evidence both resolutions consume: the two sibling seals
@@ -996,84 +646,6 @@ where
         id_by_slot,
         stopped,
     })
-}
-
-/// Flatten the crate-internal drain-seam error onto the collect boundary
-/// (scalar-free, module docs).
-fn flatten_collect_error(e: DrainRequestError) -> CollectUnstakedError {
-    if let Some(fault) = e.sign_fault() {
-        return CollectUnstakedError::Signer(fault);
-    }
-    match e {
-        DrainRequestError::NotStaker => CollectUnstakedError::NotStaker,
-        DrainRequestError::LedgerStopped(stopped) => CollectUnstakedError::LedgerStopped(stopped),
-        DrainRequestError::DrainPending => CollectUnstakedError::PassInFlight,
-        DrainRequestError::InputRaced => CollectUnstakedError::InputRaced,
-        DrainRequestError::Drain(orch) => match orch {
-            DrainOrchestrationError::ReferenceUnanchorable { detail } => {
-                CollectUnstakedError::Unanchorable { detail }
-            }
-            // A pending claim or release holds the pair, or it has not
-            // matured: either way the next pair becomes spendable on its own.
-            DrainOrchestrationError::Pair(
-                PersonaPairError::InFlight | PersonaPairError::NotYetProvable { .. },
-            ) => CollectUnstakedError::NothingSpendableYet,
-            // The arm's own text counts the persona's coins, which this
-            // boundary never renders.
-            DrainOrchestrationError::Pair(
-                PersonaPairError::NoCoins { .. } | PersonaPairError::NotAPair { .. },
-            ) => CollectUnstakedError::Engine {
-                context: "exit drain",
-                detail: "the exited persona does not hold exactly the two coins its \
-                         exit paid; resync, and report this if it persists"
-                    .to_owned(),
-            },
-            DrainOrchestrationError::Plan(DrainError::SweepDustPool) => {
-                CollectUnstakedError::DustRemainder
-            }
-            DrainOrchestrationError::SweepOnLivePersona => CollectUnstakedError::Engine {
-                context: "sweep intent",
-                detail: DrainOrchestrationError::SweepOnLivePersona.to_string(),
-            },
-            DrainOrchestrationError::Fee(
-                super::fee_policy::FeeEstimatorError::DaemonFeeUnreasonable(v),
-            ) => CollectUnstakedError::FeeUnreasonable {
-                reason: v.reason(),
-                rate: v.rate(),
-                bound: v.bound(),
-            },
-            DrainOrchestrationError::Fee(e) => CollectUnstakedError::FeeEstimate(e),
-            other => CollectUnstakedError::Engine {
-                context: "sweep pipeline",
-                detail: other.to_string(),
-            },
-        },
-        DrainRequestError::Stake(e) => CollectUnstakedError::Engine {
-            context: "sweep assembly",
-            detail: e.to_string(),
-        },
-        DrainRequestError::Destination { detail } => CollectUnstakedError::Engine {
-            context: "principal destination",
-            detail: detail.to_string(),
-        },
-        // Pre-seal daemon-tip failure: retryable, never the opaque internal
-        // -32603 a sealed-store read gets.
-        DrainRequestError::Target(fault) => CollectUnstakedError::Daemon(fault),
-        DrainRequestError::DaemonUnreachable { context, detail } => {
-            CollectUnstakedError::DaemonUnreachable {
-                detail: format!("{context}: {detail}"),
-            }
-        }
-        DrainRequestError::State { context, detail } => {
-            CollectUnstakedError::Engine { context, detail }
-        }
-        DrainRequestError::Submit(BroadcastSubmitError::SealNotSaved(error)) => {
-            CollectUnstakedError::SealNotSaved(error)
-        }
-        DrainRequestError::Submit(e) => CollectUnstakedError::Submit {
-            detail: e.to_string(),
-        },
-    }
 }
 
 #[cfg(test)]
