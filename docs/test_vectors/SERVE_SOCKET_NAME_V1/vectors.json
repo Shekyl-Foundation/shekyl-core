@@ -1,0 +1,112 @@
+{
+  "file_name": [
+    {
+      "expected": {
+        "file_name": "shekyl-serve-2701bb84ea3d7383006f239e.sock"
+      },
+      "id": "name_mainnet_zero_key",
+      "name_id_hex": "5e6f51beafca4a33dbc98267574fc1c8",
+      "network": "mainnet",
+      "onion_key_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "expected": {
+        "file_name": "shekyl-serve-88fabcb89b7049d74f84c9f6.sock"
+      },
+      "id": "name_mainnet_patterned",
+      "name_id_hex": "5e6f51beafca4a33dbc98267574fc1c8",
+      "network": "mainnet",
+      "onion_key_hex": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da"
+    },
+    {
+      "expected": {
+        "file_name": "shekyl-serve-e7371d5a9052366f79f4574f.sock"
+      },
+      "id": "name_mainnet_all_ff",
+      "name_id_hex": "5e6f51beafca4a33dbc98267574fc1c8",
+      "network": "mainnet",
+      "onion_key_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    {
+      "expected": {
+        "file_name": "shekyl-serve-7f5e81b6de975811afa1d634.sock"
+      },
+      "id": "name_testnet_zero_key",
+      "name_id_hex": "866a986774ba359c8950f938e8deb30a",
+      "network": "testnet",
+      "onion_key_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "expected": {
+        "file_name": "shekyl-serve-46ec55e8d6d22657f51c0734.sock"
+      },
+      "id": "name_testnet_patterned",
+      "name_id_hex": "866a986774ba359c8950f938e8deb30a",
+      "network": "testnet",
+      "onion_key_hex": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da"
+    },
+    {
+      "expected": {
+        "file_name": "shekyl-serve-08f97e38919057ebef0e922b.sock"
+      },
+      "id": "name_testnet_all_ff",
+      "name_id_hex": "866a986774ba359c8950f938e8deb30a",
+      "network": "testnet",
+      "onion_key_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    {
+      "expected": {
+        "file_name": "shekyl-serve-2d3b3d306337ba8a6f8084e6.sock"
+      },
+      "id": "name_stagenet_zero_key",
+      "name_id_hex": "fd3a11446a2937826860949474456312",
+      "network": "stagenet",
+      "onion_key_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "expected": {
+        "file_name": "shekyl-serve-f3605dba8ff386c81f1b854b.sock"
+      },
+      "id": "name_stagenet_patterned",
+      "name_id_hex": "fd3a11446a2937826860949474456312",
+      "network": "stagenet",
+      "onion_key_hex": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da"
+    },
+    {
+      "expected": {
+        "file_name": "shekyl-serve-270b360f5697b74a14b49710.sock"
+      },
+      "id": "name_stagenet_all_ff",
+      "name_id_hex": "fd3a11446a2937826860949474456312",
+      "network": "stagenet",
+      "onion_key_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    {
+      "expected": {
+        "file_name": "shekyl-serve-7e655e39c635be737c8da46b.sock"
+      },
+      "id": "name_regtest_zero_key",
+      "name_id_hex": "4b22be743ef0c275c6f9b05bb44ff33f",
+      "network": "regtest",
+      "onion_key_hex": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "expected": {
+        "file_name": "shekyl-serve-e675ab85c53415be28908cc6.sock"
+      },
+      "id": "name_regtest_patterned",
+      "name_id_hex": "4b22be743ef0c275c6f9b05bb44ff33f",
+      "network": "regtest",
+      "onion_key_hex": "01080f161d242b323940474e555c636a71787f868d949ba2a9b0b7bec5ccd3da"
+    },
+    {
+      "expected": {
+        "file_name": "shekyl-serve-7e30200c244092a797b66a40.sock"
+      },
+      "id": "name_regtest_all_ff",
+      "name_id_hex": "4b22be743ef0c275c6f9b05bb44ff33f",
+      "network": "regtest",
+      "onion_key_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    }
+  ]
+}

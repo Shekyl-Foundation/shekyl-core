@@ -53,7 +53,7 @@ use shekyl_tor_control_client::vanguard_rotation::{
     VanguardManager, VanguardsAbort, VanguardsActive,
 };
 
-use super::inbox::Arrival;
+use super::inbox::{Arrival, Forward};
 use super::{
     consensus_sample, incarnation, input_of_ask, sample_keys, space_short, sweep_stale_data_dirs,
     Drive, CONSENSUS_VALID_AFTER,
@@ -583,7 +583,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         let Some(asker) = asker else {
             return Ok(Some(vec![Input::ControlEnded]));
         };
-        let Some(forward) = self.forward else {
+        let Some(forward) = self.forward.clone() else {
             return Ok(Some(vec![Input::ForwardAbsent]));
         };
         // The core asks for the route before the onion, and the route is up
@@ -600,15 +600,31 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         self.service = Some(service);
         let ports = self.ports;
         self.answer_later(number, async move {
-            let outcome = asker
-                .add_onion(
-                    &onion,
-                    ports.virtual_port,
-                    forward,
-                    ports.max_streams,
-                    OnionPow::Enabled,
-                )
-                .await;
+            let outcome = match forward {
+                Forward::Loopback(at) => {
+                    asker
+                        .add_onion(
+                            &onion,
+                            ports.virtual_port,
+                            at,
+                            ports.max_streams,
+                            OnionPow::Enabled,
+                        )
+                        .await
+                }
+                #[cfg(unix)]
+                Forward::Unix(path) => {
+                    asker
+                        .add_onion_unix(
+                            &onion,
+                            ports.virtual_port,
+                            path,
+                            ports.max_streams,
+                            OnionPow::Enabled,
+                        )
+                        .await
+                }
+            };
             Answer::onion_added(mark, outcome)
         });
         Ok(None)

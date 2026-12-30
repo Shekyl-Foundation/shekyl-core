@@ -839,7 +839,7 @@ jobs:
         if: '!cancelled()'
         run: python3 scripts/ci/check_measurement_ledger.py --selftest
 
-      - name: Check the RPC channel name vectors against their generator
+      - name: Check the cSHAKE name vectors against their generators
         # docs/test_vectors/RPC_CHANNEL_NAMES_V1/ pins three derivations of
         # shekyl-rpc-channel (RPC_CHANNEL.md RT-O14). The vectors come from
         # generate.py beside them, which carries its own cSHAKE256 and
@@ -847,8 +847,12 @@ jobs:
         # This step regenerates them and fails if the committed files
         # differ, so a vector edited by hand to match the code is caught
         # here even though the Rust test would pass.
+        # SERVE_SOCKET_NAME_V1 pins the serving socket's file name
+        # (SERVE_TARGET_SOCKET.md SH-7) the same way, in the same step.
         if: '!cancelled()'
-        run: python3 docs/test_vectors/RPC_CHANNEL_NAMES_V1/generate.py --check
+        run: |
+          python3 docs/test_vectors/RPC_CHANNEL_NAMES_V1/generate.py --check
+          python3 docs/test_vectors/SERVE_SOCKET_NAME_V1/generate.py --check
 
       - name: Run key-derivation vector independent oracle
         # ADDRESS_DERIVATION_V3, ARCHIVAL_P_DERIVE_V2 and ARCHIVAL_EXIT_DERIVE_V1

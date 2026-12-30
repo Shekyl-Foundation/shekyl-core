@@ -1,0 +1,7 @@
+# Each stall cut, replayed against SH-15's pace line, 3,000,000 x (t - 120) / 480 bytes (0 before 120 s).
+# t is seconds from the first response byte the requester received; the cut is the relay's end (tor-eof).
+# holder	link	fetch	holder_connection	cut_s	received_at_cut	line_at_cut	received_minus_line	below_line
+socket	7000	sc-7000-ns4-1	16	291.67	1719458	1072938	646520	no
+socket	7000	sc-7000-ns6-2	21	50.33	121200	0	121200	no
+socket	5000	sc-5000-ns6-1	33	474.43	1883860	2215188	-331328	yes
+production	5000	pc-5000-ns2-4	-	108.17	481068	0	481068	no

@@ -500,7 +500,10 @@ mod tests {
     fn a_persistent_onion_is_not_published_without_its_pin() {
         on_the_loops_runtime(|dir| async move {
             let (mut drive, _recorded, engine) = persistent(dir.path());
-            drive.forward = Some(std::net::SocketAddr::from(([127, 0, 0, 1], 18_022)));
+            drive.forward = Some(crate::Forward::Loopback(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                18_022,
+            ))));
             assert_eq!(drive.send_add(1), Err(InstanceEnd::UnpinnedPublish));
             tokio::task::spawn_blocking(move || drop((drive, engine)))
                 .await

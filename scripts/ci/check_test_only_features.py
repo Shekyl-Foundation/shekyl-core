@@ -340,6 +340,17 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     "scripts/ci/check_p_fetch_dep_cut.py asserts this feature is off in "
     "every production graph",
     (
+        "shekyl-p-serve",
+        "test-support",
+    ): "test_support: binds the endpoint at a place of a test's own, an "
+    "owner-only fixture directory under the account's home "
+    "(shekyl-os-account's TEST_ONLY test-fixture, which it forwards), and "
+    "connects to it as the host's Tor does (SERVE_TARGET_SOCKET.md section "
+    "4.3). Production binds at the place the host derives from its session "
+    "or socket directory. Enabled from the dev edges of the crates whose "
+    "tests serve a shard; shekyl-p-loopback's library and the SP-T3 spike's "
+    "harness bind through the production API",
+    (
         "shekyl-chain-ingest",
         "harness",
     ): "exposes the scenario driver's emission-claim assembly "
@@ -918,8 +929,20 @@ MET_TRIGGER_UNGOVERNED_AT_REGISTRATION: dict[str, tuple[str, frozenset[Hit]]] = 
         "The shekyl-bundle-producer dev edge (2026-10-25, SO-D12 increment 4c) is the producer's challenge read against a receipt-signing serve behind the same shim — the same shape again; "
         "the shekyl-chain-ingest dev edge (same date) is the producer's gate test, whose live-path arm serves under an identity test key; "
         "the shekyl-p-loopback dev edge (2026-12-26, BA-T60) is the serve-pace probe's holder, production's serving host signing under the ephemeral test signer, in an ignored hand-run test of a crate nothing shipped builds. "
-        "Its bench-internals dev edge (2026-12-27, BA-T63) is the probe's socket holder, which runs the endpoint's connection handler on a Unix socket before the cutover lets the endpoint bind one (SERVE_TARGET_SOCKET.md §10 item 2).",
+        "Its bench-internals dev edge (2026-12-27, BA-T63) is the probe's socket holder, which runs the endpoint's connection handler on a Unix socket before the cutover lets the endpoint bind one (SERVE_TARGET_SOCKET.md §10 item 2). "
+        "The test-support dev edges (2026-12-28, the serve target cutover, SH-4 to SH-10) are the tests that serve a shard binding the endpoint at a place of their own; test-support is a TEST_ONLY row. "
+        "The two test-signer dev hits of the same date are existing enablers seen on a new dev edge: shekyl-p-host's test-signer forward on its dev edge to this crate (taken for test-support), and the spike's loopback client-leg test, which names test-signer beside test-support on its own dev edge.",
         frozenset({
+            ("test-support", "shekyl-archival-fetch-sched", "dev"),
+            ("test-support", "shekyl-bundle-producer", "dev"),
+            ("test-support", "shekyl-chain-forge", "dev"),
+            ("test-support", "shekyl-chain-ingest", "dev"),
+            ("test-support", "shekyl-engine-core", "dev"),
+            ("test-support", "shekyl-p-fetch", "dev"),
+            ("test-support", "shekyl-p-host", "dev"),
+            ("test-support", "shekyl-sp-t3-spike", "dev"),
+            ("test-signer", "shekyl-p-host", "dev"),
+            ("test-signer", "shekyl-sp-t3-spike", "dev"),
             ("bench-internals", "shekyl-p-loopback", "dev"),
             ("test-signer", "shekyl-chain-ingest", "dev"),
             ("test-signer", "shekyl-p-loopback", "dev"),

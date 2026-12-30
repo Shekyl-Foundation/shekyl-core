@@ -478,15 +478,14 @@ mod tests {
             shekyl_types::BlockHeight::from_raw(10_000),
             Duration::from_secs(60),
         );
-        let endpoint =
-            pool.handle()
-                .spawn(async move {
-                    shekyl_p_serve::PServeEndpoint::bind(Arc::new(NoShards), signer).await
-                })
-                .await
-                .expect("bind task")
-                .expect("endpoint");
-        let response = request_status(endpoint.addr()).await;
+        let endpoint = pool
+            .handle()
+            .spawn(
+                async move { shekyl_p_serve::test_support::bind(Arc::new(NoShards), signer).await },
+            )
+            .await
+            .expect("bind task");
+        let response = request_status(endpoint.target()).await;
         assert!(
             response.starts_with("HTTP/1.1 400 "),
             "the endpoint answered {response:?}"
@@ -621,10 +620,12 @@ mod tests {
         }
     }
 
-    async fn request_status(addr: std::net::SocketAddr) -> String {
+    async fn request_status(target: &shekyl_p_serve::ServeTarget) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let mut stream = tokio::net::TcpStream::connect(addr).await.expect("connect");
+        let mut stream = shekyl_p_serve::test_support::connect(target)
+            .await
+            .expect("connect");
         stream
             .write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
             .await

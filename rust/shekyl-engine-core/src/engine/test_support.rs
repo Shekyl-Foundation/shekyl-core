@@ -1401,6 +1401,38 @@ pub(crate) fn test_creds() -> Credentials<'static> {
     Credentials::password_only(b"correct horse battery staple")
 }
 
+/// Serving options for a test's engine: discovery for Tor, and the serving
+/// socket in an owner-only fixture directory of the test's own under the
+/// account's home, as the host asserts (`SERVE_TARGET_SOCKET.md` §4.3). Two
+/// tests that serve the same fixture persona do not meet at one name, and
+/// the path fits the port line on every system (a temporary directory on
+/// macOS does not leave room for the name). Hold it for as long as the
+/// engine serves; the directory is removed when it drops. A restart takes
+/// [`Self::options`] again and binds where the first start did.
+pub(crate) struct TestServing {
+    #[cfg(unix)]
+    dir: shekyl_os_account::test_fixture::FixtureDir,
+}
+
+impl TestServing {
+    pub(crate) fn new() -> Self {
+        Self {
+            #[cfg(unix)]
+            dir: shekyl_os_account::test_fixture::tempdir().expect("the socket directory"),
+        }
+    }
+
+    // On Windows there is no directory to hold, and the place is fixed.
+    #[cfg_attr(windows, allow(clippy::unused_self))]
+    pub(crate) fn options(&self) -> crate::ServingOptions {
+        #[cfg(unix)]
+        let place = crate::ServeSocketPlace::Named(self.dir.path().to_owned());
+        #[cfg(windows)]
+        let place = crate::ServeSocketPlace::Session;
+        crate::ServingOptions::new(crate::TorFile::discover(), place)
+    }
+}
+
 /// A fresh **non-staker** full engine (no bond record → `stake_handle()` is
 /// `None`), on its own tempdir.
 pub(crate) fn non_staker_engine(seed_multiplier: u8) -> (TempDir, Engine<SoloSigner>) {
