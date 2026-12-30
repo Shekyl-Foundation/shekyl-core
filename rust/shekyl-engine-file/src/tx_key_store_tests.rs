@@ -4,7 +4,8 @@
 // BSD-3-Clause
 
 //! The transaction-key store's file: what an open keeps, drops and
-//! refuses, and that a record written in one session opens in the next.
+//! refuses, that a record written in one session opens in the next, and
+//! what a create finds left under its name.
 
 use std::fs;
 use std::path::Path;
@@ -20,10 +21,6 @@ fn keys() -> TxKeyStoreKeys {
     TxKeyStoreKeys::derive(&SEED, Network::Testnet)
 }
 
-fn binding(n: u8) -> WalletBinding {
-    WalletBinding::of_keys_file(&[n; 40]).expect("40 bytes bind")
-}
-
 fn txid(n: u8) -> [u8; 32] {
     [n; 32]
 }
@@ -36,13 +33,13 @@ fn store_path(dir: &Path) -> PathBuf {
     dir.join("w.wallet.txkeys")
 }
 
-fn open(path: &Path, sends: &[[u8; 32]]) -> Result<OpenedTxKeyStore, TxKeyStoreError> {
-    TxKeyStoreFile::open(path.to_path_buf(), binding(1), &keys(), sends)
+fn open(path: &Path) -> Result<OpenedTxKeyStore, TxKeyStoreError> {
+    TxKeyStoreFile::open(path.to_path_buf(), &keys())
 }
 
 /// A store holding records for transactions `1..=n`.
 fn store_with(dir: &Path, n: u8) -> TxKeyStoreFile {
-    let mut store = open(&store_path(dir), &[]).expect("open").store;
+    let mut store = open(&store_path(dir)).expect("open").store;
     for i in 1..=n {
         store.append(&keys(), &txid(i), &key(i)).expect("append");
     }
@@ -57,12 +54,12 @@ fn expect_key(store: &TxKeyStoreFile, i: u8) {
     assert!(found == key(i), "record {i} opens to its own key");
 }
 
-/// Red edit: seal under another binding in `append`, or skip the sync.
+/// Red edit: skip the sync in `append`, or write at the wrong offset.
 #[test]
 fn a_key_stored_in_one_session_opens_in_the_next() {
     let dir = tempfile::tempdir().expect("tempdir");
     drop(store_with(dir.path(), 3));
-    let opened = open(&store_path(dir.path()), &[txid(1), txid(2), txid(3)]).expect("reopen");
+    let opened = open(&store_path(dir.path())).expect("reopen");
     assert!(opened.present);
     assert_eq!(opened.records, 3);
     assert!(!opened.dropped_torn);
@@ -100,7 +97,7 @@ fn the_file_holds_the_stated_layout_and_no_txid() {
 fn a_store_with_no_file_finds_nothing_and_its_first_record_creates_it() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = store_path(dir.path());
-    let mut opened = open(&path, &[txid(1)]).expect("open");
+    let mut opened = open(&path).expect("open");
     assert!(!opened.present);
     assert!(!opened.store.is_present());
     assert!(opened
@@ -117,24 +114,41 @@ fn a_store_with_no_file_finds_nothing_and_its_first_record_creates_it() {
     expect_key(&opened.store, 1);
 }
 
-/// Red edit: drop the header check in `read_header`.
+/// The seal key is the binding: the same seed on the same network opens the
+/// file whatever else changed; another seed or network is refused, and the
+/// file is left as it was. Red edit: drop the header check in
+/// `read_header`.
 #[test]
-fn another_wallets_file_is_refused_and_left_as_it_was() {
+fn a_file_opens_under_its_seed_and_network_alone() {
     let dir = tempfile::tempdir().expect("tempdir");
     drop(store_with(dir.path(), 1));
     let path = store_path(dir.path());
     let before = fs::read(&path).expect("read");
-    let refused = TxKeyStoreFile::open(path.clone(), binding(2), &keys(), &[]);
-    assert!(
-        matches!(refused, Err(TxKeyStoreError::OtherWallet)),
-        "{refused:?}"
-    );
-    let other_seed = TxKeyStoreKeys::derive(&[0x11; 64], Network::Testnet);
-    let refused = TxKeyStoreFile::open(path.clone(), binding(1), &other_seed, &[]);
-    assert!(
-        matches!(refused, Err(TxKeyStoreError::OtherWallet)),
-        "{refused:?}"
-    );
+
+    let restored = TxKeyStoreKeys::derive(&SEED, Network::Testnet);
+    let opened = TxKeyStoreFile::open(path.clone(), &restored).expect("the seed's keys open it");
+    assert!(opened
+        .store
+        .find(&restored, &txid(1))
+        .expect("find")
+        .is_some());
+
+    for (other, why) in [
+        (
+            TxKeyStoreKeys::derive(&[0x11; 64], Network::Testnet),
+            "another seed",
+        ),
+        (
+            TxKeyStoreKeys::derive(&SEED, Network::Mainnet),
+            "another network",
+        ),
+    ] {
+        let refused = TxKeyStoreFile::open(path.clone(), &other);
+        assert!(
+            matches!(refused, Err(TxKeyStoreError::OtherWallet)),
+            "{why}: {refused:?}"
+        );
+    }
     assert_eq!(fs::read(&path).expect("read"), before, "untouched");
 }
 
@@ -148,32 +162,29 @@ fn a_header_that_is_not_the_stores_is_refused() {
     let mut bad = good.clone();
     bad[0] ^= 1;
     fs::write(&path, &bad).expect("write");
-    assert!(matches!(open(&path, &[]), Err(TxKeyStoreError::NotAStore)));
+    assert!(matches!(open(&path), Err(TxKeyStoreError::NotAStore)));
 
     let mut bad = good.clone();
     bad[8] = 2;
     fs::write(&path, &bad).expect("write");
     assert!(matches!(
-        open(&path, &[]),
+        open(&path),
         Err(TxKeyStoreError::UnknownFileVersion(2))
     ));
 
     fs::write(&path, &good[..TX_KEY_STORE_HEADER_LEN - 1]).expect("write");
-    assert!(matches!(
-        open(&path, &[]),
-        Err(TxKeyStoreError::HeaderShort)
-    ));
+    assert!(matches!(open(&path), Err(TxKeyStoreError::HeaderShort)));
 }
 
 /// A store with two records and `tail` after them, reopened.
-fn reopen_with_tail(tail: &[u8], sends: &[[u8; 32]]) -> (tempfile::TempDir, OpenedTxKeyStore) {
+fn reopen_with_tail(tail: &[u8]) -> (tempfile::TempDir, OpenedTxKeyStore) {
     let dir = tempfile::tempdir().expect("tempdir");
     drop(store_with(dir.path(), 2));
     let path = store_path(dir.path());
     let mut bytes = fs::read(&path).expect("read");
     bytes.extend_from_slice(tail);
     fs::write(&path, &bytes).expect("write");
-    let opened = open(&path, sends).expect("open keeps the whole records");
+    let opened = open(&path).expect("open keeps the whole records");
     (dir, opened)
 }
 
@@ -193,21 +204,21 @@ fn assert_cut_to_two(dir: &tempfile::TempDir, opened: &OpenedTxKeyStore) {
 /// Red edit: refuse a short tail instead of cutting it.
 #[test]
 fn a_short_last_record_is_torn_and_dropped() {
-    let (dir, opened) = reopen_with_tail(&[0x69; 50], &[]);
+    let (dir, opened) = reopen_with_tail(&[0x69; 50]);
     assert_cut_to_two(&dir, &opened);
 }
 
 #[test]
 fn a_zero_filled_last_record_is_torn_and_dropped() {
-    let (dir, opened) = reopen_with_tail(&[0; TX_KEY_RECORD_LEN], &[]);
+    let (dir, opened) = reopen_with_tail(&[0; TX_KEY_RECORD_LEN]);
     assert_cut_to_two(&dir, &opened);
 }
 
-/// A crash before the sync can leave a whole-length record whose sealed
-/// bytes never reached the disk (Crypto Audit, 2026-12-30). Red edit:
-/// return `true` from `opens_if_named`.
+/// A whole last record is not opened at open (its txid is in its
+/// associated data, and the store is not told the ids): it is kept, and a
+/// proof that asks for it is refused, never handed a key.
 #[test]
-fn a_whole_last_record_that_does_not_open_under_its_send_is_torn() {
+fn a_whole_last_record_that_does_not_open_is_kept_and_refused_to_its_proof() {
     let dir = tempfile::tempdir().expect("tempdir");
     drop(store_with(dir.path(), 3));
     let path = store_path(dir.path());
@@ -215,25 +226,36 @@ fn a_whole_last_record_that_does_not_open_under_its_send_is_torn() {
     let last = bytes.len() - 1;
     bytes[last] ^= 1;
     fs::write(&path, &bytes).expect("write");
-    let opened = open(&path, &[txid(1), txid(2), txid(3)]).expect("open");
-    assert_cut_to_two(&dir, &opened);
-    assert!(opened
-        .store
-        .find(&keys(), &txid(3))
-        .expect("find")
-        .is_none());
-}
-
-/// A last record no send names is kept: it may be a send whose journal row
-/// a crash lost, and there is no id to open it under.
-#[test]
-fn a_whole_last_record_no_send_names_is_kept() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    drop(store_with(dir.path(), 3));
-    let opened = open(&store_path(dir.path()), &[txid(1), txid(2)]).expect("open");
+    let opened = open(&path).expect("open");
     assert!(!opened.dropped_torn);
     assert_eq!(opened.records, 3);
-    expect_key(&opened.store, 3);
+    let refused = opened.store.find(&keys(), &txid(3));
+    assert!(
+        matches!(refused, Err(TxKeyStoreError::RecordRefused { index: 2 })),
+        "{refused:?}"
+    );
+    expect_key(&opened.store, 2);
+}
+
+/// A record that does not open and a later good one can share a tag; the
+/// proof gets the good one. Red edit: return the first tag match's result.
+#[test]
+fn a_proof_skips_a_record_that_does_not_open_for_a_later_one_that_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = store_with(dir.path(), 1);
+    store.append(&keys(), &txid(2), &key(2)).expect("append");
+    let path = store_path(dir.path());
+    let mut bytes = fs::read(&path).expect("read");
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    fs::write(&path, &bytes).expect("write");
+    let mut opened = open(&path).expect("open");
+    opened
+        .store
+        .append(&keys(), &txid(2), &key(2))
+        .expect("append again");
+    expect_key(&opened.store, 2);
+    expect_key(&opened.store, 1);
 }
 
 /// A last record of an unknown version may be a newer build's key: it is
@@ -246,7 +268,7 @@ fn a_last_record_of_an_unknown_version_is_refused_and_kept() {
     let mut bytes = fs::read(&path).expect("read");
     bytes[TX_KEY_STORE_HEADER_LEN + TX_KEY_RECORD_LEN + 2] = 2;
     fs::write(&path, &bytes).expect("write");
-    let refused = open(&path, &[]);
+    let refused = open(&path);
     assert!(
         matches!(
             refused,
@@ -269,7 +291,7 @@ fn a_damaged_record_before_the_last_is_refused_by_index() {
     let mut bytes = fs::read(&path).expect("read");
     bytes[TX_KEY_STORE_HEADER_LEN + TX_KEY_RECORD_LEN] = 0xff;
     fs::write(&path, &bytes).expect("write");
-    let refused = open(&path, &[]);
+    let refused = open(&path);
     assert!(
         matches!(refused, Err(TxKeyStoreError::DamagedRecord { index: 1 })),
         "{refused:?}"
@@ -288,7 +310,7 @@ fn a_changed_record_is_refused_when_its_proof_opens_it() {
     let at = TX_KEY_STORE_HEADER_LEN + TX_KEY_RECORD_LEN + TX_KEY_RECORD_LEN - 1;
     bytes[at] ^= 1;
     fs::write(&path, &bytes).expect("write");
-    let opened = open(&path, &[txid(1), txid(2), txid(3)]).expect("open");
+    let opened = open(&path).expect("open");
     let refused = opened.store.find(&keys(), &txid(2));
     assert!(
         matches!(refused, Err(TxKeyStoreError::RecordRefused { index: 1 })),
@@ -307,44 +329,41 @@ fn a_file_longer_than_the_record_bound_is_refused_before_the_walk() {
     file.set_len(header_len() + (MAX_TX_KEY_RECORDS + 1) * record_len())
         .expect("sparse");
     drop(file);
-    let refused = open(&path, &[]);
+    let refused = open(&path);
     assert!(
         matches!(refused, Err(TxKeyStoreError::TooManyRecords(n)) if n == MAX_TX_KEY_RECORDS + 1),
         "{refused:?}"
     );
 }
 
-/// Red edit: rewrite even when nothing is dropped.
+/// A file left under a new wallet's name is kept when its header verifies
+/// under the new wallet's seal key (a restore), and refused otherwise; the
+/// check never changes it.
 #[test]
-fn retain_rewrites_only_when_it_drops_and_keeps_the_rest_whole() {
+fn a_leftover_is_kept_only_when_it_is_this_wallets() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let mut store = store_with(dir.path(), 3);
     let path = store_path(dir.path());
+    assert_eq!(
+        TxKeyStoreFile::leftover(&path, &keys()).expect("none"),
+        Leftover::None
+    );
+    drop(store_with(dir.path(), 1));
     let before = fs::read(&path).expect("read");
-
-    let kept_all = store.retain(&keys(), |_| true).expect("retain");
-    assert_eq!(kept_all.dropped, 0);
-    assert!(kept_all.durability.is_none());
-    assert_eq!(fs::read(&path).expect("read"), before, "not rewritten");
-
-    let drop_two = keys().lookup_tag(&txid(2));
-    let retained = store
-        .retain(&keys(), |tag| *tag != drop_two)
-        .expect("retain");
-    assert_eq!(retained.dropped, 1);
-    assert!(matches!(retained.durability, Some(Durability::Confirmed)));
-    assert!(store.find(&keys(), &txid(2)).expect("find").is_none());
-    expect_key(&store, 1);
-    expect_key(&store, 3);
-
-    store
-        .append(&keys(), &txid(4), &key(4))
-        .expect("append after");
-    let opened = open(&path, &[txid(1), txid(3), txid(4)]).expect("reopen");
-    assert_eq!(opened.records, 3);
-    for i in [1, 3, 4] {
-        expect_key(&opened.store, i);
-    }
+    assert_eq!(
+        TxKeyStoreFile::leftover(&path, &keys()).expect("ours"),
+        Leftover::ThisWallets
+    );
+    let other = TxKeyStoreKeys::derive(&[0x11; 64], Network::Testnet);
+    assert!(matches!(
+        TxKeyStoreFile::leftover(&path, &other),
+        Err(TxKeyStoreError::OtherWallet)
+    ));
+    assert_eq!(fs::read(&path).expect("read"), before, "untouched");
+    fs::write(&path, b"not a store").expect("write");
+    assert!(matches!(
+        TxKeyStoreFile::leftover(&path, &keys()),
+        Err(TxKeyStoreError::HeaderShort)
+    ));
 }
 
 /// A write the disk refuses leaves the store as it was, and the next one
@@ -366,7 +385,7 @@ fn a_refused_append_leaves_the_store_as_it_was() {
     }
     assert_eq!(fs::read(&path).expect("read"), before);
     store.append(&keys(), &txid(3), &key(3)).expect("append");
-    let opened = open(&path, &[txid(1), txid(3)]).expect("reopen");
+    let opened = open(&path).expect("reopen");
     assert_eq!(opened.records, 2);
     expect_key(&opened.store, 3);
 }
@@ -382,10 +401,6 @@ fn a_poisoned_store_refuses_writes_and_reads_to_its_last_confirmed_record() {
     store.state = State::Poisoned { len };
     assert!(matches!(
         store.append(&keys(), &txid(2), &key(2)),
-        Err(TxKeyStoreError::Poisoned)
-    ));
-    assert!(matches!(
-        store.retain(&keys(), |_| false),
         Err(TxKeyStoreError::Poisoned)
     ));
     expect_key(&store, 1);

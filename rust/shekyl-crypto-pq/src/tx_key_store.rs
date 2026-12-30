@@ -27,23 +27,24 @@
 //! - **Lookup tag:** `cSHAKE256(`[`DOMAIN_TX_KEY_STORE_LOOKUP_TAG`]`,
 //!   lookup_key ‖ txid)`, 32 bytes. The file never holds a txid: the tag
 //!   tells only whether two records name the same transaction, and a proof
-//!   and the compaction match tags without opening anything.
+//!   matches tags without opening anything.
 //! - **Sealed key:** the 32-byte seed under the seal key, a random 24-byte
-//!   nonce per record, and associated data `magic ‖ txid ‖ binding ‖
-//!   record_version`. The txid is in the associated data and not in the tag's
-//!   place: a record moved under another tag opens against the other txid
-//!   and is refused.
+//!   nonce per record, and associated data `magic ‖ txid ‖ record_version`.
+//!   The txid is in the associated data and not in the tag's place: a record
+//!   moved under another tag opens against the other txid and is refused.
 //!
-//! `binding` is the keys file's region-1 Poly1305 tag (its last 16 bytes),
-//! the binding `.wallet` uses ([`crate::wallet_envelope`]): fixed for the
-//! wallet's life, password rotations included.
+//! # The binding is the seal key
+//!
+//! The file is bound to its wallet by the seal key alone, which the seed and
+//! the network fix (Rick, 2026-12-29). Nothing of the keys file is bound: a
+//! wallet restored from its seed has a new keys file and the same seal key,
+//! so it opens its old file and proves its old sends.
 //!
 //! # The header
 //!
 //! The seal key's Poly1305 over an empty plaintext, with associated data
-//! `magic ‖ file_version ‖ binding`. Another wallet's file, or this wallet's
-//! file against another keys file, does not verify, and is refused before any
-//! record is read.
+//! `magic ‖ file_version`. A file sealed under another seed or network does
+//! not verify, and is refused before any record is read.
 
 use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 use chacha20poly1305::{Tag, XChaCha20Poly1305, XNonce};
@@ -68,9 +69,6 @@ pub const DOMAIN_TX_KEY_STORE_LOOKUP_TAG: &[u8] = b"shekyl/tx-key-store-lookup-t
 /// The file's magic, first in the header and in every associated data.
 pub const TX_KEY_STORE_MAGIC: [u8; 8] = *b"SHEKYLTK";
 
-/// Length of the binding: the keys file's region-1 Poly1305 tag.
-pub const BINDING_LEN: usize = 16;
-
 /// XChaCha20-Poly1305 nonce length.
 pub const NONCE_LEN: usize = 24;
 
@@ -82,33 +80,6 @@ pub const LOOKUP_TAG_LEN: usize = 32;
 
 /// Length of a sealed key: the 32-byte seed and its Poly1305 tag.
 pub const SEALED_KEY_LEN: usize = TX_KEY_LEN + AEAD_TAG_LEN;
-
-/// The binding of a file to its wallet: the keys file's region-1 Poly1305
-/// tag, the last [`BINDING_LEN`] bytes of `.wallet.keys`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct WalletBinding([u8; BINDING_LEN]);
-
-impl WalletBinding {
-    /// The binding of the keys file whose bytes are `keys_file_bytes`: its
-    /// last [`BINDING_LEN`] bytes. `None` for a file too short to hold one.
-    #[must_use]
-    pub fn of_keys_file(keys_file_bytes: &[u8]) -> Option<Self> {
-        let start = keys_file_bytes.len().checked_sub(BINDING_LEN)?;
-        let mut out = [0u8; BINDING_LEN];
-        out.copy_from_slice(&keys_file_bytes[start..]);
-        Some(Self(out))
-    }
-
-    fn as_bytes(&self) -> &[u8; BINDING_LEN] {
-        &self.0
-    }
-}
-
-impl core::fmt::Debug for WalletBinding {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("WalletBinding(..)")
-    }
-}
 
 /// A record's lookup tag: whether two records name one transaction, and
 /// nothing else.
@@ -166,8 +137,8 @@ impl core::fmt::Debug for HeaderCheck {
     }
 }
 
-/// A sealed record did not open: its key, its txid or its file is not the
-/// one it was sealed with. Corruption or tampering, never a crash.
+/// A sealed record did not open: its key, its txid or its version is not
+/// the one it was sealed with. Corruption or tampering, never a crash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("a stored transaction key did not open: the record is corrupt or was altered")]
 pub struct SealedTxKeyRefused;
@@ -208,7 +179,7 @@ impl TxKeyStoreKeys {
     }
 
     /// Seal `key`, the key of transaction `txid`, for a record of
-    /// `record_version` in the file bound by `binding`. Each call draws a
+    /// `record_version`. Each call draws a
     /// fresh nonce from the OS.
     ///
     /// # Errors
@@ -219,12 +190,11 @@ impl TxKeyStoreKeys {
     pub fn seal(
         &self,
         txid: &[u8; 32],
-        binding: &WalletBinding,
         record_version: u8,
         key: &StoredTxKey,
     ) -> Result<SealedTxKey, RandomnessUnavailable> {
         let nonce = fresh_nonce()?;
-        Ok(self.seal_with_nonce(txid, binding, record_version, key, nonce))
+        Ok(self.seal_with_nonce(txid, record_version, key, nonce))
     }
 
     /// [`Self::seal`] under a caller's nonce, for the pinned vectors
@@ -236,23 +206,21 @@ impl TxKeyStoreKeys {
     pub fn seal_with_nonce_for_tests(
         &self,
         txid: &[u8; 32],
-        binding: &WalletBinding,
         record_version: u8,
         key: &StoredTxKey,
         nonce: [u8; NONCE_LEN],
     ) -> SealedTxKey {
-        self.seal_with_nonce(txid, binding, record_version, key, nonce)
+        self.seal_with_nonce(txid, record_version, key, nonce)
     }
 
     fn seal_with_nonce(
         &self,
         txid: &[u8; 32],
-        binding: &WalletBinding,
         record_version: u8,
         key: &StoredTxKey,
         nonce: [u8; NONCE_LEN],
     ) -> SealedTxKey {
-        let aad = record_aad(txid, binding, record_version);
+        let aad = record_aad(txid, record_version);
         let mut buf = HeapSecret::<TX_KEY_LEN>::copied_from(key.seed_bytes());
         let tag = self
             .cipher()
@@ -264,17 +232,16 @@ impl TxKeyStoreKeys {
         SealedTxKey { nonce, sealed }
     }
 
-    /// Open `sealed`, the record of transaction `txid` in the file bound by
-    /// `binding`. Refused unless every one of them is the one it was sealed
-    /// with.
+    /// Open `sealed`, the record of transaction `txid` of `record_version`.
+    /// Refused unless each is the one it was sealed with, under this seal
+    /// key.
     pub fn open(
         &self,
         txid: &[u8; 32],
-        binding: &WalletBinding,
         record_version: u8,
         sealed: &SealedTxKey,
     ) -> Result<StoredTxKey, SealedTxKeyRefused> {
-        let aad = record_aad(txid, binding, record_version);
+        let aad = record_aad(txid, record_version);
         let mut buf = HeapSecret::<TX_KEY_LEN>::copied_from(
             sealed.sealed[..TX_KEY_LEN]
                 .try_into()
@@ -287,20 +254,16 @@ impl TxKeyStoreKeys {
         Ok(StoredTxKey::from_opened(buf))
     }
 
-    /// The header check of a file of `file_version` bound by `binding`, with
-    /// a fresh nonce from the OS.
+    /// The header check of a file of `file_version`, with a fresh nonce from
+    /// the OS.
     ///
     /// # Errors
     ///
     /// [`RandomnessUnavailable`] when the OS random source fails, as
     /// [`Self::seal`].
-    pub fn header_check(
-        &self,
-        file_version: u8,
-        binding: &WalletBinding,
-    ) -> Result<HeaderCheck, RandomnessUnavailable> {
+    pub fn header_check(&self, file_version: u8) -> Result<HeaderCheck, RandomnessUnavailable> {
         let nonce = fresh_nonce()?;
-        Ok(self.header_check_with_nonce(file_version, binding, nonce))
+        Ok(self.header_check_with_nonce(file_version, nonce))
     }
 
     /// [`Self::header_check`] under a caller's nonce, for the pinned
@@ -310,19 +273,13 @@ impl TxKeyStoreKeys {
     pub fn header_check_with_nonce_for_tests(
         &self,
         file_version: u8,
-        binding: &WalletBinding,
         nonce: [u8; NONCE_LEN],
     ) -> HeaderCheck {
-        self.header_check_with_nonce(file_version, binding, nonce)
+        self.header_check_with_nonce(file_version, nonce)
     }
 
-    fn header_check_with_nonce(
-        &self,
-        file_version: u8,
-        binding: &WalletBinding,
-        nonce: [u8; NONCE_LEN],
-    ) -> HeaderCheck {
-        let aad = header_aad(file_version, binding);
+    fn header_check_with_nonce(&self, file_version: u8, nonce: [u8; NONCE_LEN]) -> HeaderCheck {
+        let aad = header_aad(file_version);
         let tag = self
             .cipher()
             .encrypt_in_place_detached(&XNonce::from(nonce), &aad, &mut [])
@@ -333,15 +290,10 @@ impl TxKeyStoreKeys {
     }
 
     /// Whether `check` is this key owner's header for a file of
-    /// `file_version` bound by `binding`.
+    /// `file_version`.
     #[must_use]
-    pub fn header_verifies(
-        &self,
-        file_version: u8,
-        binding: &WalletBinding,
-        check: &HeaderCheck,
-    ) -> bool {
-        let aad = header_aad(file_version, binding);
+    pub fn header_verifies(&self, file_version: u8, check: &HeaderCheck) -> bool {
+        let aad = header_aad(file_version);
         self.cipher()
             .decrypt_in_place_detached(
                 &XNonce::from(check.nonce),
@@ -367,22 +319,20 @@ fn fresh_nonce() -> Result<[u8; NONCE_LEN], RandomnessUnavailable> {
     Ok(nonce)
 }
 
-/// `magic ‖ txid ‖ binding ‖ record_version`.
-fn record_aad(txid: &[u8; 32], binding: &WalletBinding, record_version: u8) -> Vec<u8> {
-    let mut aad = Vec::with_capacity(TX_KEY_STORE_MAGIC.len() + 32 + BINDING_LEN + 1);
+/// `magic ‖ txid ‖ record_version`.
+fn record_aad(txid: &[u8; 32], record_version: u8) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(TX_KEY_STORE_MAGIC.len() + 32 + 1);
     aad.extend_from_slice(&TX_KEY_STORE_MAGIC);
     aad.extend_from_slice(txid);
-    aad.extend_from_slice(binding.as_bytes());
     aad.push(record_version);
     aad
 }
 
-/// `magic ‖ file_version ‖ binding`.
-fn header_aad(file_version: u8, binding: &WalletBinding) -> Vec<u8> {
-    let mut aad = Vec::with_capacity(TX_KEY_STORE_MAGIC.len() + 1 + BINDING_LEN);
+/// `magic ‖ file_version`.
+fn header_aad(file_version: u8) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(TX_KEY_STORE_MAGIC.len() + 1);
     aad.extend_from_slice(&TX_KEY_STORE_MAGIC);
     aad.push(file_version);
-    aad.extend_from_slice(binding.as_bytes());
     aad
 }
 

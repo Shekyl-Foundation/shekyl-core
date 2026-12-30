@@ -15,21 +15,24 @@
 //!   file_version   1   0x01
 //!   nonce         24   XChaCha20 nonce
 //!   tag           16   Poly1305 over an empty plaintext, associated data
-//!                      magic || file_version || binding
+//!                      magic || file_version
 //! record (107 bytes), repeated
 //!   body_len       2   u16 LE, 105 for record version 1
 //!   record_version 1   0x01
 //!   lookup_tag    32   cSHAKE256 of the lookup key and the txid
 //!   nonce         24   XChaCha20 nonce, drawn per record
 //!   sealed        48   the key's 32 bytes and their Poly1305 tag, associated
-//!                      data magic || txid || binding || record_version
+//!                      data magic || txid || record_version
 //! ```
 //!
-//! The binding is the keys file's last 16 bytes
-//! ([`WalletBinding::of_keys_file`]), so another wallet's file is refused
-//! by its header. The file holds no transaction id: a proof finds its
-//! record by the tag, and compaction keeps or drops one by the tag, with no
-//! decryption.
+//! The seal key, which the seed and the network fix, is the file's binding
+//! to its wallet (Rick, 2026-12-29): a file sealed under another seed or
+//! network is refused by its header, and a wallet restored from its seed
+//! opens its old file. The file holds no transaction id: a proof finds its
+//! record by the tag, with no decryption.
+//!
+//! The store never drops a record (Rick, 2026-12-29). A key outlives its
+//! send's journal row, so a proof of an old payment stays possible.
 //!
 //! # Writing
 //!
@@ -46,21 +49,27 @@
 //!
 //! [`TxKeyStoreFile::open`] verifies the header before anything else, then
 //! bounds the record count by the file's length before it walks. A last
-//! record that is short, does not carry its length, or carries a known
-//! version and fails to open under its transaction's id is a torn write
-//! and is dropped (the file is cut to the record before it and synced). A
-//! last record of a version this build does not read is refused: it may be
-//! a newer build's key. Any bad record before the last is a typed refusal
+//! record that is short or does not carry its length is a torn write and is
+//! dropped (the file is cut to the record before it and synced). A last
+//! record of a version this build does not read is refused: it may be a
+//! newer build's key. Any bad record before the last is a typed refusal
 //! naming its index. Nothing here panics on the file's bytes.
+//!
+//! A whole record is not opened at open: its transaction's id is in its
+//! associated data, and the store is not told the ids. A record a crash
+//! left whole-length with its sealed bytes unwritten names a send that never
+//! reached its journal row (the key is durable before the row), so no proof
+//! asks for it; were one to, it would be refused as damaged, never handed
+//! out.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use shekyl_crypto_pq::tx_key::{RandomnessUnavailable, StoredTxKey};
 use shekyl_crypto_pq::tx_key_store::{
-    HeaderCheck, LookupTag, SealedTxKey, TxKeyStoreKeys, WalletBinding, AEAD_TAG_LEN,
-    LOOKUP_TAG_LEN, NONCE_LEN, SEALED_KEY_LEN, TX_KEY_STORE_MAGIC,
+    HeaderCheck, LookupTag, SealedTxKey, TxKeyStoreKeys, AEAD_TAG_LEN, LOOKUP_TAG_LEN, NONCE_LEN,
+    SEALED_KEY_LEN, TX_KEY_STORE_MAGIC,
 };
 
 use crate::atomic::{atomic_write_file, Durability, Unconfirmed};
@@ -146,8 +155,8 @@ pub enum TxKeyStoreError {
     /// The file's version is one this build does not read.
     #[error("the transaction-key store has file version {0}, which this build does not read")]
     UnknownFileVersion(u8),
-    /// The header does not verify under this wallet's keys and binding: the
-    /// file is another wallet's, or its header was changed.
+    /// The header does not verify under this wallet's seal key: the file
+    /// was sealed under another seed or network, or its header was changed.
     #[error("the transaction-key store belongs to another wallet")]
     OtherWallet,
     /// The file's length holds more records than [`MAX_TX_KEY_RECORDS`].
@@ -223,8 +232,18 @@ enum State {
 #[derive(Debug)]
 pub struct TxKeyStoreFile {
     path: PathBuf,
-    binding: WalletBinding,
     state: State,
+}
+
+/// A store file found where a wallet is being created
+/// ([`TxKeyStoreFile::leftover`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leftover {
+    /// No file is there.
+    None,
+    /// The file's header verifies under the new wallet's seal key: the
+    /// wallet is being restored, and keeps it.
+    ThisWallets,
 }
 
 /// What [`TxKeyStoreFile::open`] found.
@@ -240,23 +259,8 @@ pub struct OpenedTxKeyStore {
     pub dropped_torn: bool,
 }
 
-/// What [`TxKeyStoreFile::retain`] did.
-#[derive(Debug)]
-pub struct Retained {
-    /// The records dropped. Zero means the file was not rewritten.
-    pub dropped: u64,
-    /// The rewrite's durability, when there was one. An unconfirmed rewrite
-    /// is confirmed again before the next record is appended.
-    pub durability: Option<Durability>,
-}
-
 impl TxKeyStoreFile {
-    /// Open the store at `path` for the wallet bound by `binding`.
-    ///
-    /// `sends` are the ids of the transactions the ledger holds as sent. A
-    /// whole last record whose tag names one of them and that does not open
-    /// under it is a torn write; a last record that names none of them is
-    /// kept, as a send whose journal row a crash lost.
+    /// Open the store at `path` for the wallet whose seal key is in `keys`.
     ///
     /// # Errors
     ///
@@ -264,19 +268,13 @@ impl TxKeyStoreFile {
     /// `Write`, `Poisoned` and `RecordRefused`. A refusal leaves the file
     /// untouched; only a torn last record is cut, and only after the header
     /// verified.
-    pub fn open(
-        path: PathBuf,
-        binding: WalletBinding,
-        keys: &TxKeyStoreKeys,
-        sends: &[[u8; 32]],
-    ) -> Result<OpenedTxKeyStore, TxKeyStoreError> {
+    pub fn open(path: PathBuf, keys: &TxKeyStoreKeys) -> Result<OpenedTxKeyStore, TxKeyStoreError> {
         let file = match OpenOptions::new().read(true).write(true).open(&path) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Ok(OpenedTxKeyStore {
                     store: Self {
                         path,
-                        binding,
                         state: State::Absent,
                     },
                     present: false,
@@ -288,7 +286,7 @@ impl TxKeyStoreFile {
         };
         let len = file.metadata().map_err(io_at(StoreStep::Read))?.len();
         let mut reader = BufReader::new(&file);
-        read_header(&mut reader, len, keys, &binding)?;
+        read_header(&mut reader, len, keys)?;
 
         let header = header_len();
         let body = len - header;
@@ -320,12 +318,7 @@ impl TxKeyStoreFile {
                 FrameParse::UnknownVersion(version) => {
                     return Err(TxKeyStoreError::UnknownRecordVersion { index, version });
                 }
-                FrameParse::Whole(record) => {
-                    if last && !record.opens_if_named(keys, &binding, sends) {
-                        torn = true;
-                        break;
-                    }
-                }
+                FrameParse::Whole(_) => {}
             }
             good += record_len();
             index += 1;
@@ -344,7 +337,6 @@ impl TxKeyStoreFile {
         Ok(OpenedTxKeyStore {
             store: Self {
                 path,
-                binding,
                 state: State::Present {
                     len: good,
                     confirmed: true,
@@ -354,6 +346,29 @@ impl TxKeyStoreFile {
             records: index,
             dropped_torn: torn,
         })
+    }
+
+    /// Whether the file at `path`, left there before a wallet is created
+    /// under its name, is this wallet's: its header verifies under the seal
+    /// key in `keys` (Rick, 2026-12-29). A file that is this wallet's is
+    /// kept, as a wallet restored from its seed opens its old store; any
+    /// other is refused by the caller, naming the file. Nothing here deletes
+    /// or renames it.
+    ///
+    /// # Errors
+    ///
+    /// The header's refusals ([`TxKeyStoreError::HeaderShort`],
+    /// [`TxKeyStoreError::NotAStore`], [`TxKeyStoreError::UnknownFileVersion`],
+    /// [`TxKeyStoreError::OtherWallet`]) and the disk's.
+    pub fn leftover(path: &Path, keys: &TxKeyStoreKeys) -> Result<Leftover, TxKeyStoreError> {
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Leftover::None),
+            Err(e) => return Err(io_at(StoreStep::Open)(e)),
+        };
+        let len = file.metadata().map_err(io_at(StoreStep::Read))?.len();
+        read_header(&mut BufReader::new(file), len, keys)?;
+        Ok(Leftover::ThisWallets)
     }
 
     /// Whether the store has a file.
@@ -394,7 +409,7 @@ impl TxKeyStoreFile {
                 return Err(TxKeyStoreError::Full);
             }
         }
-        let sealed = keys.seal(txid, &self.binding, TX_KEY_RECORD_VERSION, key)?;
+        let sealed = keys.seal(txid, TX_KEY_RECORD_VERSION, key)?;
         let frame = Frame {
             tag: keys.lookup_tag(txid),
             sealed,
@@ -444,9 +459,7 @@ impl TxKeyStoreFile {
                 confirmed: true,
             } => return Ok(len),
             State::Poisoned { .. } => return Err(TxKeyStoreError::Poisoned),
-            State::Absent => {
-                header_bytes(&keys.header_check(TX_KEY_STORE_FILE_VERSION, &self.binding)?).to_vec()
-            }
+            State::Absent => header_bytes(&keys.header_check(TX_KEY_STORE_FILE_VERSION)?).to_vec(),
             State::Present {
                 len,
                 confirmed: false,
@@ -475,10 +488,15 @@ impl TxKeyStoreFile {
     /// names it (or there is no file). The caller checks it against the
     /// transaction's public key before any use.
     ///
+    /// Every record whose tag names `txid` is tried, and the first that
+    /// opens is the key: a record a crash left with its tag written and its
+    /// sealed bytes not can share a tag with a later good record of the same
+    /// transaction (Crypto Audit, 2026-12-30).
+    ///
     /// # Errors
     ///
-    /// - [`TxKeyStoreError::RecordRefused`]: the record naming `txid` does
-    ///   not open.
+    /// - [`TxKeyStoreError::RecordRefused`]: records name `txid` and none
+    ///   opens; the index is the first of them.
     /// - The header's refusals, when the file was replaced since open, and
     ///   [`TxKeyStoreError::DamagedRecord`] or
     ///   [`TxKeyStoreError::UnknownRecordVersion`] for a record the walk
@@ -495,11 +513,12 @@ impl TxKeyStoreFile {
         let file = File::open(&self.path).map_err(io_at(StoreStep::Open))?;
         let on_disk = file.metadata().map_err(io_at(StoreStep::Read))?.len();
         let mut reader = BufReader::new(file);
-        read_header(&mut reader, on_disk, keys, &self.binding)?;
+        read_header(&mut reader, on_disk, keys)?;
         let want = keys.lookup_tag(txid);
         let end = len.min(on_disk);
         let mut at = header_len();
         let mut index = 0u64;
+        let mut refused = None;
         while at + record_len() <= end {
             let mut frame = [0u8; TX_KEY_RECORD_LEN];
             reader
@@ -513,87 +532,18 @@ impl TxKeyStoreFile {
                 }
             };
             if record.tag == want {
-                return keys
-                    .open(txid, &self.binding, TX_KEY_RECORD_VERSION, &record.sealed)
-                    .map(Some)
-                    .map_err(|_| TxKeyStoreError::RecordRefused { index });
+                match keys.open(txid, TX_KEY_RECORD_VERSION, &record.sealed) {
+                    Ok(key) => return Ok(Some(key)),
+                    Err(_) => refused = refused.or(Some(index)),
+                }
             }
             at += record_len();
             index += 1;
         }
-        Ok(None)
-    }
-
-    /// Keep the records whose tag `keep` accepts and drop the rest, by one
-    /// atomic rewrite, made only when a record is dropped. The rewritten
-    /// header draws a fresh nonce.
-    ///
-    /// # Errors
-    ///
-    /// [`TxKeyStoreError::Poisoned`], the walk's refusals,
-    /// [`TxKeyStoreError::Randomness`] and [`TxKeyStoreError::Write`]; on
-    /// each the file is as it was.
-    pub fn retain(
-        &mut self,
-        keys: &TxKeyStoreKeys,
-        mut keep: impl FnMut(&LookupTag) -> bool,
-    ) -> Result<Retained, TxKeyStoreError> {
-        let len = match self.state {
-            State::Absent => {
-                return Ok(Retained {
-                    dropped: 0,
-                    durability: None,
-                });
-            }
-            State::Poisoned { .. } => return Err(TxKeyStoreError::Poisoned),
-            State::Present { len, .. } => len,
-        };
-        let bytes = self.read_to(keys, len)?;
-        let mut kept = Vec::new();
-        kept.try_reserve_exact(bytes.len())
-            .map_err(|e| hold_error(io::Error::other(e)))?;
-        let mut dropped = 0u64;
-        for (index, frame) in
-            (0u64..).zip(bytes[TX_KEY_STORE_HEADER_LEN..].chunks_exact(TX_KEY_RECORD_LEN))
-        {
-            let whole: &[u8; TX_KEY_RECORD_LEN] = frame
-                .try_into()
-                .map_err(|_| TxKeyStoreError::DamagedRecord { index })?;
-            let record = match Frame::parse(whole) {
-                FrameParse::Whole(record) => record,
-                FrameParse::BadLength => return Err(TxKeyStoreError::DamagedRecord { index }),
-                FrameParse::UnknownVersion(version) => {
-                    return Err(TxKeyStoreError::UnknownRecordVersion { index, version });
-                }
-            };
-            if keep(&record.tag) {
-                kept.extend_from_slice(frame);
-            } else {
-                dropped += 1;
-            }
+        match refused {
+            Some(index) => Err(TxKeyStoreError::RecordRefused { index }),
+            None => Ok(None),
         }
-        if dropped == 0 {
-            return Ok(Retained {
-                dropped,
-                durability: None,
-            });
-        }
-        let header = header_bytes(&keys.header_check(TX_KEY_STORE_FILE_VERSION, &self.binding)?);
-        let mut out = Vec::new();
-        out.try_reserve_exact(header.len() + kept.len())
-            .map_err(|e| hold_error(io::Error::other(e)))?;
-        out.extend_from_slice(&header);
-        out.extend_from_slice(&kept);
-        let new_len = offset(out.len());
-        let durability = atomic_write_file(&self.path, &out)?;
-        self.state = State::Present {
-            len: new_len,
-            confirmed: matches!(durability, Durability::Confirmed),
-        };
-        Ok(Retained {
-            dropped,
-            durability: Some(durability),
-        })
     }
 
     /// The file's first `len` bytes, its header verified.
@@ -614,7 +564,7 @@ impl TxKeyStoreFile {
         BufReader::new(file)
             .read_exact(&mut bytes)
             .map_err(io_at(StoreStep::Read))?;
-        read_header(&mut bytes.as_slice(), len, keys, &self.binding)?;
+        read_header(&mut bytes.as_slice(), len, keys)?;
         Ok(bytes)
     }
 }
@@ -647,12 +597,11 @@ fn header_bytes(check: &HeaderCheck) -> [u8; TX_KEY_STORE_HEADER_LEN] {
 }
 
 /// Read and verify the header of a file of `len` bytes: its magic, its
-/// version, and its tag under `keys` and `binding`.
+/// version, and its tag under the seal key in `keys`.
 fn read_header(
     reader: &mut impl Read,
     len: u64,
     keys: &TxKeyStoreKeys,
-    binding: &WalletBinding,
 ) -> Result<(), TxKeyStoreError> {
     if len < header_len() {
         return Err(TxKeyStoreError::HeaderShort);
@@ -675,7 +624,7 @@ fn read_header(
     };
     check.nonce.copy_from_slice(&rest[1..=NONCE_LEN]);
     check.tag.copy_from_slice(&rest[1 + NONCE_LEN..]);
-    if keys.header_verifies(version, binding, &check) {
+    if keys.header_verifies(version, &check) {
         Ok(())
     } else {
         Err(TxKeyStoreError::OtherWallet)
@@ -738,23 +687,6 @@ impl Frame {
         out[NONCE_AT..SEALED_AT].copy_from_slice(&self.sealed.nonce);
         out[SEALED_AT..].copy_from_slice(&self.sealed.sealed);
         out
-    }
-
-    /// Whether the record opens, when one of `sends` names it; `true` when
-    /// none does, as there is then nothing to open it under.
-    fn opens_if_named(
-        &self,
-        keys: &TxKeyStoreKeys,
-        binding: &WalletBinding,
-        sends: &[[u8; 32]],
-    ) -> bool {
-        sends
-            .iter()
-            .find(|txid| keys.lookup_tag(txid) == self.tag)
-            .is_none_or(|txid| {
-                keys.open(txid, binding, TX_KEY_RECORD_VERSION, &self.sealed)
-                    .is_ok()
-            })
     }
 }
 

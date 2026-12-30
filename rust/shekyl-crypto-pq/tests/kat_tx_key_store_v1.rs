@@ -15,7 +15,7 @@
 use serde::Deserialize;
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
 use shekyl_crypto_pq::tx_key::StoredTxKey;
-use shekyl_crypto_pq::tx_key_store::{TxKeyStoreKeys, WalletBinding, NONCE_LEN};
+use shekyl_crypto_pq::tx_key_store::{TxKeyStoreKeys, NONCE_LEN};
 
 const VECTORS: &str = include_str!("../../../docs/test_vectors/TX_KEY_STORE_V1.json");
 
@@ -34,7 +34,6 @@ struct Vector {
     network: String,
     master_seed_hex: String,
     txid_hex: String,
-    binding_hex: String,
     seed_hex: String,
     nonce_hex: String,
     header_nonce_hex: String,
@@ -65,8 +64,6 @@ fn the_store_seals_and_tags_as_the_pinned_vectors() {
         let master_seed: [u8; MASTER_SEED_BYTES] = bytes(&v.master_seed_hex);
         let keys = TxKeyStoreKeys::derive(&master_seed, net);
         let txid: [u8; 32] = bytes(&v.txid_hex);
-        let binding_bytes: [u8; 16] = bytes(&v.binding_hex);
-        let binding = WalletBinding::of_keys_file(&binding_bytes).expect("16 bytes bind");
         let seed: [u8; 32] = bytes(&v.seed_hex);
         let nonce: [u8; NONCE_LEN] = bytes(&v.nonce_hex);
         let header_nonce: [u8; NONCE_LEN] = bytes(&v.header_nonce_hex);
@@ -78,24 +75,24 @@ fn the_store_seals_and_tags_as_the_pinned_vectors() {
         );
 
         let key = StoredTxKey::from_seed_for_tests(&seed);
-        let sealed = keys.seal_with_nonce_for_tests(&txid, &binding, RECORD_VERSION, &key, nonce);
+        let sealed = keys.seal_with_nonce_for_tests(&txid, RECORD_VERSION, &key, nonce);
         assert_eq!(
             hex::encode(sealed.sealed),
             v.sealed_hex,
             "vector {k}: sealed key"
         );
         let opened = keys
-            .open(&txid, &binding, RECORD_VERSION, &sealed)
+            .open(&txid, RECORD_VERSION, &sealed)
             .expect("the pinned record opens");
         assert_eq!(opened.seed_for_tests(), seed, "vector {k}: opened seed");
 
-        let header = keys.header_check_with_nonce_for_tests(FILE_VERSION, &binding, header_nonce);
+        let header = keys.header_check_with_nonce_for_tests(FILE_VERSION, header_nonce);
         assert_eq!(
             hex::encode(header.tag),
             v.header_tag_hex,
             "vector {k}: header check"
         );
-        assert!(keys.header_verifies(FILE_VERSION, &binding, &header));
+        assert!(keys.header_verifies(FILE_VERSION, &header));
     }
     for net in [
         Network::Mainnet,

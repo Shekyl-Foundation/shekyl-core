@@ -11,13 +11,16 @@ it. From the 64-byte master seed, under salt_for(network):
     seal_key   = HKDF-SHA-512(salt_for(net), master_seed, "shekyl/tx-key-store-seal-key-v1", 32)
     lookup_key = HKDF-SHA-512(salt_for(net), master_seed, "shekyl/tx-key-store-lookup-key-v1", 32)
 
-and for one record of transaction `txid` in the file bound by `binding`:
+and for one record of transaction `txid`:
 
     lookup_tag = cSHAKE256(lookup_key || txid, 32, S = "shekyl/tx-key-store-lookup-tag-v1")
     sealed     = XChaCha20-Poly1305(seal_key, nonce, seed,
-                                    aad = "SHEKYLTK" || txid || binding || record_version)
+                                    aad = "SHEKYLTK" || txid || record_version)
     header     = XChaCha20-Poly1305(seal_key, header_nonce, "",
-                                    aad = "SHEKYLTK" || file_version || binding)
+                                    aad = "SHEKYLTK" || file_version)
+
+The seal key alone binds the file to its wallet (Rick, 2026-12-29): no byte
+of the keys file is in either associated data.
 
 The labels are written out here from the design text, never parsed out of the
 Rust source. HKDF and salt_for are `address_derivation_v3_oracle.py`'s and
@@ -171,19 +174,18 @@ def anchor_aead() -> None:
 # --- the store --------------------------------------------------------------
 
 
-def compute(net: str, master_seed: bytes, txid: bytes, binding: bytes, seed: bytes,
+def compute(net: str, master_seed: bytes, txid: bytes, seed: bytes,
             nonce: bytes, header_nonce: bytes) -> dict:
     salt = ad.salt_for(net)
     seal_key = ad.hkdf512(salt, master_seed, SEAL_KEY_INFO, 32)
     lookup_key = ad.hkdf512(salt, master_seed, LOOKUP_KEY_INFO, 32)
     tag = cs.cshake256(lookup_key + txid, 32, s=LOOKUP_TAG_DOMAIN)
-    sealed = xaead_seal(seal_key, nonce, seed, MAGIC + txid + binding + bytes([RECORD_VERSION]))
-    header = xaead_seal(seal_key, header_nonce, b"", MAGIC + bytes([FILE_VERSION]) + binding)
+    sealed = xaead_seal(seal_key, nonce, seed, MAGIC + txid + bytes([RECORD_VERSION]))
+    header = xaead_seal(seal_key, header_nonce, b"", MAGIC + bytes([FILE_VERSION]))
     return {
         "network": net,
         "master_seed_hex": master_seed.hex(),
         "txid_hex": txid.hex(),
-        "binding_hex": binding.hex(),
         "seed_hex": seed.hex(),
         "nonce_hex": nonce.hex(),
         "header_nonce_hex": header_nonce.hex(),
@@ -195,8 +197,8 @@ def compute(net: str, master_seed: bytes, txid: bytes, binding: bytes, seed: byt
     }
 
 
-INPUT_FIELDS = ("master_seed_hex", "txid_hex", "binding_hex", "seed_hex", "nonce_hex", "header_nonce_hex")
-LENGTHS = {"master_seed_hex": 64, "txid_hex": 32, "binding_hex": 16, "seed_hex": 32,
+INPUT_FIELDS = ("master_seed_hex", "txid_hex", "seed_hex", "nonce_hex", "header_nonce_hex")
+LENGTHS = {"master_seed_hex": 64, "txid_hex": 32, "seed_hex": 32,
            "nonce_hex": 24, "header_nonce_hex": 24}
 
 
@@ -208,7 +210,6 @@ def fixed_inputs() -> list[tuple]:
             net,
             bytes((b * 7 + j) & 0xFF for j in range(64)),
             bytes((b * 11 + 3 * j) & 0xFF for j in range(32)),
-            bytes((b * 13 + 5 * j) & 0xFF for j in range(16)),
             bytes((b * 17 + 7 * j) & 0xFF for j in range(32)),
             bytes((b * 19 + 9 * j) & 0xFF for j in range(24)),
             bytes((b * 23 + 11 * j) & 0xFF for j in range(24)),
