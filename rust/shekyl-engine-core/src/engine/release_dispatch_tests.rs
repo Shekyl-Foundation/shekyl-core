@@ -241,7 +241,15 @@ fn a_record_slashed_to_zero_is_the_personas_exit() {
             exit_outputs: PAYS,
         });
         let fetched = ClaimSourceFor::for_test(p_id, source);
-        ReleaseRecordState::from_claim_source(&fetched, served_until).expect("a bond record")
+        ReleaseRecordState::from_claim_source(
+            &fetched,
+            served_until,
+            super::NoClaimOwed::for_test(
+                shekyl_types::PSlot::from_raw(0),
+                fetched.source().current_settled_epoch,
+            ),
+        )
+        .expect("a bond record")
     };
     let at = bondless_source().anchor();
 

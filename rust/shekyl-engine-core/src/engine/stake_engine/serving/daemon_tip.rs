@@ -52,7 +52,7 @@ use shekyl_p_host::DaemonTipCache;
 use shekyl_rpc_client::wire;
 use shekyl_rpc_types::kinds::NoParams;
 use shekyl_rpc_types::wire::daemon::DaemonStatus;
-use shekyl_types::{BlockHeight, ChainCount};
+use shekyl_types::BlockHeight;
 
 use crate::engine::daemon::synced_chain_facts::health_from_daemon_status;
 
@@ -242,7 +242,7 @@ pub(crate) fn tip_reading_from_status(status: &DaemonStatus) -> TipReading {
     // The members the watchdog and the sync witness also read are projected
     // in the one shared place.
     let health = health_from_daemon_status(status);
-    let chain_height = ChainCount::from_raw(health.height);
+    let chain_height = health.count;
 
     // Ordered most-specific first, so the reported cause is the one an
     // operator can act on: "offline" is actionable, "never synchronized" is
@@ -375,6 +375,7 @@ mod tests {
     use serde_json::json;
     use shekyl_archival_retention::pass_anchor::PASS_ANCHOR_LAG_BLOCKS;
     use shekyl_rpc_client::{Rpc, RpcError};
+    use shekyl_types::ChainCount;
 
     /// A transport that answers every call with one canned document.
     ///
