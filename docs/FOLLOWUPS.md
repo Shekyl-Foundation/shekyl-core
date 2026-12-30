@@ -19,6 +19,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: GUI lane, with the serving lane for the advice ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.6)
   - Target: pre-genesis
 
+- **Run the e2e tests on Windows (Rick, 2026-12-29).** The regtest harness (`shekyl-engine-core`'s `regtest_e2e`) gives each daemon its own owner's socket directory with `--rpc-socket-dir`, which `shekyld` refuses on Windows, where the owner's leg is a pipe named in the one rendezvous directory (`shekyl-daemon-config`'s `owner_socket.rs`; Rick, 2026-11-14). So no e2e test runs on Windows, and CI runs the live-daemon gates on Ubuntu only. Give the harness a way to start a test daemon on Windows that keeps one daemon's owner leg from meeting another's, so the e2e tests run on a Windows host. *Falsifier:* at the alpha.14 cut, the harness still passes `--rpc-socket-dir` on Windows, or `e2e_fcmp_spend_reorg_restores_pool_and_fee` cannot start its daemon there.
+  - Owner: RPC lane; [RPC channel](design/RPC_CHANNEL.md) §7.1
+  - Target: pre-genesis (trigger: before the alpha.14 cut)
+
 - **Correct the comment on `Owner::drain` in the next sync-owner PR (Rick, 2026-12-29).** It says "Only the loop publishes" and gives a refused offer and its room sample as the line a publish between them would get wrong. The warnings wake also publishes the view, from the input loop, between loops; and a refusal for room holds the arrival, so the stall line published between the two reads the same as the one published after both. `SESSION_OWNER_ROUND.md` §9 was corrected in #2145; the comment carries the same sentence and example. *Falsifier:* `rg -n 'Only the loop publishes' rust/shekyl-chain-sync-runtime/src/owner.rs` still matching after the next PR that changes `owner.rs`.
   - Owner: DRS chain lane; [`SESSION_OWNER_ROUND.md`](design/SESSION_OWNER_ROUND.md) §9
   - Target: pre-genesis
