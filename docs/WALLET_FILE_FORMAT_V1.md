@@ -423,11 +423,12 @@ kept:
 
 | Producer | Key | Kept |
 |---|---|---|
-| The wallet's own send (`engine/sign_bridge.rs`, `TxKey::random`) | random | Here, sealed under the sending wallet's master seed and network. Every wallet is full (rule 23), so every wallet that sends seals under its own seed. |
+| The wallet's own send (`engine/sign_bridge.rs`, `BuiltSpend::hedged`) | `TxKey::hedged`, under the wallet's hedge key | Here, sealed under the sending wallet's master seed and network. Every wallet is full (rule 23), so every wallet that sends seals under its own seed. |
 | A multisig intent (`shekyl-crypto-pq/src/multisig_intent.rs`) | `TxKey::from_intent_seed` | Not stored: rebuilt from the group's intent seed. |
 | A persona's release (`engine/bond_watch.rs`) | `TxKey::from_release_seed` | Not stored: rebuilt from the persona's release seed. |
-| A persona's claim, drain or bond post (`engine/drain_assembly.rs` and its siblings) | random | Not stored: the stake engine proves no payment with it. |
+| A persona's claim, drain or bond post (`engine/stake_engine/helpers.rs`, `BuiltSpend::hedged`) | `TxKey::hedged`, under the persona's hedge key | Not stored: the stake engine proves no payment with it. |
 | Genesis (`shekyl-genesis-tool/src/txkey.rs`) | `TxKey::from_genesis_seed` | The daemon's, not a wallet's. |
+| The node's coinbase template (`shekyl-chain-ingest/src/template.rs`) | `TxKey::random`, the only production caller | The daemon's, not a wallet's: it holds no hedge key. |
 
 ## 4. Operational properties
 
