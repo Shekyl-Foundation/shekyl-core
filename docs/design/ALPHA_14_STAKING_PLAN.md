@@ -83,7 +83,7 @@ Two alpha.13 bugs blocked staking. Both are fixed on `dev`:
 
 Two independent items also gate the cut:
 
-- **The embargo by transaction shape (`RV-Q1`, A6).** Derive each hop’s embargo from the transaction shape and the relayed lane wait under the merged processor budget.
+- **The embargo by transaction shape (`RV-Q1`, A6).** Each hop’s embargo depends on the transaction shape. Rick has yet to rule whether the relayed lane wait counts only in the embargo floor or at every hop. No lane has started the derivation.
 - **Challenge reads after a holder’s Tor restarts (`SF-D14`).** The serving lane awaits Rick’s ruling on how a requester recovers from a stale descriptor before building the change (`FOLLOWUPS.md`, shard fetch).
 
 Every persona transaction pays the standard tier's rate on its own weight (`P_LANE_TIER`, `MARKET_STAKE_ENTRY.md` §4): the bond post, the claim, the release and the exit drain. An ordinary send defaults to the same tier, so the exit drain's fee does not mark it.

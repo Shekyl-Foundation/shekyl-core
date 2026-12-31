@@ -8242,5 +8242,6 @@ Rick ruled 120 SKL for each of the six Foundation seeds on testnet,
 stagenet and provisional mainnet. The wallet quote, including the send,
 post, release, collect and cover, is recorded in [Genesis allocations](GENESIS_ALLOCATIONS.md#1-summary).
 The three new genesis hashes change the network IDs that bind the
-wallet’s signing and archival exit vectors. Regenerate those vectors
+wallet’s signing and archival exit vectors and the spend intents in
+`docs/test_vectors/TX_SEED_HEDGE_V1.json`. Regenerate those vectors
 under this decision. Regtest’s recipients and network ID carry over.
