@@ -7956,6 +7956,14 @@ stuffing cost separately from persona fees.
    fees below relay cost throughout and below either positive
    baseline miner cost in years 1 and 10.
 
+**Additional baseline check, predicted 2026-12-30 before the
+isolated price comparison.** The market post gained the 32-byte
+registered exit-output hash in #2097. I expect removing only
+those bytes from the simulated post weight to recover K's
+year-one ten-shard persona counts on K's input. I expect the
+current weight to give the start commit's counts, with no
+change to those counts in years 10 and 30.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
