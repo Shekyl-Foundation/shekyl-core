@@ -2,7 +2,9 @@
 
 > **Pre-audit gate for FCMP++ mainnet readiness.**
 >
-> The stressnet must run for 4 consecutive weeks with zero failure criteria
+> The four counted weeks are **HELD** pending the launch proof choice (Rick,
+> 2026-12-30, [CMV-Q4](../../docs/design/CURVE_MARGIN_ROUND.md)). Trial runs may continue.
+> Once counting resumes, the stressnet must run for 4 consecutive weeks with zero failure criteria
 > triggered before the codebase is submitted for the 4-scalar leaf circuit
 > security audit (see `docs/AUDIT_SCOPE.md`).
 

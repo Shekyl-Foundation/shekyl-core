@@ -95,6 +95,7 @@ use self::sync::SyncLeg;
 use super::body_reconcile::{ShardAlarmReport, ShardAlarms};
 
 pub(crate) use self::claim::EpochClaimLeg;
+pub(crate) use self::exit_drain::ExitDrain;
 pub(crate) use self::release::stopped_drain_owed;
 
 /// Wall-clock interval between tip polls (rule 175: rationale + bounds).
@@ -457,7 +458,7 @@ where
 pub(crate) fn production_legs<S, D, E, R, P>(
     engine: WeakEngine<S, D, LedgerHandle, E, R, P, WalletFile>,
     sync: &SyncPort,
-    tor_file: &crate::TorFile,
+    options: &crate::ServingOptions,
     serving: &ServingSlot,
     alarms: &Arc<OperatorAlarms>,
     shard_alarms: &ShardAlarms,
@@ -480,7 +481,7 @@ where
         }),
         Box::new(ServingLivenessLeg {
             engine: Weak::clone(&engine),
-            tor_file: tor_file.clone(),
+            options: options.clone(),
             slot: Arc::clone(serving),
             turn: Arc::default(),
             watcher: Arc::default(),
@@ -594,9 +595,9 @@ where
     /// `Arc::try_unwrap` so the exit is deterministic rather than
     /// next-poll.
     ///
-    /// `tor_file`, the host's `tor-file` option, is the serving-liveness
-    /// leg's (§3 leg 2). Every leg reads the chain through the engine's own
-    /// daemon (RT-W12).
+    /// `options`, the serving host's ([`crate::ServingOptions`]), are the
+    /// serving-liveness leg's (§3 leg 2). Every leg reads the chain through
+    /// the engine's own daemon (RT-W12).
     ///
     /// # Panics
     ///
@@ -605,7 +606,10 @@ where
     /// spawns the key-engine actor — but it is asserted here **by name** so
     /// a non-runtime embedder fails with the named requirement instead of a
     /// bare `tokio::spawn` panic (§1 "Runtime context").
-    pub fn into_shared(self, tor_file: &crate::TorFile) -> (Arc<RwLock<Self>>, CadenceHandle) {
+    pub fn into_shared(
+        self,
+        options: &crate::ServingOptions,
+    ) -> (Arc<RwLock<Self>>, CadenceHandle) {
         drop(tokio::runtime::Handle::try_current().expect(
             "Engine::into_shared spawns the cadence driver task and must be \
              called from within a tokio runtime (ENGINE_CADENCE_DRIVER.md §1)",
@@ -613,7 +617,7 @@ where
         let alarms = self.operator_alarms();
         let sync = self.scanner.port().clone();
         let shared = Arc::new(RwLock::new(self));
-        let handle = Self::spawn_cadence(&shared, alarms, &sync, tor_file);
+        let handle = Self::spawn_cadence(&shared, alarms, &sync, options);
         (shared, handle)
     }
 
@@ -635,13 +639,13 @@ where
     /// Same runtime requirement as [`into_shared`](Self::into_shared).
     pub async fn start_cadence(
         self_arc: &Arc<RwLock<Self>>,
-        tor_file: &crate::TorFile,
+        options: &crate::ServingOptions,
     ) -> CadenceHandle {
         let (alarms, sync) = {
             let engine = self_arc.read().await;
             (engine.operator_alarms(), engine.scanner.port().clone())
         };
-        Self::spawn_cadence(self_arc, alarms, &sync, tor_file)
+        Self::spawn_cadence(self_arc, alarms, &sync, options)
     }
 
     /// The one spawn behind [`into_shared`](Self::into_shared) and
@@ -651,14 +655,14 @@ where
         self_arc: &Arc<RwLock<Self>>,
         alarms: Arc<OperatorAlarms>,
         sync: &SyncPort,
-        tor_file: &crate::TorFile,
+        options: &crate::ServingOptions,
     ) -> CadenceHandle {
         let serving = ServingSlot::default();
         let shard_alarms = ShardAlarms::default();
         let legs = production_legs(
             Arc::downgrade(self_arc),
             sync,
-            tor_file,
+            options,
             &serving,
             &alarms,
             &shard_alarms,

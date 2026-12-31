@@ -21,23 +21,20 @@
 //! - The emission of a range is the supply accumulator's growth across it
 //!   (`coins_generated`, CEN-G12's paid reward); its fees are each listed
 //!   body's `ct.fee`, read off the recorded transaction.
-//! - The claim source is the claim verify's own citing gate and gather
-//!   (`emission_epoch_facts`, CEN-J23) over every window epoch, and the
-//!   record read the release verify reads (`release_last_served`, folded
-//!   by `whole_record_last_served`). An epoch the gate does not admit is
-//!   listed without a snapshot (`SO-D11g`).
+//! - The claim source reads the persona's unclaimed member epochs and their
+//!   Served shards through `persona_claim_source` (CVP-D7). It takes the frozen
+//!   budget and work from the same snapshot as the bond's release information
+//!   (`release_last_served` and `whole_record_last_served`).
 //! - The coverage list is the shards a join can hold — closed and final,
 //!   the byte-cut universe CEN-J15 judges (`ClosedUniverse::final_before`)
 //!   — with the market's counts at the slash pass's watermark.
 //! - The longhash is RandomX under the seed CEN-D3 names, over a cache
 //!   the daemon's cache store already holds. `pow` never derives one.
 
-use shekyl_archival_retention::{
-    claim_window_floor, whole_record_last_served, ShardClose, ShardCoverageIn,
-};
+use shekyl_archival_retention::{whole_record_last_served, ShardClose, ShardCoverageIn};
 use shekyl_chain_rules::{
-    emission_epoch_facts, final_from, release_last_served, seed_height, shard_close, AtHeight,
-    ChainView, Claimable, ClosedUniverse, EpochFloor, Pricing, SettlementSchedule,
+    final_from, persona_claim_source, release_last_served, seed_height, shard_close, AtHeight,
+    ChainView, Claimable, ClosedUniverse, EpochFloor, SettlementSchedule,
 };
 use shekyl_chain_store::store::{
     AltCannot, AltChain, ArchivalGood, AtIndex, ReadSnapshot, SnapshotView, StoreCannot, StoreError,
@@ -157,10 +154,9 @@ fn alt_chain_facts(chain: &AltChain) -> Result<AltChainFacts, FactsFault> {
 /// profit hint is that gather. Before any pass the watermark cell is
 /// absent: the wire epoch is [`SettlementEpoch::ZERO`] and no row is read.
 ///
-/// `Σwork` and `budget` are read through the claimable floor at the
-/// caller's connecting height, and `r_market` through the pricing floor
-/// at the same height ([`EpochFloor`]). The watermark is the latest
-/// settled epoch, inside both windows on a coherent chain. A row the
+/// `Σwork`, `budget` and `r_market` are read through the claimable floor
+/// at the caller's connecting height ([`EpochFloor`]). The watermark is the
+/// latest settled epoch, inside that window on a coherent chain. A row the
 /// boundary has retired is a store fault (SI-32), not an absent gather.
 #[derive(Clone, Copy)]
 struct SlashGather {
@@ -168,9 +164,9 @@ struct SlashGather {
     written: Option<SettlementEpoch>,
     budget: Option<u64>,
     sigma_work_milli: Option<u64>,
-    /// Pricing floor at the connecting height this gather was read for.
-    /// [`Self::served`] reads `r_market` through it.
-    pricing: EpochFloor<Pricing>,
+    /// The claimable floor at the connecting height this gather was read
+    /// for. [`Self::served`] reads `r_market` through it.
+    claimable: EpochFloor<Claimable>,
 }
 
 impl SlashGather {
@@ -180,13 +176,12 @@ impl SlashGather {
         schedule: SettlementSchedule,
     ) -> Result<Self, FactsFault> {
         let claimable = EpochFloor::<Claimable>::under(connecting, schedule);
-        let pricing = EpochFloor::<Pricing>::under(connecting, schedule);
         let Some(epoch) = view.last_settled_slash_epoch().map_err(store_fault)? else {
             return Ok(Self {
                 written: None,
                 budget: None,
                 sigma_work_milli: None,
-                pricing,
+                claimable,
             });
         };
         Ok(Self {
@@ -199,11 +194,11 @@ impl SlashGather {
                 .sigma_work(epoch, claimable)
                 .map_err(store_fault)?
                 .map(shekyl_types::archival::SigmaWorkMilli::to_raw),
-            pricing,
+            claimable,
         })
     }
 
-    /// `r_market` for `shard` at the written epoch, through the pricing
+    /// `r_market` for `shard` at the written epoch, through the claimable
     /// floor captured at [`Self::read`]. `None` when there is no row: no
     /// pass has run, or the last one ran before the shard was final. The
     /// pass writes a row for every final shard, a zero one included, so an
@@ -213,7 +208,7 @@ impl SlashGather {
             return Ok(None);
         };
         Ok(view
-            .r_market(shard, epoch, self.pricing)
+            .r_market(shard, epoch, self.claimable)
             .map_err(store_fault)?
             .map(shekyl_types::archival::RMarket::to_raw))
     }
@@ -627,35 +622,33 @@ impl ChainReadFacts for StoreFacts {
         let rule_set = self.rules.in_force(at);
         let schedule = rule_set.settlement_schedule();
         let settled = schedule.epoch_at(at);
-        let bond = match view.bond_record(persona).map_err(store_fault)? {
-            None => None,
-            Some(record) => {
-                let maxima =
-                    release_last_served(&view, &rule_set, persona, &record).map_err(store_fault)?;
-                Some(ClaimantBond {
-                    join_settlement_epoch: record.join_settlement_epoch,
-                    holdings_kind: record.holdings.kind(),
-                    held_shards: match &record.holdings {
-                        Holdings::ShardSet(held) => {
-                            held.as_slice().iter().map(|h| h.shard).collect()
-                        }
-                        Holdings::CompleteTree => Vec::new(),
-                    },
-                    claimed_settlement_epochs: record.claimed_settlement_epochs.clone(),
-                    bonded_total: record.bonded_total,
-                    bad_interval_count: record.bad_intervals.len(),
-                    last_served: whole_record_last_served(&maxima),
-                    exit_outputs: record.exit_outputs,
-                })
-            }
-        };
-        let window: Vec<u64> = (claim_window_floor(
-            settled.to_raw(),
-            shekyl_archival_retention::archival_params(),
-        )..settled.to_raw())
-            .collect();
-        let epochs =
-            emission_epoch_facts(&view, &rule_set, persona, &window).map_err(derivation_fault)?;
+        let (bond, epochs) =
+            match persona_claim_source(&view, &rule_set, persona, at).map_err(derivation_fault)? {
+                None => (None, Vec::new()),
+                Some(source) => {
+                    let record = source.record;
+                    let maxima = release_last_served(&view, &rule_set, persona, &record)
+                        .map_err(store_fault)?;
+                    (
+                        Some(ClaimantBond {
+                            join_settlement_epoch: record.join_settlement_epoch,
+                            holdings_kind: record.holdings.kind(),
+                            held_shards: match &record.holdings {
+                                Holdings::ShardSet(held) => {
+                                    held.as_slice().iter().map(|h| h.shard).collect()
+                                }
+                                Holdings::CompleteTree => Vec::new(),
+                            },
+                            claimed_settlement_epochs: record.claimed_settlement_epochs.clone(),
+                            bonded_total: record.bonded_total,
+                            bad_interval_count: record.bad_intervals.len(),
+                            last_served: whole_record_last_served(&maxima),
+                            exit_outputs: record.exit_outputs,
+                        }),
+                        source.epochs,
+                    )
+                }
+            };
         Ok(ClaimSource {
             chain_height: count_at(tip),
             tip_hash,

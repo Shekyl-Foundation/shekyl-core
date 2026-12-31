@@ -12,8 +12,8 @@
 //!   primary address ⇒ INBOUND, anything else ⇒ OUTBOUND). Both sign
 //!   inside the key actor: INBOUND over per-output secrets re-derived from
 //!   stored source ciphertexts, OUTBOUND with the send's transaction key,
-//!   by the key owner's transaction-key operation, which takes the send's
-//!   journal row — see [`super::proof_bridge`]'s module docs.
+//!   by the key owner's transaction-key operation, which reads the send's
+//!   key from its own file — see [`super::proof_bridge`]'s module docs.
 //! - **`get_reserve_proof`** — selects from every on-chain output in the
 //!   balance: spendable and incoming (`reserve_candidates`),
 //!   largest-first — the contract's fewest-beacons choice — and signs
@@ -127,11 +127,17 @@ pub enum ProofsError {
     #[error("malformed proof: {0}")]
     Malformed(String),
 
-    /// `get_tx_proof` OUTBOUND: this wallet holds no retained per-tx
-    /// secret for the txid (it did not send the tx, or another wallet
+    /// `get_tx_proof` OUTBOUND: neither the wallet's key file nor its send
+    /// journal knows the txid (it did not send the tx, or another wallet
     /// copy sent it). Contract `-29301 PROOF_TX_SECRET_UNAVAILABLE`.
     #[error("no retained tx secret for this transaction (not sent by this wallet)")]
     TxSecretUnavailable,
+    /// `get_tx_proof` OUTBOUND: the wallet cannot read the key of this
+    /// send: its key file is missing or damaged, or holds no record of a
+    /// send the journal holds (IG-Q142). Contract
+    /// `PROOF_TX_KEYS_UNAVAILABLE`, `data.cause`.
+    #[error("the key of this send cannot be read ({0:?})")]
+    TxKeysUnavailable(crate::engine::TxKeysCause),
     /// `get_tx_proof` OUTBOUND: the retained per-tx secret is present but
     /// the key it opens to does not make the transaction's public key (its
     /// `0x01` extra field): the record is not this transaction's. A proof
@@ -463,11 +469,13 @@ async fn generate_inbound<D: Rpc>(
     })
 }
 
-/// OUTBOUND: the send's journal row (`-29301` when there is none: this
-/// wallet did not send the tx), the tx body from the daemon for its
-/// outputs and public key, then the key owner's transaction-key operation,
-/// which finds the outputs that pay `counterparty` under the send's key and
-/// signs ([`KeyEngineHandle::generate_outbound_proof`]). The key never
+/// OUTBOUND: the send's journal row, if the journal holds one, the tx body
+/// from the daemon for its outputs and public key, then the key owner's
+/// transaction-key operation, which reads the send's key from its own file,
+/// finds the outputs that pay `counterparty` under it and signs
+/// ([`KeyEngineHandle::generate_outbound_proof`]). A send the key file has
+/// no record of is `-29301` when the journal holds no row either (this
+/// wallet did not send it), and `unrecorded` when it does. The key never
 /// reaches this code.
 async fn generate_outbound<D: Rpc>(
     ctx: &ProofsCtx<'_, D>,
@@ -475,20 +483,24 @@ async fn generate_outbound<D: Rpc>(
     counterparty: &ShekylAddress,
     message: &str,
 ) -> Result<GeneratedTxProof, ProofsError> {
-    let Some(row) = ctx.ledger.send_row(txid).await? else {
+    let sent = ctx.ledger.journal_holds(txid).await?;
+    // A transaction neither the journal nor the key file knows is not this
+    // wallet's, and is refused before any daemon call.
+    if !sent && !ctx.key.holds_tx_key(txid).await? {
         return Err(ProofsError::TxSecretUnavailable);
-    };
+    }
     let fetched = fetch_proof_tx(ctx.daemon, txid.to_bytes()).await?;
     let req = OutboundProofRequest {
         network_id: counterparty.network.network_id(),
-        row,
+        txid,
+        sent,
         chain: chain_tx_of(&fetched.tx)?,
         address_bytes: canonical_address_bytes(counterparty),
         recipient_x25519_pk: address_x25519_pk(counterparty)?,
         recipient_ml_kem_ek: counterparty.ml_kem_encap_key.clone(),
         message: message.as_bytes().to_vec(),
     };
-    let proof_bytes = ctx.key.generate_outbound_proof(req, ctx.ledger).await?;
+    let proof_bytes = ctx.key.generate_outbound_proof(req).await?;
 
     Ok(GeneratedTxProof {
         proof: encode_tx_proof(TxProofDirection::Outbound, &proof_bytes)?,
@@ -1033,6 +1045,22 @@ impl<
             ledger: &self.ledger,
             primary_address: self.primary_address(),
         }
+    }
+
+    /// The transaction-key store's state, and how many of the wallet's own
+    /// sends (its journal's) have no key it can read: the payments it
+    /// cannot prove (IG-Q143). The ledger owner names the sends and the key
+    /// owner reads its file once for all of them; neither asks the other.
+    ///
+    /// # Errors
+    ///
+    /// [`TxKeysStatusUnavailable`](crate::engine::TxKeysStatusUnavailable)
+    /// when the wallet is closing.
+    pub async fn tx_keys_status(
+        &self,
+    ) -> Result<crate::engine::TxKeysStatus, crate::engine::TxKeysStatusUnavailable> {
+        let sends = self.ledger.journal_sends().await?;
+        Ok(self.key.tx_keys_status(sends).await?)
     }
 
     /// Generate a payment proof for `txid` bound to `counterparty`

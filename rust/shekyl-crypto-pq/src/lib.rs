@@ -90,6 +90,8 @@ mod secret_scalar;
 pub mod seeded_rng;
 pub mod signature;
 pub mod tx_key;
+pub mod tx_key_store;
+pub mod tx_seed_hedge;
 pub mod wallet_envelope;
 
 #[doc(hidden)]

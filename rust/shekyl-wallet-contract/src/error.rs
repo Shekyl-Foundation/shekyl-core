@@ -373,6 +373,10 @@ wallet_rpc_error_codes! {
     /// A complete address written entirely in capitals, valid once
     /// lowercased: write it in lowercase. Mixed case is -29137.
     AddressUppercase = -29142 => "ADDRESS_UPPERCASE",
+    /// Submit: the send's key was not stored, so nothing was sent.
+    /// `data.cause` names which repair (IG-Q144). The disk's own refusals
+    /// stay the save codes.
+    TxKeyUnstored = -29143 => "TX_KEY_UNSTORED",
     // -29200 REFRESH_IN_PROGRESS is RETIRED (never reuse): it refused a
     // refresh while another scan ran. The sync leg is the wallet's only
     // scanner (`ENGINE_CADENCE_DRIVER.md` §3 leg 7, ruled 2026-12-16): a
@@ -484,6 +488,10 @@ wallet_rpc_error_codes! {
     /// does not match: a character changed on its way here. Copy the
     /// proof again from its source.
     ProofDamaged = -29306 => "PROOF_DAMAGED",
+    /// `get_tx_proof` OUTBOUND: the wallet cannot read the key of one of
+    /// its sends: its key file is missing or damaged, or holds no record of
+    /// the send (IG-Q142).
+    ProofTxKeysUnavailable = -29307 => "PROOF_TX_KEYS_UNAVAILABLE",
     /// `get_transfer_by_id`: no match.
     UnknownTransferId = -29400 => "UNKNOWN_TRANSFER_ID",
     // -29500 STAKE_NOT_READY is RETIRED (never reuse): it refused a stake
@@ -544,30 +552,24 @@ wallet_rpc_error_codes! {
     /// Collect: the released collateral is not spendable yet — wait for
     /// maturity and retry.
     CollectImmature = -29524 => "COLLECT_IMMATURE",
-    /// Collect: the exited persona may still be owed a claim, which spends
-    /// the coins the collection would. The wallet claims, then returns the
-    /// funds on its own.
-    CollectClaimsOwed = -29557 => "COLLECT_CLAIMS_OWED",
-    /// Collect: the remaining residue cannot fund the fee plus a payable
-    /// amount (the 2-atomic-unit two-output split floor) — the named dust
-    /// residual; it stays in the persona's pool.
+    /// Collect: what the exit keys hold cannot pay the drain's fee — the
+    /// named dust residual; it stays on the exit keys until the fee falls.
     CollectDustRemainder = -29525 => "COLLECT_DUST_REMAINDER",
-    /// Collect: a sweep pass is already in flight for this persona (or a
-    /// concurrent operation raced this pass's inputs — `data.cause`).
+    /// Collect: a drain this wallet sent is in flight and holds the exit
+    /// keys' outputs — wait for it to settle.
     CollectPassInFlight = -29526 => "COLLECT_PASS_IN_FLIGHT",
-    /// Collect: no submittable curve-tree reference can be anchored yet —
-    /// transient; sync and retry.
-    CollectSyncing = -29527 => "COLLECT_SYNCING",
+    // -29527 COLLECT_SYNCING, -29529 COLLECT_DAEMON_UNREACHABLE and -29557
+    // COLLECT_CLAIMS_OWED are RETIRED (never reuse): they answered the
+    // collection that drained a released persona's own keys. A release now
+    // pays the stake's exit keys (`STAKING_SERVICE.md` §7) and the collection
+    // drains those on the ordinary send path, whose refusals answer with the
+    // send path's own codes; no claim is owed after a release (STS-Q14). The
+    // numbers stay recorded in wallet_rpc.yaml so they are never reallocated.
     // -29528 UNSTAKE_LOCAL_NODE_REQUIRED is RETIRED (never reuse): it
     // refused a plaintext daemon address on another computer. RT-W12
     // deleted the plaintext target (a wallet's node is this computer or an
     // enrolled channel), so the refusal is unreachable. The number stays
     // recorded in wallet_rpc.yaml so it is never reallocated.
-    /// Collect: a daemon query needed to prepare the sweep failed (the
-    /// dispatch-tip clock read) before anything was sealed — the daemon is
-    /// unreachable, not the wallet out of sync (`-29527`) nor an internal
-    /// fault (`-32603`). Check the daemon and retry.
-    CollectDaemonUnreachable = -29529 => "COLLECT_DAEMON_UNREACHABLE",
     /// Open (staker): the sealed staking-scan state could not be loaded;
     /// the wallet refuses to open without its scan.
     StakeStateUnreadable = -29530 => "STAKE_STATE_UNREADABLE",
@@ -744,9 +746,15 @@ pub enum WalletRpcError {
     /// No wallet is open on this tenant.
     #[error("wallet not open")]
     WalletClosed,
-    /// Create refused: keys file already exists.
-    #[error("wallet file exists")]
-    WalletFileExists,
+    /// Create refused: a file under the new wallet's name is in the way —
+    /// its keys file, the wallet file a `save_as` would replace, or a
+    /// transaction-key file that is not the new wallet's (Rick, 2026-12-29:
+    /// never deleted or renamed).
+    #[error("{}", wallet_file_exists_message(*file))]
+    WalletFileExists {
+        /// The file in the way.
+        file: FamilyFile,
+    },
     /// Open failed: keys file not found.
     #[error("wallet file not found")]
     WalletFileMissing,
@@ -1302,6 +1310,14 @@ pub enum WalletRpcError {
         /// What the save was of.
         of: SaveOf,
     },
+    /// `-29143`: the send's key was not stored, so nothing was sent
+    /// (IG-Q144). `cause` names the repair. A disk error at the write is a
+    /// save code, not this one.
+    #[error("{}", tx_key_unstored_message(*cause))]
+    TxKeyUnstored {
+        /// Why the key was not stored.
+        cause: TxKeyUnstoredCause,
+    },
     /// `-29121`: `tx_resend` named a transaction that is not a held send.
     /// `words` is [`shekyl_engine_core::engine::UnheldSend::words`]: what
     /// the journal holds, and what to do.
@@ -1364,6 +1380,13 @@ pub enum WalletRpcError {
     /// secret for the txid (it did not send the tx, or another copy did).
     #[error("no retained tx secret for this transaction")]
     ProofTxSecretUnavailable,
+    /// `get_tx_proof` OUTBOUND: the wallet sent this transaction, or its
+    /// key file says so, and cannot read its key (IG-Q142).
+    #[error("{}", tx_keys_unavailable_message(*cause))]
+    ProofTxKeysUnavailable {
+        /// Why the key cannot be read.
+        cause: TxKeysCause,
+    },
     /// `get_tx_proof` INBOUND with no owned outputs in the tx, or
     /// `get_reserve_proof` with zero eligible outputs / unspent total
     /// below the requested amount.
@@ -1480,42 +1503,15 @@ pub enum WalletRpcError {
     /// `collect_unstaked` (`-29524`): not spendable yet — wait for maturity.
     #[error("the released collateral is not spendable yet — wait for maturity and retry")]
     CollectImmature,
-    /// `collect_unstaked` (`-29557`): the last claims come first.
-    #[error(
-        "the last rewards are still being claimed — the wallet returns them \
-         with the collateral once they confirm"
-    )]
-    CollectClaimsOwed,
     /// `collect_unstaked` (`-29525`): the dust residual, named (scalar-free).
     #[error(
         "the remaining residue is too small to move (it cannot fund the fee \
-         plus a payable amount); it stays in the persona's pool"
+         plus a payable amount); it stays on the stake's exit keys"
     )]
     CollectDustRemainder,
-    /// `collect_unstaked` (`-29526`): one live pass per persona (or the
-    /// pass's inputs raced; `data.cause` tells them apart).
-    #[error("a sweep pass is already in flight for this persona; wait for it to settle")]
+    /// `collect_unstaked` (`-29526`): a drain is already in flight.
+    #[error("a sweep pass is already in flight for this stake; wait for it to settle")]
     CollectPassInFlight,
-    /// `collect_unstaked` (`-29526`, retry remedy): inputs raced — retry.
-    #[error(
-        "a concurrent staking operation changed this pass's inputs; nothing \
-         was sent — retry"
-    )]
-    CollectInputRaced,
-    /// `collect_unstaked` (`-29527`): reference view syncing — retry later.
-    #[error("no submittable reference can be anchored yet — sync and retry")]
-    CollectSyncing {
-        /// The anchoring helper's own (scalar-free) reason.
-        detail: String,
-    },
-    /// `collect_unstaked` (`-29529`): a daemon query needed to prepare the
-    /// sweep failed before sealing — the daemon is unreachable; check it and
-    /// retry.
-    #[error("the daemon could not be reached to prepare the sweep — check the daemon and retry")]
-    CollectDaemonUnreachable {
-        /// Which daemon query failed, and the transport's own reason.
-        detail: String,
-    },
     /// `-29530`: a staker's sealed scan state would not load, and a staker
     /// does not open without its scan (privacy is not a degraded mode).
     #[error(
@@ -1722,7 +1718,7 @@ impl WalletRpcError {
             Self::InternalError(_) => WalletRpcErrorCode::InternalError,
             Self::WalletAlreadyOpen => WalletRpcErrorCode::WalletAlreadyOpen,
             Self::WalletClosed => WalletRpcErrorCode::WalletClosed,
-            Self::WalletFileExists => WalletRpcErrorCode::WalletFileExists,
+            Self::WalletFileExists { .. } => WalletRpcErrorCode::WalletFileExists,
             Self::WalletFileMissing => WalletRpcErrorCode::WalletFileMissing,
             Self::InvalidPassword => WalletRpcErrorCode::InvalidPassword,
             Self::WalletSessionEnded => WalletRpcErrorCode::WalletSessionEnded,
@@ -1787,6 +1783,7 @@ impl WalletRpcError {
             Self::SaveRenameUnconfirmed { .. } => WalletRpcErrorCode::SaveRenameUnconfirmed,
             Self::SaveInternalFault { .. } => WalletRpcErrorCode::SaveInternalFault,
             Self::SaveOnNetworkDrive { .. } => WalletRpcErrorCode::SaveOnNetworkDrive,
+            Self::TxKeyUnstored { .. } => WalletRpcErrorCode::TxKeyUnstored,
             Self::TxUnheld { .. } => WalletRpcErrorCode::TxUnheld,
             Self::TxBytesMissing => WalletRpcErrorCode::TxBytesMissing,
             Self::ReservationUnknown => WalletRpcErrorCode::ReservationUnknown,
@@ -1797,6 +1794,7 @@ impl WalletRpcError {
             Self::AbandonStateForbids { .. } => WalletRpcErrorCode::AbandonStateForbids,
             Self::ProofMalformed => WalletRpcErrorCode::ProofMalformed,
             Self::ProofTxSecretUnavailable => WalletRpcErrorCode::ProofTxSecretUnavailable,
+            Self::ProofTxKeysUnavailable { .. } => WalletRpcErrorCode::ProofTxKeysUnavailable,
             Self::ProofOutputsEmpty => WalletRpcErrorCode::ProofOutputsEmpty,
             Self::ProofTxUnknown => WalletRpcErrorCode::ProofTxUnknown,
             Self::ProofTxUnconfirmed => WalletRpcErrorCode::ProofTxUnconfirmed,
@@ -1815,13 +1813,8 @@ impl WalletRpcError {
             Self::UnstakeExitInProgress => WalletRpcErrorCode::UnstakeExitInProgress,
             Self::CollectExitMissing => WalletRpcErrorCode::CollectExitMissing,
             Self::CollectImmature => WalletRpcErrorCode::CollectImmature,
-            Self::CollectClaimsOwed => WalletRpcErrorCode::CollectClaimsOwed,
             Self::CollectDustRemainder => WalletRpcErrorCode::CollectDustRemainder,
-            Self::CollectPassInFlight | Self::CollectInputRaced => {
-                WalletRpcErrorCode::CollectPassInFlight
-            }
-            Self::CollectSyncing { .. } => WalletRpcErrorCode::CollectSyncing,
-            Self::CollectDaemonUnreachable { .. } => WalletRpcErrorCode::CollectDaemonUnreachable,
+            Self::CollectPassInFlight => WalletRpcErrorCode::CollectPassInFlight,
             Self::StakeStateUnreadable | Self::StakeStateVersionUnsupported { .. } => {
                 WalletRpcErrorCode::StakeStateUnreadable
             }
@@ -1873,8 +1866,6 @@ impl WalletRpcError {
                 Some(data)
             }
             Self::RescanBlocked { detail }
-            | Self::CollectSyncing { detail }
-            | Self::CollectDaemonUnreachable { detail }
             | Self::ShardViewBusy { detail }
             | Self::ShardNodeTorDown { detail }
             | Self::StakeDaemonUnreachable { detail } => Some(json!({ "detail": detail })),
@@ -1943,11 +1934,9 @@ impl WalletRpcError {
                 found,
                 expected,
             } => Some(json!({ "file": file, "found": found, "expected": expected })),
-            // The `-29526` pair shares one code with two remedies; the
-            // structured discriminant is what lets automation branch
-            // wait-vs-retry without parsing prose (F-2).
+            // `-29526`'s structured cause (F-2): one cause remains, `pending`;
+            // `raced` is retired with the persona-key drain.
             Self::CollectPassInFlight => Some(json!({ "cause": CollectRefusal::Pending })),
-            Self::CollectInputRaced => Some(json!({ "cause": CollectRefusal::Raced })),
             Self::MessageSigUnsupportedScheme { scheme } => Some(json!({ "scheme": scheme })),
             Self::WalletNetworkMismatch { wallet, expected } => {
                 Some(json!({ "wallet": wallet, "expected": expected }))
@@ -1962,9 +1951,11 @@ impl WalletRpcError {
             })),
             Self::DerivationSelfCheckFailed { platform } => Some(json!({ "platform": platform })),
             Self::CurveTreeStoreUnusable { cause } => Some(json!({ "cause": cause })),
-            Self::WalletFileUnusable { file } => {
+            Self::WalletFileUnusable { file } | Self::WalletFileExists { file } => {
                 Some(json!({ "file": crate::wire_words::WalletFileWord::from(*file) }))
             }
+            Self::ProofTxKeysUnavailable { cause } => Some(json!({ "cause": cause })),
+            Self::TxKeyUnstored { cause } => Some(json!({ "cause": cause })),
             Self::DaemonVersionMismatch {
                 wallet_version,
                 daemon_version,
@@ -2161,6 +2152,16 @@ impl From<OpenError> for WalletRpcError {
             OpenError::StakeRngSelfCertFailed => Self::RandomSourceCheckFailed,
             OpenError::DerivationSelfCheckFailed { platform } => {
                 Self::DerivationSelfCheckFailed { platform }
+            }
+            OpenError::TxKeysLeftover { cause } => {
+                tracing::warn!(
+                    file = "tx-keys",
+                    %cause,
+                    "a transaction-key file under the new wallet's name is not its own"
+                );
+                Self::WalletFileExists {
+                    file: FamilyFile::TxKeys,
+                }
             }
             OpenError::PendingStakeVersionUnsupported {
                 path,
@@ -2771,9 +2772,12 @@ fn from_wallet_file_error(err: &WalletFileError) -> WalletRpcError {
         | F::GroupWalletKeysFile
         | F::NotAGroupWalletKeysFile => WalletRpcError::WalletFileVersionUnsupported,
         F::Io(e) => from_io_kind(e.kind()),
-        F::KeysFileAlreadyExists { .. } | F::SaveAsTargetExists { .. } => {
-            WalletRpcError::WalletFileExists
-        }
+        F::KeysFileAlreadyExists { .. } => WalletRpcError::WalletFileExists {
+            file: FamilyFile::Keys,
+        },
+        F::SaveAsTargetExists { .. } => WalletRpcError::WalletFileExists {
+            file: FamilyFile::Wallet,
+        },
         F::DirectoryMissing { .. } => WalletRpcError::WalletDirMissing,
         F::AlreadyLocked { .. } => WalletRpcError::WalletLockedElsewhere,
         // The step's error by its kind, as an untyped one is; a read-only
@@ -2971,57 +2975,67 @@ impl From<shekyl_engine_file::Step> for SaveStep {
 /// before the disk was touched (`-29133`). The whole error, paths and all,
 /// goes to the wallet's log only.
 pub fn from_unsaved_send(err: &PersistenceError, of: SaveOf) -> WalletRpcError {
-    use shekyl_engine_file::Unconfirmed as U;
-    use WalletFileError as F;
     tracing::error!(error = %err, ?of, "the record could not be saved; nothing was sent");
     match err {
         // The wallet's ledger owner stopped: its session ended (`-29006`).
         PersistenceError::LedgerStopped => WalletRpcError::WalletSessionEnded,
-        PersistenceError::WalletFile(file) => match file {
-            F::SaveStep { step, source, .. } => from_save_io((*step).into(), source, of),
-            F::ReadOnly { .. } => WalletRpcError::SaveUnwritable {
-                target: SaveTarget::File,
-                of,
-            },
-            F::HeldOpen(_) => WalletRpcError::SaveFileHeld { of },
-            // Before any file is touched the ledger's own check, its
-            // encoding, the frame or the seal failed; a target with no
-            // parent directory is the caller's; and a state save never
-            // names the rest, so each would be a fault too.
-            F::Io(_)
-            | F::Ledger(_)
-            | F::Payload(_)
-            | F::Envelope(_)
-            | F::UnexpectedPayloadKind { .. }
-            | F::KeysFileAlreadyExists { .. }
-            | F::KeysFileWriteOnceViolation { .. }
-            | F::DirectoryMissing { .. }
-            | F::AlreadyLocked { .. }
-            | F::UnknownNetwork(_)
-            | F::NetworkMismatch { .. }
-            | F::UnknownCapability(_)
-            | F::GroupWalletKeysFile
-            | F::NotAGroupWalletKeysFile
-            | F::SaveAsCrossFilesystem { .. }
-            | F::SaveAsTargetExists { .. }
-            // Raised at open and create alone; a save makes its file private.
-            | F::NotPrivate { .. } => WalletRpcError::SaveInternalFault { of },
+        PersistenceError::WalletFile(file) => from_unsaved_file(file, of),
+        PersistenceError::DurabilityUnconfirmed(why) => from_unconfirmed_save(why, of),
+    }
+}
+
+/// A save of `of` the wallet-file layer refused.
+fn from_unsaved_file(file: &WalletFileError, of: SaveOf) -> WalletRpcError {
+    use WalletFileError as F;
+    match file {
+        F::SaveStep { step, source, .. } => from_save_io((*step).into(), source, of),
+        F::ReadOnly { .. } => WalletRpcError::SaveUnwritable {
+            target: SaveTarget::File,
+            of,
         },
-        PersistenceError::DurabilityUnconfirmed(why) => match why {
-            U::Remote(_) => WalletRpcError::SaveOnNetworkDrive { of },
-            U::FileSystem(name) => WalletRpcError::SaveDurabilityUnconfirmed {
-                file_system: name.clone(),
-                of,
-            },
-            U::ClassicRename => WalletRpcError::SaveRenameUnconfirmed { of },
-            U::DirectoryNotSynced(error) => from_save_io(SaveStep::FolderSync, error, of),
-            U::Flush(error) => from_save_io(SaveStep::Flush, error, of),
-            U::VolumeUnread(error) => from_save_io(SaveStep::VolumeQuery, error, of),
-            // A wallet save stages a fresh file through its creating handle
-            // every time and never resumes one a previous process left, so
-            // it never reports this; if it did, that would be a fault.
-            U::Reopened => WalletRpcError::SaveInternalFault { of },
+        F::HeldOpen(_) => WalletRpcError::SaveFileHeld { of },
+        // Before any file is touched the ledger's own check, its
+        // encoding, the frame or the seal failed; a target with no
+        // parent directory is the caller's; and a state save never
+        // names the rest, so each would be a fault too.
+        F::Io(_)
+        | F::Ledger(_)
+        | F::Payload(_)
+        | F::Envelope(_)
+        | F::UnexpectedPayloadKind { .. }
+        | F::KeysFileAlreadyExists { .. }
+        | F::KeysFileWriteOnceViolation { .. }
+        | F::DirectoryMissing { .. }
+        | F::AlreadyLocked { .. }
+        | F::UnknownNetwork(_)
+        | F::NetworkMismatch { .. }
+        | F::UnknownCapability(_)
+        | F::GroupWalletKeysFile
+        | F::NotAGroupWalletKeysFile
+        | F::SaveAsCrossFilesystem { .. }
+        | F::SaveAsTargetExists { .. }
+        // Raised at open and create alone; a save makes its file private.
+        | F::NotPrivate { .. } => WalletRpcError::SaveInternalFault { of },
+    }
+}
+
+/// A save of `of` that landed with its durability unconfirmed.
+fn from_unconfirmed_save(why: &shekyl_engine_file::Unconfirmed, of: SaveOf) -> WalletRpcError {
+    use shekyl_engine_file::Unconfirmed as U;
+    match why {
+        U::Remote(_) => WalletRpcError::SaveOnNetworkDrive { of },
+        U::FileSystem(name) => WalletRpcError::SaveDurabilityUnconfirmed {
+            file_system: name.clone(),
+            of,
         },
+        U::ClassicRename => WalletRpcError::SaveRenameUnconfirmed { of },
+        U::DirectoryNotSynced(error) => from_save_io(SaveStep::FolderSync, error, of),
+        U::Flush(error) => from_save_io(SaveStep::Flush, error, of),
+        U::VolumeUnread(error) => from_save_io(SaveStep::VolumeQuery, error, of),
+        // A wallet save stages a fresh file through its creating handle
+        // every time and never resumes one a previous process left, so
+        // it never reports this; if it did, that would be a fault.
+        U::Reopened => WalletRpcError::SaveInternalFault { of },
     }
 }
 
@@ -3080,6 +3094,136 @@ fn from_key_error(err: &KeyError) -> WalletRpcError {
             "persona bundle",
             format_args!("slot {slot} has no exit keys"),
         ),
+    }
+}
+
+crate::keyword_set! {
+    /// Why the key of one of the wallet's sends cannot be read:
+    /// `PROOF_TX_KEYS_UNAVAILABLE`'s `data.cause` (IG-Q142).
+    pub enum TxKeysCause {
+        /// The wallet has no transaction-key file.
+        Missing = "missing",
+        /// The file does not open, or the record of this send does not.
+        Damaged = "damaged",
+        /// The file opens and holds no record of this send.
+        Unrecorded = "unrecorded",
+    }
+}
+
+impl From<shekyl_engine_core::engine::TxKeysCause> for TxKeysCause {
+    fn from(cause: shekyl_engine_core::engine::TxKeysCause) -> Self {
+        use shekyl_engine_core::engine::TxKeysCause as C;
+        match cause {
+            C::Missing => Self::Missing,
+            C::Damaged => Self::Damaged,
+            C::Unrecorded => Self::Unrecorded,
+        }
+    }
+}
+
+/// `PROOF_TX_KEYS_UNAVAILABLE`'s message, by cause.
+fn tx_keys_unavailable_message(cause: TxKeysCause) -> String {
+    let why = match cause {
+        TxKeysCause::Missing => {
+            "the wallet has no transaction-key file (.txkeys, beside the wallet file)"
+        }
+        TxKeysCause::Damaged => {
+            "the wallet's transaction-key file (.txkeys) or its record for this payment \
+             cannot be read"
+        }
+        TxKeysCause::Unrecorded => {
+            "the wallet sent it, and its transaction-key file (.txkeys) holds no record of it"
+        }
+    };
+    format!("this payment cannot be proven: {why}")
+}
+
+/// `-29002`'s message, by the file in the way.
+fn wallet_file_exists_message(file: FamilyFile) -> String {
+    match file {
+        FamilyFile::TxKeys => "a transaction-key file (.txkeys) under this wallet's name holds \
+                               another wallet's keys, or is not one this build reads. It is \
+                               not removed: move it away, or choose another name"
+            .to_owned(),
+        FamilyFile::Wallet => "the wallet file is already there: choose another name".to_owned(),
+        other => format!(
+            "a .{other} file under this wallet's name is already there: choose another name"
+        ),
+    }
+}
+
+crate::keyword_set! {
+    /// Why a send's key was not stored: `-29143`'s `data.cause` (IG-Q144).
+    /// One word for each repair.
+    pub enum TxKeyUnstoredCause {
+        /// The file did not open, no longer verifies as this wallet's, or is
+        /// no longer the file this session opened.
+        Damaged = "damaged",
+        /// A write could not be undone. The next open drops the torn tail.
+        Torn = "torn",
+        /// The system's random source did not answer, so nothing was sealed.
+        Undrawn = "undrawn",
+        /// The file holds as many records as it may.
+        Capped = "capped",
+    }
+}
+
+/// `-29143`'s message, by cause. Nothing was sent.
+fn tx_key_unstored_message(cause: TxKeyUnstoredCause) -> String {
+    let why = match cause {
+        TxKeyUnstoredCause::Damaged => {
+            "the transaction-key file (.txkeys, beside the wallet file) did not open, or is no \
+             longer the file this wallet opened. Make it a file this wallet can read, then open \
+             the wallet again"
+        }
+        TxKeyUnstoredCause::Torn => {
+            "a write to the transaction-key file (.txkeys) could not be undone. Open the wallet \
+             again"
+        }
+        TxKeyUnstoredCause::Undrawn => {
+            "the system could not draw a random value, so the key was not sealed. Try the send \
+             again"
+        }
+        TxKeyUnstoredCause::Capped => {
+            "the transaction-key file (.txkeys) holds as many records as it may"
+        }
+    };
+    format!("nothing was sent — {why}")
+}
+
+fn tx_key_unstored(cause: TxKeyUnstoredCause) -> WalletRpcError {
+    WalletRpcError::TxKeyUnstored { cause }
+}
+
+/// A send whose key was not stored. The disk's own refusals are the save
+/// codes: the same send, the same disk, the same remedy. Everything else
+/// names its repair (IG-Q144). Nothing was sent.
+fn from_unstored_tx_key(err: &shekyl_engine_core::engine::TxKeyNotStored) -> WalletRpcError {
+    use shekyl_engine_core::engine::TxKeyNotStored as N;
+    use shekyl_engine_file::tx_key_store::TxKeyStoreError as T;
+    tracing::error!(error = %err, "the send's key could not be stored; nothing was sent");
+    let of = SaveOf::Send;
+    match err {
+        N::OwnerStopped => WalletRpcError::WalletSessionEnded,
+        N::Damaged => tx_key_unstored(TxKeyUnstoredCause::Damaged),
+        N::Store(store) => match store {
+            T::Io { source, .. } => from_save_io(SaveStep::Write, source, of),
+            T::Write(file) => from_unsaved_file(file, of),
+            T::Unconfirmed(why) => from_unconfirmed_save(why, of),
+            T::Randomness(_) => tx_key_unstored(TxKeyUnstoredCause::Undrawn),
+            T::Poisoned => tx_key_unstored(TxKeyUnstoredCause::Torn),
+            T::Full => tx_key_unstored(TxKeyUnstoredCause::Capped),
+            // The file on disk is no longer one this wallet can extend.
+            T::HeaderShort
+            | T::NotAStore
+            | T::UnknownFileVersion(_)
+            | T::OtherWallet
+            | T::TooManyRecords(_)
+            | T::DamagedRecord { .. }
+            | T::UnknownRecordVersion { .. }
+            | T::RecordRefused { .. }
+            | T::Changed => tx_key_unstored(TxKeyUnstoredCause::Damaged),
+        },
     }
 }
 
@@ -3187,11 +3331,10 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
 }
 
 impl From<shekyl_engine_core::CollectUnstakedError> for WalletRpcError {
-    /// The `collect_unstaked` code table (PR-C): `-29513` + `-29523..-29527` +
-    /// `-29529` (a pre-seal daemon outage);
-    /// the fee arms reuse the send path's `-29102`/`-29109` split and a
-    /// post-seal transport failure is `-29107` (the sealed pass's fate is the
-    /// driver's; the client must not re-fire blindly).
+    /// The `collect_unstaked` code table: `-29513` and `-29523..-29526` for
+    /// the collection's own judgement of the exit keys; the drain is an
+    /// ordinary send, so a refused build or submit answers with the send
+    /// path's own code, as a transfer's does.
     fn from(err: shekyl_engine_core::CollectUnstakedError) -> Self {
         use shekyl_engine_core::CollectUnstakedError as E;
         match err {
@@ -3200,36 +3343,10 @@ impl From<shekyl_engine_core::CollectUnstakedError> for WalletRpcError {
             E::NotStaker => Self::StakeEngineAbsent,
             E::NoExitToCollect => Self::CollectExitMissing,
             E::NothingSpendableYet => Self::CollectImmature,
-            E::ClaimsOwed => Self::CollectClaimsOwed,
             E::DustRemainder => Self::CollectDustRemainder,
             E::PassInFlight => Self::CollectPassInFlight,
-            E::InputRaced => Self::CollectInputRaced,
-            E::Unanchorable { detail } => Self::CollectSyncing { detail },
-            // A pre-seal daemon outage is retryable, but its remedy ("check the
-            // daemon") is not `CollectSyncing`'s ("wait for sync"), so it gets
-            // its own code rather than borrowing one with the wrong text
-            // NOT -32603.
-            E::Daemon(fault) => from_daemon_fault(fault, "collect"),
-            E::DaemonUnreachable { detail } => Self::CollectDaemonUnreachable { detail },
-            E::FeeEstimate(e) => e.into(),
-            E::FeeUnreasonable {
-                reason,
-                rate,
-                bound,
-            } => Self::DaemonFeeUnreasonable {
-                reason,
-                rate,
-                bound,
-            },
-            E::Submit { detail } => {
-                tracing::warn!(detail = %detail, "collect_unstaked dispatch failed at the choke point");
-                Self::SubmitAmbiguous
-            }
-            // The seal's save was not confirmed: nothing was sent and the
-            // seal was removed. The save's cause answers (Rick, 2026-11-19).
-            E::SealNotSaved(error) => from_unsaved_send(&error, SaveOf::Staking),
-            E::Signer(fault) => fault.into(),
-            E::Engine { context, detail } => internal_detail(context, detail),
+            E::Send(refused) => refused.into(),
+            E::NotSent(refused) => refused.into(),
         }
     }
 }
@@ -3261,6 +3378,7 @@ impl From<SubmitError> for WalletRpcError {
             SubmitError::DispatchNotSaved { source, .. } => {
                 from_unsaved_send(&source, SaveOf::Send)
             }
+            SubmitError::TxKeyNotStored { source, .. } => from_unstored_tx_key(&source),
             // Only the stake engine binds its submit, and it reads this
             // itself: no front end's submit can answer it.
             bound @ SubmitError::BoundIdChanged { .. } => {
@@ -3351,6 +3469,14 @@ impl From<shekyl_engine_core::AbandonTxError> for WalletRpcError {
             // failure, named by its cause (paths stay in the log).
             E::Persistence(e) => e.into(),
         }
+    }
+}
+
+impl From<shekyl_engine_core::engine::TxKeysStatusUnavailable> for WalletRpcError {
+    /// The store's status could not be read because the wallet is closing:
+    /// the session ended (`-29006`).
+    fn from(_: shekyl_engine_core::engine::TxKeysStatusUnavailable) -> Self {
+        Self::WalletSessionEnded
     }
 }
 
@@ -3615,12 +3741,12 @@ crate::keyword_set! {
 
 crate::keyword_set! {
     /// Why a collect pass was refused (`-29526`'s `data.cause`): wait for
-    /// the pass in flight, or retry after an input raced.
+    /// the drain in flight. `raced` is RETIRED (never reuse): it answered an
+    /// input raced in the persona-key drain, which the collection no longer
+    /// runs.
     pub enum CollectRefusal {
-        /// A pass is already in flight.
+        /// A drain is already in flight.
         Pending = "pending",
-        /// An input was spent between the plan and the pass.
-        Raced = "raced",
     }
 }
 
@@ -3664,6 +3790,8 @@ impl WalletRpcError {
         SaveTarget::collect(names);
         SaveStep::collect(names);
         FinalityBreachWord::collect(names);
+        TxKeysCause::collect(names);
+        TxKeyUnstoredCause::collect(names);
     }
 }
 
@@ -4481,10 +4609,11 @@ mod tests {
         }
     }
 
-    /// The `collect_unstaked` table: named codes for the exit-collection
-    /// states, the send path's shared fee/ambiguous codes for the shared
-    /// machinery, and a scalar-free dust rendering (the sweep IS the
-    /// P→principal value-out leg, so its refusals carry no amounts).
+    /// The `collect_unstaked` table: named codes for the collection's own
+    /// judgement of the exit keys, the send path's own codes for a refused
+    /// build or submit, and a scalar-free dust rendering. Red edit: map
+    /// `Send` to an internal fault, and a fee the node will not quote
+    /// answers `-32603`.
     #[test]
     fn collect_unstaked_codes_and_scalar_free_dust() {
         use shekyl_engine_core::CollectUnstakedError as E;
@@ -4492,50 +4621,27 @@ mod tests {
             (E::NotStaker.into(), -29513),
             (E::NoExitToCollect.into(), -29523),
             (E::NothingSpendableYet.into(), -29524),
-            (E::ClaimsOwed.into(), -29557),
             (E::DustRemainder.into(), -29525),
             (E::PassInFlight.into(), -29526),
-            (E::InputRaced.into(), -29526),
             (
-                E::Unanchorable {
-                    detail: "tree behind tip".into(),
-                }
+                E::Send(SendError::Fee(FeeEstimatorError::Daemon(
+                    DaemonFault::Unreachable,
+                )))
                 .into(),
-                -29527,
-            ),
-            (
-                E::DaemonUnreachable {
-                    detail: "connection refused".into(),
-                }
-                .into(),
-                -29529,
-            ),
-            (
-                E::FeeEstimate(FeeEstimatorError::Daemon(DaemonFault::Unreachable)).into(),
                 -29102,
             ),
             (
-                E::Submit {
-                    detail: "transport".into(),
-                }
+                E::NotSent(SubmitError::ReanchorUnavailable {
+                    reservation_id: shekyl_engine_core::ReservationId::from_raw(7),
+                })
                 .into(),
-                -29107,
+                WalletRpcErrorCode::ReanchorUnavailable.as_i32(),
             ),
         ];
         for (err, code) in &cases {
             assert_eq!(err.code().as_i32(), *code, "{err}");
             assert_ne!(err.code().as_i32(), -32603, "no fall-through: {err}");
         }
-        // A pre-seal daemon outage is its own retryable code, not the
-        // sync-remedy `-29527` nor an opaque internal fault.
-        let unreachable: WalletRpcError = E::DaemonUnreachable {
-            detail: "connection refused".into(),
-        }
-        .into();
-        assert_eq!(
-            unreachable.data().expect("data")["detail"],
-            "connection refused"
-        );
         let dust: WalletRpcError = E::DustRemainder.into();
         assert!(
             !dust.to_string().chars().any(|c| c.is_ascii_digit()),
@@ -4543,8 +4649,6 @@ mod tests {
         );
         let pending: WalletRpcError = E::PassInFlight.into();
         assert_eq!(pending.data().expect("data")["cause"], "pending");
-        let raced: WalletRpcError = E::InputRaced.into();
-        assert_eq!(raced.data().expect("data")["cause"], "raced");
     }
 
     // ---------------------------------------------------------------------
@@ -5149,14 +5253,13 @@ mod tests {
     /// differ.
     #[test]
     fn an_unconfirmed_staking_seal_answers_its_save_code() {
-        use shekyl_engine_core::{CollectUnstakedError, UnstakeError};
+        use shekyl_engine_core::UnstakeError;
         use shekyl_engine_file::Unconfirmed;
         let unconfirmed =
             || PersistenceError::DurabilityUnconfirmed(Unconfirmed::FileSystem("FAT32".to_owned()));
-        let answers = [
-            WalletRpcError::from(UnstakeError::SealNotSaved(unconfirmed())),
-            WalletRpcError::from(CollectUnstakedError::SealNotSaved(unconfirmed())),
-        ];
+        let answers = [WalletRpcError::from(UnstakeError::SealNotSaved(
+            unconfirmed(),
+        ))];
         for err in answers {
             assert_eq!(err.code().as_i32(), -29128, "{err:?}");
             assert_eq!(err.data(), Some(json!({ "file_system": "FAT32" })));
@@ -5740,7 +5843,10 @@ mod tests {
             let fee = FeeEstimatorError::Daemon(fault);
             let lanes: [(&str, WalletRpcError); 2] = [
                 ("send", SendError::Fee(fee).into()),
-                ("collect", CollectUnstakedError::FeeEstimate(fee).into()),
+                (
+                    "collect",
+                    CollectUnstakedError::Send(SendError::Fee(fee)).into(),
+                ),
             ];
             for (lane, err) in lanes {
                 assert_eq!(err.code(), code, "{lane}: {fault:?}");
@@ -5784,7 +5890,10 @@ mod tests {
         ] {
             let lanes: [(&str, WalletRpcError); 2] = [
                 ("send", SendError::Sign(fault).into()),
-                ("collect", CollectUnstakedError::Signer(fault).into()),
+                (
+                    "collect",
+                    CollectUnstakedError::Send(SendError::Sign(fault)).into(),
+                ),
             ];
             for (lane, err) in lanes {
                 assert_eq!(err.code(), code, "{lane}: {fault:?}");
@@ -5947,6 +6056,40 @@ mod tests {
         );
         let listed: BTreeSet<&str> = sentence.split('`').skip(1).step_by(2).collect();
         assert_eq!(listed, emitted, "INPUT_GRAMMAR.md's -29119 keywords");
+    }
+
+    /// A send whose key was not stored names the repair. The file that did
+    /// not open is not `-29023`, and a torn write is not an internal fault.
+    #[test]
+    fn a_send_whose_key_was_not_stored_names_the_repair() {
+        use shekyl_engine_core::engine::TxKeyNotStored as N;
+        use shekyl_engine_file::tx_key_store::TxKeyStoreError as T;
+
+        let cases = [
+            (N::Damaged, "damaged", "did not open"),
+            (N::Store(T::Poisoned), "torn", "could not be undone"),
+            (N::Store(T::Full), "capped", "as many records"),
+            (
+                N::Store(T::Randomness(
+                    shekyl_crypto_pq::tx_key::RandomnessUnavailable("source".into()),
+                )),
+                "undrawn",
+                "random value",
+            ),
+            (N::Store(T::HeaderShort), "damaged", "did not open"),
+            (N::Store(T::NotAStore), "damaged", "did not open"),
+            (N::Store(T::Changed), "damaged", "no longer the file"),
+        ];
+        for (err, cause, sentence) in cases {
+            let mapped = from_unstored_tx_key(&err);
+            assert_eq!(mapped.code(), WalletRpcErrorCode::TxKeyUnstored, "{cause}");
+            assert_eq!(mapped.data(), Some(json!({ "cause": cause })));
+            let message = mapped.message();
+            assert!(message.starts_with("nothing was sent"), "{message}");
+            assert!(message.contains(sentence), "{message}");
+            assert!(!message.contains("another account"), "{message}");
+            assert!(!message.contains("fault in the wallet"), "{message}");
+        }
     }
 }
 

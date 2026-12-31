@@ -284,7 +284,7 @@ pub enum SubmitError {
     },
 
     /// A19: the dispatch record (journal row with the signed bytes, the
-    /// retained tx secret, the inputs the F14 lock holds) is not
+    /// inputs the F14 lock holds) is not
     /// confirmed on disk, so **nothing was sent**. A save that failed
     /// before the rename undoes the record under the same guard. A rename
     /// whose durability was not confirmed leaves the applied
@@ -299,6 +299,21 @@ pub enum SubmitError {
         /// Why the save failed.
         #[source]
         source: super::PersistenceError,
+    },
+
+    /// The send's key was not written to the key owner's file, so
+    /// **nothing was recorded or sent** (Rick, 2026-12-29: key, then
+    /// journal row, then broadcast). The reservation is back in
+    /// `consumer_held` with its output locks; the consumer may retry once
+    /// the cause is fixed, or discard. A key written and confirmed before a
+    /// later step failed stays in the file: the store never drops a record.
+    #[error("the send's key was not stored, so nothing was sent (reservation {reservation_id:?} kept): {source}")]
+    TxKeyNotStored {
+        /// The reservation, kept for a retry.
+        reservation_id: ReservationId,
+        /// Why the key was not stored.
+        #[source]
+        source: crate::engine::TxKeyNotStored,
     },
 
     /// P2: rid was found in `in_flight` at submit entry — a second
@@ -424,6 +439,8 @@ impl SubmitError {
             | Self::DaemonRejectedRetryable { .. }
             // Nothing sent; `consumer_held`, kept for a retry (A19).
             | Self::DispatchNotSaved { .. }
+            // Nothing recorded or sent; `consumer_held`, kept for a retry.
+            | Self::TxKeyNotStored { .. }
             // Withheld for re-confirmation; `consumer_held`.
             | Self::ContentChanged { .. }
             // Withheld until the caller follows the new id; `consumer_held`.
@@ -463,7 +480,7 @@ mod reservation_after_tests {
     fn every_arm_says_where_its_reservation_stands() {
         use ReservationAfterSubmit::{Gone, Held, InFlight};
         let rid = ReservationId::from_raw(7);
-        let cases: [(SubmitError, ReservationAfterSubmit); 11] = [
+        let cases: [(SubmitError, ReservationAfterSubmit); 12] = [
             (
                 SubmitError::SnapshotInvalidated {
                     reservation_snapshot: SnapshotId([1; 16]),
@@ -505,6 +522,13 @@ mod reservation_after_tests {
                             target: std::path::PathBuf::from("w.wallet"),
                         },
                     ),
+                },
+                Held,
+            ),
+            (
+                SubmitError::TxKeyNotStored {
+                    reservation_id: rid,
+                    source: crate::engine::TxKeyNotStored::Damaged,
                 },
                 Held,
             ),

@@ -1,0 +1,11 @@
+label after-sc-5000
+utc_ms 1798485110372
+conns 42
+served 25
+stall_cuts 3
+whole_response_cuts 14
+peer_gone 0
+no_head 0
+refused 0
+longest_wait_ms 30001
+end

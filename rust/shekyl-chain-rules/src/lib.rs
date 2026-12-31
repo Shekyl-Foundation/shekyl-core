@@ -164,12 +164,12 @@ pub mod relay_floor;
 pub use alt::{alt_against, AltChainView, AltValid, Fork, InvertedFork};
 pub use archival::{
     admission_plan, branch_span_section_sizes, closed_and_final, drawable_epoch_walked_back,
-    final_from, remember_window_epochs, shard_close, shard_close_height, span_section_sizes,
-    tip_covers_section, tip_section_sizes, Accrual, AdmissionPlan, AdmissionPlanFault,
-    ArchivalDelta, BranchSizesFault, ClaimRefused, ClaimedJoins, ClosedUniverse,
-    DrawableDigestWrite, DrawableMemo, EpochClose, EpochGather, EpochIssues, IncludingBlocks,
-    RecordWrite, RecordWriteKind, ReleasePreImage, SectionOf, Settlement, Slash, SupportIssue,
-    SupportSettlement, WALK_BACK_EPOCHS,
+    final_from, member_epoch_view, persona_claim_source, remember_window_epochs, shard_close,
+    span_section_sizes, tip_covers_section, tip_section_sizes, Accrual, AdmissionPlan,
+    AdmissionPlanFault, ArchivalDelta, BranchSizesFault, ClaimRefused, ClaimedJoins,
+    ClosedUniverse, DrawableDigestWrite, DrawableMemo, EpochClose, EpochGather, EpochIssues,
+    IncludingBlocks, PersonaClaimSource, RecordWrite, RecordWriteKind, ReleasePreImage, SectionOf,
+    Settlement, Slash, SupportIssue, SupportSettlement, WALK_BACK_EPOCHS,
 };
 pub use genesis_pin::GenesisPin;
 // The support stream's schedule on the connect path (`SO-D12` S1): the
@@ -197,7 +197,7 @@ pub use census::{CenRow, Flag, PolicyRow, Row, RowStatus};
 pub use coverage::{Coverage, PolicyCoverage, RuleCoverage};
 pub use drain::{tree_after, Drain, DrainedOutput};
 pub use epoch_floor::{
-    BlockDrawsFloor, Claimable, EpochFamily, EpochFloor, Pricing, ReleaseJournalFloor, Settling,
+    BlockDrawsFloor, Claimable, EpochFamily, EpochFloor, ReleaseJournalFloor, Settling,
 };
 pub use fault::{
     Corrupt, DrawCountFault, DrawableEpochFault, Fault, FormAttempt, PerHeightRecord,
@@ -242,10 +242,7 @@ pub use rules::tx_against::{
     REFERENCE_BLOCK_MIN_AGE,
 };
 pub use rules::tx_bond::{bond_post_vin, release_last_served};
-pub use rules::tx_emission_against::{
-    emission_epoch_facts, ClaimProofs, EmissionEpochFacts, EmissionEpochSnapshot,
-    EmissionEpochStanding, EmissionProofs, EpochCloseBondFacts,
-};
+pub use rules::tx_emission_against::{ClaimProofs, EmissionProofs};
 pub use rules::{recorded, recorded_header};
 pub use shekyl_archival_retention::{CarriedBodies, DrawableEpoch, DrawableEpochError};
 pub use shekyl_fcmp::LeafInput;

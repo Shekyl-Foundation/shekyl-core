@@ -4,8 +4,8 @@
 on 2026-12-29: `LS-Q1`…`LS-Q9`, each with the conditions recorded in its
 section (§3–§10). Rick's brief of 2026-12-28 ruled the scope (`LS-R1`…`LS-R3`,
 §1), and §12's items were ruled on 2026-12-28 and 2026-12-29. The build
-starts with the `shekyl-locked-pages` crate's PR (`LS-Q1`), opened as a
-draft. The daemon's inbound bound was ruled the same day (§4), and later
+starts with the `shekyl-locked-pages` crate's PR (`LS-Q1`, §15), opened as
+a draft. The daemon's inbound bound was ruled the same day (§4), and later
 that day, after a wargame of growth, Rick amended `LS-Q2` and `LS-Q3`: the
 arena does not grow, a custody half's slots are planned with spares, the
 sent transactions' keys leave memory, and a full arena is a path of its
@@ -101,10 +101,11 @@ The long-lived holders, by what holds them:
   keeps the wallet's 32-byte seed (`cap_content`) and the file key for the
   session, and `wrap_key_region_2` beside it; `Engine.state_wrap_key`
   (`engine/sealing_keys.rs:25`).
-- **The wallet, growing.** One `StoredTxKey` per sent transaction, in the
-  ledger's `tx_meta.tx_keys` (`shekyl-engine-state/src/tx_meta_block.rs:239`),
-  kept for outbound proofs and resident while the wallet is open. One
-  `TxKey` per transaction pending (`engine/transfer/types.rs:190`).
+- **The wallet, growing.** One `StoredTxKey` per sent transaction, sealed
+  in the key actor's own file `<name>.wallet.txkeys`
+  (`shekyl-engine-file/src/tx_key_store.rs`), kept for outbound proofs and
+  never resident: a proof opens the one it needs and drops it. One `TxKey`
+  per transaction pending (`engine/transfer/types.rs:190`).
 - **Each persona the stake actor holds** (`stake_engine/actor.rs:45`,
   `held: BTreeMap<PSlot, HeldPersona>`): `PersonaCustodyKeys`
   (`shekyl-crypto-pq/src/archival_p_halves.rs:604`): spend, view, ML-KEM,
@@ -313,10 +314,9 @@ the arena raises its own working-set minimum (`LS-Q5`).
 - (i) Keep them in the arena. No format change; the wallet's arena grows
   by a page per 128 sends.
 - (ii) Keep them out of memory: the ledger loads without them and a proof
-  reads the one it needs from the file. The tx keys leave `TxMetaBlock`
-  for a block of their own, which is a persisted-format change: a new
-  block and `TX_META_BLOCK_VERSION`'s bump (rule 142), and its row in rule
-  148's inventory.
+  reads the one it needs from disk, a persisted-format change:
+  `TX_META_BLOCK_VERSION`'s bump (rule 142) and a row in rule 148's
+  inventory.
 
 **RULED (Rick, 2026-12-29): (ii), out of memory. The ruling for (i) is
 reversed.** The ledger loads without the sent transactions' keys, and a
@@ -324,11 +324,19 @@ proof reads the one it needs from the file. The wallet's arena holds only
 the keys of transactions still pending. The reason: `shekyl-wallet-rpc` is
 a service and refuses to run without its lock (`LS-Q3`), and a busy one
 passes the default 8 MiB at about 261,000 sends under either arena design.
-- **Cost accepted:** a new persisted block, `TX_META_BLOCK_VERSION`'s bump
-  (rule 142) and its row in rule 148's inventory. No migration code.
-- **Before it is built:** a persisted-format change in the wallet's file,
-  so its design is posed with the Wallet lane first, and the posing says
-  who builds it.
+- **Where they are (Rick, 2026-12-29):** a file of their own beside the
+  wallet, `<name>.wallet.txkeys`, written only by the key actor
+  (`engine/key_actor/tx_keys.rs`), not a block in the wallet file. Each
+  send appends one sealed record and syncs once, before the send's record
+  and before the bytes leave; the file never drops a record. Its seal key
+  derives from the seed and the network, so a wallet restored from its
+  seed reads its old file. A proof finds its record by a keyed lookup tag,
+  opens the key, checks it makes the transaction's public key, and drops
+  it; there is no resident index. The format and its threat are
+  `WALLET_FILE_FORMAT_V1.md` §3.1.
+- **Cost accepted:** `TX_META_BLOCK_VERSION` 4, which deletes the keys
+  from the ledger (rule 142), and the file's row in rule 148's inventory
+  (`file/wallet/txkeys`). No migration code.
 
 ## 5. `LS-Q3` — when the lock is refused
 
@@ -410,13 +418,40 @@ no per-page core-dump bit; `harden_process`'s filter ends a fault before
 Windows Error Reporting writes, and `WerRegisterExcludedMemoryBlock`
 excludes a block from a WER report.
 
-**RULED (Rick, 2026-12-29): as picked, with two conditions.** The arena
-raises the working-set minimum at start, locks with `VirtualLock`, and
-registers each chunk with `WerRegisterExcludedMemoryBlock`.
-- The minimum is the arena's size (sized as `LS-Q2`) plus a stated margin,
-  not a round figure.
-- The WER exclusion is proved by a crash report of a test process with an
-  excluded block, read back, before the Windows code merges.
+**RULED (Rick, 2026-12-29): as picked.** The arena raises the working-set
+minimum at start, locks with `VirtualLock`, and registers its body with
+`WerRegisterExcludedMemoryBlock`. The minimum is the arena's size (sized as
+`LS-Q2`) plus a stated margin, not a round figure.
+
+**The crash dump. RULED (Rick, 2026-12-29), on §15's read-back.** The
+registration keeps the body out of the reports Windows Error Reporting
+sends, and only those: a `LocalDumps` full dump held a marker from a slot.
+So the dump step reads the controls that decide a dump, and succeeds only
+when both hold:
+
+- **The process is hardened:** the error mode `harden_process` sets
+  (`SEM_FAILCRITICALERRORS`, `SEM_NOGPFAULTERRORBOX`,
+  `SEM_NOOPENFILEERRORBOX`) reads back. A program calls
+  `shekyl_process::start` before the arena's `start`.
+- **No `LocalDumps` policy in force would capture the arena.** The step
+  reads `HKLM\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps`
+  in the 64-bit view: the global values, then the subkey named for the
+  program's file, whose values override the global ones one by one. No key
+  passes. `DumpType` 1, or none, passes, on what was observed (§15) and
+  under its reopen condition. `DumpType` 2 fails. `DumpType` 0
+  would pass only with `CustomDumpFlags` shown not to capture private
+  memory; none has been shown, so it fails. Any other value fails, and so
+  does a policy that cannot be read.
+
+On failure `LS-Q3` applies: a service refuses to start, and a desk wallet
+opens and reports itself unprotected. The refusal names the key and the
+fix: `DumpType` 1 in the program's own subkey. Nothing in Shekyl creates
+that subkey: where no policy exists, creating one turns collection on
+(`DC-F38`). `WerAddExcludedApplication` is not used (`DC-F38`).
+
+The policy is read when the arena starts. One set later is not seen until
+the next start. An administrator's other dump tools (a debugger, a dump
+taken by hand) are outside this check.
 
 ## 8. `LS-Q9` — `shekyld`, wallet-rpc and the tunnel's units
 
@@ -494,7 +529,11 @@ inline:
 `size_of` at those pins agrees: the FN-DSA key is 118,640 bytes, the ML-DSA
 key 17,536, the ML-KEM key 2,400. `shekyl-crypto-pq`'s `MlKemDecapsKey`
 wraps `fips203`'s key, so it is inline too. So the receipt signer is held
-decoded. `shekyl-dkg`'s `ThresholdKeys` keeps
+decoded. Each of these types is built by value: its constructor returns
+it, so a key passes through the stack once on its way into its slot, and
+that copy is outside the arena and is not wiped: a move leaves its bytes on
+the stack until the stack is reused. `harden_process` keeps it out of a
+dump, and a service's `MemorySwapMax=0` out of swap. `shekyl-dkg`'s `ThresholdKeys` keeps
 its core behind an `Arc` of its own; it is first-party, and the build moves
 that allocation into the arena.
 
@@ -654,3 +693,178 @@ back, and §4's counts at a 16 KiB page.
   `derive_output_secrets`: what each needs that the function does not yet
   return. Not in Rick's brief; kept for the build.
 - `SSR-Q5` — **RETIRED into §13** (the tests that observe the locking).
+
+## 15. The crate: `shekyl-locked-pages` (rule 126)
+
+The crate `LS-Q1` ruled, built to `LS-Q2`'s four conditions. Nothing links
+it yet; `shekyl-heap-secret` moves onto it next, then each inventory row
+(§2.1) moves onto that.
+
+**One arena per process, sized at start.** `start(&Plan, OnRefusal)` makes
+the process's arena once; a second call is `AlreadyStarted`. A `Plan`
+counts every slot the process will hold, by length rounded up to 16 bytes.
+A count the network drives is counted at its cap (`LS-Q2`), so the plan is
+the process's whole demand. After `start` the arena maps, locks and grows
+nothing. A request the plan did not count is `Unavailable::NotPlanned`, and
+one past its count is `AllHeld`. Neither is met from memory the process did
+not lock. `Plan::locked_len` gives what a plan locks on this system, so
+the daemon's inbound bound (§4) can be computed before the arena exists.
+
+**One mapping.** The arena is a guard page, the body and a guard page. The
+guards have no access, so a run off either end of the body faults. Each
+length's slots are one run inside the body, starting at a page, so §4's
+per-row page counts are the arena's own. The body is:
+
+- locked: `mlock`, or on Windows `VirtualLock` after the working-set
+  minimum is raised by the body's length (`LS-Q5`: the process's own
+  minimum before the arena is the stated margin, and
+  `Arena::working_set_margin` reports it for each run);
+- kept out of a core dump: `MADV_DONTDUMP` on Linux, `MADV_NOCORE` on
+  FreeBSD. macOS has no per-page mark: there the step succeeds only when
+  the process's hard core limit is zero, as `harden_process` sets it, so an
+  arena started before that reports itself unprotected. Its read-back on
+  macOS is owed (§13). On Windows the step reads the error mode and the
+  `LocalDumps` policy (§7). A failure there carries a `DumpCause`
+  (`NotHardened`, `Captures`, `KeyUnreadable`, `ValueUnreadable`,
+  `ProgramUnnamed`). The refusal's message names the key and the fix.
+  When a key cannot be opened, the global key or the program's subkey, it
+  names that key and says to make it readable, and nothing else. The
+  `DumpType` 1 fix is named only for a global `DumpType` that cannot be
+  read, which the program's own overrides (Rick, 2026-12-29). The step also registers the body with Windows
+  Error Reporting, which keeps it out of Windows' own reports only. The
+  registration is undone at the drop, even when the policy failed the
+  step. The policy is read once, at start;
+- wiped in a forked child: `MADV_WIPEONFORK` on Linux, `INHERIT_ZERO` on
+  FreeBSD, `VM_INHERIT_NONE` on macOS. Windows does not fork.
+
+**Refusal (`LS-Q3`).** Under `OnRefusal::Refuse`, every service's choice, a
+failed step ends `start` with a `Refusal`. It names the step, the system's
+code, the lock limit when the step failed, and the bytes needed. Under
+`OnRefusal::RunUnlocked`, the desk wallet's choice, every step is still
+tried. `Arena::protection` reports `Unprotected` with the first refusal for
+as long as the process runs, and the wallet's status read shows it. Only a
+failed mapping ends `start` in both modes.
+
+**A full arena (`LS-Q3`, Rick, 2026-12-29).** The arena does not grow
+(§4). A request past the plan is `Unavailable::AllHeld`, or
+`Unavailable::NotPlanned` for a length the plan did not count, and the
+crate meets neither from other memory. A service refuses the new slot. A
+desk wallet holds that one secret in ordinary memory and says so in its
+status read. The next change, `shekyl-heap-secret` onto the arena, records
+each secret held in ordinary memory, so that the status read stays true.
+
+**Handles.** `LockedBytes<N>` owns one slot of `N` bytes. It starts zero and
+has no `Deref` and no `Clone`. `Locked<T>` owns one slot holding a `T` whose
+bytes are all inline (§9 records each foreign type). It is built from a
+value with no secret in it, and the owner then sets the secret through the
+handle, as the receipt signer does with an `Option` that starts `None`. A
+foreign key is built by value, so it passes through the stack once on its
+way into the slot (§9). A type aligned
+to more than 16 bytes is refused at compile time. Dropping a handle drops
+its value in place, wipes the slot and gives it back. Which slots are free
+is a list in ordinary memory, allocated at start with room for every slot,
+so no bookkeeping sits in a slot, live or free. `Debug` prints no byte.
+Handles borrow the arena for `'static`. The process's arena is never
+dropped, so no handle outlives its pages. A forked child must exec or exit
+without touching a handle: its body is zeros or unmapped there, and
+all-zero bytes need not be a valid `T`. `scripts/ci/check_fork_sites.sh` holds
+every first-party child call to `docs/ci/fork-sites.tsv`, which says why
+each child touches no handle. The calls are the lists in that script: a
+bare `fork`, `vfork`, `forkpty`, `posix_spawn`, `posix_spawnp`, `rfork` or
+`pdfork`; `daemon` and `clone` only through `libc` or `nix`, or bare in a
+file that imports that path; and every `pre_exec`. A new site fails the
+gate until its row is written, and the sites found must reach the gate's
+floor.
+
+**Another backing (`LS-Q4`).** The `os` module is the seam. It maps
+anonymous pages. Another kind of memory is added there, and a caller of
+the arena does not change. `memfd_secret` stays out until the reopen
+conditions in §6 hold.
+
+**Where `unsafe` is (rule 145).** The root denies it. The items that call
+the system (`os/unix.rs`, `os/windows.rs`) and the handles' reads and writes
+through a slot's address (`slot.rs`) each allow it for themselves, with a
+`// SAFETY:` comment per block.
+
+**Miri (`LS-Q2`).** Miri cannot run `mmap` or `VirtualLock`. Under Miri
+the body is a heap allocation of its own and every lock call succeeds
+(`os/heap.rs`), so Miri checks the arena's pointer work: slot offsets,
+alignment, wiping and each handle's borrows. A run off either end of the
+body is out of that allocation, so Miri stops it where the guard pages
+would fault. `.github/workflows/miri.yml` runs the crate's tests
+under a dated nightly when the crate changes.
+
+**Order at start.** A program calls `shekyl_process::start` before the
+arena's `start`, since on Windows the dump step reads back the error mode
+that hardening sets.
+
+**The first read-back on Windows (2026-12-29, at `90e3155fa4`).** A probe
+put a marker in a slot, then faulted. A `LocalDumps` full dump held the
+slot's page and the marker, as it did with no exclusion registered.
+Windows Error Reporting's own reports of the same crashes held no memory.
+The probe did not call `shekyl_process::start`. It was not hardened, so
+the fault reached Windows Error Reporting, which no shipped program's
+fault does (`DC-Q21`). A panic in a shipped program ends through
+`start`'s hook with `TerminateProcess`, not `__fastfail` (`DC-F46`); a
+direct `abort` is still `__fastfail`.
+
+**The second read-back on Windows (2026-12-29, at `a030e96a66`).** A
+probe cleared the error mode it was handed (`DC-F44`), called
+`shekyl_process::start` or not, put a marker in a slot and a copy in
+ordinary memory, and ended one of six ways under a `LocalDumps` key for
+the probe alone:
+
+| Case | `DumpType` 2, no `start` (the control) | `DumpType` 2, `start` |
+| --- | --- | --- |
+| fault, stack overflow, panic, `abort`, failed allocation | a full dump, holding the slot and the copy | no dump |
+| heap corruption the system detects | no dump | no dump |
+
+The heap control wrote no dump by three routes: each ended with
+`0xC0000374`, so the corruption was detected, and Windows Error Reporting
+filed nothing. **Closed, no rerun (Rick, 2026-12-29).** The row is
+recorded as showing nothing either way, and it decides nothing: a
+full-dump policy fails the step whatever the crash. Under `DumpType` 2 the hardened arena reported
+`Unprotected` with `Captures`, and its message named the program's
+subkey and the fix.
+
+Under `DumpType` 1, with no `start`, each of the five cases wrote a
+minidump, and the slot's page was in none of them. That held with the
+slot's address on the stack, and with the registration removed. The
+ordinary copy was in most: a minidump takes ordinary heap memory a stack
+word points at. With `start`, no case wrote a dump, and the arena reported
+`Protected`.
+
+**`DumpType` 1 passes on what was observed, not on a documented rule
+(Rick, 2026-12-29).** The run was on Windows Server 2025 Datacenter, build
+26100.33438. Nothing yet explains why a minidump takes heap a stack word
+points at and not the slot's page. **Reopens** on a later Windows build,
+or on any minidump found holding a slot's page. If it reopens, `DumpType`
+1 fails the step too, and the fix the refusal names changes.
+
+**Tests.** Each test reads the system's own account where there is one:
+
+- **Linux:** `/proc/self/smaps` shows the body `lo`, `dd` and `wf`, and each
+  guard `---p`.
+- **Unix:** in a child process with `RLIMIT_MEMLOCK` at zero, `Refuse` is
+  refused at the lock and `RunUnlocked` says why. The child fails if the
+  lock was not refused, since root or `CAP_IPC_LOCK` would prove nothing.
+- **macOS:** in a child process, the dump step fails under a hard core
+  limit above zero and holds at zero.
+- **Windows:** `VirtualQuery` shows each guard `PAGE_NOACCESS`,
+  `QueryWorkingSetEx` shows each body page locked, and the margin is kept.
+  In a child process with its error mode cleared, the dump step fails as
+  not hardened; once the child hardens as `shekyl_process::start` does, the
+  error mode no longer fails it.
+- **Every platform, and under Miri:** `dump_policy::judge` against every
+  case of §7's table, the program's subkey overriding the global values
+  one by one; a refusal's message names the key and the fix.
+- **Every platform, and under Miri:** a slot starts zero and is wiped when
+  given back; a full length is refused and an unplanned one is not
+  planned; slots are aligned and do not overlap; a held value is dropped
+  once; handles cross threads.
+
+Each test was shown to fail with what it checks removed: on a build VM at
+`4d25d8d519`, eight edits each failed a test, and two edits each stopped
+Miri with undefined behaviour. A wipe 48 bytes past the body's last slot
+passed Miri while the guards were part of the body's allocation
+(`dd17e7872e`) and stopped it once the body was its own (`21d052df1f`).

@@ -43,21 +43,17 @@ linux_amd64 = "66fb0ad7206f3f6fa77ed5b552049d364ccf4b50b1684554f731f76302b52ca0"
 linux_arm64 = "b84269e78dfc2d5329a4aab373da3200de95e6c138338cf6c66c10c0a3f248c1"
 windows_amd64 = "ec3d19f386d5d2f0892288772d7b242475a05332aafa64b6773378ca771d76d3"
 
-# shard-fill (CF-4a, CF-R28; corpus layout 5 from CF-3; trace version 3,
-# the tables digest's version 2; forged fees from CF-R29): forged from its
-# plan on the re-issued recipients' genesis (OKC-Q1 slice 2, pull request
-# #2118) and published by shekyl-test-chains' publish workflow, run
-# 52294616668, at shekyl-core 38e881e2c4, the layers named by that commit's
-# `forge --layers`. 982 blocks, tip 981, 832 transactions; every forged
-# transaction pays the standard rung served for its block and passed the
-# daemon's pool. It regenerates from its plan at that commit.
+# shard-fill (CF-4a, shard closure). CVP-D6 settlement and shard-close rows.
+# Forged and replayed at 2e82511ac7. Published by shekyl-test-chains
+# run 52873231604.
+# sha256:0b77c5ee53383c3dd66011270b75bf1a243b4be37aee4a03bc57c151edf0a3b4
 [[chain]]
 name = "shard-fill"
 plan = "rust/shekyl-chain-forge/plans/shard-fill.toml"
-commit = "38e881e2c4c9dc3d7cf2dc82d4ec01427c867b0d"
-created = "2026-12-28T12:25:22Z"
+commit = "2e82511ac7c79334de7378afba897932ea2e081b"
+created = "2026-12-30T22:41:02Z"
 reference = "ghcr.io/shekyl-foundation/test-chains/shard-fill"
-digest = "sha256:0731523f7e61b1b8ab1bcbf0317b354de2780b387ec885aeec0337e2bab7cdb7"
+digest = "sha256:0b77c5ee53383c3dd66011270b75bf1a243b4be37aee4a03bc57c151edf0a3b4"
 
 [[chain.layer]]
 file = "corpus.e2"
@@ -69,31 +65,25 @@ sha256 = "4c62f09786e604dbf962f1d92db303cfc9d21f6b5bac388cca880705d6143e6d"
 file = "trace.e2"
 media_type = "application/vnd.shekyl.trace.v3"
 size = 95912
-sha256 = "68446502d13d61f616146b326c5aef2bd9d5ffed494486251ef0ebcc5ff3eb2d"
+sha256 = "4d90a5f184c6d316b85064c047fd2d217f3e0b4ff1196aaa955afbba8808fd69"
 
 [[chain.layer]]
 file = "manifest.json"
 media_type = "application/vnd.shekyl.manifest.v6+json"
 size = 1163
-sha256 = "18013f9be4a227f22890f1863f0889e146d159935118ca1c37f46ec05f75288e"
+sha256 = "00ec2445c0ac1fe515922a7a3bc9026a41bd88a609e9db5f1a2e33dc8882872b"
 
-# chain-l (CF-4b; Chain L, the lifecycle chain, CHAIN_FORGE.md §4): forged
-# under the fixed persona shapes and the 100 SKL complete-tree bond (SL-D13,
-# ABS-D1, CF-R34), each JoinMarket registering its release's outputs
-# (REGISTERED_EXIT_OUTPUTS.md REO-D5, pull request #2097), on the re-issued
-# recipients' genesis, and published by shekyl-test-chains' publish
-# workflow, run 52490938629, at shekyl-core 2dc94782c2 (trace version 3, the
-# tables digest's version 2). 5,213 corpus records, tip 5,181, 838
-# transactions; every forged transaction pays the standard rung served for
-# its block and passed the daemon's pool (CF-R29). Every published layer is
-# byte for byte the layer forged on a build host from fc816519af.
+# chain-l (CF-4b, lifecycle, existing plan). CVP-D6 settlement and shard-close rows.
+# Forged and replayed at 2e82511ac7. Published by shekyl-test-chains
+# run 52873263934.
+# sha256:7b47b46f20528c394a5afbf148e898332f18a33038badbf6fb5b498539c474ce
 [[chain]]
 name = "chain-l"
 plan = "rust/shekyl-chain-forge/plans/chain-l.toml"
-commit = "2dc94782c282c81cf87cb3d9d10a979c01b49ec8"
-created = "2026-12-29T09:10:07Z"
+commit = "2e82511ac7c79334de7378afba897932ea2e081b"
+created = "2026-12-30T22:41:02Z"
 reference = "ghcr.io/shekyl-foundation/test-chains/chain-l"
-digest = "sha256:a0be088b71d5cab424f83ea264990b9da680388cafa6b0c05cfedaa6ea78c092"
+digest = "sha256:7b47b46f20528c394a5afbf148e898332f18a33038badbf6fb5b498539c474ce"
 
 [[chain.layer]]
 file = "corpus.e2"
@@ -104,14 +94,14 @@ sha256 = "e177219775602ce8d8034be5dfbfe505176e7ed1b0112a66244fdf2d3d7c47e6"
 [[chain.layer]]
 file = "trace.e2"
 media_type = "application/vnd.shekyl.trace.v3"
-size = 536141
-sha256 = "aa2a4711b13184c8cef952d6a49a34a6c37aca2f98b6f95b3f9beaf5ef5c54a1"
+size = 536421
+sha256 = "e77dbb5052e11b8d19ffea4316eae213a4f7ba758b74e0779bd855e2dc99c35b"
 
 [[chain.layer]]
 file = "manifest.json"
 media_type = "application/vnd.shekyl.manifest.v6+json"
 size = 4962
-sha256 = "1422ab78ec6ace2964c3e4ac108829d31a991b89e7f0ea1edb376a4f3757cdce"
+sha256 = "c35086e2064a55d6acfa6bd9d401aebe18c36f97e19388a33668f7eec72bec20"
 
 # chain-m (CF-7; Chain M, the max-bundle chain): forged from its plan, each
 # JoinMarket registering its release's outputs (REGISTERED_EXIT_OUTPUTS.md

@@ -38,31 +38,16 @@ fn sample_record(state: SendState, lock_baseline: Option<u64>) -> SendRecord {
     }
 }
 
-/// State-set predicates are the single owner of retention / lock /
-/// abandonability membership — keep them aligned with the design
-/// tables (I-2 retention vs F14 lock re-application vs P3-4 edge
-/// sources).
+/// State-set predicates are the single owner of lock / abandonability
+/// membership — keep them aligned with the design tables (F14 lock
+/// re-application vs P3-4 edge sources).
 #[test]
 fn send_state_set_predicates() {
-    assert!(SendState::Dispatched.holds_tx_key_retention());
-    assert!(SendState::PresumedDead.holds_tx_key_retention());
-    assert!(SendState::Abandoned.holds_tx_key_retention());
-    assert!(
-        unseen(WatchOrigin::Dispatched).holds_tx_key_retention(),
-        "a send that may have confirmed keeps its key for the proof"
-    );
-    assert!(unseen(WatchOrigin::Abandoned).holds_tx_key_retention());
-    assert!(!SendState::Confirmed {
-        height: BlockHeight::from_raw(1)
-    }
-    .holds_tx_key_retention());
-    assert!(!SendState::TerminalRejected.holds_tx_key_retention());
-
     assert!(SendState::Dispatched.locks_carried_inputs());
     assert!(SendState::Abandoned.locks_carried_inputs());
     assert!(
         !SendState::PresumedDead.locks_carried_inputs(),
-        "PresumedDead holds retention but never re-places locks"
+        "PresumedDead never re-places locks"
     );
     assert!(
         !unseen(WatchOrigin::Dispatched).locks_carried_inputs(),

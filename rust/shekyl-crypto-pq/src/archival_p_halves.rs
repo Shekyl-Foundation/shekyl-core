@@ -50,6 +50,7 @@ use crate::kem::{ML_KEM_768_EK_LEN, X25519_SECRET_LEN};
 use crate::keys::{MlKem768DecapKey, SpendPublicKey, SpendSecret, ViewPublicKey, ViewSecret};
 use crate::signature::{HybridPublicKey, HybridSecretKey};
 use crate::tx_key::TX_KEY_LEN;
+use crate::tx_seed_hedge::TxSeedHedgeKey;
 use crate::{CryptoError, TxKey};
 use shekyl_types::ExitOutputsHash;
 
@@ -703,6 +704,9 @@ pub struct PersonaCustodyKeys {
     release_tx: HeapSecret<SEED_LABEL_BYTES>,
     /// The release transaction's `R`, [`TX_KEY_LEN`] wide.
     release_r: [u8; TX_KEY_LEN],
+    /// The key this persona's spends hedge their transaction seeds under,
+    /// from the wide spend seed ([`TxSeedHedgeKey::of_persona_spend_seed`]).
+    hedge: TxSeedHedgeKey,
 }
 
 impl PersonaCustodyKeys {
@@ -790,6 +794,14 @@ impl PersonaCustodyKeys {
             ml_kem_ek: Box::new(self.ml_kem_ek),
             anchor: self.persona_anchor,
         }
+    }
+
+    /// The key this persona's bond posts, claims and drains hedge their
+    /// transaction keys under ([`TxKey::hedged`]). The release keeps its
+    /// own seed ([`Self::release_tx_key`]).
+    #[must_use]
+    pub fn hedge_key(&self) -> &TxSeedHedgeKey {
+        &self.hedge
     }
 
     /// The release transaction's key, rebuilt from its seed by
@@ -898,6 +910,7 @@ fn build_custody(
     let release_tx = HeapSecret::copied_from(seeds.release_tx.as_array());
     let release_r = TxKey::from_release_seed(&ReleaseTxKeySeed::from_held(release_tx.as_array()))
         .public_bytes();
+    let hedge = TxSeedHedgeKey::of_persona_spend_seed(seeds.spend.as_array(), net);
     Ok(PersonaCustodyKeys {
         spend_pk,
         spend_sk,
@@ -917,6 +930,7 @@ fn build_custody(
         net,
         release_tx,
         release_r,
+        hedge,
     })
 }
 

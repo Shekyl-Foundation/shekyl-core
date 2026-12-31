@@ -59,7 +59,9 @@ tokio = { version = "1", default-features = false, features = ["macros", "rt-mul
 # The fetch read against the production serve loop behind the loopback
 # SOCKS shim, signing receipts with the staged receipt key's test signer.
 # Dev-only: SF-D4 forbids the serve edge on the shipped graph.
-shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer"] }
+# `test-support`: the endpoint binds as production binds it, at a place of
+# its own.
+shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer", "test-support"] }
 shekyl-p-loopback = { path = "../shekyl-p-loopback" }
 
 [lints]

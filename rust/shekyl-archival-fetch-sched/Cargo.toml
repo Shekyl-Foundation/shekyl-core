@@ -37,7 +37,9 @@ tokio = { version = "1", default-features = false, features = ["macros", "rt-mul
 # One real serving endpoint behind the loopback SOCKS shim, so a need runs
 # through the production client against the production serve loop.
 # Dev-only — SF-D4 forbids the serve edge on the shipped graph.
-shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer"] }
+# `test-support`: the endpoint binds as production binds it, at a place of
+# its own.
+shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer", "test-support"] }
 shekyl-p-loopback = { path = "../shekyl-p-loopback" }
 # Reading the attempts' log lines back.
 tracing = "0.1"

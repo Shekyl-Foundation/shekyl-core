@@ -262,21 +262,11 @@ pub enum Corrupt {
         /// The upper height of the pair whose prefix sum is below the lower's.
         at: BlockHeight,
     },
-    /// The archival fold does not place the close of shard `shard` at or
-    /// below the height asked (`shard_close_height`). A shard
-    /// [`closed_shards_before`](crate::closed_shards_before) counted closed
-    /// has its end `(shard + 1) · W` at most the parent's
-    /// `cumulative_archival_len`, and a non-decreasing fold (SI-13) crosses
-    /// that end at one height. The search refuses when the height it lands
-    /// on is still short of the end: the shard is open through the parent,
-    /// the end does not fit `u64`, or the fold fell below the end and stayed
-    /// down. SI-13, enforced when the store connects each block, is what
-    /// makes the fold non-decreasing.
+    /// The historical closed prefix includes this shard, but its close row is absent or too late.
     ShardCloseUnplaced {
         /// The shard whose close was asked.
         shard: ShardId,
-        /// The height the search landed on, or the parent when the shard's
-        /// end does not fit.
+        /// The parent at which the shard was counted closed.
         at: BlockHeight,
     },
     /// The recorded `total_burned` exceeds the parent's `coins_generated`
@@ -623,6 +613,40 @@ pub enum SettlementCheck {
         /// The tree.
         persona: PCanonicalId,
     },
+    /// The emission gather found a market member with more Served rows at
+    /// the epoch than a holdings descriptor can name (`MAX_HOLDINGS_SHARDS`;
+    /// `CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D2). A persona is Served only on a
+    /// shard it held, and it holds at most that many, so the count is not a
+    /// state a chain can reach: the rows changed under the pass. It halts,
+    /// and is never clamped into an `archival_market_member` row.
+    ServedPastHoldings {
+        /// The member.
+        persona: PCanonicalId,
+        /// How many Served rows it has at the epoch.
+        served: u64,
+    },
+    /// A settled member's Served rows disagree with its recorded count.
+    MemberCountMismatch {
+        persona: shekyl_types::PCanonicalId,
+        expected: shekyl_types::archival::ServedCount,
+        actual: usize,
+    },
+    /// A member's settled shard must have a positive market count.
+    MemberMarketInvalid {
+        shard: shekyl_types::ShardId,
+        observed: Option<shekyl_types::archival::RMarket>,
+    },
+    /// A member row survived without its epoch's frozen budget and work.
+    MemberEpochUnsettled { persona: shekyl_types::PCanonicalId },
+    /// The slash pass wrote total work without the preceding close's budget.
+    SettledWithoutBudget,
+    /// A member is recorded for an epoch outside its schedule's height domain.
+    UnplaceableMemberEpoch,
+    /// The stored facts cannot form a valid priced member view.
+    InvalidMemberView {
+        persona: shekyl_types::PCanonicalId,
+        cause: shekyl_archival_retention::EpochViewError,
+    },
     /// The settlement beacon's block is not strictly below the connecting
     /// height. The slash grace is at least the response window on every
     /// schedule that has one, so a passed deadline puts the beacon there.
@@ -880,7 +904,7 @@ impl fmt::Display for Corrupt {
             ),
             Self::ShardCloseUnplaced { shard, at } => write!(
                 f,
-                "the archival fold does not place the close of shard {shard:?} at height {at:?} (SI-13)"
+                "shard {shard:?} has no close row at or before {at:?} (SI-44)"
             ),
             Self::BurnExceedsEmission {
                 coins_generated,
@@ -922,6 +946,17 @@ impl fmt::Display for Corrupt {
                     f,
                     "settling complete tree {persona} for epoch {epoch} counted more passes \
                      than support draws issued (SI-25)"
+                ),
+                SettlementCheck::MemberCountMismatch { persona, expected, actual } => write!(f, "member {persona} at epoch {epoch} has {actual} Served rows, expected {}", expected.get()),
+                SettlementCheck::MemberMarketInvalid { shard, observed } => write!(f, "member shard {shard} at epoch {epoch} has invalid market count {observed:?}"),
+                SettlementCheck::MemberEpochUnsettled { persona } => write!(f, "member {persona} at epoch {epoch} has no frozen epoch facts"),
+                SettlementCheck::SettledWithoutBudget => write!(f, "settled epoch {epoch} has no frozen budget"),
+                SettlementCheck::UnplaceableMemberEpoch => write!(f, "recorded member epoch {epoch} has no closing height"),
+                SettlementCheck::InvalidMemberView { persona, cause } => write!(f, "stored member view for {persona} at epoch {epoch}: {cause}"),
+                SettlementCheck::ServedPastHoldings { persona, served } => write!(
+                    f,
+                    "member {persona} has {served} Served rows at epoch {epoch}, more than a \
+                     holdings descriptor names (SI-25)"
                 ),
                 SettlementCheck::BeaconNotRecorded => write!(
                     f,

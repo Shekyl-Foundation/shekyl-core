@@ -30,8 +30,8 @@
     "tier2 release_output_0_hex, release_output_1_hex (the output constructor's amount-free part)"
   ],
   "regeneration_command": "SHEKYL_PINNED_REGEN_DECISION=\"YYYY-MM-DD <rationale>\" cargo test -p shekyl-crypto-pq --test kat_archival_exit_derive_v1 kat_regenerate_archival_exit_derive_v1 -- --ignored --nocapture",
-  "regeneration_decision": "2026-12-28 Genesis re-made on the re-issued recipients (OKC-Q1 slice 2): every network id moved",
+  "regeneration_decision": "2026-12-30 NI-R5: allocate 120 SKL per Foundation seed on the three funded networks.",
   "tier1_count": 30,
   "tier2_count": 5,
-  "vectors_sha256_hex": "771530b273828de1eeb8c8e6b7ba6219086c812dcca141ddbafb1c059d7ee5f9"
+  "vectors_sha256_hex": "8f2681ec466396d609ea1e8db26e99f0e0e1ce5a462a6955dec6d9d80a964edd"
 }

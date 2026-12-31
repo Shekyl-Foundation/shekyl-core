@@ -20,10 +20,9 @@
 //!
 //! **Preserve (RESCAN-SURVIVING — not reconstructible from chain):**
 //! - `sync_state.restore_from_height`, `creation_anchor_hash`
-//! - `tx_meta.tx_keys` (+ `pending_tx_hashes` — I-2 live set with keys). A
-//!   key whose only live reference was a transfer row the wipe removed (a
-//!   confirmed send's) is re-pended, so the replay cannot collect it before
-//!   it finds the rows again
+//! - `pending_tx_hashes`. The keys of the wallet's sends are not in the
+//!   ledger: the key actor keeps them in its own file, which a rescan never
+//!   touches
 //! - `tx_meta.tx_notes`
 //! - bookkeeping rows (primary label, address book, payment-request
 //!   **records** — matches are unwound so replay can re-match)
@@ -109,7 +108,7 @@ use crate::attribution::rewind_matched_payment_requests_after_reorg;
 
 /// Reset scan-derived fields on an in-memory ledger aggregate.
 ///
-/// Leaves key material, restore height, retained tx keys, payment-request
+/// Leaves key material, restore height, the pending set, payment-request
 /// invoices, and staking records intact (see the module docs for the
 /// provenance rule that draws the line). Callers must persist before
 /// scanning; [`Engine::reset_for_rescan`], which the sync leg runs, is the
@@ -125,15 +124,6 @@ pub(crate) fn reset_scan_derived_state(wallet: &mut WalletLedger, indexes: &mut 
     *indexes = LedgerIndexes::empty();
 
     wallet.tx_meta.scanned_pool_txs.clear();
-
-    // A confirmed send's retained key is live only through the transfer rows
-    // that name its transaction (I-2), and the wipe removed them. The key is
-    // a record the chain cannot give back, so it is re-pended, as a rewind
-    // merge re-pends the keys whose rows died with the dropped blocks: the
-    // reset's save then holds I-2, a replay merge that has not yet reached
-    // the send's blocks cannot collect it, and the merge that finds the rows
-    // again retires the pending entry.
-    wallet.reconcile_tx_key_retention(true);
 
     rewind_matched_payment_requests_after_reorg(
         &mut wallet.bookkeeping.payment_requests,
@@ -315,7 +305,7 @@ mod tests {
     use shekyl_engine_state::{
         transfer::TransferDetails, BlockchainTip, LedgerIndexes, LocalLabel, PaymentRequest,
         PaymentRequestId, PaymentRequestState, ReceiveAttribution, ReorgBlocks, ScannedPoolTx,
-        SyncStateBlock, TxSecretKey, TxSecretKeys, WalletLedger,
+        SyncStateBlock, WalletLedger,
     };
     use shekyl_types::{BlockHeight, TxHash};
     use shekyl_units::AtomicUnits;
@@ -359,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn reset_clears_scan_derived_and_preserves_retention() {
+    fn reset_clears_scan_derived_and_keeps_the_pending_set() {
         let mut wallet = WalletLedger::empty();
         wallet.sync_state.restore_from_height = shekyl_types::BlockHeight::from_raw(42);
         wallet.sync_state.creation_anchor_hash = Some([7u8; 32]);
@@ -377,13 +367,6 @@ mod tests {
             )],
         };
 
-        let txid = [3u8; 32];
-        wallet.tx_meta.tx_keys.insert(
-            txid,
-            TxSecretKeys {
-                primary: TxSecretKey::new(shekyl_crypto_pq::TxKey::seeded([4u8; 32]).store()),
-            },
-        );
         wallet.tx_meta.scanned_pool_txs.insert(
             [5u8; 32],
             ScannedPoolTx {
@@ -416,10 +399,9 @@ mod tests {
             shekyl_types::BlockHeight::from_raw(42)
         );
         assert_eq!(wallet.sync_state.creation_anchor_hash, Some([7u8; 32]));
-        // `txid`'s key had no transfer row naming it, so it is re-pended
-        // behind the pending entry already there.
-        assert_eq!(wallet.sync_state.pending_tx_hashes, vec![[9u8; 32], txid]);
-        assert!(wallet.tx_meta.tx_keys.contains_key(&txid));
+        // The pending set is the wallet's own record of its sends, not a
+        // scan result: a reset keeps it as it was.
+        assert_eq!(wallet.sync_state.pending_tx_hashes, vec![[9u8; 32]]);
         assert!(wallet.tx_meta.scanned_pool_txs.is_empty());
         assert!(wallet.staking.staking_enabled);
         assert_eq!(wallet.staking.p_slot, 3);
@@ -556,17 +538,14 @@ mod tests {
         assert_unscanned(&wallet.ledger);
     }
 
-    /// A rescan keeps the retained key of a confirmed send through the
-    /// reset's save and through the replay. The key is live only through
-    /// the transfer row the send spent (I-2), and the wipe removes that
-    /// row: the reset re-pends the key, a replay merge that has not yet
-    /// reached the send's block keeps it, and the merge that finds the row
-    /// again retires the pending entry. Found on a live regtest chain: a
-    /// rescan after a confirmed send refused the reset's save on
-    /// `tx-keys-no-orphans`. Red edit: drop the reset's
-    /// `reconcile_tx_key_retention(true)`.
+    /// A rescan after a confirmed send saves, and the replay that finds the
+    /// spend again leaves nothing pending. Found on a live regtest chain:
+    /// a rescan after a confirmed send once refused the reset's save on a
+    /// ledger check that tied the send's key to the transfer row it spent.
+    /// The key is now in the key owner's own file, which a reset does not
+    /// touch, so the reset has nothing to re-pend.
     #[test]
-    fn a_rescan_keeps_a_confirmed_sends_key_through_the_reset_and_the_replay() {
+    fn a_rescan_after_a_confirmed_send_saves_and_leaves_nothing_pending() {
         let send = [0x5d; 32];
         let spent = || {
             let mut row = sample_transfer(1);
@@ -584,38 +563,20 @@ mod tests {
         let mut wallet = WalletLedger::empty();
         wallet.ledger.transfers.push(spent());
         wallet.ledger.tip = Some(tip);
-        wallet.tx_meta.tx_keys.insert(
-            send,
-            TxSecretKeys {
-                primary: TxSecretKey::new(shekyl_crypto_pq::TxKey::seeded([4u8; 32]).store()),
-            },
-        );
         wallet
             .check_invariants()
-            .expect("a confirmed send's key is live through the row it spent");
+            .expect("a confirmed send's ledger");
 
         reset_scan_derived_state(&mut wallet, &mut LedgerIndexes::empty());
-        wallet
-            .check_invariants()
-            .expect("the reset's save holds I-2");
-        assert_eq!(wallet.sync_state.pending_tx_hashes, vec![send]);
-
-        // A replay chunk below the send's block: the merge's reconcile runs
-        // without a rewind and finds no row naming the send.
-        let (_, collected) = wallet.reconcile_tx_key_retention(false);
-        assert_eq!(collected, 0, "the replay does not collect the key");
-        assert!(wallet.tx_meta.tx_keys.contains_key(&send));
+        wallet.check_invariants().expect("the reset's save");
+        assert!(wallet.sync_state.pending_tx_hashes.is_empty());
 
         // The chunk that holds the spend finds the row again.
         wallet.ledger.transfers.push(spent());
         wallet.ledger.tip = Some(tip);
-        let (confirmed, collected) = wallet.reconcile_tx_key_retention(false);
-        assert_eq!((confirmed, collected), (1, 0));
+        assert_eq!(wallet.retire_confirmed_pending(), 0);
         assert!(wallet.sync_state.pending_tx_hashes.is_empty());
-        assert!(wallet.tx_meta.tx_keys.contains_key(&send));
-        wallet
-            .check_invariants()
-            .expect("the key is live through the row again");
+        wallet.check_invariants().expect("the replayed ledger");
     }
 }
 

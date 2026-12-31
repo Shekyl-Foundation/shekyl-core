@@ -9,6 +9,9 @@ description = "DISPOSABLE measurement spike: PD-F-2 Tor-borne shard-fetch disper
 publish = false
 
 [dependencies]
+# The network's name the serving socket's name is framed under
+# (`SERVE_TARGET_SOCKET.md` `SH-7`).
+shekyl-network = { path = "../shekyl-network" }
 # The serve endpoint itself — the production one. This crate used to carry its
 # own near-identical copy; the two had already diverged (accept-error backoff on
 # one side only), which for a measurement rig means measuring something other
@@ -18,6 +21,7 @@ publish = false
 # with (`SF-D8`): this crate is a DISPOSABLE measurement rig, not a production
 # graph, and `scripts/ci/check_p_fetch_dep_cut.py` asserts the feature stays
 # out of every graph that ships.
+# The endpoint binds at a place the harness makes, as production binds it.
 shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer"] }
 # The harness's own async plumbing (bring-up, timed fetches, teardown). The v3
 # onion encoding that used to live here (and its ed25519-dalek/sha3/sha2
@@ -114,6 +118,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 # production client sends. Dev-only: the rig's shipped binaries do not
 # speak SOCKS themselves.
 shekyl-socks = { path = "../shekyl-socks" }
+# The loopback client-leg test binds its endpoint at a place of its own
+# (`test-support`, TEST_ONLY).
+shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer", "test-support"] }
 
 [lints]
 workspace = true

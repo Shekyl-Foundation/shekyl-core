@@ -9,7 +9,10 @@ use std::path::Path;
 
 use shekyl_address::Network;
 use shekyl_crypto_pq::account::{account_from_seed, rederive_account};
+use shekyl_crypto_pq::tx_key_store::TxKeyStoreKeys;
 use shekyl_crypto_pq::wallet_envelope::{CapabilityContent, EXPECTED_CLASSICAL_ADDRESS_BYTES};
+use shekyl_engine_file::paths::txkeys_path_from;
+use shekyl_engine_file::tx_key_store::{Leftover, TxKeyStoreFile};
 use shekyl_engine_file::{
     CreateParams as FileCreateParams, OpenOutcome, SafetyOverrides, WalletFile,
 };
@@ -78,6 +81,23 @@ impl Engine<SoloSigner> {
         // behind, and only checked keys reach `assemble`.
         let blob = check_spend_key(blob)?;
 
+        // The keys of the wallet's sends are sealed under keys derived from
+        // the seed and the network, derived once here (rule 30) and moved
+        // into the key owner. A transaction-key file already under this
+        // name is kept only when it is this wallet's: a restore from the
+        // seed then proves the sends it holds. Any other refuses the create
+        // and is named, never deleted or renamed (Rick, 2026-12-29).
+        let tx_key_store = TxKeyStoreKeys::derive(&master_seed_64, network);
+        match TxKeyStoreFile::leftover(&txkeys_path_from(base_path), &tx_key_store) {
+            Ok(Leftover::None) => {}
+            Ok(Leftover::ThisWallets) => tracing::info!(
+                file = "tx-keys",
+                "a transaction-key file of this wallet's seed is kept: the sends it holds \
+                 can be proven"
+            ),
+            Err(cause) => return Err(OpenError::TxKeysLeftover { cause }),
+        }
+
         // The envelope stores (and AAD-commits, and KEK-binds) the 65-byte
         // `version ‖ spend ‖ view` PREFIX of the classical bytes — the
         // `msg_sign_pk` tail is deterministic from the same seed and adds
@@ -140,6 +160,7 @@ impl Engine<SoloSigner> {
             file,
             blob,
             &master_seed_64,
+            tx_key_store,
             initial_ledger,
             indexes,
             daemon,
@@ -260,6 +281,7 @@ impl Engine<SoloSigner> {
             file,
             blob,
             &inputs.master_seed_64,
+            TxKeyStoreKeys::derive(&inputs.master_seed_64, network),
             ledger,
             indexes,
             daemon,

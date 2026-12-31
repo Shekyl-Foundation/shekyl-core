@@ -754,9 +754,9 @@ public-bytes entries across six files with per-entry rationale.
 
 **Status: Landed.** Module
 [`rust/shekyl-engine-state/src/invariants.rs`](../rust/shekyl-engine-state/src/invariants.rs)
-owns the closed set of five cross-block invariants, each with a
+owns the closed set of cross-block invariants, each with a
 stable machine-readable name constant
-(`INV_TIP_NOT_BELOW_TRANSFER`, `INV_TX_KEYS_NO_ORPHANS`,
+(`INV_TIP_NOT_BELOW_TRANSFER`,
 `INV_SUBADDRESS_REGISTRY_DENSE`, `INV_REORG_TRAIL_MONOTONIC`,
 `INV_SPENT_STATE_CONSISTENT`). `WalletLedgerError::InvariantFailed
 { invariant: &'static str, detail: String }` is the new error
@@ -784,7 +784,7 @@ version gates, and once in every `save_state` path before atomic write.
 | #   | Stable name                          | Check                                                                                                                                                                                               | Why it matters                                                               |
 |-----|--------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------|
 | I-1 | `tip-height-not-below-transfer`      | `ledger.tip.synced_height >= max(ledger.transfers[*].block_height)` (the scan pointer lives on `LedgerBlock`, not `SyncStateBlock`)                                                                 | Scanner height must not regress below observed outputs                       |
-| I-2 | `tx-keys-no-orphans`                 | Every tx-hash key in `tx_meta.tx_keys` must appear in `ledger.transfers[*].tx_hash`, `tx_meta.scanned_pool_txs`, or `sync_state.pending_tx_hashes` (tx-meta is keyed by tx-hash, not transfer index) | No orphan per-tx secret keys                                                 |
+| I-2 | `tx-keys-no-orphans` (retired)       | Retired 2026-12-29 (Rick): the ledger holds no send key; the keys are in the key actor's own `.wallet.txkeys` file, which never drops a record (`WALLET_FILE_FORMAT_V1.md` §3.1) | —                                                                            |
 | I-3 | `subaddress-registry-dense`          | For every major account `m` present in `bookkeeping.subaddress_registry`, the minor set is contiguous between its observed min and max (no holes)                                                   | Holes mean the design invariant "subaddresses are not deleted" was violated  |
 | I-4 | `reorg-trail-monotonic`              | `ledger.reorg_blocks.blocks` is strictly ascending by height, no duplicate heights, and the tail height is ≤ `ledger.tip.synced_height` (reorg trail lives on `LedgerBlock`)                        | Reorg window cannot run past the tip nor be internally inconsistent          |
 | I-5 | `spent-state-consistent`             | Per transfer: `spent ⇔ spent_height.is_some() ∧ key_image.is_some()`; `!spent ⇒ spent_height.is_none()`; no two transfers share the same `Some(key_image)`                                          | Cross-transfer spent-state consistency without a separate `spent_images` set |

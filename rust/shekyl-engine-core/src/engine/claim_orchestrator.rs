@@ -147,10 +147,6 @@ pub(crate) enum ClaimOrchestrationError {
     /// or a reward that does not cover the claim's own fee.
     #[error(transparent)]
     Shape(EmissionClaimError),
-    /// The OS's random source failed while drawing the claim's transaction
-    /// key; nothing was assembled.
-    #[error(transparent)]
-    Randomness(#[from] shekyl_crypto_pq::tx_key::RandomnessUnavailable),
     /// The daemon reports it is still synchronizing (`WSS-Q14`), so the
     /// record it would answer with is not a settled view of the chain.
     ///
@@ -448,7 +444,6 @@ async fn build_claim(
             operands,
             tree_ctx,
             estimates,
-            tx_key: shekyl_crypto_pq::TxKey::random()?,
         })
         .await
         .map_err(|e| -> ClaimOrchestrationError {

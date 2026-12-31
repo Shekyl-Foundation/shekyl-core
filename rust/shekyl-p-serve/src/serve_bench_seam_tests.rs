@@ -32,8 +32,8 @@ use super::invariant::{CountingProvider, CountingSigner, Signs};
 use super::{
     filler, good_get_shard_0, good_header, header_at, header_line, is_refusal_trailer,
     parse_served, prehead_in_memory, read_and_fold_in_memory, request_raw, serve_one_in_memory,
-    InMemoryServe, PServeEndpoint, ANCHOR_HASH, IN_GATE_ANCHOR, NONCE, OWN_HEIGHT,
-    RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
+    InMemoryServe, ANCHOR_HASH, IN_GATE_ANCHOR, NONCE, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN,
+    WRITE_CHUNK_BYTES,
 };
 use crate::countersign::PassSigner;
 use crate::provider::ShardProvider;
@@ -54,13 +54,12 @@ async fn over_the_wire(
 ) -> (Vec<u8>, Cost, Arc<CountingSigner>) {
     let provider = CountingProvider::new(body.to_vec());
     let signer = CountingSigner::that(signs);
-    let ep = PServeEndpoint::bind(
+    let ep = crate::test_support::bind(
         Arc::clone(&provider) as Arc<dyn ShardProvider>,
         Arc::clone(&signer) as Arc<dyn PassSigner>,
     )
-    .await
-    .expect("bind");
-    let response = request_raw(ep.addr(), head).await;
+    .await;
+    let response = request_raw(ep.target(), head).await;
     let cost = Cost {
         opens: provider.opens(),
         reads: provider.reads(),

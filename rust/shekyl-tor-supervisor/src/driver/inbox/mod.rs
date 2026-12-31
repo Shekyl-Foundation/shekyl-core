@@ -45,6 +45,8 @@ use std::sync::{Arc, Mutex, Weak};
 
 use crate::{ProbeArrival, Said, TorDeath};
 use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
+#[cfg(unix)]
+use shekyl_tor_control_client::control::PortLinePath;
 use shekyl_tor_control_client::control::{
     BootstrapState, ControlReply, EventSink, Fed, EVENT_QUEUE_EVENTS,
 };
@@ -99,11 +101,29 @@ pub(super) enum Left {
     Reply(super::requests::Answer),
 }
 
+/// Where the onion's port forwards to: the zone host's listener, which
+/// the driver holds once it is bound and every publish reads back
+/// (`SERVE_TARGET_SOCKET.md` §4.7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Forward {
+    /// A loopback TCP listener: the daemon's P2P onion, and the serving
+    /// host on Windows. [`OnionPort::loopback`] still refuses any other
+    /// address at the publish.
+    ///
+    /// [`OnionPort::loopback`]: shekyl_tor_control_client::control::OnionPort::loopback
+    Loopback(SocketAddr),
+    /// The serving host's Unix socket on Linux, macOS and FreeBSD
+    /// (`SH-4`). The host keeps the socket and its path for as long as it
+    /// serves; a respawned Tor reads the same path back from the driver.
+    #[cfg(unix)]
+    Unix(PortLinePath),
+}
+
 /// The cell: the value the loop has not taken yet, or nothing.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Changed {
     /// The zone host's forward listener, once bound.
-    pub(super) forward: Option<SocketAddr>,
+    pub(super) forward: Option<Forward>,
 }
 
 /// What the loop and every producer share.
@@ -160,7 +180,7 @@ pub struct Owner {
 
 impl Owner {
     /// The forward listener is bound.
-    pub fn forward(&self, at: SocketAddr) {
+    pub fn forward(&self, at: Forward) {
         self.shared.set(|cells| cells.forward = Some(at));
     }
 

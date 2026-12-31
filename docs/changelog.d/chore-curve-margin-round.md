@@ -1,0 +1,1 @@
+- Mainnet genesis requires a curve ruling. The address layout is provisional, and the four counted stressnet weeks and leaf audit await the launch proof choice (CMV-Q1, CMV-Q4, 2026-12-30).

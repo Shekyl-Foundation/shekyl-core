@@ -49,6 +49,8 @@ shekyl-wire = { path = "../shekyl-wire" }
 shekyl-archival-retention = { path = "../shekyl-archival-retention" }
 
 [features]
+# Full-table validation of post-settlement state by scenario and forge tests (CVP-D6).
+settlement-audit = []
 
 [lints]
 workspace = true

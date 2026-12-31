@@ -17,8 +17,11 @@
 //! job, and this stands in for that proxy. The name the client sends is not
 //! resolved.
 //!
-//! The types a caller has to name are re-exported. A proving test then
-//! dev-depends on this crate and not on either end.
+//! The client's types a caller has to name are re-exported. The caller
+//! binds the endpoint itself, at a place of its own (`ServePlace`): a test
+//! through `shekyl_p_serve::test_support`, which is test-only and enabled
+//! on the test's own dev edge. This crate's library uses the endpoint's
+//! production surface alone.
 
 #![forbid(unsafe_code)]
 
@@ -27,7 +30,7 @@ use std::sync::Arc;
 
 use shekyl_archival_retention::{PASS_ANCHOR_HASH_LEN, PASS_NONCE_LEN};
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
-use shekyl_p_serve::{PassSigner, ProviderError, ShardBody, ShardProvider};
+use shekyl_p_serve::{ProviderError, ShardBody, ShardProvider};
 use shekyl_socks::accept_userpass;
 use shekyl_types::{ArchivalLength, BlockHeight, ShardId, TxHash, SHARD_LENGTH};
 use shekyl_wire::shard_frame::{encode_frame, rows_of, FrameTx};
@@ -39,7 +42,7 @@ pub use shekyl_p_fetch::{
     DiscardTxs, ExpectedShard, FetchError, FetchTarget, PFetchClient, RequestHeader,
     ServingEndpoint, Timeouts, TxSink, VerifiedShard, VerifiedTx,
 };
-pub use shekyl_p_serve::PServeEndpoint;
+pub use shekyl_p_serve::{PServeEndpoint, ServeTarget};
 
 const SOCKS_VERSION: u8 = 0x05;
 const CMD_CONNECT: u8 = 0x01;
@@ -62,7 +65,7 @@ const FIXTURE_ANCHOR_HASH_BYTE: u8 = 0x5a;
 /// takes.
 const UNRESOLVED_ENDPOINT: [u8; 32] = [0x42; 32];
 
-/// The shard [`endpoint_and_client`] is usually asked to hold.
+/// The shard [`one_shard`] is usually asked to hold.
 ///
 /// Callers pass it so a second id (`FIXTURE_SHARD_ID + 1`) is a miss against
 /// the same endpoint. The value itself is not a protocol constant.
@@ -167,26 +170,45 @@ impl ShardProvider for OneShard {
     }
 }
 
-/// Bind `signer` over `body` at `shard_id`, and a client aimed at that
-/// endpoint through a SOCKS5 no-auth shim.
+/// A provider that holds `body` at `shard_id` and nothing else.
+///
+/// The caller binds the endpoint over it, at a place of the caller's own:
+/// a test through `shekyl_p_serve::test_support` on its own dev edge. This
+/// crate builds no place, as it mints no key.
+#[must_use]
+pub fn one_shard(shard_id: u64, body: Arc<[u8]>) -> Arc<dyn ShardProvider> {
+    Arc::new(OneShard { shard_id, body })
+}
+
+/// A client aimed at `endpoint` through a SOCKS5 no-auth shim, which
+/// connects to the endpoint as the host's Tor does.
 ///
 /// # Panics
 ///
-/// Panics if the endpoint or the shim cannot bind a loopback port. Both
-/// are local and free; a failure is a broken test host.
-pub async fn endpoint_and_client(
-    shard_id: u64,
-    body: Arc<[u8]>,
-    signer: Arc<dyn PassSigner>,
-    timeouts: Timeouts,
-) -> (PServeEndpoint, PFetchClient) {
-    let provider = Arc::new(OneShard { shard_id, body });
-    let endpoint = PServeEndpoint::bind(provider, signer)
-        .await
-        .expect("bind serving endpoint");
-    let proxy = spawn_forwarder(endpoint.addr()).await;
-    let client = PFetchClient::with_timeouts(proxy, timeouts);
-    (endpoint, client)
+/// Panics if the shim cannot bind a loopback port.
+pub async fn client_for(endpoint: &PServeEndpoint, timeouts: Timeouts) -> PFetchClient {
+    client_through(endpoint.target().clone(), timeouts).await
+}
+
+/// Where the shim tunnels each CONNECT.
+#[derive(Debug, Clone)]
+pub enum Upstream {
+    /// A bound serving endpoint, connected to as its Tor does.
+    Serve(ServeTarget),
+    /// A TCP listener a test put in front of an endpoint.
+    Tcp(SocketAddr),
+}
+
+impl From<ServeTarget> for Upstream {
+    fn from(target: ServeTarget) -> Self {
+        Self::Serve(target)
+    }
+}
+
+impl From<SocketAddr> for Upstream {
+    fn from(addr: SocketAddr) -> Self {
+        Self::Tcp(addr)
+    }
 }
 
 /// A client aimed at `target` through the SOCKS5 shim: whatever listens
@@ -197,7 +219,7 @@ pub async fn endpoint_and_client(
 /// # Panics
 ///
 /// Panics if the shim cannot bind a loopback port.
-pub async fn client_through(target: SocketAddr, timeouts: Timeouts) -> PFetchClient {
+pub async fn client_through(target: impl Into<Upstream>, timeouts: Timeouts) -> PFetchClient {
     PFetchClient::with_timeouts(spawn_forwarder(target).await, timeouts)
 }
 
@@ -210,7 +232,8 @@ pub async fn client_through(target: SocketAddr, timeouts: Timeouts) -> PFetchCli
 /// # Panics
 ///
 /// Panics if the shim cannot bind a loopback port.
-pub async fn spawn_forwarder(target: SocketAddr) -> SocketAddr {
+pub async fn spawn_forwarder(target: impl Into<Upstream>) -> SocketAddr {
+    let target = target.into();
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind socks shim");
@@ -220,25 +243,45 @@ pub async fn spawn_forwarder(target: SocketAddr) -> SocketAddr {
             let Ok((client, _)) = listener.accept().await else {
                 return;
             };
-            tokio::spawn(tunnel(client, target));
+            tokio::spawn(tunnel(client, target.clone()));
         }
     });
     proxy
 }
 
-async fn tunnel(mut client: TcpStream, target: SocketAddr) {
+async fn tunnel(mut client: TcpStream, target: Upstream) {
     if handshake(&mut client).await.is_err() {
         return;
     }
-    let Ok(mut upstream) = TcpStream::connect(target).await else {
-        return;
-    };
     // Either side closing ends the conversation. The client has already
     // classified the exchange; the shim has nothing further to report.
-    match tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
-        Ok((_from_client, _from_upstream)) => {}
-        Err(_error) => {}
+    match target {
+        Upstream::Serve(target) => {
+            let Ok(mut upstream) = connect(&target).await else {
+                return;
+            };
+            let _copied = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        }
+        Upstream::Tcp(addr) => {
+            let Ok(mut upstream) = TcpStream::connect(addr).await else {
+                return;
+            };
+            let _copied = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+        }
     }
+}
+
+/// Connect to `target` as the host's Tor does: its Unix socket on a Unix
+/// system, its loopback port on Windows.
+#[cfg(unix)]
+async fn connect(target: &ServeTarget) -> std::io::Result<tokio::net::UnixStream> {
+    tokio::net::UnixStream::connect(target.path()).await
+}
+
+/// See the Unix form.
+#[cfg(windows)]
+async fn connect(target: &ServeTarget) -> std::io::Result<TcpStream> {
+    TcpStream::connect(target.addr()).await
 }
 
 /// Accept the persona greeting and a CONNECT, and answer success with a

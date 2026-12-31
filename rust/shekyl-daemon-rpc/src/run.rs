@@ -49,10 +49,13 @@ pub(crate) fn daemon_rpc_budget() -> RuntimeBudget {
 /// A running server: its level-triggered stop signal, its runtime, its
 /// serve task, and the owner's socket with its watch.
 pub struct Running {
+    /// Declared before the runtime, so a `Running` dropped without
+    /// [`Self::stop`] removes the owner's socket before the runtime closes
+    /// its listener.
+    owner: Option<Owner>,
     shutdown: watch::Sender<bool>,
     rt: Pool,
     serve: tokio::task::JoinHandle<()>,
-    owner: Option<Owner>,
     /// A service's published rendezvous record; dropped first on stop.
     service_rendezvous: Option<crate::channel::rendezvous::ServiceRendezvous>,
     /// A service's data directory, whose console leg is removed on stop.
@@ -407,14 +410,13 @@ pub fn start(
     let (shutdown, shutdown_rx) = watch::channel(false);
     let (owner, owner_listener) = match owner {
         Some(socket) => {
-            let (listener, rendezvous) = socket.into_parts();
             // Into this runtime before the start returns, so the start's
             // `Ok` means the owner's leg will be served: the daemon writes
-            // its ready line on that `Ok` (IG-Q106). A refusal drops the
-            // rendezvous, which removes the socket.
-            let listener = {
+            // its ready line on that `Ok` (IG-Q106). A refusal removes the
+            // socket.
+            let (listener, rendezvous) = {
                 let _runtime = rt.enter();
-                crate::owner::serve_ready(listener)
+                socket.serve()
             }
             .map_err(|e| format!("the owner's socket could not be served: {e}"))?;
             let (watch_stop, watch_rx) = watch::channel(false);

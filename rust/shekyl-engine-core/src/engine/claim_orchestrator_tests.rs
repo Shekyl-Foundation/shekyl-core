@@ -232,13 +232,12 @@ mod end_to_end {
     /// mis-paired paths to records refuses here.
     #[tokio::test(flavor = "multi_thread")]
     async fn orchestrated_claim_assembles_and_verifies_over_a_real_tree() {
-        // Fixture chain: count 30_001 (tip 30_000) — settled epoch 3,
-        // epoch 2 past its close by exactly one count (the strict-
-        // finalization earliest), matching the decode fixture's shape.
-        let chain_height = 30_001u64;
-        let tip = chain_height - 1;
+        // The slash pass has committed the row the wallet reads.
+        let member = snapshot(2);
+        let tip = member.clock().settling_height().to_raw();
+        let chain_height = tip + 1;
         let owned_block = 100u64;
-        let source = source_at_count(chain_height, vec![], vec![snapshot(2)]);
+        let source = source_at_count(chain_height, vec![], vec![member]);
 
         let stake = spawn_over(&[0], &[], None);
         let keys = derive_bundle(0);
@@ -403,8 +402,9 @@ mod end_to_end {
         // A persona with no coin of its own. With its one settled epoch
         // already claimed there is nothing to claim, and it says so; with
         // that epoch open, the missing pair is the refusal.
-        for (claimed, open) in [(vec![2], false), (vec![], true)] {
-            let source = source_at_count(chain_height, claimed, vec![snapshot(2)]);
+        for (claimed, member_views) in [(vec![2], vec![]), (vec![], vec![snapshot(2)])] {
+            let open = !member_views.is_empty();
+            let source = source_at_count(chain_height, claimed, member_views);
             let err = orchestrate_emission_claim(
                 &ClaimSourceDaemon::synced(Arc::new(source_json(&source))),
                 PSlot::from_raw(0),

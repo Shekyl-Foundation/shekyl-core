@@ -20,12 +20,13 @@ use shekyl_archival_retention::{
 };
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use shekyl_p_loopback::{
-    client_through, endpoint_and_client, fixture_body, fixture_expectation, FIXTURE_SHARD_ID,
+    client_for, client_through, fixture_body, fixture_expectation, one_shard, FIXTURE_SHARD_ID,
 };
+use shekyl_p_serve::test_support;
 use shekyl_p_serve::{PassSigner, TestReceiptKeySigner};
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, PCanonicalId, ShardId};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 
 use super::*;
 use crate::outcome::ReadKey;
@@ -155,13 +156,12 @@ async fn a_receipt_endpoint_answers_a_pass_the_verifier_opens() {
         OWN_HEIGHT,
     )));
     let key = signer.public_key().clone();
-    let (_endpoint, client) = endpoint_and_client(
-        FIXTURE_SHARD_ID,
-        fixture_body(),
+    let endpoint = test_support::bind(
+        one_shard(FIXTURE_SHARD_ID, fixture_body()),
         signer as Arc<dyn PassSigner>,
-        timeouts(),
     )
     .await;
+    let client = client_for(&endpoint, timeouts()).await;
     let scheduler = FetchScheduler::new(
         Arc::new(Facts),
         Arc::new(Holders(another_receipt_key())),
@@ -258,7 +258,9 @@ fn a_failure_with_no_exchange_is_stall_class() {
 
 /// A listener in front of `target` that records the request head of every
 /// connection, then forwards the conversation.
-async fn tap(target: std::net::SocketAddr) -> (std::net::SocketAddr, Arc<Mutex<Vec<Vec<u8>>>>) {
+async fn tap(
+    target: shekyl_p_serve::ServeTarget,
+) -> (std::net::SocketAddr, Arc<Mutex<Vec<Vec<u8>>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind tap");
     let addr = listener.local_addr().expect("tap address");
     let heads = Arc::new(Mutex::new(Vec::new()));
@@ -269,6 +271,7 @@ async fn tap(target: std::net::SocketAddr) -> (std::net::SocketAddr, Arc<Mutex<V
                 return;
             };
             let seen = Arc::clone(&seen);
+            let target = target.clone();
             tokio::spawn(async move {
                 let mut head = Vec::new();
                 let mut byte = [0u8; 1];
@@ -279,7 +282,7 @@ async fn tap(target: std::net::SocketAddr) -> (std::net::SocketAddr, Arc<Mutex<V
                     head.push(byte[0]);
                 }
                 seen.lock().expect("tap log").push(head.clone());
-                let Ok(mut upstream) = TcpStream::connect(target).await else {
+                let Ok(mut upstream) = test_support::connect(&target).await else {
                     return;
                 };
                 if upstream.write_all(&head).await.is_err() {
@@ -305,14 +308,12 @@ async fn a_challenge_read_and_an_organic_read_differ_only_in_the_nonce() {
         OWN_HEIGHT,
     )));
     let key = signer.public_key().clone();
-    let (endpoint, _direct) = endpoint_and_client(
-        FIXTURE_SHARD_ID,
-        fixture_body(),
+    let endpoint = test_support::bind(
+        one_shard(FIXTURE_SHARD_ID, fixture_body()),
         signer as Arc<dyn PassSigner>,
-        timeouts(),
     )
     .await;
-    let (tapped, heads) = tap(endpoint.addr()).await;
+    let (tapped, heads) = tap(endpoint.target().clone()).await;
     let client = client_through(tapped, timeouts()).await;
     let scheduler = FetchScheduler::new(
         Arc::new(Facts),

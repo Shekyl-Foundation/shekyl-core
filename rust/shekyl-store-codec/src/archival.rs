@@ -64,12 +64,12 @@
 
 use shekyl_types::archival::{
     BadInterval, BlockDraws, BondRecord, DrawableDigest, FirstPayingHeight, HeldShard, Holdings,
-    HoldingsError, HoldingsKind, IssuedDigest, IssuedDraw, RMarket, ReceiptSignPk, SettlementRow,
-    SettlementRowError, SigmaWorkMilli, SlashLogEntry, SlashedHolding, SupportCarryAfter,
-    SupportCarryError, SupportCount, SupportIssued, SupportRow, SupportSeats, BLOCK_DRAWS_LEN,
-    DRAWABLE_DIGEST_LEN, ISSUED_DIGEST_LEN, MAX_BOND_BAD_INTERVALS, MAX_BOND_KEY_BYTES,
-    MAX_CLAIMED_EPOCH_ENTRIES, MAX_CLAIM_AGE_W_EPOCHS, MAX_HOLDINGS_SHARDS, RECEIPT_SIGN_PK_LEN,
-    SETTLEMENT_ROW_LEN,
+    HoldingsError, HoldingsKind, IssuedDigest, IssuedDraw, RMarket, ReceiptSignPk, ServedCount,
+    ServedCountError, SettlementRow, SettlementRowError, SigmaWorkMilli, SlashLogEntry,
+    SlashedHolding, SupportCarryAfter, SupportCarryError, SupportCount, SupportIssued, SupportRow,
+    SupportSeats, BLOCK_DRAWS_LEN, DRAWABLE_DIGEST_LEN, ISSUED_DIGEST_LEN, MAX_BOND_BAD_INTERVALS,
+    MAX_BOND_KEY_BYTES, MAX_CLAIMED_EPOCH_ENTRIES, MAX_CLAIM_AGE_W_EPOCHS, MAX_HOLDINGS_SHARDS,
+    RECEIPT_SIGN_PK_LEN, SETTLEMENT_ROW_LEN,
 };
 use shekyl_types::{BlockHeight, ExitOutputsHash, PCanonicalId, SettlementEpoch, ShardId};
 use shekyl_units::AtomicUnits;
@@ -246,6 +246,36 @@ impl Canonical for RMarket {
         u64::decode(bytes)
             .map(Self::from_raw)
             .map_err(|e| e.in_codec(Self::NAME))
+    }
+}
+
+/// `archival_market_member`'s value (`CLAIM_VERIFY_PERSONA_VIEW.md`
+/// CVP-D2): the member's count of Served rows at the epoch, two bytes
+/// little-endian, the type's own width. Zero is the absent row and a count
+/// above `MAX_HOLDINGS_SHARDS` names no holdings, so both are refused.
+impl Canonical for ServedCount {
+    const NAME: &'static str = "served_count";
+    const FIXED_WIDTH: Option<usize> = Some(2);
+
+    fn encode_into(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.get().to_le_bytes());
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
+        let raw: [u8; 2] = bytes.try_into().map_err(|_| CodecError::Length {
+            codec: Self::NAME,
+            expected: 2,
+            actual: bytes.len(),
+        })?;
+        Self::new(u64::from(u16::from_le_bytes(raw))).map_err(|e| CodecError::Invalid {
+            codec: Self::NAME,
+            reason: match e {
+                ServedCountError::Zero => "a member has at least one Served row",
+                ServedCountError::TooMany { .. } => {
+                    "more Served rows than a holdings descriptor names"
+                }
+            },
+        })
     }
 }
 

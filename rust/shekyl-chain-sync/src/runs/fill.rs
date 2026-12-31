@@ -37,6 +37,22 @@
 //! left, or the entry finds the block short more than [`MAX_ROUNDS`]
 //! times, the fill ends and the body planner fetches the block like any
 //! body this node does not hold.
+//!
+//! **A silent announcer does not keep the block from its holders** (#2140's
+//! follow-up, Rick 2026-12-29). While a fill lasts, its block stays out of
+//! the batched body span ([`Reach::Announcers`] and [`Reach::Holders`]
+//! alike), so the blocks below it are sourced as they were. When the last
+//! 2009 has gone unanswered for [`ASK_ANOTHER_AFTER`] and every announcer
+//! left has been asked (full places alone do not count), the reach widens
+//! to [`Reach::Holders`] for as long as the fill lasts. The planner then
+//! fetches that block alone, its own 2013, from a session that holds it
+//! and has no 2009 out for it, while the 2009 stays out. One span a call:
+//! the batch when it has a source, and otherwise the holder's block. The
+//! fill ends when a full copy is kept on the entry's side. A skeleton, a
+//! copy the entry's side does not keep, or one that only joins a wait
+//! already under way, leaves the fill and its 2009s in place. A 2009 is not sent to a session that did not announce the
+//! block: one that does not hold it closes the asker
+//! (`MissingTxsRefused::UnknownBlock`), where a 2013 comes back missed.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -66,6 +82,20 @@ pub const ASKED_MOST: usize = 3;
 /// The most of those inbound sessions may hold: one place is kept for an
 /// outbound session, and stays empty until one announces the block.
 pub const ASKED_INBOUND_MOST: usize = ASKED_MOST - 1;
+
+/// Who may deliver a fill's block. It only widens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// Its announcers, by 2009. The body planner leaves the block alone,
+    /// and a 2013 answer for it is dropped without fault.
+    Announcers,
+    /// Its announcers, and any session that holds it, by its own 2013: the
+    /// last 2009 went unanswered for [`ASK_ANOTHER_AFTER`], and every
+    /// announcer left had been asked. The block stays out of the batched
+    /// span. The fill ends when a full copy of that 2013 is kept on the
+    /// entry's side.
+    Holders,
+}
 
 /// Where a fill is, and what ends it.
 pub(crate) enum Stage<K> {
@@ -113,6 +143,8 @@ pub(crate) struct Fill<K> {
     /// session goes.
     pub(crate) out: Vec<Request<K>>,
     pub(crate) stage: Stage<K>,
+    /// Who may deliver the block.
+    pub(crate) reach: Reach,
     /// The times the entry found the block short.
     pub(crate) rounds: u8,
 }
@@ -126,8 +158,31 @@ impl<K: Copy + Ord> Fill<K> {
             announcers: vec![session],
             out: Vec::new(),
             stage: Stage::WithEntry { session },
+            reach: Reach::Announcers,
             rounds: 0,
         }
+    }
+
+    /// Whether the body planner leaves the block to its announcers: a 2013
+    /// answer is dropped, and no holder is asked.
+    pub(crate) const fn reserves(&self) -> bool {
+        matches!(self.reach, Reach::Announcers)
+    }
+
+    /// Whether `session` has a 2009 out for the block, of any round.
+    pub(crate) fn asks(&self, session: K) -> bool {
+        self.out.iter().any(|request| request.session == session)
+    }
+
+    /// Whether the reach may widen: it has not, and every announcer left
+    /// has a 2009 out. An announcer the places keep waiting is still to be
+    /// asked, so full places do not widen it.
+    fn may_widen(&self) -> bool {
+        self.reserves()
+            && self
+                .announcers
+                .iter()
+                .all(|announcer| self.asks(*announcer))
     }
 
     /// `session` announced the block too.
@@ -350,6 +405,11 @@ where
                 } else {
                     self.fills.remove(&block);
                 }
+            } else if fill.may_widen() {
+                // The last 2009 has gone unanswered for the stagger and every
+                // announcer left has been asked: a session that holds the
+                // block may deliver it, in a 2013 the planner sends this step.
+                fill.reach = Reach::Holders;
             }
             return;
         };
@@ -378,9 +438,31 @@ where
         });
     }
 
+    /// Whether `hash` is a fill the body planner still leaves to its
+    /// announcers. A block no fill holds is not.
+    pub(in crate::runs) fn fill_reserves(&self, hash: BlockHash) -> bool {
+        self.fills.get(&hash).is_some_and(Fill::reserves)
+    }
+
+    /// Whether `hash` is a fill a holder may deliver, on its own 2013.
+    pub(in crate::runs) fn open_to_holders(&self, hash: BlockHash) -> bool {
+        self.fills.get(&hash).is_some_and(|fill| !fill.reserves())
+    }
+
+    /// A full copy of `hash` was stored for the entry. A fill that had
+    /// widened to holders ends; its 2009s are left to expire, and a late
+    /// reply changes nothing. A copy that only joined a wait already under
+    /// way is not this: that copy was not stored. A fill still reserved to
+    /// its announcers, and a block no fill holds, are left as they are.
+    pub(in crate::runs) fn kept_from_holder(&mut self, hash: BlockHash) {
+        if self.open_to_holders(hash) {
+            self.fills.remove(&hash);
+        }
+    }
+
     /// Arm a wake at the earliest time an asked fill may ask another
-    /// announcer, when one is there to be asked and no wake as early is
-    /// armed. The wake carries the session of a 2009 out for that block;
+    /// announcer, when one is there to be asked, or widen its reach, when
+    /// none is, and no wake as early is armed. The wake carries the session of a 2009 out for that block;
     /// the owner delivers it whether or not that session is still open.
     fn arm_fill_wake(&mut self, out: &mut Vec<Command<K>>) {
         let peers = &self.peers;
@@ -389,8 +471,11 @@ where
             .values()
             .filter_map(|fill| match &fill.stage {
                 Stage::Asked { last, .. } => {
-                    fill.next_to_ask(peers)?;
-                    let session = fill.current().next()?.session;
+                    // Another announcer to ask, or the reach to widen.
+                    if fill.next_to_ask(peers).is_none() && !fill.may_widen() {
+                        return None;
+                    }
+                    let session = fill.out.first()?.session;
                     Some((last.checked_add(ASK_ANOTHER_AFTER)?, session))
                 }
                 Stage::WithEntry { .. } | Stage::Dropped | Stage::Short { .. } => None,
