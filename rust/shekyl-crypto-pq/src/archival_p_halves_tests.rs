@@ -307,6 +307,58 @@ fn the_halves_are_the_wallets_bundle() {
             ))
             .public_bytes()
         );
+        // The hedge key the staking service holds from the block is the
+        // one the wallet's own derivation builds (Rick, 2026-12-29).
+        assert_eq!(
+            custody.hedge_key().key().as_bytes(),
+            bundle.custody.hedge_key().key().as_bytes()
+        );
+    }
+}
+
+/// Two slots of one wallet hedge under two keys, and neither is the
+/// wallet's own hedge key.
+#[test]
+fn each_persona_hedges_under_its_own_key() {
+    let seed = [0x5a; MASTER_SEED_BYTES];
+    let net = Network::Regtest;
+    let key_of = |p_slot| {
+        let (custody_block, _) = derive_persona_handoff(
+            &seed,
+            &derive_exit_keys(&seed, net, p_slot).expect("exit keys derive"),
+            &derive_slot_claim_anchors(&seed, net, p_slot),
+        )
+        .expect("handoff");
+        *PersonaCustodyKeys::from_seeds(&custody_block)
+            .expect("custody")
+            .hedge_key()
+            .key()
+            .as_bytes()
+    };
+    let wallet = *crate::tx_seed_hedge::TxSeedHedgeKey::derive(&seed, net)
+        .key()
+        .as_bytes();
+    assert_ne!(key_of(0), key_of(1));
+    assert_ne!(key_of(0), wallet);
+}
+
+/// A persona's hedge key is the oracle's: from the wide spend seed under
+/// `salt_for` and `shekyl/persona-tx-seed-hedge-key-v1`
+/// (`TX_SEED_HEDGE_V1.json`'s `persona_vectors`).
+#[test]
+fn a_persona_hedge_key_matches_the_oracle() {
+    let file = vectors(include_str!(
+        "../../../docs/test_vectors/TX_SEED_HEDGE_V1.json"
+    ));
+    let pinned = file["persona_vectors"].as_array().expect("persona_vectors");
+    assert!(!pinned.is_empty(), "the file pins no persona vector");
+    for (n, v) in pinned.iter().enumerate() {
+        let (custody, _, _) = halves_from_blocks(v);
+        assert_eq!(
+            hex::encode(custody.hedge_key().key().as_bytes()),
+            v["hedge_key_hex"].as_str().expect("hedge_key_hex"),
+            "persona vector {n}"
+        );
     }
 }
 
