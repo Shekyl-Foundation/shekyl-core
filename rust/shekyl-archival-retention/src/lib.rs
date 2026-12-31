@@ -128,14 +128,13 @@ pub use claimed_epochs::{
     MAX_CLAIMED_EPOCH_ENTRIES,
 };
 pub use consensus_state::{
-    as_of_e_served_work, connecting_epoch, credited_work_milli, epoch_close_compute,
-    epoch_close_due_at_height, epoch_close_height, good_through, last_settled_epoch_as_of_parent,
-    prune_below_epoch_at_height, r_market_count, settlement_epoch_at_height,
-    settlement_epoch_last_block, settlement_epoch_open_height, shard_age_milli,
-    shard_contribution_micro, shard_work_micro, sigma_work_milli, BadInterval,
-    CreditIndexOutOfRange, CreditPair, EpochCloseBond, EpochCloseInputs, EpochCloseResult,
-    EpochCloseShard, ServeCreditRow, ServedWork, SettlementEpochBlocks, SettlementSchedule,
-    ShardClose, ShardCloseWire, FOUNDATION_EXCLUDED_FROM_MARKET,
+    connecting_epoch, credited_work_milli, epoch_close_due_at_height, epoch_close_height,
+    good_through, last_settled_epoch_as_of_parent, prune_below_epoch_at_height, r_market_count,
+    settle_epoch, settlement_epoch_at_height, settlement_epoch_last_block,
+    settlement_epoch_open_height, shard_age_milli, sigma_work_milli, BadInterval, EpochClock,
+    EpochTerms, EpochViewError, PersonaEpochView, PersonaShard, ServeCreditRow, SettleError,
+    SettledEpoch, SettlementEpochBlocks, SettlementSchedule, ShardClose, ShardCloseWire, WorkMilli,
+    FOUNDATION_EXCLUDED_FROM_MARKET,
 };
 pub use conservation::{verify_conservation_snapshot, ConservationError, ConservationSnapshot};
 pub use constants::{
@@ -155,11 +154,10 @@ pub use drawable_epoch::{
 pub use drawable_pair::DrawablePair;
 pub use emission_kat_shape::{EmissionKatShape, EMISSION_KAT_SHAPE};
 pub use emission_verify::{
-    claimant_reward_share, emission_vin_verify, emission_vin_verify_auth,
-    emission_vin_verify_backing, emission_vin_verify_claims, emission_vin_verify_claims_under,
-    epoch_is_before_join, AuthVerified, BackingVerified, ClaimantBondRecord, ClaimantShare,
-    ClaimantShareError, ClaimsVerified, EmissionEpochSource, EmissionVerified,
-    EmissionVerifyContext, EmissionVerifyError,
+    emission_vin_verify, emission_vin_verify_auth, emission_vin_verify_backing,
+    emission_vin_verify_claims, emission_vin_verify_claims_under, verify_claim_window,
+    verify_persona_auth, AuthVerified, BackingVerified, ClaimantBondRecord, ClaimsVerified,
+    EmissionVerified, EmissionVerifyContext, EmissionVerifyError, PersonaAuthVerified,
 };
 pub use pass_anchor::{
     anchor_depth_covers_response_window, pass_countersignature_message, pass_delivery_digest,

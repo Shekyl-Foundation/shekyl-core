@@ -31,10 +31,7 @@
 
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_archival_retention::{
-    claim_window_floor, claimant_reward_share, epoch_close_compute, good_through,
-    shard_contribution_micro, CreditPair, EmissionEpochSource, EpochCloseBond, EpochCloseInputs,
-    EpochCloseShard, ShardClose, ShardWorkEntry, WorkEpochClaim, MAX_CLAIM_AGE_W,
-    RELEASE_COOLDOWN_EPOCHS,
+    claim_window_floor, good_through, WorkEpochClaim, MAX_CLAIM_AGE_W, RELEASE_COOLDOWN_EPOCHS,
 };
 use shekyl_bundle_producer::DrawTarget;
 use shekyl_chain_rules::{CenRow, EpochFloor};
@@ -78,7 +75,7 @@ pub(crate) struct TreesClaim {
     pub connecting: BlockHeight,
     pub backing_key: [u8; 32],
     pub other_key: [u8; 32],
-    pub scarcity: u64,
+    entries: Vec<shekyl_archival_retention::ShardWorkEntry>,
     pub reward: u64,
 }
 
@@ -92,11 +89,7 @@ impl TreesClaim {
             settlement_epochs: vec![epoch.to_raw()],
             work_claim: vec![WorkEpochClaim {
                 epoch: epoch.to_raw(),
-                shard_entries: vec![ShardWorkEntry {
-                    shard_id: 0,
-                    serve_credit_bit: true,
-                    scarcity_micro: u32::try_from(self.scarcity).expect("a per-entry term fits"),
-                }],
+                shard_entries: self.entries.clone(),
             }],
             reward_amount_plain: vec![self.reward],
         }
@@ -279,44 +272,20 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
     assert_eq!(stored_sigma, gather.sigma_work());
 
     // The market is the compact persona alone: the trees are not in it.
-    let bonds = [EpochCloseBond {
-        join_settlement_epoch: join_epoch.to_raw(),
-        bad_intervals: &[],
-    }];
-    let shards = [EpochCloseShard {
-        shard_id: 0,
-        close: ShardClose::ClosedAt(closed.close_height),
-    }];
-    let pairs: Vec<CreditPair> = (0..bonds.len())
-        .map(|bond_idx| CreditPair {
-            bond_idx,
-            shard_idx: 0,
-        })
-        .collect();
-    let inputs = EpochCloseInputs::under_schedule(
+    let view = crate::emission_assembly::single_member_epoch(
         schedule,
-        served.to_raw(),
-        count_at_close,
-        &bonds,
-        &shards,
-        &pairs,
-        shekyl_archival_retention::archival_params(),
+        served,
+        persona.id(),
+        closed.close_height,
+        close.budget(),
     );
-    let result = epoch_close_compute(&inputs).expect("the pairs index their bonds and shard");
-    assert_eq!(result.r_market_by_shard, vec![1], "one market member");
-    assert_eq!(gather.sigma_work().to_raw(), result.sigma_work_milli);
-    let share = claimant_reward_share(&EmissionEpochSource {
-        inputs: inputs.clone(),
-        persisted_sigma_work_milli: result.sigma_work_milli,
-        claimant_bond_idx: Some(0),
-        budget: close.budget().to_raw(),
-    })
-    .expect("the claimant indexes its bond");
-    assert!(
-        share.is_member && share.reward > 0,
-        "the server is owed a share"
+    let reward = view.terms().reward().to_raw();
+    assert!(reward > 0, "the single server is owed a share");
+    assert_eq!(
+        view.sigma_work(),
+        stored_sigma,
+        "the stored total prices this pair"
     );
-    let scarcity = shard_contribution_micro(&inputs, &result.r_market_by_shard, 0);
 
     // One block after `served`'s pass, A's last passed support draw is in
     // `served + 1`, the epoch before, so its cooldown has not run: the
@@ -440,7 +409,7 @@ pub(crate) async fn drive_support_trees(drive: &mut Driven, closed: ClosedShard)
         connecting,
         backing_key,
         other_key,
-        scarcity,
-        reward: share.reward,
+        entries: view.terms().entries().to_vec(),
+        reward,
     }
 }

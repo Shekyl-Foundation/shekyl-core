@@ -78,7 +78,7 @@ use shekyl_os_account::private_file::{CREATING_SUFFIX, REPLACING_SUFFIX};
 use crate::error::WalletFileError;
 use crate::paths::{
     CURVE_TREE_STORE_SUFFIX, KEYS_FILE_SUFFIX, MULTISIG_STATE_SUFFIX, PENDING_POST_SUFFIX,
-    PSCAN_STATE_SUFFIX, P_STORE_SUFFIX, STAKING_OUTCOMES_SUFFIX,
+    PSCAN_STATE_SUFFIX, P_STORE_SUFFIX, STAKING_OUTCOMES_SUFFIX, TX_KEYS_SUFFIX,
 };
 
 /// One of the files a wallet is made of, by what it holds. A staged sibling
@@ -102,11 +102,13 @@ pub enum FamilyFile {
     Outcomes,
     /// `.multisig`: a group wallet's signing state.
     Multisig,
+    /// `.txkeys`: the keys of the transactions the wallet sent.
+    TxKeys,
 }
 
 impl FamilyFile {
     /// Every kind, with the suffix that follows the wallet file's name.
-    const SUFFIXES: [(Self, &'static str); 8] = [
+    const SUFFIXES: [(Self, &'static str); 9] = [
         (Self::Wallet, ""),
         (Self::Keys, KEYS_FILE_SUFFIX),
         (Self::CurveTree, CURVE_TREE_STORE_SUFFIX),
@@ -115,6 +117,7 @@ impl FamilyFile {
         (Self::Pending, PENDING_POST_SUFFIX),
         (Self::Outcomes, STAKING_OUTCOMES_SUFFIX),
         (Self::Multisig, MULTISIG_STATE_SUFFIX),
+        (Self::TxKeys, TX_KEYS_SUFFIX),
     ];
 
     /// The kind's one-word name, for a log line and a wire's `data.file`:
@@ -130,6 +133,7 @@ impl FamilyFile {
             Self::Pending => "pending",
             Self::Outcomes => "outcomes",
             Self::Multisig => "multisig",
+            Self::TxKeys => "txkeys",
         }
     }
 
@@ -317,6 +321,7 @@ mod tests {
                 crate::paths::multisig_state_path_from(base),
                 FamilyFile::Multisig,
             ),
+            (crate::paths::txkeys_path_from(base), FamilyFile::TxKeys),
         ];
         assert_eq!(derived.len(), FamilyFile::SUFFIXES.len());
         for (path, file) in derived {

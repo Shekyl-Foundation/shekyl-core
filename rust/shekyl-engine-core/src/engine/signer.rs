@@ -335,6 +335,22 @@ pub trait Signer: Send + Sync + 'static {
         &self,
         context: TransferSigningContext,
     ) -> impl std::future::Future<Output = Result<SignedTransfer, Self::Error>> + Send;
+
+    /// Write the key of the signed send `txid` where the signer keeps its
+    /// keys, durably, before the send's journal row and its broadcast
+    /// (Rick, 2026-12-29: key, then journal row, then broadcast). The
+    /// submit calls it once per dispatch; a retried dispatch writes the
+    /// same key again.
+    ///
+    /// # Errors
+    ///
+    /// [`TxKeyNotStored`](crate::engine::TxKeyNotStored): the key is not
+    /// durably stored, and the submit sends nothing.
+    fn store_tx_key(
+        &self,
+        txid: super::pending::TxHash,
+        key: shekyl_crypto_pq::tx_key::StoredTxKey,
+    ) -> impl std::future::Future<Output = Result<(), crate::engine::TxKeyNotStored>> + Send;
 }
 
 /// V3.0 default [`Signer`] implementor: a handle to the wallet's
@@ -448,6 +464,16 @@ impl Signer for LocalSigner {
             tx_key: signatures.tx_key,
         })
     }
+
+    /// The key owner writes it to its own file
+    /// ([`KeyEngineHandle::store_tx_key`]).
+    async fn store_tx_key(
+        &self,
+        txid: super::pending::TxHash,
+        key: shekyl_crypto_pq::tx_key::StoredTxKey,
+    ) -> Result<(), crate::engine::TxKeyNotStored> {
+        self.key.store_tx_key(txid, key).await
+    }
 }
 
 /// The signed transaction's bytes. A refusal is the builder's own fault, as
@@ -534,7 +560,7 @@ mod tests {
     async fn local_signer_holds_handle_not_blob() {
         // The engine builds the handle, then hands the signer a clone
         // (mirrors `assemble`: `LocalSigner::new(key.clone())`).
-        let engine_handle = KeyEngineHandle::spawn(
+        let engine_handle = KeyEngineHandle::spawn_test_store(
             crate::engine::local_keys::CheckedKeys::check(deterministic_keys())
                 .expect("a seed derives a valid spend key"),
             crate::engine::key_actor::key_set::ExitKeySets::none(),
@@ -560,7 +586,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_signer_sign_transfer_rejects_empty_inputs() {
-        let signer = LocalSigner::new(KeyEngineHandle::spawn(
+        let signer = LocalSigner::new(KeyEngineHandle::spawn_test_store(
             crate::engine::local_keys::CheckedKeys::check(deterministic_keys())
                 .expect("a seed derives a valid spend key"),
             crate::engine::key_actor::key_set::ExitKeySets::none(),

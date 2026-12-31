@@ -70,7 +70,7 @@ const EXPECTED_WIRE_LEN: usize = 10_901;
 /// Expected `cshake256_32("shekyl/emission-wire-kat-v1", wire_bytes)` of the
 /// fixture vin's full serialization (tag included) — pins the wire layout.
 const EXPECTED_WIRE_DIGEST_HEX: &str =
-    "5ae6e93b35c690fc9c08cf95aa5448a3ac0010a8d73ba552285209b335b6f357";
+    "24bb9c830af9596eaee3063d895270405eddc827d49357e31dac5fb6180a579d";
 
 /// Fully deterministic fixture — every byte fixed, no RNG, so the vectors are
 /// reproducible from this source alone.
@@ -88,12 +88,10 @@ fn fixture_vin() -> ArchivalRewardEmissionVin {
                 shard_entries: vec![
                     ShardWorkEntry {
                         shard_id: 7,
-                        serve_credit_bit: true,
                         scarcity_micro: 850,
                     },
                     ShardWorkEntry {
                         shard_id: 42,
-                        serve_credit_bit: false,
                         scarcity_micro: 0,
                     },
                 ],
@@ -102,7 +100,6 @@ fn fixture_vin() -> ArchivalRewardEmissionVin {
                 epoch: 12,
                 shard_entries: vec![ShardWorkEntry {
                     shard_id: 7,
-                    serve_credit_bit: true,
                     scarcity_micro: 1_000,
                 }],
             },

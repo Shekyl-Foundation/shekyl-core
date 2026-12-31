@@ -1036,6 +1036,7 @@ fn a_reorg_back_across_a_shard_boundary_is_the_new_branchs_partition() {
     let (store, mut b) = short_forged(&path, closing(2));
     b.connect(&store, close + 1, close + 2, |_| Vec::new());
     assert_eq!(b.model().close_height(2), Some(close));
+    assert_eq!(close_rows(&store).last(), Some(&(2, close)));
     // Pop `close + 2`, `+ 1` and `close`: the running total drops back
     // below `3·W`.
     for expected in [close + 2, close + 1, close] {
@@ -1044,6 +1045,11 @@ fn a_reorg_back_across_a_shard_boundary_is_the_new_branchs_partition() {
     }
     b.forget(3);
     assert_eq!(b.model().close_height(2), None, "shard 2 is open again");
+    assert_eq!(
+        close_rows(&store).last().map(|&(k, _)| k),
+        Some(1),
+        "the pop took shard 2's close row with its block"
+    );
     let (head, tail) = closing_block_split(&b);
     let branch = |b: &mut Builder, store: &ChainStore| -> Vec<Pruned> {
         let mut pruned = Vec::new();
@@ -1077,6 +1083,11 @@ fn a_reorg_back_across_a_shard_boundary_is_the_new_branchs_partition() {
         fresh.begin_read().expect("read").h_scarce().expect("read")
     );
     assert_eq!(f.model().close_height(2), Some(close + 1));
+    // The close row followed the branch (CVP-D6): the reorged store's rows
+    // are the new branch's walk and the straight store's rows.
+    assert_eq!(close_rows(&store), walked_closes(&store));
+    assert_eq!(close_rows(&store), close_rows(&fresh));
+    assert_eq!(close_rows(&store).get(2), Some(&(2, close + 1)));
     let discarding = (close + 1) / SHORT_SEB + 2;
     assert!(
         close_epoch(1, SHORT_SEB) + 3 < discarding,
@@ -1090,6 +1101,84 @@ fn a_reorg_back_across_a_shard_boundary_is_the_new_branchs_partition() {
     assert_eq!(reorged_scarce, Some(BlockHeight::from_raw(close + 1)));
     let tip = u64::try_from(f.listed.len()).expect("small") - 1;
     assert_eq!(reorged_states, not(&f.model().discarded(SHORT_SEB, tip)));
+}
+
+/// `archival_shard_close`'s rows, `(shard, height)` ascending.
+fn close_rows(store: &ChainStore) -> Vec<(u64, u64)> {
+    store
+        .begin_read()
+        .expect("read")
+        .shard_close_rows()
+        .expect("close rows")
+        .into_iter()
+        .map(|(shard, at)| (shard.to_raw(), at.to_raw()))
+        .collect()
+}
+
+/// The close rows `block_info` implies: every block's
+/// [`shekyl_types::shards_closed_by`] over its parent's
+/// `cumulative_archival_len` (zero at genesis) and its own, walked from
+/// genesis (CVP-D6's rebuild of the table from the chain).
+fn walked_closes(store: &ChainStore) -> Vec<(u64, u64)> {
+    let snap = store.begin_read().expect("read");
+    let infos = snap.open_table(BLOCK_INFO).expect("table");
+    let mut before = ArchivalLength::ZERO;
+    let mut closes = Vec::new();
+    for item in infos.iter().expect("iter") {
+        let (height, info) = item.expect("row");
+        let info: crate::codec::BlockInfo = info.value().decode().expect("decodes");
+        let through = info.cumulative_archival_len;
+        for shard in shekyl_types::shards_closed_by(before, through)
+            .expect("the fold grows")
+            .iter()
+        {
+            closes.push((shard.to_raw(), height.value()));
+        }
+        before = through;
+    }
+    closes
+}
+
+/// A stray placement beyond the closed prefix must remain visible to the
+/// settlement audit even when no member ever claims that shard.
+#[test]
+fn a_sparse_extra_close_is_visible_to_the_settlement_audit() {
+    let path = tmp("orphan-close");
+    let open = || {
+        ChainStore::with_horizons(&path, ApplyPolicy::default(), short_horizons()).expect("open")
+    };
+    drop(open());
+    let shard = ShardId::from_raw(7);
+    let at = BlockHeight::from_raw(3);
+    plant(&path, |txn| {
+        txn.open_table(crate::schema::ARCHIVAL_SHARD_CLOSE)
+            .expect("close table")
+            .insert(shard.to_raw(), at.encoded().as_encoded())
+            .expect("plant orphan");
+    });
+    let store = open();
+    assert!(walked_closes(&store).is_empty());
+    assert_eq!(close_rows(&store), [(shard.to_raw(), at.to_raw())]);
+}
+
+/// Every `archival_shard_close` row is a pair the `shards_closed_by` walk
+/// over `block_info` gives, and every such pair is a row (CVP-D4, CVP-D6):
+/// the table is a view of the fold, and the forged chain's manifest names
+/// the same heights. Red edit: write the close at `height + 1` in
+/// `connect`, or from `shard_of(through + 1)` — the rows leave the walk.
+#[test]
+fn the_shard_close_rows_are_the_archival_folds_walk() {
+    let path = tmp("shard-close-rows");
+    let (store, _) = short_forged(&path, closing(2));
+    let rows = close_rows(&store);
+    assert_eq!(rows, walked_closes(&store), "the rows are the fold's walk");
+    assert_eq!(
+        rows,
+        (0..3)
+            .map(|k| (k, close_height(k).to_raw()))
+            .collect::<Vec<_>>(),
+        "shards 0, 1 and 2 close at the manifest's heights, and shard 3 is open"
+    );
 }
 
 /// Scope 4 (e): membership is the same question on a pruned store and an
@@ -2265,7 +2354,6 @@ fn epoch_floors_at(boundary: u64) -> super::prune::EpochFloors {
     super::prune::EpochFloors {
         claimable: EpochFloor::at_boundary(at, schedule),
         settling: EpochFloor::at_boundary(at, schedule),
-        pricing: EpochFloor::at_boundary(at, schedule),
         draws: BlockDrawsFloor::retired_by(schedule.epoch_at_height(boundary), schedule),
     }
 }
@@ -2285,8 +2373,9 @@ fn epochs_of<V: redb::Value + 'static>(
 }
 
 /// The epochs `archival_settlement`, `archival_slash_applied`,
-/// `archival_issued_draw` and `archival_r_market` hold, each ascending.
-fn keyed_epochs(store: &ChainStore) -> [Vec<u64>; 4] {
+/// `archival_issued_draw`, `archival_r_market` and
+/// `archival_market_member` hold, each ascending.
+fn keyed_epochs(store: &ChainStore) -> [Vec<u64>; 5] {
     let snap = store.begin_read().expect("read");
     let mut settlement: Vec<u64> = snap
         .open_table(crate::schema::ARCHIVAL_SETTLEMENT)
@@ -2316,10 +2405,23 @@ fn keyed_epochs(store: &ChainStore) -> [Vec<u64>; 4] {
         .expect("iter")
         .map(|item| item.expect("row").0.value().1)
         .collect();
-    for v in [&mut settlement, &mut applied, &mut issued, &mut priced] {
+    let mut members: Vec<u64> = snap
+        .open_table(crate::schema::ARCHIVAL_MARKET_MEMBER)
+        .expect("table")
+        .iter()
+        .expect("iter")
+        .map(|item| item.expect("row").0.value().1)
+        .collect();
+    for v in [
+        &mut settlement,
+        &mut applied,
+        &mut issued,
+        &mut priced,
+        &mut members,
+    ] {
         v.sort_unstable();
     }
-    [settlement, applied, issued, priced]
+    [settlement, applied, issued, priced, members]
 }
 
 /// Each per-epoch table retires at its family's floor (`SO-D12h`, §17): at
@@ -2339,11 +2441,12 @@ fn keyed_epochs(store: &ChainStore) -> [Vec<u64>; 4] {
 /// "never written" for rows that were.
 #[test]
 fn each_per_epoch_table_retires_at_its_familys_floor_and_the_read_asserts_it() {
-    use crate::codec::{IssuedDigest, IssuedDraw, Present, RMarket, SettlementRow};
+    use crate::codec::{IssuedDigest, IssuedDraw, Present, RMarket, ServedCount, SettlementRow};
     use crate::ids::{IssuedDrawKey, SettlementKey, SlashAppliedKey};
     use crate::schema::{
         ARCHIVAL_BUDGET, ARCHIVAL_DRAWABLE_DIGEST, ARCHIVAL_ISSUED_DIGEST, ARCHIVAL_ISSUED_DRAW,
-        ARCHIVAL_R_MARKET, ARCHIVAL_SETTLEMENT, ARCHIVAL_SIGMA_WORK, ARCHIVAL_SLASH_APPLIED,
+        ARCHIVAL_MARKET_MEMBER, ARCHIVAL_R_MARKET, ARCHIVAL_SETTLEMENT, ARCHIVAL_SIGMA_WORK,
+        ARCHIVAL_SLASH_APPLIED,
     };
     use shekyl_types::archival::DrawableDigest;
     use shekyl_types::SettlementEpoch;
@@ -2352,12 +2455,11 @@ fn each_per_epoch_table_retires_at_its_familys_floor_and_the_read_asserts_it() {
     let boundary = EPOCH_RETIRING_BOUNDARY;
     let floors = epoch_floors_at(boundary);
     let raw = |f: Option<SettlementEpoch>| f.expect("a floor above zero").to_raw();
-    let (claim, settle, price) = (
+    let (claim, settle) = (
         raw(floors.claimable.kept_from()),
         raw(floors.settling.kept_from()),
-        raw(floors.pricing.kept_from()),
     );
-    assert_eq!((claim, settle, price), (2, 27, 26), "W = 26, k = 1, B = 29");
+    assert_eq!((claim, settle), (2, 27), "W = 26, k = 1, B = 29");
     let (mut b, _) = window_chain_to(&path, WINDOW_CAP, boundary - 1);
 
     let p = persona(0x61);
@@ -2406,9 +2508,17 @@ fn each_per_epoch_table_retires_at_its_familys_floor_and_the_read_asserts_it() {
             .expect("insert");
         }
         let mut t = txn.open_table(ARCHIVAL_R_MARKET).expect("t");
-        for epoch in [price - 1, price] {
+        for epoch in [claim - 1, claim] {
             t.insert((0, epoch), RMarket::from_raw(1).encoded().as_encoded())
                 .expect("insert");
+        }
+        let mut t = txn.open_table(ARCHIVAL_MARKET_MEMBER).expect("t");
+        for epoch in [claim - 1, claim] {
+            t.insert(
+                (p.to_bytes(), epoch),
+                ServedCount::new(1).expect("a count").encoded().as_encoded(),
+            )
+            .expect("insert");
         }
     });
 
@@ -2461,8 +2571,14 @@ fn each_per_epoch_table_retires_at_its_familys_floor_and_the_read_asserts_it() {
     );
     assert_eq!(
         after.4,
-        [vec![claim], vec![settle], vec![settle], vec![price]],
-        "settlement, slash-applied, issued draws, R_market: each at its floor"
+        [
+            vec![claim],
+            vec![settle],
+            vec![settle],
+            vec![claim],
+            vec![claim]
+        ],
+        "settlement, slash-applied, issued draws, R_market, members: each at its floor"
     );
 
     // The reads, with the floors the batch used.
@@ -2523,15 +2639,29 @@ fn each_per_epoch_table_retires_at_its_familys_floor_and_the_read_asserts_it() {
         settle,
     );
     assert_eq!(
-        snap.r_market(s0, e(price), floors.pricing)
+        snap.r_market(s0, e(claim), floors.claimable)
             .expect("at the floor"),
         Some(RMarket::from_raw(1))
     );
     below(
-        snap.r_market(s0, e(price - 1), floors.pricing).unwrap_err(),
+        snap.r_market(s0, e(claim - 1), floors.claimable)
+            .unwrap_err(),
         "archival_r_market",
-        price - 1,
-        price,
+        claim - 1,
+        claim,
+    );
+    assert_eq!(
+        snap.market_member(&p, e(claim), floors.claimable)
+            .expect("at the floor")
+            .map(ServedCount::get),
+        Some(1)
+    );
+    below(
+        snap.market_member(&p, e(claim - 1), floors.claimable)
+            .unwrap_err(),
+        "archival_market_member",
+        claim - 1,
+        claim,
     );
     drop(snap);
 
@@ -2576,12 +2706,11 @@ fn a_stubbed_per_epoch_family_is_not_retired_at_the_boundary() {
     let path = tmp("epoch-retire-stub");
     let boundary = EPOCH_RETIRING_BOUNDARY;
     let floors = epoch_floors_at(boundary);
-    let price = floors.pricing.kept_from().expect("a floor").to_raw();
     let claim = floors.claimable.kept_from().expect("a floor").to_raw();
     let (mut b, _) = window_chain_to(&path, WINDOW_CAP, boundary - 1);
     plant(&path, |txn| {
         let mut t = txn.open_table(ARCHIVAL_R_MARKET).expect("t");
-        t.insert((0, price - 1), RMarket::from_raw(1).encoded().as_encoded())
+        t.insert((0, claim - 1), RMarket::from_raw(1).encoded().as_encoded())
             .expect("insert");
     });
     let policy = ApplyPolicy::stubbed(&[crate::apply_policy::ArchivalFamily::RMarket])
@@ -2596,7 +2725,7 @@ fn a_stubbed_per_epoch_family_is_not_retired_at_the_boundary() {
     b.connect(&store, boundary, boundary, |_| Vec::new());
     assert_eq!(
         keyed_epochs(&store)[3],
-        vec![price - 1],
+        vec![claim - 1],
         "a stubbed family's rows below its floor stay"
     );
     assert_eq!(

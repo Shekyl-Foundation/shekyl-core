@@ -2,7 +2,7 @@
 //!
 //! **`RewardArm::Production`** (the default) pays as production does
 //! (`ECONOMICS_SIM_PRODUCTION_REBASE.md` Appendix B, R1–R5): each held seated
-//! shard contributes `shard_work_micro(r, age, g)`, the sum floors to milli
+//! shard contributes `scarcity_micro(r, age, g)`, the sum floors to milli
 //! once (`work_milli_from_micro`), market membership gates it
 //! (`credited_work_milli`), and `reward_share_floor` pays
 //! `⌊budget · credited / Σwork⌋` in atomic units, the dust unminted. Credit is
@@ -39,8 +39,8 @@
 use crate::curve::curve_banded;
 use crate::model::{g_age, Shard, World};
 use shekyl_archival_retention::{
-    credited_work_milli, curve_milli, reward_share_floor, scarcity_micro, shard_work_micro,
-    sigma_work_milli, work_milli_from_micro, BandedCurveParams, WORK_MICRO_SCALE, WORK_MILLI_SCALE,
+    credited_work_milli, curve_milli, reward_share_floor, scarcity_micro, sigma_work_milli,
+    work_milli_from_micro, BandedCurveParams, WORK_MICRO_SCALE, WORK_MILLI_SCALE,
 };
 
 /// Atomic units per model unit: one model unit is one SKL (Appendix B, Units).
@@ -318,7 +318,7 @@ pub(crate) fn evaluate_production(
         .iter()
         .zip(&seated)
         .map(|(shard, &holders)| {
-            shard_work_micro(holders as u64, shard.reward_age_milli(), weight_milli, true)
+            scarcity_micro(holders as u64, shard.reward_age_milli(), weight_milli)
         })
         .collect();
     let earning_shards = |a: usize| {

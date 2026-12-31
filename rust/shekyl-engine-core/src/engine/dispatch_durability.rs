@@ -12,9 +12,11 @@
 //! A send is network-exposed from the moment its bytes leave, not from the
 //! daemon's verdict: a crash, a kill or a dropped connection after the send
 //! can still leave a transaction the network mines. Whatever the wallet
-//! must remember about it — the journal row, the retained tx secret (the
-//! OUTBOUND proof), the inputs the F14 lock keeps unselectable, and the
-//! bytes themselves — must therefore be on disk *before* the bytes leave.
+//! must remember about it — the journal row, the inputs the F14 lock keeps
+//! unselectable, and the bytes themselves — must therefore be on disk
+//! *before* the bytes leave. The transaction's key, the OUTBOUND proof's,
+//! is on disk before this record: the key actor wrote it to its own file
+//! (Rick, 2026-12-29: key, then journal row, then broadcast).
 //! Until A19 (alpha.11 bug hunt) the plain send wrote all of it in memory
 //! and sent; the comment above the write said it was persisted.
 //!
@@ -24,7 +26,7 @@
 //! each of which witnesses a durable record of the bytes:
 //!
 //! - [`commit_dispatch`] — a plain send: this function writes the journal
-//!   row (bytes included) and the retained secret, then saves the whole
+//!   row (bytes included) and the pending mark, then saves the whole
 //!   ledger (`save_state` → `atomic_write_file`), all in one step of the
 //!   ledger owner. The minted bytes are the bytes the row stored. Only
 //!   [`Durability::Confirmed`] mints. A save that fails before the rename
@@ -53,9 +55,7 @@
 use std::collections::HashSet;
 
 use shekyl_engine_file::Durability;
-use shekyl_engine_state::{
-    JournalRecipient, SendEndRule, SendInputRef, SendRecord, TxSecretKey, WalletLedger,
-};
+use shekyl_engine_state::{JournalRecipient, SendEndRule, SendInputRef, SendRecord, WalletLedger};
 use shekyl_types::TxHash;
 
 use super::bond_assembly::{LoadedSeal, PBoundBytes};
@@ -346,11 +346,11 @@ fn apply_verdict(wallet: &mut WalletLedger, edit: VerdictEdit, send_end: SendEnd
             place_unverdicted_lock(wallet, &txid);
         }
         VerdictEdit::TerminalRefusal { txid } => {
-            wallet.retire_retained_tx_key(&txid);
+            wallet.retire_pending_tx(&txid);
             wallet.send_journal.mark_terminal_rejected(&txid);
         }
         VerdictEdit::RetryableRefusal { txid } => {
-            wallet.retire_retained_tx_key(&txid);
+            wallet.retire_pending_tx(&txid);
             wallet.send_journal.undo_dispatch(&txid);
         }
     }
@@ -477,8 +477,6 @@ pub(crate) fn commit_release<C: LedgerCommit + ?Sized>(
 pub(crate) struct DispatchRecord {
     /// Canonical transaction id.
     pub txid: [u8; 32],
-    /// Retained per-transaction secret (the OUTBOUND proof).
-    pub retained: TxSecretKey,
     /// Realized fee of the built transaction, in atomic units.
     pub fee: u64,
     /// Realized recipients, in transaction order. A group carries its
@@ -503,8 +501,8 @@ pub(crate) struct DispatchRecord {
 /// that save is [`Durability::Confirmed`].
 ///
 /// Runs inside one step of the ledger owner (`wallet` is its state). This
-/// function writes the journal row (with `tx_bytes`) and the retained
-/// secret, then saves the whole ledger in the same step, so no refresh merge or
+/// function writes the journal row (with `tx_bytes`) and the pending mark,
+/// then saves the whole ledger in the same step, so no refresh merge or
 /// watchdog edge can interleave between the record and the save (the
 /// `abandon_tx` crash-ordering contract). The minted bytes are read back
 /// from the row just saved.
@@ -521,7 +519,6 @@ pub(crate) fn commit_dispatch<C: LedgerCommit + ?Sized>(
 ) -> Result<DurableTxBytes, PersistenceError> {
     let DispatchRecord {
         txid,
-        retained,
         fee,
         recipients,
         inputs,
@@ -533,7 +530,7 @@ pub(crate) fn commit_dispatch<C: LedgerCommit + ?Sized>(
         wallet,
         commit,
         |wallet| {
-            wallet.record_retained_tx_key(txid, retained);
+            wallet.record_pending_tx(txid);
             wallet.record_dispatched_send(
                 txid,
                 heights,
@@ -600,7 +597,6 @@ mod tests {
         DispatchRecord {
             signer: shekyl_engine_state::KeySet::Principal,
             txid,
-            retained: TxSecretKey::new(shekyl_crypto_pq::TxKey::seeded([7; 32]).store()),
             fee: 0,
             recipients: Vec::new(),
             inputs: Vec::new(),
@@ -624,7 +620,7 @@ mod tests {
         assert_eq!(durable.into_bytes(), vec![9, 9]);
         assert_eq!(commit.calls.load(Ordering::SeqCst), 1);
         assert_eq!(wallet.send_journal.tx_bytes(&[1; 32]), Some(&[9u8, 9][..]));
-        assert!(wallet.tx_meta.tx_keys.contains_key(&[1; 32]));
+        assert!(wallet.sync_state.pending_tx_hashes.contains(&[1; 32]));
     }
 
     /// A save whose volume is not NTFS refuses the broadcast, and the
@@ -654,7 +650,6 @@ mod tests {
         let result = commit_dispatch(&mut wallet, &commit, dispatch_record([2; 32], vec![1]));
         assert!(result.is_err());
         assert!(!wallet.send_journal.rows.contains_key(&[2; 32]));
-        assert!(!wallet.tx_meta.tx_keys.contains_key(&[2; 32]));
         assert!(!wallet.sync_state.pending_tx_hashes.contains(&[2; 32]));
     }
 
@@ -671,7 +666,6 @@ mod tests {
             Err(PersistenceError::DurabilityUnconfirmed(_))
         ));
         assert_eq!(wallet.send_journal.tx_bytes(&[3; 32]), Some(&[4u8, 5][..]));
-        assert!(wallet.tx_meta.tx_keys.contains_key(&[3; 32]));
         assert!(wallet.sync_state.pending_tx_hashes.contains(&[3; 32]));
     }
 

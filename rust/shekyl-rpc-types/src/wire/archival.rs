@@ -7,7 +7,7 @@
 //! closed shard's view.
 
 use crate::hash::HashHex;
-use crate::kinds::{Bytes, Count, Duration, Height, Integer, Micro, Milli, Size};
+use crate::kinds::{BoundedList, Bytes, Count, Duration, Height, Integer, Micro, Milli, Size};
 use crate::nullable::Nullable;
 use shekyl_units::wire::AtomicUnitsString as Amount;
 
@@ -27,58 +27,55 @@ crate::wire_keywords! {
     }
 }
 
-crate::wire_object! {
-    /// An interval of settlement epochs the bond failed, inclusive.
-    ["bond failure"]
-    pub struct Failure {
-        pub from: Integer,
-        pub to: Integer,
-    }
-}
+/// The most epochs a claim source names: the claim window, `W` epochs
+/// below the settled one (`shekyl_types`' `MAX_CLAIM_AGE_W_EPOCHS`).
+/// Derived; `shekyl-daemon-rpc` pins the two equal.
+pub const CLAIM_EPOCH_MAX: usize = 26;
+
+/// The most shards a persona holds, and so the most it is Served on in an
+/// epoch (`shekyl_types`' `MAX_HOLDINGS_SHARDS`,
+/// `CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D7). Derived; `shekyl-daemon-rpc`
+/// pins the two equal.
+pub const CLAIM_SHARD_MAX: usize = 4_096;
+
+/// The most claimed epochs a bond record keeps (`shekyl_types`'
+/// `MAX_CLAIMED_EPOCH_ENTRIES`). Derived; `shekyl-daemon-rpc` pins the two
+/// equal.
+pub const CLAIMED_EPOCH_MAX: usize = 32;
 
 crate::wire_object! {
-    /// A bond in an epoch.
-    ["bond"]
-    pub struct ClaimBond {
-        pub joined_epoch: Integer,
-        pub failure: Vec<Failure>,
-    }
-}
-
-crate::wire_object! {
-    /// A shard in an epoch.
+    /// A shard the persona was Served on in an epoch, with the two stored
+    /// facts its work reads (`CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D1).
     ["shard"]
-    pub struct ClaimShard {
+    pub struct ServedShard {
         pub id: Integer,
-        pub freeze_height: Height,
-        pub segment: bool,
+        /// The epoch's member count on the shard, the persona among it
+        /// (`archival_r_market`): the count `shard_coverage` names
+        /// `served_count`.
+        pub served_count: Count,
+        /// The height of the block that closed the shard
+        /// (`archival_shard_close`), when the shard is below the epoch's
+        /// closed-shard count; `null`: the shard is open at the epoch
+        /// (CVP-D4). `shard_fetch` and `shard_coverage`'s `unfinal` name the
+        /// same height `closing_height`.
+        pub closing_height: Nullable<Height>,
     }
 }
 
 crate::wire_object! {
-    /// A credit pair: indices into the epoch's bonds and shards.
-    ["credit"]
-    pub struct Credit {
-        pub bond: Integer,
-        pub shard: Integer,
-    }
-}
-
-crate::wire_object! {
-    /// One settlement epoch.
+    /// One epoch the persona was a market member at and has not claimed:
+    /// the persona-sized view a claim reads (CVP-D1, CVP-D7).
     ["epoch"]
-    pub struct Epoch {
+    pub struct EpochView {
         pub id: Integer,
         pub closing_height: Height,
+        /// The epoch's stored `Σwork(E)`.
         pub work: Milli,
-        /// The frozen close row's budget; `null` until the claim verify's
-        /// citing gate admits the epoch.
-        pub budget: Nullable<Amount>,
-        pub bond: Vec<ClaimBond>,
-        pub shard: Vec<ClaimShard>,
-        pub credit: Vec<Credit>,
-        /// The claiming bond's index; `null` for none.
-        pub claimant: Nullable<Integer>,
+        /// The epoch's stored budget.
+        pub budget: Amount,
+        /// The shards the persona was Served on, by id, ascending: as many
+        /// as its member row counts.
+        pub shard: BoundedList<ServedShard, CLAIM_SHARD_MAX>,
     }
 }
 
@@ -93,8 +90,8 @@ crate::wire_object! {
         /// `null`: no bond record.
         pub joined_epoch: Nullable<Integer>,
         pub holding: Holding,
-        pub shard: Vec<Integer>,
-        pub claimed: Vec<Integer>,
+        pub shard: BoundedList<Integer, CLAIM_SHARD_MAX>,
+        pub claimed: BoundedList<Integer, CLAIMED_EPOCH_MAX>,
         pub bond_total: Amount,
         pub failure_count: Count,
         /// The last epoch in which the record passed a draw, when that is
@@ -107,7 +104,7 @@ crate::wire_object! {
         /// (`REGISTERED_EXIT_OUTPUTS.md` REO-D2): a release connects only if
         /// its outputs hash to it (CEN-J38). `null`: no bond record.
         pub exit_outputs: Nullable<HashHex>,
-        pub epoch: Vec<Epoch>,
+        pub epoch: BoundedList<EpochView, CLAIM_EPOCH_MAX>,
     }
 }
 

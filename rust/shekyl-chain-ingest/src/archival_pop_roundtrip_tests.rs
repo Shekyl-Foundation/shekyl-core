@@ -25,11 +25,7 @@
 //! The fills are real proofs, so all three run in nightly.yml's
 //! `chain-ingest-ignored` job.
 
-use shekyl_archival_retention::{
-    claim_window_floor, claimant_reward_share, epoch_close_compute, shard_contribution_micro,
-    CreditPair, EmissionEpochSource, EpochCloseBond, EpochCloseInputs, EpochCloseShard, ShardClose,
-    ShardWorkEntry, WorkEpochClaim, MAX_CLAIM_AGE_W,
-};
+use shekyl_archival_retention::{claim_window_floor, WorkEpochClaim, MAX_CLAIM_AGE_W};
 use shekyl_chain_rules::{CenRow, Locus, TxSlot};
 use shekyl_types::archival::FirstPayingHeight;
 use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch, ShardId};
@@ -203,7 +199,6 @@ struct StraddleClaim<'a> {
     persona: &'a Persona,
     /// The persona's two coins the claim spends: `(backing, other)`.
     pair: PersonaPair,
-    join_epoch: SettlementEpoch,
     close_height: BlockHeight,
     epoch: SettlementEpoch,
     connecting: BlockHeight,
@@ -224,41 +219,16 @@ async fn claim_of(
         .close()
         .expect("the block that completes the epoch closes it")
         .budget();
-    let bonds = [EpochCloseBond {
-        join_settlement_epoch: claim.join_epoch.to_raw(),
-        bad_intervals: &[],
-    }];
-    let shards = [EpochCloseShard {
-        shard_id: 0,
-        close: ShardClose::ClosedAt(claim.close_height),
-    }];
-    let pairs = [CreditPair {
-        bond_idx: 0,
-        shard_idx: 0,
-    }];
-    let inputs = EpochCloseInputs::under_schedule(
+    let view = crate::emission_assembly::single_member_epoch(
         settled_schedule(),
-        claim.epoch.to_raw(),
-        count_at_close,
-        &bonds,
-        &shards,
-        &pairs,
-        shekyl_archival_retention::archival_params(),
+        claim.epoch,
+        claim.persona.id(),
+        claim.close_height,
+        budget,
     );
-    let result = epoch_close_compute(&inputs).expect("the pair indexes its bond and shard");
-    let share = claimant_reward_share(&EmissionEpochSource {
-        inputs: inputs.clone(),
-        persisted_sigma_work_milli: result.sigma_work_milli,
-        claimant_bond_idx: Some(0),
-        budget: budget.to_raw(),
-    })
-    .expect("the claimant indexes its bond");
-    assert!(
-        share.is_member && share.reward > 0,
-        "a share is owed for {:?}",
-        claim.epoch
-    );
-    let scarcity = shard_contribution_micro(&inputs, &result.r_market_by_shard, 0);
+    let reward = view.terms().reward().to_raw();
+    assert!(reward > 0, "the single server is owed a share");
+
     let owner = Owner::persona(claim.persona.keys());
     priced_emission_claim(
         scenario,
@@ -273,13 +243,9 @@ async fn claim_of(
                 settlement_epochs: vec![claim.epoch.to_raw()],
                 work_claim: vec![WorkEpochClaim {
                     epoch: claim.epoch.to_raw(),
-                    shard_entries: vec![ShardWorkEntry {
-                        shard_id: 0,
-                        serve_credit_bit: true,
-                        scarcity_micro: u32::try_from(scarcity).expect("a per-entry term fits"),
-                    }],
+                    shard_entries: view.terms().entries().to_vec(),
                 }],
-                reward_amount_plain: vec![share.reward],
+                reward_amount_plain: vec![reward],
             },
             connecting: claim.connecting,
             tx_key: claim.tx_key,
@@ -384,7 +350,6 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
                  tx_key: [u8; 32]| StraddleClaim {
         persona: &persona,
         pair,
-        join_epoch,
         close_height: closed.close_height,
         epoch,
         connecting,

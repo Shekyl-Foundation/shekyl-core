@@ -38,7 +38,6 @@ pub(super) fn steady(n: usize, amount: u64) -> Persona {
                     epoch: index as u64,
                     shard_entries: vec![ShardWorkEntry {
                         shard_id: 1,
-                        serve_credit_bit: true,
                         scarcity_micro: 1_000_000,
                     }],
                 },

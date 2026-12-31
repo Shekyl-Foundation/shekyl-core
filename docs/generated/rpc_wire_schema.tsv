@@ -207,30 +207,21 @@ archival_claim_show	field	archival claim	hash	chain	hash
 archival_claim_show	field	archival claim	settled_epoch	chain	integer
 archival_claim_show	field	archival claim	joined_epoch	chain	integer or null
 archival_claim_show	field	archival claim	holding	chain	one-of shards|complete-tree
-archival_claim_show	field	archival claim	shard	chain	list of integer
-archival_claim_show	field	archival claim	claimed	chain	list of integer
+archival_claim_show	field	archival claim	shard	chain	list of integer, at most 4096
+archival_claim_show	field	archival claim	claimed	chain	list of integer, at most 32
 archival_claim_show	field	archival claim	bond_total	chain	amount
 archival_claim_show	field	archival claim	failure_count	chain	count
 archival_claim_show	field	archival claim	served_epoch	chain	integer or null
 archival_claim_show	field	archival claim	exit_outputs	chain	hash or null
-archival_claim_show	field	archival claim	epoch	chain	list of object (epoch)
+archival_claim_show	field	archival claim	epoch	chain	list of object (epoch), at most 26
 archival_claim_show	field	epoch	id	chain	integer
 archival_claim_show	field	epoch	closing_height	chain	height
 archival_claim_show	field	epoch	work	chain	milli
-archival_claim_show	field	epoch	budget	chain	amount or null
-archival_claim_show	field	epoch	bond	chain	list of object (bond)
-archival_claim_show	field	bond	joined_epoch	chain	integer
-archival_claim_show	field	bond	failure	chain	list of object (bond failure)
-archival_claim_show	field	bond failure	from	chain	integer
-archival_claim_show	field	bond failure	to	chain	integer
-archival_claim_show	field	epoch	shard	chain	list of object (shard)
+archival_claim_show	field	epoch	budget	chain	amount
+archival_claim_show	field	epoch	shard	chain	list of object (shard), at most 4096
 archival_claim_show	field	shard	id	chain	integer
-archival_claim_show	field	shard	freeze_height	chain	height
-archival_claim_show	field	shard	segment	chain	switch
-archival_claim_show	field	epoch	credit	chain	list of object (credit)
-archival_claim_show	field	credit	bond	chain	integer
-archival_claim_show	field	credit	shard	chain	integer
-archival_claim_show	field	epoch	claimant	chain	integer or null
+archival_claim_show	field	shard	served_count	chain	count
+archival_claim_show	field	shard	closing_height	chain	height or null
 shard_coverage	method		shard_coverage	chain	object (shard coverage)
 shard_coverage	field	shard coverage	height	chain	height
 shard_coverage	field	shard coverage	leaf_count	chain	count

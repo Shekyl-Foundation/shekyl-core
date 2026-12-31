@@ -713,6 +713,10 @@ census_rows! {
         // windowless schedule records a zero row; every other failure is a
         // `Corrupt` that halts the writer.
         L17 implemented(crate::archival::L17),
+        // L18: the shard closes (CVP-D4). The store writes one row per shard
+        // the block's archival fold closes, from `shards_closed_by` over the
+        // parent's and the block's fold; this crate cannot import the store.
+        L18 held_by_store("shekyl-chain-store", "the_shard_close_rows_are_the_archival_folds_walk"),
         // 4.M Mempool admission — consensus-flagged rows. M2: the pool door
         // runs the full NIC set because it *is* the validator's per-slot
         // judgement at `Lone` (DRS-E5 PR-b b2); held by `shekyl-mempool`,

@@ -167,10 +167,10 @@ Together, the two layers guarantee:
   (non-interactive; unforgeable under the presented key against a quantum
   adversary — the binding of that key to the leaf is Layer 1's, `PL-D2`).
 
-An attacker who breaks only EC discrete log cannot forge the ML-DSA-65
-signature. An attacker who breaks only ML-DSA cannot forge the FCMP++ curve
-tree membership proof (which is classical). The hybrid construction requires
-both to be compromised simultaneously.
+The signature remains binding under the presented key. If discrete-log
+soundness fails, membership can bind a different key to the spend. The
+signature under that key passes ordinary verification. The separate hash
+record supports a transparent claim at V4 ([PL-D2 §4.5](design/FCMP_SPEND_LINKABILITY.md)).
 
 ---
 

@@ -196,6 +196,29 @@ pub(crate) fn unanswered(body: &OfferedBody) -> Vec<Vec<u8>> {
     missing
 }
 
+/// Where [`Sync::hold_or_await`](crate::model::Sync::hold_or_await) left
+/// one arrival. Joining is not keeping: the arrival was not stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hold {
+    /// Stored for the entry, in `held` or as a new wait.
+    Kept,
+    /// An older copy already waits. This arrival was not stored.
+    Joined,
+    /// Not kept. The hash goes to `bodies_dropped`.
+    Dropped(BlockHash),
+}
+
+impl Hold {
+    /// The hash `bodies_dropped` hears, when this arrival was not kept
+    /// and did not join a wait.
+    pub(crate) const fn dropped(self) -> Option<BlockHash> {
+        match self {
+            Self::Dropped(hash) => Some(hash),
+            Self::Kept | Self::Joined => None,
+        }
+    }
+}
+
 impl<K, R> crate::model::Sync<K, R>
 where
     K: Copy + Ord + std::hash::Hash + std::fmt::Debug,
@@ -206,34 +229,36 @@ where
     /// A session is asked for a block once; a second session that sends a
     /// waiting block without its bodies is asked too. A block past either
     /// bound is dropped without an ask; no wait is evicted for it. The
-    /// hash of a block dropped so goes to `bodies_dropped`.
+    /// hash of a block dropped so goes to `bodies_dropped`. Joining a wait
+    /// already under way stores nothing: the older copy stays the one the
+    /// entry will see.
     #[must_use]
     pub(crate) fn hold_or_await(
         &mut self,
         arrival: BoundArrival<K>,
         now: Instant,
         out: &mut Vec<Command<K>>,
-    ) -> Option<BlockHash> {
+    ) -> Hold {
         let missing = unanswered(&arrival.body);
         if missing.is_empty() {
             self.held.insert(arrival);
-            return None;
+            return Hold::Kept;
         }
         let block = arrival.header.hash();
         // As the transaction path asks 2009 only while requesting: a node
         // that is not asking peers has nothing that would complete a wait.
         if !self.requests() {
-            return Some(block);
+            return Hold::Dropped(block);
         }
         let session = arrival.session;
         if self.at_wait_bound(session) {
-            return Some(block);
+            return Hold::Dropped(block);
         }
         if self.join(session, block, Sender::of(&arrival), out) {
-            return None;
+            return Hold::Joined;
         }
         if self.awaiting.len() >= AWAITING_TOTAL {
-            return Some(block);
+            return Hold::Dropped(block);
         }
         let out_already = self.bundle_ask_out(session, block);
         let sender = out_already.unwrap_or(Sender::of(&arrival));
@@ -248,7 +273,7 @@ where
                 asked: BTreeMap::from([(session, sender)]),
             },
         );
-        None
+        Hold::Kept
     }
 
     /// A later announcer of a block being filled joins the block's wait

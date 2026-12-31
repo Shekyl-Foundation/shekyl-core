@@ -360,15 +360,11 @@ pub struct TransferDetails {
     ///
     /// **Why it exists:** the wallet's own outbound transaction that
     /// produces *no* owned output (a no-change send) leaves no
-    /// `TransferDetails` row carrying its txid. Without this field, the
-    /// retained per-tx secret in `tx_meta.tx_keys` would lose its last
-    /// live reference at confirmation and the I-2 orphan invariant
-    /// (`tx-keys-no-orphans`) would force the secret's deletion — killing
-    /// OUTBOUND tx-proof generation for exactly the txs that need it.
-    /// The spent rows' `spending_tx_hash` is the rescan-coherent chain
-    /// reference: it is rebuilt from chain data by any rescan (the spend
-    /// is observed on-chain), so `tx_keys` retention survives
-    /// `rescan_blockchain` without a special case.
+    /// `TransferDetails` row carrying its txid. The spent rows'
+    /// `spending_tx_hash` is then the only chain reference to it: the
+    /// journal's confirm edge and the pending set's retirement read it.
+    /// It is rebuilt from chain data by any rescan (the spend is observed
+    /// on-chain).
     #[serde(default)]
     pub spending_tx_hash: Option<TxHash>,
 

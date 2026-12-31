@@ -36,7 +36,7 @@ use crate::read_facts::{
     BodySource, ChainReadFacts, CoinbaseRange, PoolBodies, PowAnswer, PowDecline, PowSeed,
     ShownSpends, SpentAt,
 };
-use shekyl_chain_rules::{EmissionEpochFacts, EmissionEpochStanding};
+use shekyl_archival_retention::{PersonaEpochView, ShardClose};
 
 fn hash(bytes: [u8; 32]) -> HashHex {
     HashHex::from_bytes(bytes)
@@ -852,78 +852,27 @@ pub fn curve_show(
     })
 }
 
-/// One window epoch on the wire: its budget and snapshot where the claim
-/// verify's citing gate admitted it, its work alone while unsettled (the
-/// budget stays `null`: a wallet reads a budget as an admitted close row),
-/// or nothing gathered where it is below the claim window (`SO-D11g`).
-fn claim_epoch(epoch: EmissionEpochFacts) -> archival::Epoch {
-    let mut row = archival::Epoch {
-        id: Integer(epoch.settlement_epoch),
-        closing_height: Height(epoch.close_height.map_or(0, BlockHeight::to_raw)),
-        work: Milli(0),
-        budget: Nullable(None),
-        bond: Vec::new(),
-        shard: Vec::new(),
-        credit: Vec::new(),
-        claimant: Nullable(None),
-    };
-    match epoch.standing {
-        EmissionEpochStanding::Expired { .. } => {}
-        EmissionEpochStanding::Unsettled {
-            sigma_work_milli, ..
-        } => {
-            row.work = Milli(sigma_work_milli.unwrap_or(0));
-        }
-        EmissionEpochStanding::Settled {
-            sigma_work_milli,
-            budget,
-            snapshot,
-        } => {
-            row.work = Milli(sigma_work_milli);
-            row.budget = Some(amount(budget)).into();
-            row.bond = snapshot
-                .bonds
-                .into_iter()
-                .map(|bond| archival::ClaimBond {
-                    joined_epoch: Integer(bond.join_settlement_epoch),
-                    // Inclusive on the wire; the record's end is exclusive.
-                    failure: bond
-                        .bad_intervals
-                        .iter()
-                        .map(|interval| archival::Failure {
-                            from: Integer(interval.start_epoch),
-                            to: Integer(interval.end_exclusive.saturating_sub(1)),
-                        })
-                        .collect(),
-                })
-                .collect();
-            row.shard = snapshot
-                .shards
-                .into_iter()
-                .map(|shard| {
-                    let close = shard.close.to_wire();
-                    archival::ClaimShard {
-                        id: Integer(shard.shard_id),
-                        freeze_height: Height(close.freeze_height),
-                        segment: close.has_segment,
-                    }
-                })
-                .collect();
-            row.credit = snapshot
-                .pairs
-                .into_iter()
-                .map(|pair| archival::Credit {
-                    bond: Integer(usize_count(pair.bond_idx).0),
-                    shard: Integer(usize_count(pair.shard_idx).0),
-                })
-                .collect();
-            row.claimant = snapshot
-                .claimant_bond_idx
-                .map(|index| Integer(usize_count(index).0))
-                .into();
-        }
+/// Render the same frozen member view that consensus prices.
+fn claim_epoch(epoch: &PersonaEpochView) -> archival::EpochView {
+    archival::EpochView {
+        id: Integer(epoch.epoch().to_raw()),
+        closing_height: Height(epoch.close_height().to_raw()),
+        work: Milli(epoch.sigma_work().to_raw()),
+        budget: amount(epoch.budget().to_raw()),
+        shard: epoch
+            .shards()
+            .iter()
+            .map(|served| archival::ServedShard {
+                id: Integer(served.shard().to_raw()),
+                served_count: Count(served.r_market().to_raw()),
+                closing_height: match served.close() {
+                    ShardClose::ClosedAt(height) => Some(Height(height.to_raw())),
+                    ShardClose::Open => None,
+                }
+                .into(),
+            })
+            .collect(),
     }
-    row
 }
 
 /// `archival_claim_show`: what a persona's emission claim is built from,
@@ -950,10 +899,10 @@ pub fn archival_claim_show(
             Some(1) => archival::Holding::CompleteTree,
             _ => archival::Holding::Shards,
         },
-        shard: bond.map_or_else(Vec::new, |b| {
+        shard: bond.map_or_else(Default::default, |b| {
             b.held_shards.iter().map(|s| Integer(s.to_raw())).collect()
         }),
-        claimed: bond.map_or_else(Vec::new, |b| {
+        claimed: bond.map_or_else(Default::default, |b| {
             b.claimed_settlement_epochs
                 .iter()
                 .map(|e| Integer(e.to_raw()))
@@ -963,7 +912,7 @@ pub fn archival_claim_show(
         failure_count: usize_count(bond.map_or(0, |b| b.bad_interval_count)),
         served_epoch: bond.and_then(|b| b.last_served).map(Integer).into(),
         exit_outputs: bond.map(|b| hash(b.exit_outputs.to_bytes())).into(),
-        epoch: source.epochs.into_iter().map(claim_epoch).collect(),
+        epoch: source.epochs.iter().map(claim_epoch).collect(),
     })
 }
 

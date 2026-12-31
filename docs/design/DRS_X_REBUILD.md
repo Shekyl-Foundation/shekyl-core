@@ -115,10 +115,10 @@ The three hash and length rows are derived at connect from bytes a pruned node l
 - `undo_log`, whose window a replay regenerates.
 - The archival family:
   - `archival_bond`: `join` copies the keys from the BondPost input, and the PQC reads in `tx_bond.rs` are checks that write nothing;
-  - the release journal, slash log, slash-applied, settlement, support settlement, sigma-work, budget, budget-accruing and `r_market` rows;
+  - the release journal, slash log, slash-applied, settlement, support settlement, sigma-work, budget, budget-accruing, `r_market` and market-member rows;
   - the issued draws and digests, from the references' kept part (`shekyl-chain-rules/src/archival/bundle.rs`);
   - the block draws and support blocks;
-  - the shard cutting, which reads `cumulative_archival_len`: the fold of the kept, txid-bound `txs_archival_len`.
+  - the shard cutting, which reads `cumulative_archival_len`: the fold of the kept, txid-bound `txs_archival_len`, and the shard closes (`archival_shard_close`) the same fold places.
 
   Intermediates their epoch floors retire are regenerated as the replay passes through them.
 - `block_info`, except its weights (RB-Q7).

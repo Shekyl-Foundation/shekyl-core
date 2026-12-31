@@ -249,8 +249,8 @@ pub struct ShardSpan {
 /// genesis has had to agree with.
 ///
 /// **Shard closes.** Shard `k` closes at the first block whose running total
-/// reaches `(k + 1) · W` — consensus's `shard_close_height`
-/// (`shekyl-chain-rules/src/archival/close.rs`). The list holds one
+/// reaches `(k + 1) · W`. Consensus records the same crossing with
+/// the shared `shards_closed_by` fold. The list holds one
 /// [`ShardClose`] per closed shard, in shard order, so `closes.len()` is always
 /// `shard_of(total)`: the shards the fold has passed. A block that crosses two
 /// boundaries closes two shards, with the same record.
