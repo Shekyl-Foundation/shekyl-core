@@ -631,7 +631,7 @@ reads one persona's Served shards per epoch through it.
 
 **What of `emission_source.rs` stays.** The reply's persona half keeps
 every field and every name (`joined_epoch`, `holding`, `shard`,
-`claimed`, `bond_total`, `failure_count`, `served_epoch`,
+`claimed`, `bond_total`, `interval_count`, `served_epoch`,
 `exit_outputs`, `height`, `hash`, `settled_epoch`), and its decode
 stays. `exit_outputs` joined the half in RPC 4.28 (#2097; Rick,
 2026-12-28): the hash the bond record's join registered, which the

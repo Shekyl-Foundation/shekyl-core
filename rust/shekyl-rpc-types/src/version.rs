@@ -272,7 +272,12 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 ///
 /// 4.29: `archival_claim_show` returns the member's unclaimed epoch views
 /// with bounded lists, the stored budget and each Served shard's market count and close.
-pub const CORE_RPC_VERSION_MINOR: u32 = 29;
+///
+/// 4.30: `archival_claim_show`'s `failure_count` is `interval_count` (Rick,
+/// 2026-12-31): the bond record's interval-log length, a clean release's
+/// zero-length entry included, which the release check reads. It is not
+/// slash progress. A 4.29 reader refuses the reply, which lacks its key.
+pub const CORE_RPC_VERSION_MINOR: u32 = 30;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -286,15 +291,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 29)` is `(4 << 16) | 29` = 262173. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 30)` is `(4 << 16) | 30` = 262174. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_173);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 29);
+        assert_eq!(CORE_RPC_VERSION, 262_174);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 30);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 29);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.29");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 30);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.30");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

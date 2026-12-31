@@ -1083,7 +1083,7 @@ Each shape's fields today, and their names under this Part. The names the types 
 
 **Curve tree** (`curve_show`): `root` (free-length hex today) → `root` (hash); `depth` → `layers`; `leaf_count` → `leaf_count`; `height` (`chain_height - 1` in one method) and `block_height` (the other) → `height`, ordinal.
 
-**Archival claim source** (`archival_claim_show`): `p_id` → `persona`; `chain_height` → `height` (ordinal, IG-Q45); — → `hash`, the hash of the block at `height`, read in the same snapshot (IG-Q84); `current_settled_epoch` → `settled_epoch`; `has_bond_record`, `join_settlement_epoch` → `joined_epoch` (`null`: no bond record); `holdings_kind` (0, 1) → `holding`, one-of `shards`, `complete-tree`; `held_shard_ids` → `shard` (a list); `claimed_settlement_epochs` → `claimed` (a list of epochs); `bonded_total_atomic` → `bond_total` (amount); `bad_interval_count` → `failure_count`; `has_last_served_epoch`, `last_served_epoch` → `served_epoch`, the last epoch the record passed a draw inside the release cooldown's window (`null`: no pass in the window; 4.3); — → `exit_outputs`, the hash of the release outputs the join registered (`null`: no bond record; 4.28); `epochs` → `epoch` (a list).
+**Archival claim source** (`archival_claim_show`): `p_id` → `persona`; `chain_height` → `height` (ordinal, IG-Q45); — → `hash`, the hash of the block at `height`, read in the same snapshot (IG-Q84); `current_settled_epoch` → `settled_epoch`; `has_bond_record`, `join_settlement_epoch` → `joined_epoch` (`null`: no bond record); `holdings_kind` (0, 1) → `holding`, one-of `shards`, `complete-tree`; `held_shard_ids` → `shard` (a list); `claimed_settlement_epochs` → `claimed` (a list of epochs); `bonded_total_atomic` → `bond_total` (amount); `bad_interval_count` → `interval_count`, the bond record's interval-log length, a clean release's zero-length entry included: the length the release check reads, not slash progress (4.30, Rick 2026-12-31); `has_last_served_epoch`, `last_served_epoch` → `served_epoch`, the last epoch the record passed a draw inside the release cooldown's window (`null`: no pass in the window; 4.3); — → `exit_outputs`, the hash of the release outputs the join registered (`null`: no bond record; 4.28); `epochs` → `epoch` (a list).
 - From 4.29, each unclaimed member epoch carries its `id`, `closing_height`, stored `work` (milli), stored `budget` (amount), and a `shard` list ordered by id. Its length is the persona's recorded served count.
 - Each served shard carries its `id`, `served_count` (the number of market members on that shard), and `closing_height` (null when open at the epoch).
 
@@ -1232,7 +1232,8 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | verdict | tx | the daemon's verdict on a submitted transaction | |
 | cause | tx, tor, mine, onion | why a rejected transaction was refused, one object with one key (IG-Q76); under `tor`, the supervisor's cause variant, one object or null (IG-Q70); under `onion`, why it is unreachable, one object or null (IG-Q96); under `mine`, why no job is posted, a diagnostic or null (IG-Q77) | |
 | claimed | claim | the epochs this persona has claimed | |
-| failure | bond, claim | an interval the bond failed, `{from, to}`; with `count`, how many | |
+| failure | slash | an epoch the shard's service was checked and failed | |
+| interval | bond, claim | an entry of the bond record's interval log, `{from, to}`: an interval the bond failed, or the zero-length one a clean release writes; with `count`, how many: the length the release check reads (`IntervalLogFull`), not slash progress | |
 | offline | daemon | P2P is off (IG-Q3's offline state) | |
 | economy | fee | the `economy` tier's fee per unit of weight | |
 | standard | fee | the `standard` tier's | |
@@ -1361,7 +1362,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | offset | nonce | where its bytes start | |
 | body | block, template, tx, section, shard | a block's, transaction's, bundle's or shard's serialized bytes, kind `bytes`; a shard's is its frame | |
 | complete | bond | the whole corpus | |
-| count | alt, block, bonded, chain, epoch, failure, frozen, gray, inbound, leaf, outbound, private, sender, served, speed, tx, txpool, white, respawn | how many | |
+| count | alt, block, bonded, chain, epoch, failure, frozen, gray, inbound, interval, leaf, outbound, private, sender, served, speed, tx, txpool, white, respawn | how many | |
 | depth | header | a depth in blocks | |
 | difficulty | alt, daemon, header, mine, template | a mining difficulty (`HexU128`) | |
 | download | connection, session, bootstrap | bytes we receive | |
@@ -1387,7 +1388,6 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | release | quote | the bond's exit, with `fee` | |
 | collect | quote | bringing the released bond back to the wallet's balance, with `fee` | |
 | slash | quote | the rule that takes a shard's share of the bond: `slash_failure_count` failed epochs of the last `slash_epoch_count` checked | |
-| failure | slash | an epoch the shard's service was checked and failed | |
 | profit | quote | the expected profit of the set over one epoch, an amount | |
 | cause | stake | why there is nothing to bond: what every shard still is | |
 | expected | file | beside `found`, the format version this binary reads | |

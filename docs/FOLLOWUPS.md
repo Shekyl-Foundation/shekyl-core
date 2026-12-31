@@ -63,6 +63,14 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: RPC wire lane, [RPC wire](design/RPC_WIRE.md)
   - Target: pre-genesis
 
+- **Sweep every glossary word with more than one row; each extra row may only narrow (Rick, 2026-12-31).** A term's later rows (§19's gains table, or a row in another glossary section) add a parent and say what the term names there; none may give the term a second meaning, as `failure` under `bond` and `claim` did beside `slash`'s, renamed to `interval` in #2171. Falsify by: each term with more than one row read against its defining row, and every second meaning renamed or ruled, or a walk-gate check that holds it.
+  - Owner: grammar lane, [input grammar](design/INPUT_GRAMMAR.md) glossary
+  - Target: pre-genesis
+
+- **Say what stops a bond record's interval log reaching `MAX_BOND_BAD_INTERVALS` while it still has a bond to release (Rick, 2026-12-31).** The release verify refuses `IntervalLogFull` once the log holds 256 entries, and each failed interval appends one, so a record that fails that often while still bonded could never release its bond. Name the bound that keeps a bonded record below the cap, or a release that needs no room in the log. Falsify by: that bound stated in §3.5 with a test at the cap.
+  - Owner: DRS lane, [archival bond gate 4](design/ARCHIVAL_BOND_GATE4.md) §3.5
+  - Target: pre-genesis
+
 - **Take the holdings and constant serve credit byte off the emission claim in the STS-Q3 round.** Before genesis remove both from the claim wire and signed messages. This PR removes only the Rust credit field. The encoder and signing messages write `1` and the parser requires it. Rick ruled the holdings round on 2026-12-26 and added the credit byte on 2026-12-30 ([CVP-Q5](design/CLAIM_VERIFY_PERSONA_VIEW.md)). [STS-Q3](design/STAKING_SERVICE.md) asks whether a claim can be a credit rather than a spend. Nothing but CEN-J23's equality check (`HoldingsMismatch`) decides on the claim's holdings: the parse bounds them, the encoder writes them and the hybrid auth signs their bytes; no other code reads them. Four builders write them (the wallet's and the stake engine's from the record, chain-ingest's assembly from its terms, the chain forge from its held shards), and the round changes all four ([CVP §10](design/CLAIM_VERIFY_PERSONA_VIEW.md)).
   - Owner: the claim's shape round, [STS-Q3](design/STAKING_SERVICE.md) with [CVP-Q1](design/CLAIM_VERIFY_PERSONA_VIEW.md)
   - Target: pre-genesis
