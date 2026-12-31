@@ -617,8 +617,9 @@ mod tests {
 
     /// The schedule rows are regtest's alone: on every other network each is
     /// refused by name before anything is checked or armed. Red edit: gate
-    /// `DEV_SETTLEMENT_EPOCH_BLOCKS_ROW` on `Lever::DevRpc` instead of its
-    /// own lever, and testnet and stagenet accept the epoch row.
+    /// `DEV_SETTLEMENT_EPOCH_BLOCKS_ROW` on `DevGate::Staging(RelayCover)`,
+    /// a flag the test networks accept, and testnet and stagenet accept the
+    /// epoch row.
     #[test]
     fn the_schedule_rows_are_refused_off_regtest() {
         for network in ["mainnet", "testnet", "stagenet"] {
@@ -643,8 +644,8 @@ mod tests {
     /// A regtest start carries the pair its rows name, and unset rows are
     /// genesis. Checking a configuration arms nothing: two checks of
     /// different pairs both pass, and the process still reads genesis.
-    /// Red edit: arm the schedule in `build`, and the second check's pair
-    /// and the latch both read the first pair.
+    /// Red edit: arm the schedule in `build`, and the latch holds the first
+    /// pair, not genesis.
     #[test]
     fn a_regtest_start_carries_its_rows_and_a_check_arms_nothing() {
         let short = |epoch| {

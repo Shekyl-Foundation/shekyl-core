@@ -264,8 +264,8 @@ mod tests {
     }
 
     /// The refusal is the row's rule, in the row's terms. An unset depth is
-    /// judged as the genesis pin. Red edit: format `floor` from the epoch
-    /// instead of the depth, and the first assertion names 40.
+    /// judged as the genesis pin. Red edit: format `floor` as the asked
+    /// epoch, 40, instead of the depth's floor, and the first assertion fails.
     #[test]
     fn a_refusal_states_the_rule_of_its_row() {
         assert_eq!(
@@ -286,7 +286,7 @@ mod tests {
     /// the pair held, and arming the pair held is not an error. The latch is
     /// process-wide: this is the only test in this binary that arms it, and
     /// every other read in the binary latches genesis too. Red edit: make
-    /// `arm` overwrite the latch, and the refused arm succeeds.
+    /// `arm` accept any pair, and the refused arm succeeds.
     #[test]
     fn an_unarmed_read_latches_genesis_and_a_later_arm_must_agree() {
         let shorter = ScheduleLevers::new(Some(300), Some(10)).expect("a regtest pair");
