@@ -190,6 +190,12 @@ mod tests {
             assert_eq!(row["persona_work_milli"], json!({}));
             assert_eq!(row["credited_milli"], 0);
             assert_eq!(row["pooled_milli"], 0);
+            for group in row["regrouping"].as_array().unwrap() {
+                assert_eq!(group["bonds"], 0);
+                assert!(group["lost_fraction"].is_null());
+                assert!(group["median_window_reward_atomic"].is_null());
+                assert!(group["median_fees"].is_null());
+            }
             assert_eq!(row["rounding_bound_milli"], 0);
             assert_eq!(row["historical_age_zero_milli"], 10_000);
             let a3 = &row["a3"];
@@ -240,6 +246,30 @@ mod tests {
             assert!(schedule["scheduled_paid_epochs"].as_u64().unwrap() > 0);
             assert_eq!(schedule["scheduled_expired_atomic"], 0);
             let reward = schedule["scheduled_reward_atomic"].as_u64().unwrap();
+            // Three owners of the same ten shards. At age 74 each
+            // shard contributes 382,666 micro per holder. The ten-
+            // shard quote must agree with the original A3 wallet.
+            let groups = row["regrouping"].as_array().unwrap();
+            assert_eq!(groups.len(), 4);
+            assert_eq!(row["pooled_milli"], 11_479);
+            for (group, (size, loss)) in groups.iter().zip([(1, 19), (2, 4), (5, 1), (10, 1)]) {
+                assert_eq!(group["shards_per_bond"], size);
+                assert_eq!(group["bonds"], 30 / size);
+                assert_eq!(group["loss_milli"], loss);
+                assert_eq!(group["zero_credit_bonds"], 0);
+                assert_eq!(
+                    group["median_window_reward_atomic"],
+                    epochs * (a3["epoch_budget_atomic"].as_u64().unwrap() / (30 / size))
+                );
+            }
+            assert_eq!(groups[3]["credited_milli"], row["credited_milli"]);
+            assert_eq!(
+                groups[3]["median_fees"]["window_fee_atomic"],
+                batch
+                    .iter()
+                    .map(|q| q["fee_atomic"].as_u64().unwrap())
+                    .sum::<u64>()
+            );
             assert_eq!(a3["every_epoch"]["minted_atomic"], 3 * reward);
             assert_eq!(a3["window"]["minted_atomic"], 3 * reward * epochs);
             assert_eq!(
