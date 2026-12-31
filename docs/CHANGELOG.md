@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- On regtest, `shekyl-wallet-rpc` accepts `dev-settlement-epoch-blocks` and `dev-archival-reorg-depth`. Set them to the values used by your regtest daemon. The server checks both on startup and during `--config-verify`.
+
 ## [3.1.0-alpha.13] - 2026-12-15
 
 ### Upgrading from alpha.12

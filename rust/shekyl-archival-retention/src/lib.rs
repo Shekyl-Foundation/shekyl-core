@@ -139,11 +139,9 @@ pub use consensus_state::{
 };
 pub use conservation::{verify_conservation_snapshot, ConservationError, ConservationSnapshot};
 pub use constants::{
-    arm_settlement_epoch_override, arm_settlement_epoch_override_for_regtest,
-    check_settlement_epoch_override, effective_archival_reorg_depth_blocks,
-    effective_settlement_epoch_blocks, parse_reorg_cap_override, parse_settlement_epoch_override,
-    settlement_epoch_override_floor, settlement_epoch_override_ignored,
-    settlement_epoch_override_present, SettlementEpochOverrideError, CHALLENGE_RESPONSE_BLOCKS,
+    arm_settlement_epoch_override, check_settlement_epoch_override,
+    effective_archival_reorg_depth_blocks, effective_settlement_epoch_blocks,
+    settlement_epoch_override_floor, SettlementEpochOverrideError, CHALLENGE_RESPONSE_BLOCKS,
     MATURE_NETWORK_PAIRS, SETTLEMENT_EPOCH_BLOCKS, SLASH_GRACE_EPOCHS,
 };
 pub use debit_auth::{

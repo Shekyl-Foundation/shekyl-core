@@ -224,6 +224,24 @@ const fn dev(
     }
 }
 
+/// The settlement epoch length, in blocks. Shared by the daemon and wallet server.
+pub const SETTLEMENT_EPOCH_BLOCKS: Row = dev(
+    Lever::SettlementEpochBlocks.name(),
+    COUNT,
+    Default::Unset,
+    DevGate::Lever(Lever::SettlementEpochBlocks),
+    "The settlement epoch length, in blocks.",
+);
+
+/// The archival reorg depth, in blocks. Shared by the daemon and wallet server.
+pub const ARCHIVAL_REORG_DEPTH: Row = dev(
+    Lever::ArchivalReorgDepth.name(),
+    COUNT,
+    Default::Unset,
+    DevGate::Lever(Lever::ArchivalReorgDepth),
+    "The archival reorg depth, in blocks.",
+);
+
 const fn rejected(name: &'static str, takes: Takes, reason: &'static str) -> Row {
     Row {
         name,
@@ -392,8 +410,8 @@ const ROWS: &[Row] = &[
     // Development levers that were environment variables (IG-8)
     dev("dev-pow-seed-epoch-blocks", COUNT, Default::Unset, DevGate::Lever(Lever::PowSeedEpochBlocks), "The RandomX seed epoch length, in blocks."),
     dev("dev-pow-seed-epoch-lag", COUNT, Default::Unset, DevGate::Lever(Lever::PowSeedEpochLag), "The RandomX seed epoch lag, in blocks."),
-    dev("dev-settlement-epoch-blocks", COUNT, Default::Unset, DevGate::Lever(Lever::SettlementEpochBlocks), "The settlement epoch length, in blocks."),
-    dev("dev-archival-reorg-depth", COUNT, Default::Unset, DevGate::Lever(Lever::ArchivalReorgDepth), "The archival reorg depth, in blocks."),
+    SETTLEMENT_EPOCH_BLOCKS,
+    ARCHIVAL_REORG_DEPTH,
     rejected("detach", Takes::Nothing, NO_DAEMONIZE),
     rejected("pidfile", Takes::Value, NO_DAEMONIZE),
     rejected("install-service", Takes::Nothing, NO_DAEMONIZE),

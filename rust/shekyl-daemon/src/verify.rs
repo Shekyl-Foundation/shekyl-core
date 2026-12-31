@@ -17,7 +17,9 @@ use shekyl_daemon_config::sections::{log_location_creatable, DaemonConfig, Tor};
 use shekyl_daemon_config::{
     account, announce, marker, owner_socket, resolve, Lock, Platform, TABLE,
 };
-use shekyl_options::{Code, Diagnostic, Source, Value};
+#[cfg(test)]
+use shekyl_options::Code;
+use shekyl_options::{Diagnostic, Source};
 
 use crate::levers;
 use crate::run::tell;
@@ -217,30 +219,7 @@ fn accepted_lines(
     (out, err)
 }
 
-/// A value its owner refuses at its own start (§6).
-///
-/// A row's refusal is pinned to that row, at the source the value came
-/// from. A latch that already happened names no row: the machine holds the
-/// fact, and either lever would be the wrong one to blame. The walk and
-/// start's record both build the diagnostic here, so the row's terms are
-/// written once.
-pub(crate) fn owner_refusal(
-    resolved: &resolve::Resolved,
-    row: Option<&str>,
-    rule: &str,
-) -> Diagnostic {
-    let Some(row) = row else {
-        return Diagnostic::new(Code::ValueRange, Source::Machine).param("rule", rule);
-    };
-    let value = resolved
-        .get(row)
-        .map_or_else(|| "unset".to_owned(), Value::render);
-    let source = resolved.source(row).cloned().unwrap_or(Source::Default);
-    Diagnostic::new(Code::ValueRange, source)
-        .option(row)
-        .param("value", value)
-        .param("rule", rule)
-}
+pub(crate) use resolve::owner_refusal;
 
 #[cfg(test)]
 mod tests {

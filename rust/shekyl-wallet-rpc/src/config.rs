@@ -38,8 +38,43 @@ pub enum Action {
     Serve(Box<Loaded>),
 }
 
+/// The settlement rows after the wallet network's gate and precedence.
+#[derive(Clone, Copy)]
+pub struct SettlementRows {
+    epoch_blocks: Option<u64>,
+    reorg_depth: Option<u64>,
+}
+
+impl SettlementRows {
+    fn read(resolved: &Resolved) -> Self {
+        use shekyl_daemon_config::table::{ARCHIVAL_REORG_DEPTH, SETTLEMENT_EPOCH_BLOCKS};
+        let count = |name| match resolved.get(name) {
+            Some(Value::Integer(n)) => Some(*n),
+            None => None,
+            Some(other) => unreachable!("the schedule row {name} took {other:?}"),
+        };
+        Self {
+            epoch_blocks: count(SETTLEMENT_EPOCH_BLOCKS.name),
+            reorg_depth: count(ARCHIVAL_REORG_DEPTH.name),
+        }
+    }
+
+    /// Latch the checked pair before the first wallet opens.
+    ///
+    /// # Errors
+    /// A different pair has already latched.
+    pub fn arm(self) -> Result<u64, shekyl_archival_retention::SettlementEpochOverrideError> {
+        shekyl_archival_retention::arm_settlement_epoch_override(
+            self.epoch_blocks,
+            self.reorg_depth,
+        )
+    }
+}
+
 /// A configuration the table accepted, built.
 pub struct Loaded {
+    /// The checked schedule that a start arms.
+    pub settlement: SettlementRows,
     /// What the server takes.
     pub server: ServerConfig,
     /// The logging owner's section.
@@ -129,6 +164,17 @@ fn build(
     stdin_is_terminal: bool,
 ) -> Result<Loaded, Vec<Diagnostic>> {
     let mut faults = Vec::new();
+    let settlement = SettlementRows::read(resolved);
+    if let Err(e) = shekyl_archival_retention::check_settlement_epoch_override(
+        settlement.epoch_blocks,
+        settlement.reorg_depth,
+    ) {
+        faults.push(shekyl_daemon_config::resolve::owner_refusal(
+            resolved,
+            e.row(),
+            &e.to_string(),
+        ));
+    }
     let listen = listen_of(resolved, platform, network, &mut faults);
     let auth = auth_of(resolved, &mut faults);
     if let Some(listen) = &listen {
@@ -186,6 +232,7 @@ fn build(
             Some(tor_file),
             Some(logging),
         ) if faults.is_empty() => Ok(Loaded {
+            settlement,
             server: ServerConfig {
                 serving: ServingOptions::new(tor_file, serve_socket_place(&listen)),
                 listen,
@@ -574,6 +621,79 @@ mod tests {
         match load_args(list) {
             Err(faults) => faults.into_iter().map(|d| d.code).collect(),
             Ok(_) => panic!("{list:?} was accepted"),
+        }
+    }
+
+    #[test]
+    fn settlement_rows_are_gated_by_the_wallet_network() {
+        for network in ["mainnet", "testnet", "stagenet"] {
+            for (row, value) in [
+                ("dev-settlement-epoch-blocks", "300"),
+                ("dev-archival-reorg-depth", "10"),
+            ] {
+                let flag = format!("--{row}");
+                let faults = load_args(&["--network", network, &flag, value])
+                    .err()
+                    .expect("refused");
+                assert!(
+                    faults
+                        .iter()
+                        .any(|d| d.code == Code::DevNetwork && d.option.as_deref() == Some(row)),
+                    "{faults:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn verifying_distinct_regtest_schedules_leaves_genesis_available() {
+        for epoch in ["300", "301"] {
+            assert!(matches!(
+                load_args(&[
+                    "--config-verify",
+                    "--network",
+                    "regtest",
+                    "--dev-settlement-epoch-blocks",
+                    epoch,
+                    "--dev-archival-reorg-depth",
+                    "10"
+                ]),
+                Ok(Action::Verify(_))
+            ));
+        }
+        assert_eq!(
+            shekyl_archival_retention::effective_settlement_epoch_blocks(),
+            shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS
+        );
+    }
+
+    #[test]
+    fn starts_and_verification_name_the_invalid_schedule_row() {
+        for verify in [false, true] {
+            for (epoch, cap, row) in [
+                ("9", "10", "dev-settlement-epoch-blocks"),
+                ("10", "10", "dev-settlement-epoch-blocks"),
+                ("300", "721", "dev-archival-reorg-depth"),
+            ] {
+                let mut args = vec![
+                    "--network",
+                    "regtest",
+                    "--dev-settlement-epoch-blocks",
+                    epoch,
+                    "--dev-archival-reorg-depth",
+                    cap,
+                ];
+                if verify {
+                    args.push("--config-verify");
+                }
+                let faults = load_args(&args).err().expect("invalid pair refused");
+                assert!(
+                    faults
+                        .iter()
+                        .any(|d| d.code == Code::ValueRange && d.option.as_deref() == Some(row)),
+                    "{faults:?}"
+                );
+            }
         }
     }
 

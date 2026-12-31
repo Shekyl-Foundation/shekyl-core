@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{regtest_expectation, regtest_params, ChannelClient, RegtestDaemon};
+use super::{regtest_expectation, regtest_params, ChannelClient, RegtestDaemon, RegtestSchedule};
 
 /// A JSON-RPC refusal from the wallet server.
 #[derive(Debug)]
@@ -52,7 +52,15 @@ impl WalletServer {
             config_dir.path(),
             shekyl_rpc_types::wire::rpc::CeilingWord::Wallet,
         );
-        Self::spawn_with(wallet_dir, &channel, config_dir, log_dir, tag, None)
+        Self::spawn_with(
+            wallet_dir,
+            &channel,
+            config_dir,
+            log_dir,
+            tag,
+            None,
+            daemon.schedule,
+        )
     }
 
     /// [`Self::spawn`] with the pinned Tor named as an operator names it,
@@ -78,6 +86,7 @@ impl WalletServer {
             log_dir,
             tag,
             Some(tor_file),
+            daemon.schedule,
         )
     }
 
@@ -90,7 +99,7 @@ impl WalletServer {
         tag: &str,
     ) -> Self {
         let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
-        Self::spawn_with(wallet_dir, channel, config_dir, log_dir, tag, None)
+        Self::spawn_with(wallet_dir, channel, config_dir, log_dir, tag, None, None)
     }
 
     fn spawn_with(
@@ -100,6 +109,7 @@ impl WalletServer {
         log_dir: &Path,
         tag: &str,
         tor_file: Option<&Path>,
+        schedule: Option<RegtestSchedule>,
     ) -> Self {
         let bin = std::env::var_os("SHEKYL_WALLET_RPC_BIN").unwrap_or_else(|| {
             panic!(
@@ -129,6 +139,9 @@ impl WalletServer {
             .arg("--log-file")
             .arg(&log)
             .args(["--log-level", "info"]);
+        if let Some(schedule) = schedule {
+            schedule.configure(&mut cmd);
+        }
         if let Some(tor_file) = tor_file {
             cmd.arg("--tor-file").arg(tor_file);
         }

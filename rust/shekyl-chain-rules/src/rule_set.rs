@@ -237,7 +237,7 @@ impl std::error::Error for ReorgCapOutrunsSeedEpoch {}
 /// - `shekyl-chain-replay`'s `--settlement-epoch-blocks`.
 ///
 /// The retention crate's process latch
-/// (`arm_settlement_epoch_override_for_regtest`,
+/// (`arm_settlement_epoch_override`,
 /// `effective_settlement_epoch_blocks`) is a separate door for callers
 /// that hold no rule set. It does not build a [`CappedEpoch`]. A path
 /// that wants this relation checked builds the pair here and surfaces

@@ -33,9 +33,8 @@ use shekyl_types::{BlockHeight, ChainCount, SettlementEpoch};
 /// (`shekyl_chain_rules::RuleSet::settlement_schedule`) — the genesis
 /// constant on every issued set, a regtest lever's value on a levered set
 /// — and so never reads a process's environment (rule 171; DRS-E4 `ARW-15`).
-/// The C++ daemon, the FFI shims and the wallet, which hold no rule set,
-/// read [`Self::effective`]: the process-latched schedule the daemon arms
-/// at startup on FAKECHAIN only (`constants::arm_settlement_epoch_override_for_regtest`).
+/// Consumers without a rule set read [`Self::effective`]. On regtest the
+/// daemon and wallet server can each arm the schedule from their own rows.
 /// The module's free functions (`settlement_epoch_at_height`, …) are those
 /// callers' entry points and are this type over `effective()`; a consumer
 /// that has a rule set does not call them.
@@ -65,7 +64,7 @@ impl SettlementSchedule {
 
     /// The process-latched schedule: the genesis pin, or — only in a
     /// process that armed via
-    /// [`arm_settlement_epoch_override_for_regtest`](crate::arm_settlement_epoch_override_for_regtest)
+    /// [`arm_settlement_epoch_override`](crate::arm_settlement_epoch_override)
     /// — the validated fakechain lever. For callers that hold no rule set;
     /// see the type's doc.
     #[must_use]

@@ -53,7 +53,7 @@ The last numbers taken on `dev` are pending-post v26 and wallet RPC contract 0.6
 
 ## Ruled and waiting to be built
 
-Nine rows, five ownership packages and the staking service remain. One of them changes consensus: the registered exit outputs.
+The table tracks the alpha.14 build work, including the five ownership packages and the staking service.
 
 | Work | Ruled in | Owner | State or blocker |
 | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ Nine rows, five ownership packages and the staking service remain. One of them c
 | Fund each of the six seed recipients in `config/genesis_recipients.testnet.json` for one 100 SKL bond plus fees (each holds 60 SKL today). Regenerate and verify the alpha.14 genesis from those amounts, once, after every change that moves genesis has landed | ABS-D1 | Genesis and release lane | Rick's exact allocation per seed (110 SKL proposed). `OKC-Q1` moved genesis in #2118 and keeps each seed at 60 SKL |
 | Who sends a delayed funding; confirmation at the next attended open | SL-D19 | Wallet lane | The staking service: the wallet works out the funding from the service's shard list (`STAKING_SERVICE.md` STS-Q9) |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance. None of the three fields exists | SL-D13 | Wallet lane | Nothing |
-| The wallet server follows its own network's schedule. `shekyl-wallet-rpc` has no row for a shortened settlement schedule, so it cannot follow the local walk's daemon | SL-D15 (finding §3.15) | Wallet lane | Nothing. The local walk needs it |
+| **Implemented 2026-12-30.** The wallet server follows its own network’s settlement schedule. A Chain L RPC quote checks the wallet’s epoch length | SL-D15 (§3.15) | Wallet server configuration and regtest harness | Available to the local walk |
 | Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `operator_alarm` | Nothing |
 | A traffic source for the alpha.14 testnet from its genesis. The stress harness still calls `stake_in` (shekyl-dev issue 48) | This plan | Rick's transaction bot and the stress harness | The new stake verbs |
 | **Owners, package 3:** keys stay in `KeyActor`, on its own thread. Its secret steps stay there, proofs run on a prover with no long-term key, and no owner waits on a proof (Rick, 2026-12-23: the funding at the input cap took 81 s on the floor). Scan and signing are timed on the floor device before and after | `OW-R5`, `OW-R3`, `OW-R4` | Wallet lane | Package 1 |
@@ -137,7 +137,7 @@ flowchart TB
   end
   subgraph wallet["Wallet"]
     direction LR
-    tree["Tree command, staking_info,<br/>schedule row, rejections"]
+    tree["Tree command, staking_info,<br/>rejections"]
     delayed["Delayed funding<br/>confirmed at next login"]
   end
   subgraph consensus["Consensus and genesis"]

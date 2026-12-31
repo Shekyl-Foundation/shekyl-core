@@ -6,7 +6,7 @@
 2026-12-18 (Rick). Built: SL-D18 (#1903), SL-D13's consensus rules and
 wallet (#1908), the request side, which is SL-D9, SL-D10, SL-D12, SL-D16
 and SL-D17, and gather-then-fund, which is SL-D11 and SL-D19 (all
-2026-12-19). SL-D15 is not. The
+2026-12-19). SL-D15’s wallet schedule is implemented (§3.15). Its full market walk remains open. The
 maintainer opened this round on 2026-12-12, when a market stake was
 refused before anything was read (`-29505`, retired). Target alpha.14;
 alpha.13 does not wait for it.
@@ -337,18 +337,16 @@ Tor from a persona, one at a time under the daemon's in-flight cap. A
 large market set, or a complete tree that joins a chain of any age, would
 hold one RPC call open for hours.
 
-### 3.15 The wallet server cannot follow a daemon on a shortened schedule
+### 3.15 Wallet server settlement schedule — implemented for alpha.14
 
-A daemon arms a shortened settlement schedule from its
-`dev-settlement-epoch-blocks` and `dev-archival-reorg-depth` rows
-(`rust/shekyl-daemon/src/levers.rs`,
-`rust/shekyl-archival-retention/src/constants.rs`). The wallet side's arm
-is called only from test code inside `shekyl-engine-core`. A
-`shekyl-wallet-rpc` process has no row for it, and an unarmed process
-uses the genesis schedule; the engine's open path warns that the override
-is ignored (`engine/lifecycle/assemble.rs`). So a wallet server reading a
-daemon on the settled schedule computes a different epoch length from the
-chain it follows.
+The wallet server previously used the genesis schedule on Chain L.
+`shekyl-wallet-rpc` now takes `dev-settlement-epoch-blocks` and
+`dev-archival-reorg-depth` from its own regtest configuration. It shares the
+daemon’s option rows and the typed check and arm in `shekyl-archival-retention`.
+Verification checks the pair. Startup arms it before opening a wallet.
+At Chain L’s `body-fill-market` snapshot, the wallet server’s `stake_quote`
+reported `epoch_blocks = 300` (2026-12-30). Removing both rows from the
+wallet-server spawn returned 10,000 for the same read.
 
 ### 3.16 Chain L carries what the test needs
 
@@ -834,9 +832,8 @@ length is covered by the testnet run.
 from the snapshot, the walk starts before the discard and lets it fill
 live. A dedicated plan is used only if CF-R29's test applies.
 
-**The wallet server's schedule.** The wallet server cannot follow a
-daemon on the settled schedule today (§3.15). The build closes that gap:
-a wallet follows its own network's rules.
+**The wallet server's schedule.** A wallet follows its own network's rules.
+The wallet server takes the settled schedule from its regtest rows (§3.15).
 
 **The walk** goes through `shekyl-wallet-rpc`, with no state made by
 hand:

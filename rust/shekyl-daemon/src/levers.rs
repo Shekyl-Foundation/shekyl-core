@@ -160,27 +160,14 @@ pub fn check_settlement_schedule(
         .map_err(|e| in_the_rows_terms(&e))
 }
 
-/// The rule in the row's terms. The error's own text names the
-/// environment variables the wallet engine still reads; this mapping
-/// does not.
 fn in_the_rows_terms(
     e: &shekyl_archival_retention::SettlementEpochOverrideError,
 ) -> SettlementScheduleRefusal {
     use shekyl_archival_retention::SettlementEpochOverrideError as E;
-    use shekyl_archival_retention::ARCHIVAL_REORG_DEPTH_BLOCKS;
-    let epoch_max = shekyl_archival_retention::archival_params().settlement_epoch_blocks;
     match e {
-        E::Invalid {
-            floor, reorg_cap, ..
-        } => SettlementScheduleRefusal::Epoch(format!(
-            "an integer from {floor} to {epoch_max}, strictly above the archival reorg depth of {reorg_cap}"
-        )),
-        E::InvalidReorgCap { .. } => SettlementScheduleRefusal::Reorg(format!(
-            "an integer from 1 to {ARCHIVAL_REORG_DEPTH_BLOCKS}"
-        )),
-        E::ArmedTooLate { latched } => SettlementScheduleRefusal::Latched(format!(
-            "the settlement schedule had already latched at {latched} blocks before the daemon recorded the row"
-        )),
+        E::Invalid { .. } => SettlementScheduleRefusal::Epoch(e.to_string()),
+        E::InvalidReorgCap => SettlementScheduleRefusal::Reorg(e.to_string()),
+        E::ArmedTooLate { .. } => SettlementScheduleRefusal::Latched(e.to_string()),
     }
 }
 

@@ -219,229 +219,74 @@ pub const fn settlement_epoch_override_floor(reorg_cap: u64) -> u64 {
     }
 }
 
-/// Why a raw regtest schedule lever (`SHEKYL_SETTLEMENT_EPOCH_BLOCKS`,
-/// `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS`) or an arming attempt was refused.
-/// Every arm is a loud, operator-actionable startup state, never a silent
-/// fall-back (rule 82).
+/// Why the typed settlement schedule could not be applied.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SettlementEpochOverrideError {
-    /// `SHEKYL_SETTLEMENT_EPOCH_BLOCKS` is set but is not an integer in
-    /// `floor..=SETTLEMENT_EPOCH_BLOCKS`, `floor` being
-    /// [`settlement_epoch_override_floor`] of the reorg cap in force. A
-    /// typo'd lever must abort the regtest run it was meant to shorten —
-    /// silently running the mainnet schedule instead would only surface as
-    /// an unexplained harness timeout — and an epoch at or below the cap is
-    /// a configuration mainnet cannot reach (every body inside a legal
-    /// reorg reaped; `ARCHIVAL_PRUNED_DAEMON_MODE.md` Q2): refused, with
-    /// the floor named so the operator lowers the cap lever with the epoch.
-    #[error(
-        "SHEKYL_SETTLEMENT_EPOCH_BLOCKS={raw:?} is not a valid override: expected an \
-         integer in {floor}..={max} (strictly above the reorg cap of {reorg_cap}; lower \
-         SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS with the epoch); fix the value or unset the variable",
-        max = crate::archival_params().settlement_epoch_blocks
-    )]
+    /// The epoch must fit above the reorg cap and at or below the genesis pin.
+    #[error("an integer from {floor} to {max}, strictly above the archival reorg depth of {reorg_cap}", max = crate::archival_params().settlement_epoch_blocks)]
     Invalid {
-        /// The rejected raw value, named so the refusal is diagnosable.
-        raw: String,
-        /// The lowest epoch the cap in force admits.
+        /// Lowest epoch admitted by this cap.
         floor: u64,
-        /// The reorg cap in force when the epoch was parsed.
+        /// The selected archival reorg depth.
         reorg_cap: u64,
     },
-    /// `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS` is set but is not an integer in
-    /// `1..=ARCHIVAL_REORG_DEPTH_BLOCKS`. The lever exists only to *shorten*
-    /// the cap so a shortened epoch stays above it; a cap above the genesis
-    /// pin has no consumer, and a cap of `0` would follow no reorg at all.
-    #[error(
-        "SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS={raw:?} is not a valid override: expected an \
-         integer in 1..={max}; fix the value or unset the variable",
-        max = ARCHIVAL_REORG_DEPTH_BLOCKS
-    )]
-    InvalidReorgCap {
-        /// The rejected raw value.
-        raw: String,
-    },
-    /// Arming happened after some code path already read (and latched) the
-    /// schedule in unarmed mode — an initialization-order bug in the arming
-    /// process, surfaced loudly instead of running split-schedule arithmetic.
-    #[error(
-        "settlement-epoch override armed after the schedule already latched at {latched} \
-         blocks; arm at process startup, before any epoch arithmetic"
-    )]
+    /// Regtest can shorten the genesis cap down to one block.
+    #[error("an integer from 1 to {ARCHIVAL_REORG_DEPTH_BLOCKS}")]
+    InvalidReorgCap,
+    /// A consumer already latched a different pair.
+    #[error("the settlement schedule had already latched at {latched} blocks before startup recorded the rows")]
     ArmedTooLate {
-        /// The schedule value the process had already latched.
+        /// The latched epoch length.
         latched: u64,
     },
 }
 
-/// Parse a raw `SHEKYL_SETTLEMENT_EPOCH_BLOCKS` override against the reorg
-/// cap in force: absent → `None`; a valid integer in
-/// `settlement_epoch_override_floor(reorg_cap)..=SETTLEMENT_EPOCH_BLOCKS` →
-/// `Some(v)`; anything else → a typed refusal. Pure (no env read) so the
-/// validation is testable env-free; the env read happens exactly once,
-/// behind [`effective_settlement_epoch_blocks`] /
-/// [`arm_settlement_epoch_override_for_regtest`].
-///
-/// Bounds rationale (rule 175): the lever exists only to *shorten* epochs
-/// so a regtest chain reaches close boundaries in minutes — a value above
-/// the genesis pin has no consumer and is rejected. The lower bound is the
-/// cap's: `SEB > D_max` is an invariant of every valid configuration on
-/// every nettype (`ARCHIVAL_PRUNED_DAEMON_MODE.md` Q2, rule 171), so a
-/// regtest that shortens the epoch below the production cap lowers the
-/// cap lever with it. The node's rule set names that cap through
-/// `CappedEpoch` (`RuleSet::with_levers`); this parser is the latch's
-/// own check for callers that hold no rule set.
-pub fn parse_settlement_epoch_override(
-    raw: Option<&str>,
-    reorg_cap: u64,
-) -> Result<Option<u64>, SettlementEpochOverrideError> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    let floor = settlement_epoch_override_floor(reorg_cap);
-    match raw.trim().parse::<u64>() {
-        Ok(v) if (floor..=crate::archival_params().settlement_epoch_blocks).contains(&v) => {
-            Ok(Some(v))
+impl SettlementEpochOverrideError {
+    /// The configuration row to correct. An initialization-order failure is
+    /// reported against the process itself.
+    #[must_use]
+    pub const fn row(&self) -> Option<&'static str> {
+        use shekyl_network::Lever;
+        match self {
+            Self::Invalid { .. } => Some(Lever::SettlementEpochBlocks.name()),
+            Self::InvalidReorgCap => Some(Lever::ArchivalReorgDepth.name()),
+            Self::ArmedTooLate { .. } => None,
         }
-        _ => Err(SettlementEpochOverrideError::Invalid {
-            raw: raw.to_string(),
-            floor,
-            reorg_cap,
-        }),
     }
 }
 
-/// Parse a raw `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS` override: absent →
-/// `None`; a valid integer in `1..=ARCHIVAL_REORG_DEPTH_BLOCKS` → `Some(v)`;
-/// anything else → a typed refusal. Pure, like its sibling.
-pub fn parse_reorg_cap_override(
-    raw: Option<&str>,
-) -> Result<Option<u64>, SettlementEpochOverrideError> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    match raw.trim().parse::<u64>() {
-        Ok(v) if (1..=ARCHIVAL_REORG_DEPTH_BLOCKS).contains(&v) => Ok(Some(v)),
-        _ => Err(SettlementEpochOverrideError::InvalidReorgCap {
-            raw: raw.to_string(),
-        }),
-    }
-}
-
-/// The process-latched effective schedule: the epoch and reorg-cap values
-/// plus how they were established, so the wallet-side warning surface can
-/// name an ignored override without re-reading the environment.
+/// The epoch length and cap are latched together on the first arm or read.
 struct EffectiveSchedule {
     blocks: u64,
     reorg_cap: u64,
-    /// A lever was set but this process never armed — the override was
-    /// deliberately ignored (the leaked-environment posture).
-    ignored_override: bool,
 }
 
 static EFFECTIVE: std::sync::OnceLock<EffectiveSchedule> = std::sync::OnceLock::new();
-
-fn raw_override() -> Option<String> {
-    std::env::var("SHEKYL_SETTLEMENT_EPOCH_BLOCKS").ok()
-}
-
-fn raw_reorg_cap_override() -> Option<String> {
-    std::env::var("SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS").ok()
-}
 
 fn latch_unarmed() -> &'static EffectiveSchedule {
     EFFECTIVE.get_or_init(|| EffectiveSchedule {
         blocks: crate::archival_params().settlement_epoch_blocks,
         reorg_cap: ARCHIVAL_REORG_DEPTH_BLOCKS,
-        ignored_override: raw_override().is_some() || raw_reorg_cap_override().is_some(),
     })
 }
 
-/// The effective settlement-epoch length: the genesis-pinned
-/// [`SETTLEMENT_EPOCH_BLOCKS`], or — **only in a process that explicitly
-/// armed via [`arm_settlement_epoch_override_for_regtest`]** — the validated
-/// `SHEKYL_SETTLEMENT_EPOCH_BLOCKS` env override, the fakechain-only regtest
-/// lever that makes epoch-close e2e coverage affordable
-/// (`EMISSION_CLAIM_BUILDER.md` §8 PR-4). Read once per process
-/// (`OnceLock`), the same read-once semantics as the `SEEDHASH_EPOCH_*`
-/// lever; consensus code must consume the schedule through this accessor
-/// (or the schedule functions built on it), never the raw env.
-///
-/// The epoch schedule is consensus, and arming is the enforced invariant
-/// (not caller discipline): an **unarmed** process — every wallet process
-/// today, and any daemon on a public network — computes the genesis
-/// schedule no matter what the environment says, so a leaked
-/// `SHEKYL_SETTLEMENT_EPOCH_BLOCKS` (shared systemd template, container
-/// base layer) cannot silently mis-epoch wallet state or fork a public
-/// node. The Rust daemon arms this latch from its dev rows at startup
-/// (`arm_settlement_schedule`), before any epoch arithmetic. The node's
-/// rule set does not read the latch: `schedule_of` builds a `CappedEpoch`
-/// from those same rows. Unarmed consumers surface an ignored lever via
-/// [`settlement_epoch_override_ignored`].
+/// The epoch length armed at startup, or the genesis pin on an unarmed read.
 #[must_use]
 pub fn effective_settlement_epoch_blocks() -> u64 {
     latch_unarmed().blocks
 }
 
-/// The effective reorg cap: the genesis-pinned
-/// [`ARCHIVAL_REORG_DEPTH_BLOCKS`] (`D_max`, `PDM-Q11`), or — only in a
-/// process that armed — the validated `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS`
-/// override. The consensus home of the cap is the rule set
-/// (`CappedEpoch`, `RuleSet::with_levers`, DRS-E4 `ARW-15`): the node's
-/// `schedule_of` builds that pair from the daemon's dev rows, and the
-/// store's undo retention is constrained by the set (S-CHAIN-W SCW-7).
-/// This accessor is the same number for a caller that holds no rule set.
-/// Same read-once, armed-only semantics as
-/// [`effective_settlement_epoch_blocks`].
+/// The reorg cap latched with the epoch length.
 #[must_use]
 pub fn effective_archival_reorg_depth_blocks() -> u64 {
     latch_unarmed().reorg_cap
 }
 
-/// Arm the regtest schedule levers — `SHEKYL_SETTLEMENT_EPOCH_BLOCKS` and
-/// `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS` — for a **regtest context**: the
-/// daemon's startup arm, or a wallet-side regtest harness whose epoch
-/// arithmetic must match a short-epoch regtest daemon. Must run at
-/// process startup, before any epoch arithmetic: arming after the schedule
-/// latched is a typed refusal ([`SettlementEpochOverrideError::ArmedTooLate`]),
-/// as is an invalid value ([`SettlementEpochOverrideError::Invalid`],
-/// [`SettlementEpochOverrideError::InvalidReorgCap`]) — never a silent
-/// fall-back to the genesis schedule. The cap is parsed first and the epoch
-/// is parsed against it, so `SEB ≤ cap` is refused here at the ruled site
-/// (`ARCHIVAL_PRUNED_DAEMON_MODE.md` Q2 item 5); the store's open-time
-/// refusal beneath it is a belt. Idempotent when re-armed to the same
-/// effective pair. Returns the effective epoch length.
-pub fn arm_settlement_epoch_override_for_regtest() -> Result<u64, SettlementEpochOverrideError> {
-    let reorg_cap = parse_reorg_cap_override(raw_reorg_cap_override().as_deref())?
-        .unwrap_or(ARCHIVAL_REORG_DEPTH_BLOCKS);
-    let target = parse_settlement_epoch_override(raw_override().as_deref(), reorg_cap)?
-        .unwrap_or(crate::archival_params().settlement_epoch_blocks);
-    let latched = EFFECTIVE.get_or_init(|| EffectiveSchedule {
-        blocks: target,
-        reorg_cap,
-        ignored_override: false,
-    });
-    if latched.blocks != target || latched.reorg_cap != reorg_cap {
-        return Err(SettlementEpochOverrideError::ArmedTooLate {
-            latched: latched.blocks,
-        });
-    }
-    Ok(latched.blocks)
-}
-
-/// True iff a regtest schedule lever is set but this process never armed —
-/// the override is being deliberately ignored. Unarmed consumers (the
-/// wallet's stake-engine spawn) surface this loudly once so the
-/// leaked-environment case is diagnosable instead of silent.
-/// Arms the schedule from typed values, the daemon's path
-/// (`DAEMON_CONFIG_CUTOVER.md` §4.2: `dev-settlement-epoch-blocks` and
-/// `dev-archival-reorg-depth`, read from the configuration's section and
-/// never from the environment). The same ranges as the string parsers,
-/// the same latch, the same refusals; `None` is the genesis pin.
+/// Arm the process from the network-gated startup rows before epoch arithmetic.
+/// An omitted value takes its genesis pin. Repeating the same pair is idempotent.
 ///
 /// # Errors
-/// [`SettlementEpochOverrideError`]: a value outside its range, or a
-/// schedule already latched before this ran.
+/// Returns the row's range refusal, or a refusal if a different pair has latched.
 pub fn arm_settlement_epoch_override(
     blocks: Option<u64>,
     reorg_cap: Option<u64>,
@@ -450,7 +295,6 @@ pub fn arm_settlement_epoch_override(
     let latched = EFFECTIVE.get_or_init(|| EffectiveSchedule {
         blocks: target,
         reorg_cap,
-        ignored_override: false,
     });
     if latched.blocks != target || latched.reorg_cap != reorg_cap {
         return Err(SettlementEpochOverrideError::ArmedTooLate {
@@ -475,130 +319,69 @@ pub fn check_settlement_epoch_override(
 ) -> Result<(u64, u64), SettlementEpochOverrideError> {
     let reorg_cap = match reorg_cap {
         Some(v) if (1..=ARCHIVAL_REORG_DEPTH_BLOCKS).contains(&v) => v,
-        Some(v) => {
-            return Err(SettlementEpochOverrideError::InvalidReorgCap { raw: v.to_string() })
-        }
+        Some(_) => return Err(SettlementEpochOverrideError::InvalidReorgCap),
         None => ARCHIVAL_REORG_DEPTH_BLOCKS,
     };
     let floor = settlement_epoch_override_floor(reorg_cap);
     let target = match blocks {
         Some(v) if (floor..=crate::archival_params().settlement_epoch_blocks).contains(&v) => v,
-        Some(v) => {
-            return Err(SettlementEpochOverrideError::Invalid {
-                raw: v.to_string(),
-                floor,
-                reorg_cap,
-            })
-        }
+        Some(_) => return Err(SettlementEpochOverrideError::Invalid { floor, reorg_cap }),
         None => crate::archival_params().settlement_epoch_blocks,
     };
     Ok((target, reorg_cap))
-}
-
-#[must_use]
-pub fn settlement_epoch_override_ignored() -> bool {
-    latch_unarmed().ignored_override
-}
-
-/// True iff `SHEKYL_SETTLEMENT_EPOCH_BLOCKS` or
-/// `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS` is present in this process's
-/// environment at all (no validation, no latching). Drives the daemon's
-/// public-network refusal: on a non-FAKECHAIN net the *presence* of a
-/// lever is the operator error to surface, before any question of validity.
-#[must_use]
-pub fn settlement_epoch_override_present() -> bool {
-    raw_override().is_some() || raw_reorg_cap_override().is_some()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The parse accepts exactly the in-range values, treats absence as
-    /// "no override", and refuses everything else with the rejected raw
-    /// value named — never a silent fall-back.
     #[test]
-    fn settlement_epoch_override_parse() {
-        // Under the production cap the floor is 721: the ruled site of the
-        // `SEB ≤ D_max` refusal (Q2 item 5).
+    fn typed_overrides_are_bounded_by_the_genesis_pins_and_each_other() {
         let cap = ARCHIVAL_REORG_DEPTH_BLOCKS;
-        assert_eq!(settlement_epoch_override_floor(cap), 721);
-        assert_eq!(parse_settlement_epoch_override(None, cap), Ok(None));
-        assert_eq!(
-            parse_settlement_epoch_override(Some("721"), cap),
-            Ok(Some(721))
-        );
-        assert_eq!(
-            parse_settlement_epoch_override(Some(" 5000 "), cap),
-            Ok(Some(5000))
-        );
-        assert_eq!(
-            parse_settlement_epoch_override(Some("10000"), cap),
-            Ok(Some(10_000))
-        );
-        for bad in ["720", "512", "2", "1", "0", "10001", "-5", "junk", ""] {
+        let genesis = crate::archival_params().settlement_epoch_blocks;
+        for (epoch, depth) in [(cap + 1, cap), (genesis, cap), (2, 1), (300, 10)] {
             assert_eq!(
-                parse_settlement_epoch_override(Some(bad), cap),
-                Err(SettlementEpochOverrideError::Invalid {
-                    raw: bad.to_string(),
-                    floor: 721,
-                    reorg_cap: cap,
-                }),
-                "{bad:?} must refuse with the raw value and the floor named"
+                check_settlement_epoch_override(Some(epoch), Some(depth)),
+                Ok((epoch, depth))
             );
         }
-        // A lowered cap lowers the floor with it, never below 2.
-        assert_eq!(settlement_epoch_override_floor(1), 2);
-        assert_eq!(settlement_epoch_override_floor(0), 2);
-        assert_eq!(settlement_epoch_override_floor(50), 51);
-        assert_eq!(parse_settlement_epoch_override(Some("2"), 1), Ok(Some(2)));
-        assert_eq!(
-            parse_settlement_epoch_override(Some("512"), 64),
-            Ok(Some(512))
-        );
-        assert_eq!(
-            parse_settlement_epoch_override(Some("50"), 50),
-            Err(SettlementEpochOverrideError::Invalid {
-                raw: "50".to_string(),
-                floor: 51,
-                reorg_cap: 50,
-            }),
-            "the epoch is strictly above the cap"
-        );
-    }
-
-    #[test]
-    fn reorg_cap_override_parse() {
-        assert_eq!(parse_reorg_cap_override(None), Ok(None));
-        assert_eq!(parse_reorg_cap_override(Some("1")), Ok(Some(1)));
-        assert_eq!(parse_reorg_cap_override(Some(" 64 ")), Ok(Some(64)));
-        assert_eq!(parse_reorg_cap_override(Some("720")), Ok(Some(720)));
-        for bad in ["0", "721", "-1", "junk", ""] {
+        for (epoch, depth) in [(cap, cap), (genesis + 1, cap), (1, 1), (9, 10)] {
+            let expected = Err(SettlementEpochOverrideError::Invalid {
+                floor: settlement_epoch_override_floor(depth),
+                reorg_cap: depth,
+            });
             assert_eq!(
-                parse_reorg_cap_override(Some(bad)),
-                Err(SettlementEpochOverrideError::InvalidReorgCap {
-                    raw: bad.to_string()
-                }),
-                "{bad:?} must refuse with the raw value named"
+                check_settlement_epoch_override(Some(epoch), Some(depth)),
+                expected
+            );
+        }
+        for depth in [0, cap + 1] {
+            assert_eq!(
+                check_settlement_epoch_override(None, Some(depth)),
+                Err(SettlementEpochOverrideError::InvalidReorgCap)
             );
         }
     }
 
-    /// This test binary never arms and never sets the lever, so the latched
-    /// schedule is the genesis pin, nothing reads as overridden or ignored,
-    /// and post-latch arming to the same value stays idempotent. (The armed
-    /// and armed-too-late paths are process-global one-shots — they are
-    /// exercised by the regtest harness processes that actually arm.)
+    /// The first unarmed read pins genesis, even after a pure check of a
+    /// shorter schedule. A later arm must agree on both values.
     #[test]
     fn unarmed_process_latches_the_genesis_schedule() {
+        assert_eq!(
+            check_settlement_epoch_override(Some(300), Some(10)),
+            Ok((300, 10))
+        );
         assert_eq!(effective_settlement_epoch_blocks(), SETTLEMENT_EPOCH_BLOCKS);
         assert_eq!(
             effective_archival_reorg_depth_blocks(),
             ARCHIVAL_REORG_DEPTH_BLOCKS
         );
-        assert!(!settlement_epoch_override_ignored());
+        assert!(matches!(
+            arm_settlement_epoch_override(None, Some(10)),
+            Err(SettlementEpochOverrideError::ArmedTooLate { .. })
+        ));
         assert_eq!(
-            arm_settlement_epoch_override_for_regtest(),
+            arm_settlement_epoch_override(None, None),
             Ok(SETTLEMENT_EPOCH_BLOCKS),
             "re-arming to the already-latched value is idempotent"
         );
