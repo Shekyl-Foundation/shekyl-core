@@ -198,9 +198,13 @@ pub fn salt_for(net: Network) -> Vec<u8> {
 ///
 /// Only the `salt_for` derivations make one: [`derive_kem_d_z`], a persona's
 /// and a slot's exit `d_z` ([`crate::archival_p`]),
-/// [`crate::derivation::derive_group_transport_secret`], and the
+/// [`crate::derivation::derive_group_transport_secret`], the
 /// transaction-key store's seal and lookup keys
-/// ([`crate::tx_key_store::TxKeyStoreKeys::derive`]). Two loaders read
+/// ([`crate::tx_key_store::TxKeyStoreKeys::derive`]), and the two
+/// transaction-seed hedge keys, a wallet's from its master seed
+/// ([`crate::tx_seed_hedge::TxSeedHedgeKey::derive`]) and a persona's from
+/// its custody block's wide spend seed, made where the custody keys are
+/// built ([`crate::archival_p`]). Two loaders read
 /// back a key one of them made: [`SaltForKey::from_stored`], the multisig
 /// member file's 32-byte transport secret, and a loader private to this
 /// crate for the persona custody block's 64-byte ML-KEM `d_z`. A 64-byte key
@@ -228,6 +232,11 @@ impl<const N: usize> SaltForKey<N> {
     #[must_use]
     pub fn as_bytes(&self) -> &[u8; N] {
         self.0.as_array()
+    }
+
+    /// Wipe the key in place. Drop wipes it again.
+    pub(crate) fn wipe(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
     }
 }
 

@@ -29,6 +29,8 @@ use tokio::sync::watch;
 use super::actor::PlannedDelay;
 use super::actor::StakeEngine;
 use super::bond::{AssembleBond, AssembledBondPost};
+#[cfg(test)]
+use super::claim::AssembleEmissionClaimKeyed;
 use super::claim::{AssembleEmissionClaim, AssembledEmissionClaim};
 use super::open_stake::{
     CancelStake, ConfirmStake, OpenStakeError, PauseGather, RequestStake, ResumeStake, ScanSwept,
@@ -451,6 +453,16 @@ impl StakeEngineHandle {
     pub(crate) async fn assemble_emission_claim(
         &self,
         msg: AssembleEmissionClaim,
+    ) -> Result<AssembledEmissionClaim, StakeEngineError> {
+        self.actor.ask(msg).await.map_err(collapse_send_error)
+    }
+
+    /// [`Self::assemble_emission_claim`] built under the test's key
+    /// ([`AssembleEmissionClaimKeyed`]).
+    #[cfg(test)]
+    pub(crate) async fn assemble_keyed_emission_claim(
+        &self,
+        msg: AssembleEmissionClaimKeyed,
     ) -> Result<AssembledEmissionClaim, StakeEngineError> {
         self.actor.ask(msg).await.map_err(collapse_send_error)
     }

@@ -23,8 +23,12 @@
 //!
 //! [`TxKey`] holds the seed, and this module is the only place one is made:
 //!
-//! - [`TxKey::random`] — every transaction a wallet builds, and the
-//!   coinbase template.
+//! - [`TxKey::hedged`] — every transaction a wallet builds, and a
+//!   persona's bond post, emission claim and drain: the OS's draw mixed
+//!   with the spend's intent under a key the signer holds
+//!   ([`crate::tx_seed_hedge`]).
+//! - [`TxKey::random`] — the coinbase template, which no wallet key
+//!   builds.
 //! - [`TxKey::from_genesis_seed`] — the genesis transaction, from the
 //!   network's name and its recipients ([`GENESIS_TX_SEED`]).
 //! - [`TxKey::from_intent_seed`] — a multisig spend, from its intent's seed,
@@ -77,6 +81,7 @@ use crate::error::CryptoError;
 use crate::kem::SharedSecret;
 use crate::multisig_intent::IntentSeed;
 use crate::schnorr;
+use crate::tx_seed_hedge::{hedged_seed, SpendIntent, TxSeedHedgeKey};
 
 /// The length of a transaction's seed, and of its stored and disclosed
 /// forms.
@@ -189,6 +194,29 @@ impl TxKey {
             .try_fill_bytes(seed.as_mut())
             .map_err(|e| RandomnessUnavailable(e.to_string()))?;
         Ok(Self::from_seed(&seed))
+    }
+
+    /// A wallet's key for the spend `intent`: 32 bytes from the OS's CSPRNG,
+    /// mixed with the intent under the wallet's `hedge` key
+    /// ([`crate::tx_seed_hedge`]). A repeated draw still gives each spend
+    /// its own seed, and a predictable one gives no seed to anyone without
+    /// the hedge key.
+    ///
+    /// # Errors
+    ///
+    /// [`RandomnessUnavailable`] when the OS's random source fails; no key
+    /// is made without a fresh draw.
+    pub fn hedged(
+        hedge: &TxSeedHedgeKey,
+        intent: &SpendIntent,
+    ) -> Result<Self, RandomnessUnavailable> {
+        let fresh =
+            crate::rng::key_material32().map_err(|e| RandomnessUnavailable(e.to_string()))?;
+        Ok(Self::from_seed(&hedged_seed(
+            hedge.key(),
+            &fresh,
+            intent.as_bytes(),
+        )))
     }
 
     /// The genesis transaction's key for the network named `name`, paying
@@ -312,7 +340,7 @@ impl fmt::Debug for TxKey {
 }
 
 /// The OS's random source failed, so no fresh key was made
-/// ([`TxKey::random`]). Carries the source's own report.
+/// ([`TxKey::hedged`], [`TxKey::random`]). Carries the source's own report.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the OS random source failed: {0}")]
 pub struct RandomnessUnavailable(pub String);

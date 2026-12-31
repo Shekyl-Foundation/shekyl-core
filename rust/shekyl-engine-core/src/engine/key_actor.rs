@@ -78,6 +78,7 @@ use kameo::error::{ActorStopReason, Infallible, PanicError, SendError};
 use kameo::message::{Context, Message};
 
 use shekyl_crypto_pq::handle::OutputHandle;
+use shekyl_crypto_pq::tx_seed_hedge::TxSeedHedgeKey;
 use shekyl_scanner::{ScanError, ScanOutcome, ScannableBlock, Timelocked, TxToScan};
 use shekyl_tx_builder::{PqcAuth, WireEncodeInput};
 use tokio_util::sync::CancellationToken;
@@ -119,6 +120,10 @@ pub(crate) struct KeyActor {
     /// The keys of the transactions the wallet sent: its own file, written
     /// and read only here (Rick, 2026-12-29; [`TxKeysHeld`]).
     tx_keys: TxKeysHeld,
+    /// The key every send's transaction seed is hedged under
+    /// ([`TxSeedHedgeKey`]), derived from the master seed at open and moved
+    /// in at start.
+    hedge: TxSeedHedgeKey,
     /// A test owner's store folder, removed with the owner.
     #[cfg(test)]
     _tx_keys_dir: Option<tempfile::TempDir>,
@@ -132,12 +137,13 @@ pub(crate) struct KeyActor {
 const KEY_THREAD_NAME: &str = "sk-keys";
 
 /// What the key owner is started with: the wallet's checked keys, its
-/// exit keys and its transaction-key store. Each is moved in, and none is
-/// ever sent again.
+/// exit keys, its transaction-key store and its hedge key. Each is moved
+/// in, and none is ever sent again.
 pub(crate) struct KeyActorArgs {
     pub(crate) keys: CheckedKeys,
     pub(crate) exit: ExitKeySets,
     pub(crate) tx_keys: TxKeysHeld,
+    pub(crate) hedge: TxSeedHedgeKey,
     #[cfg(test)]
     pub(crate) tx_keys_dir: Option<tempfile::TempDir>,
     #[cfg(test)]
@@ -154,6 +160,7 @@ impl Actor for KeyActor {
             local: LocalKeys::from_keys_blob(args.keys),
             exit: args.exit,
             tx_keys: args.tx_keys,
+            hedge: args.hedge,
             #[cfg(test)]
             _tx_keys_dir: args.tx_keys_dir,
             #[cfg(test)]
@@ -173,17 +180,18 @@ impl Actor for KeyActor {
         Ok(ControlFlow::Break(ActorStopReason::Panicked(err)))
     }
 
-    /// Defense-in-depth wipe at stop. The blob's `ZeroizeOnDrop` also runs when
-    /// the actor struct drops at task-end; the explicit wipe here makes the
-    /// zeroization point observable at fail-stop and is idempotent with the
-    /// drop-glue wipe (the standard double-wipe pattern, harmless on already-
-    /// zero bytes).
+    /// Defense-in-depth wipe at stop. The blob's and the hedge key's
+    /// destructors also run when the actor struct drops at task-end; the
+    /// explicit wipe here makes the zeroization point observable at
+    /// fail-stop and is idempotent with the drop-glue wipe (the standard
+    /// double-wipe pattern, harmless on already-zero bytes).
     async fn on_stop(
         &mut self,
         _actor_ref: WeakActorRef<Self>,
         _reason: ActorStopReason,
     ) -> Result<(), Self::Error> {
         self.local.wipe();
+        self.hedge.wipe();
         Ok(())
     }
 }
@@ -293,7 +301,7 @@ impl Message<PrepareSend> for KeyActor {
         msg: PrepareSend,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let prepared = sign_bridge::prepare_tx(&self.local, &self.exit, &msg.tx)?;
+        let prepared = sign_bridge::prepare_tx(&self.local, &self.exit, &self.hedge, &msg.tx)?;
         Ok((prepared, msg.tx))
     }
 }
@@ -474,6 +482,16 @@ pub(crate) struct KeyEngineHandle {
     scanned: Arc<std::sync::atomic::AtomicUsize>,
 }
 
+/// A hedge key for a test's or a bench's key owner: any key will do, since
+/// neither pins a hedged seed's bytes.
+#[cfg(any(test, feature = "bench-internals"))]
+pub(crate) fn test_hedge_key() -> TxSeedHedgeKey {
+    TxSeedHedgeKey::derive(
+        &[0x48; shekyl_crypto_pq::account::MASTER_SEED_BYTES],
+        shekyl_crypto_pq::account::Network::Regtest,
+    )
+}
+
 impl KeyEngineHandle {
     /// Derive the handle's projections from `&keys`, then spawn the actor
     /// (consuming `keys` so no `&AllKeysBlob` escapes the actor task) on an
@@ -490,12 +508,14 @@ impl KeyEngineHandle {
         keys: CheckedKeys,
         exit: ExitKeySets,
         tx_keys: TxKeysHeld,
+        hedge: TxSeedHedgeKey,
         prover: ProverHandle,
     ) -> Self {
         Self::spawn_with(
             keys,
             exit,
             tx_keys,
+            hedge,
             prover,
             #[cfg(test)]
             None,
@@ -508,6 +528,7 @@ impl KeyEngineHandle {
         keys: CheckedKeys,
         exit: ExitKeySets,
         tx_keys: TxKeysHeld,
+        hedge: TxSeedHedgeKey,
         prover: ProverHandle,
         #[cfg(test)] tx_keys_dir: Option<tempfile::TempDir>,
     ) -> Self {
@@ -534,6 +555,7 @@ impl KeyEngineHandle {
                     keys,
                     exit,
                     tx_keys,
+                    hedge,
                     #[cfg(test)]
                     tx_keys_dir,
                     #[cfg(test)]
@@ -709,7 +731,7 @@ impl KeyEngineHandle {
             ),
             false,
         );
-        Self::spawn_with(keys, exit, tx_keys, prover, Some(dir))
+        Self::spawn_with(keys, exit, tx_keys, test_hedge_key(), prover, Some(dir))
     }
 
     /// A key owner over a test's derived keys whose transaction-key file
@@ -734,6 +756,7 @@ impl KeyEngineHandle {
             CheckedKeys::check(keys).expect("a derived key set passes the open-time check"),
             ExitKeySets::none(),
             tx_keys,
+            test_hedge_key(),
             ProverHandle::spawn(),
             Some(dir),
         )
