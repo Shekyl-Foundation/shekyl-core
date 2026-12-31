@@ -8235,3 +8235,12 @@ actor. New vectors `TX_KEY_STORE_V1.json` and three domains.
 
 **Reopen** if a measured proof scan on the floor device is too slow for
 its caller, with a resident index proposed against that measurement.
+
+## 2026-12-30 — Fund a seed’s complete-tree bond at genesis (NI-R5)
+
+Rick ruled 120 SKL for each of the six Foundation seeds on testnet,
+stagenet and provisional mainnet. The wallet quote, including the send,
+post, release, collect and cover, is recorded in [Genesis allocations](GENESIS_ALLOCATIONS.md#1-summary).
+The three new genesis hashes change the network IDs that bind the
+wallet’s signing and archival exit vectors. Regenerate those vectors
+under this decision. Regtest’s recipients and network ID carry over.
