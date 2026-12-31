@@ -164,12 +164,17 @@ The pass builds an `EpochClock` from the settlement epoch, the rule
 set's schedule and validated archival parameters. The clock places the
 epoch close and settling block and prices a served shard using its
 positive market count and branch-local close. Work is the sum of those
-micro-unit terms, floored once to milli-units per member.
+micro-unit terms, floored once to milli-units per member. That sum
+cannot saturate: a member holds at most 4,096 shards and each term is a
+`u32`, so the largest sum is 4,096 × (2³² − 1) = 17,592,186,040,320
+micro-units, which fits a `u64` (§7).
 
 The slash pass selects personas in good standing through the epoch it is settling.
 `settle_epoch` takes their served shard sets, counts holders, reads the
 close once for each positively priced shard and sums the members' work
-into `SigmaWorkMilli`. The pass also writes zero market counts for
+into `SigmaWorkMilli`. That sum is checked: past `u64::MAX` the pass
+refuses the epoch (`SettlementCheck::SigmaWorkOverflow`, §7) and never
+clamps it. The pass also writes zero market counts for
 unserved closed shards and observed shards with no eligible holders.
 The known-answer vectors and generated epoch tests call this same fold.
 
@@ -664,6 +669,21 @@ wallet's check of its reads covers this one too.
   "State `claimant_reward_share` over a persona-sized view, and shape
   `archival_claim_show` to it" asks for, which #2078 adds.
 - A block writes at most `⌊L/W⌋ + 1` close rows (CVP-D4).
+- A member's work sum is at most 4,096 × (2³² − 1) =
+  17,592,186,040,320 micro-units: at most `MAX_HOLDINGS_SHARDS` terms
+  (`ServedCount` in the settling pass, `TooManyShards` in the view), each
+  a `u32`. It fits a `u64`. A compile-time assertion beside `WorkMilli`
+  and the test `a_members_largest_work_sum_fits_a_u64` pin it.
+- No constant bounds the number of members (personas are free, G-1), so
+  `Σwork(E)` has no such bound. `settle_epoch` sums it with `checked_add`
+  and returns `SettleError::SigmaWorkOverflow` past `u64::MAX`. The
+  validator reports that as `Corrupt::SettlementIntegrity` with
+  `SettlementCheck::SigmaWorkOverflow`, and the store halts on it as it
+  does on every settlement-integrity fault. It is never clamped: a
+  clamped `Σwork(E)` is a smaller denominator, and every claim read
+  against it would be paid more than its work's share of the budget.
+  The test `the_epochs_work_total_is_refused_past_u64_never_clamped`
+  holds the fold at the boundary.
 
 Reads per claim: 1 record, then per epoch 4 reads (the two citing rows,
 the member row, the closed-shard count) plus 3 per entry. The worst case

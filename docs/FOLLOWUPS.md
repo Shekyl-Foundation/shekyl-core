@@ -59,10 +59,6 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: [settlement writer](design/ARCHIVAL_SETTLEMENT_WRITER.md) with [CVP-Q4](design/CLAIM_VERIFY_PERSONA_VIEW.md)
   - Target: pre-genesis
 
-- **Show that a member's work sum fits, or refuse overflow.** `WorkMilli::from_terms` sums micro-units with `saturating_add`. A member has at most 4,096 shards and each `EpochClock::shard_micro` term fits in a `u32`. After the open PRs land, pin the upper bound on the `u64` sum with a test at both maxima, or return and propagate an overflow error. [CVP-D1](design/CLAIM_VERIFY_PERSONA_VIEW.md), ruled 2026-12-28.
-  - Owner: `CVP-` — [`CLAIM_VERIFY_PERSONA_VIEW.md`](design/CLAIM_VERIFY_PERSONA_VIEW.md) CVP-D1
-  - Target: pre-genesis
-
 - **One wire name for a shard's close: `closing_height`.** The claim source's old shard element and `shard_coverage`'s shard element still call it `freeze_height`, while `shard_fetch`, `shard_coverage`'s `unfinal` and the claim source's new epoch view (#2132) call the same height `closing_height`: one fact, two names (rule 83). Rename both to `closing_height`, rule `frozen_count`'s name with them, and delete the glossary's `freeze` row under `shard` once nothing uses it ([INPUT_GRAMMAR](design/INPUT_GRAMMAR.md) §18, §19; Rick, 2026-12-28). Falsify by a wire `freeze_height` on `dev`.
   - Owner: RPC wire lane, [RPC wire](design/RPC_WIRE.md)
   - Target: pre-genesis
