@@ -147,7 +147,6 @@ impl Basket {
                 let micro = self.scarcity(i, book.min + u64::from(self.crowded_at(i, overlap)));
                 ShardWorkEntry {
                     shard_id,
-                    serve_credit_bit: true,
                     scarcity_micro: u32::try_from(micro).unwrap(),
                 }
             })

@@ -232,7 +232,6 @@ impl PersonaEpochView {
             }
             entries.push(ShardWorkEntry {
                 shard_id: shard.shard.to_raw(),
-                serve_credit_bit: true,
                 scarcity_micro: clock.shard_micro(shard),
             });
             previous = Some(shard.shard);

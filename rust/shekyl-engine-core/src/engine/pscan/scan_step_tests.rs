@@ -101,7 +101,6 @@ fn emission_vin_for(p: &ArchivalPKeys) -> ArchivalRewardEmissionVin {
             epoch: 11,
             shard_entries: vec![ShardWorkEntry {
                 shard_id: 7,
-                serve_credit_bit: true,
                 scarcity_micro: 850_000,
             }],
         }],

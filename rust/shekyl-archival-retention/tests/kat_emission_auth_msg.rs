@@ -88,12 +88,10 @@ fn fixture_vin() -> ArchivalRewardEmissionVin {
                 shard_entries: vec![
                     ShardWorkEntry {
                         shard_id: 7,
-                        serve_credit_bit: true,
                         scarcity_micro: 850,
                     },
                     ShardWorkEntry {
                         shard_id: 42,
-                        serve_credit_bit: true,
                         scarcity_micro: 0,
                     },
                 ],
@@ -102,7 +100,6 @@ fn fixture_vin() -> ArchivalRewardEmissionVin {
                 epoch: 12,
                 shard_entries: vec![ShardWorkEntry {
                     shard_id: 7,
-                    serve_credit_bit: true,
                     scarcity_micro: 1_000,
                 }],
             },

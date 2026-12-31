@@ -380,7 +380,6 @@ fn assembles_canonical_rows_rewards_and_holdings() {
         vec![SHARD_A, SHARD_B],
         "credited shards only, ascending shard_id"
     );
-    assert!(claim.shard_entries.iter().all(|e| e.serve_credit_bit));
 
     assert_eq!(claim.shard_entries, source.epochs[0].terms().entries());
 }
@@ -588,16 +587,10 @@ fn self_check_accepts_assembled_and_refuses_every_mutation() {
         .expect("assembled vin must pass the landed verifier");
 
     type Mutation = fn(&mut ArchivalRewardEmissionVin);
-    let mutations: [(&str, Mutation); 6] = [
+    let mutations: &[(&str, Mutation)] = &[
         ("scarcity +1 (verify: ScarcityMismatch)", |vin| {
             vin.work_claim[0].shard_entries[0].scarcity_micro += 1;
         }),
-        (
-            "credit bit cleared (verify: ServeCreditBitMismatch)",
-            |vin| {
-                vin.work_claim[0].shard_entries[0].serve_credit_bit = false;
-            },
-        ),
         ("reward +1 (verify: RewardMismatch)", |vin| {
             vin.reward_amount_plain[0] += 1;
         }),

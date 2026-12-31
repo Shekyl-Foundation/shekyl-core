@@ -140,7 +140,6 @@ fn honest_vin(fx: &Fixture) -> ArchivalRewardEmissionVin {
             epoch: fx.epoch,
             shard_entries: vec![ShardWorkEntry {
                 shard_id: SHARD_A,
-                serve_credit_bit: true,
                 scarcity_micro: u32::try_from(fx.honest_scarcity_micro())
                     .expect("fixture scarcity fits u32"),
             }],
@@ -545,41 +544,15 @@ fn work_claim_entry_polarity() {
         }
     ));
 
-    // Credit bit asserted on a shard the claimant never served.
+    // The claim adds a shard the claimant never served.
     let mut vin = honest_vin(&fx);
     vin.work_claim[0].shard_entries.push(ShardWorkEntry {
         shard_id: SHARD_B,
-        serve_credit_bit: true,
         scarcity_micro: 1,
     });
     assert!(matches!(
         emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)]).unwrap_err(),
         EmissionVerifyError::ServedShardsMismatch { epoch: E }
-    ));
-
-    // Credit bit denied on the shard the ledger says was served.
-    let mut vin = honest_vin(&fx);
-    vin.work_claim[0].shard_entries[0].serve_credit_bit = false;
-    assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)]).unwrap_err(),
-        EmissionVerifyError::Structural(
-            shekyl_archival_retention::emission_wire::WireError::InvalidServeCreditBit(0)
-        )
-    ));
-
-    // A truthful bit=false entry must carry zero scarcity — nonzero is
-    // unvalidated misinformation even though it adds no work.
-    let mut vin = honest_vin(&fx);
-    vin.work_claim[0].shard_entries.push(ShardWorkEntry {
-        shard_id: SHARD_B,
-        serve_credit_bit: false,
-        scarcity_micro: 250,
-    });
-    assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)]).unwrap_err(),
-        EmissionVerifyError::Structural(
-            shekyl_archival_retention::emission_wire::WireError::InvalidServeCreditBit(0)
-        )
     ));
 
     // Omitting the credited shard leaves the entry sum short of the

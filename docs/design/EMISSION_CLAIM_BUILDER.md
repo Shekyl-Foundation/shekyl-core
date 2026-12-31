@@ -4,9 +4,9 @@
 lists the persona's unclaimed member epochs. Each carries its budget, total
 work and ordered Served shards with their market counts and closing heights.
 The wallet decodes those facts into `PersonaEpochView`. Assembly and self-check
-use the same shard terms and reward calculation as the validator. The
-historical RPC field enumeration in §7 and the delivery plan in §8 record the
-July design. The current wire contract and read order are specified in
+use the same sealed terms as the validator. Round 1's alternatives (§3),
+the historical RPC fields (§7) and the delivery plan (§8) record the July
+design. The current wire contract and read order are specified in
 [`CLAIM_VERIFY_PERSONA_VIEW.md`](CLAIM_VERIFY_PERSONA_VIEW.md) (CVP-D5, CVP-D7).
 
 
@@ -89,7 +89,7 @@ custody, and sourcing — not new cryptography.
 | Hybrid sign | `rust/shekyl-crypto-pq/src/signature.rs` (`SignatureScheme::sign`) | Landed |
 | Membership-only prover | `rust/shekyl-fcmp/src/proof.rs:488` `prove_membership_only` (KAT'd against `verify_membership_only`) | Landed |
 | Backing-eligibility gate | `rust/shekyl-engine-core/src/engine/backing_set.rs` (`BackingSet`, constructor-mint, GF4b-6 spendability filter inside) | Landed; **consumed by PR-3** (GF-4b §5 item 1 — the claim orchestrator constructs, the handler designates; staging allows deleted) |
-| Verifier-exact share math | `rust/shekyl-archival-retention/src/reward_arithmetic.rs` (`reward_share_floor`), `consensus_state.rs` (`as_of_e_served_work`, `capped_work_milli`, `shard_contribution_milli`) | Landed (WS-1); the builder must call **these**, not fork them |
+| Verifier-exact share math | `shekyl-archival-retention`, `PersonaEpochView::terms` | The builder and verifier read the same `EpochTerms` entries and reward from each sealed member view (CVP-D1). |
 | Claim-window predicates | `claimed_epochs.rs` (`claim_window_floor`, `epoch_is_claim_expired`, `claimed_epochs_contains`) | Landed; `stake_engine.rs` already consumes `epoch_is_claim_expired` for retirement |
 | Key custody + P-side signing precedent | `rust/shekyl-engine-core/src/engine/stake_engine.rs` (`SignBond` handler: seed-owning actor, secrets never cross the actor boundary) | Landed |
 | Track-2 regtest harness | `rust/shekyl-engine-core/src/engine/regtest_e2e.rs` (real `shekyld --regtest`, `SHEKYLD_BIN`, serialized daemons) | Landed; the e2e rides this family |
@@ -139,9 +139,8 @@ names the landed function it must reuse:
    finalization), not three; an earlier PR-2 revision recorded this
    edge as foreclosed by the missing close row — wrong per the daemon
    trace above, and corrected in place in the module doc. For each in-range `E` not
-   already in the bond record's claimed set: recompute the share via
-   `as_of_e_served_work` → `capped_work_milli` → `reward_share_floor`;
-   claimable ⇔ share `> 0`. No gate consultation of any kind — the
+   already in the bond record's claimed set, take the sealed member
+   view's `terms().reward()`. A positive share is claimable. The
    predicate reads the recomputed share's sign and no cause operand
    (as written: "no `K_COVER` consultation"; that gate was retired
    2026-07-19, PR #346, so the condition is now trivially met and the
@@ -165,9 +164,10 @@ names the landed function it must reuse:
    budget row without a `Σwork` row is an ordinary state there, for the
    whole of epoch `E+1`.
 2. **Work-claim assembly** — per epoch, the `WorkEpochClaim` /
-   `ShardWorkEntry` rows (`shard_id`, `serve_credit_bit`,
-   `scarcity_milli`) exactly as the verifier will recompute them
-   (integer-exact, tolerance zero). Sourcing is **CB-1** (§3).
+   `ShardWorkEntry` rows (`shard_id`, `scarcity_micro`) come from the
+   sealed view's terms. The verifier compares them exactly. The encoder
+   and both signing messages write the credit byte as `1` (CVP-Q5).
+   Sourcing is **CB-1** (§3).
 3. **Pair and backing selection** — the persona's pair, exactly two
    coins of its rewards and post change, obtained **exclusively through
    `BackingSet::of_persona`** and `designate_pair` (GF-4b §5 item 1; no
@@ -521,7 +521,7 @@ PR).
 
 | Obligation | Source | Landed anchor (verify at source) | Discharged by |
 | --- | --- | --- | --- |
-| Claimable epochs from the positive-share recompute | `docs/FOLLOWUPS.md` M1 round-1 forward pin | `reward_arithmetic.rs:129` `reward_share_floor`; `consensus_state.rs:190` `capped_work_milli` (single evaluator) | §2 step 1 — **discharged (PR 2)**: `emission_claim.rs` `derive_claimable_epochs`, claimable ⇔ recomputed share `> 0`, no `K_COVER` read anywhere in the module |
+| Claimable epochs from the positive-share recompute | `docs/FOLLOWUPS.md` M1 round-1 forward pin | `PersonaEpochView::terms` supplies the reward computed by `reward_share_floor` | §2 step 1 — **discharged (PR 2)**: `emission_claim.rs` `derive_claimable_epochs`, claimable ⇔ recomputed share `> 0`, no `K_COVER` read anywhere in the module |
 | Backing exclusively through `BackingSet`, arity 1 | GF-4b §5 item 1 | `backing_set.rs:44` (private `records`), `:90` (`from_spendable` sole constructor), `:103` (spendability filter); arity-1 pin `emission_wire.rs:116-125` (Q3 vacuous at arity 1) | §2 step 3 |
 | `EmissionReward` scan arm, fail-toward-forbidden | GF-4b §5 item 2 | `pscan_state.rs:89` (`MintLineageOutput`; `:98` `EmissionReward`, `:103` `BondPostChange`, `:109` `ExternalTransfer`); `scan_step.rs:401` `run_dual_extractor`, `:501-511` fail-toward-forbidden default. **`EmissionReward` gained its first production constructor site in PR-3's scan arm** (own emission vin ⇒ vout lineage classification) — the "gains its first constructor site" claim, discharged | Companion piece landed with PR-3 (claim change no longer strands in rung-3) |
 | First-emission backing is `BondPostChange` | GF-4b §5 item 3 | `pscan_state.rs:103` (`BondPostChange` variant) | Integration test (§5) |

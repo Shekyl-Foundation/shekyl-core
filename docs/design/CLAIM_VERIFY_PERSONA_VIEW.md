@@ -4,9 +4,8 @@
 RPC, wallet and forge use the claimant's member view. The PR carries the
 post-settlement audit, branch tests and small-chain trace. Hosted trace
 publication and replay at the accepted consensus revision remain merge
-requirements. CVP-Q4 and CVP-Q5 remain open (§9). Round 0's three
-questions are ruled (§9). Rick approved the direction on 2026-12-26 with
-five changes (member rows only, entries strictly increasing, the check
+requirements. Rick ruled CVP-Q4 and CVP-Q5 on 2026-12-30 (§9). He
+approved the direction on 2026-12-26 with five changes (member rows only, entries strictly increasing, the check
 order, the settling block's cost, the per-height length's retention),
 provided it stays in step with `STAKING_SERVICE.md` (§10). Revised
 2026-12-27: the work and the reward are two functions (§3, CVP-D1),
@@ -15,8 +14,7 @@ family is deleted (CVP-D3; CVP-Q2's two-floor mechanism is superseded),
 and each new stored row is checked against the derivation that wrote it
 (§5). The emission claim's verify stops re-gathering the whole epoch,
 and the epoch's slash pass is the only place `Σwork(E)` is computed. It
-lands before genesis and does not block #2097. Two questions are open
-(§9).
+lands before genesis and does not block #2097.
 
 **Ground:** every code anchor below is Reviewed at **`c298372b64`** (`dev`). Where an
 older design text and the code disagree, the code wins, and §2 lists
@@ -59,6 +57,9 @@ Rick's conditions (2026-12-26):
    claim, at most `MAX_HOLDINGS_SHARDS` credited shards per epoch.
 
 ## 2. What guards the reward today
+
+This section describes the verifier at the review baseline `c298372b64`.
+Sections 3 and 4 describe the member view implemented in #2132.
 
 ### 2.1 The verify does not recompute `Σwork(E)`
 
@@ -165,7 +166,7 @@ epoch close and settling block and prices a served shard using its
 positive market count and branch-local close. Work is the sum of those
 micro-unit terms, floored once to milli-units per member.
 
-The slash pass selects the personas eligible at the settling block.
+The slash pass selects personas in good standing through the epoch it is settling.
 `settle_epoch` takes their served shard sets, counts holders, reads the
 close once for each positively priced shard and sums the members' work
 into `SigmaWorkMilli`. The pass also writes zero market counts for
@@ -181,8 +182,7 @@ with them. An inconsistent view is a settlement integrity fault in the
 store and a malformed source in the wallet.
 
 **CVP-D2: the close stores membership, for members only.** Membership is
-computed at the gather and is not stored today. The slash pass adds one
-table:
+computed and recorded by the slash pass for the epoch it settles:
 
 - `archival_market_member`, key `(PCanonicalId, SettlementEpoch)`, value
   a `ServedCount`: the count of `P`'s Served rows at `E`. `ServedCount`
@@ -191,9 +191,9 @@ table:
   `0` and refuses a count above `MAX_HOLDINGS_SHARDS`. Zero is the
   absent row, so a stored zero cannot be confused with a non-member.
   The stored width is the type's, `u16`, which holds 4,096;
-- one row for each persona the gather holds (at least one Served row at
-  `E`; `gather_epoch_snapshot` skips the rest) whose `good_through`
-  verdict, the one that counted it into `R_market`, is true;
+- one row for each persona with a Served row at `E` whose bond is in
+  good standing through `E`. The same eligibility decision includes its
+  Served rows in `R_market`;
 - no row for a persona that is not a member at `E`. Its reward at `E`
   is zero, and a zero reward cannot be encoded: the claim's parse
   refuses a zero amount (`RewardAmountZero`,
@@ -273,8 +273,7 @@ places (rule 48), and the equality between the copies would be another
 argument over writers, which is the failure §2.2 records. The outcome
 that stands: a claim can read `R_market(s, E)` for the whole claim
 window, and CEN-J15 still reads a written count. Zeros stay until the
-claim floor. Their bytes are part of what CVP-Q4 asks about, because
-the settling block already writes every one of them.
+claim floor. CVP-Q4 keeps these writes and requires a floor-device measurement before genesis.
 
 A claim reads `R_market` only for a member's credited shard (CVP-D5),
 and that shard's count includes the member, so the count it reads is
@@ -375,7 +374,7 @@ device (rule 176), and none has been made.
 | Work in the settling block | Today | After |
 |---|---|---|
 | place each closed shard | `n` binary searches, about `23·n` = 11.5 million `block_info` reads | `d` reads of `archival_shard_close`, at most 500,000; a shard with no member needs no close |
-| find a credited shard's slot | a scan of the closed-shard list per pair ([close.rs at c298372b64, lines 430–445](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/close.rs#L430-L445)), about `m·n/2` comparisons, 1.25 × 10¹¹ at `m = n` | the slot is the shard id (the list is in id order), so `m` index reads and no scan |
+| find a credited shard's slot | a scan of the closed-shard list per pair ([close.rs at c298372b64, lines 430–445](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-chain-rules/src/archival/close.rs#L430-L445)), about `m·n/2` comparisons, 1.25 × 10¹¹ at `m = n` | `settle_epoch` indexes the market by shard id in an ordered map over the `d` credited shards |
 | write `R_market` | `n` rows, 500,000, and the same number of keys in the block's undo row | unchanged |
 | write membership | nothing | `M` rows and `M` undo keys |
 | write `Σwork` | 1 row | 1 row |
@@ -388,7 +387,7 @@ and 36 MB at the escalation's middle knee (2,250,000 shards), 240 MB and
 those rows at the `Claimable` floor (CVP-D3). A zero row now stays for
 the claim window, 26 epochs, rather than the pricing window, 2. After
 this change, these writes are the largest cost the settling block has,
-and this design does not reduce them. CVP-Q4 asks whether to.
+and CVP-Q4 keeps them pending the pre-genesis floor-device measurement.
 
 Every other block that closes a shard writes one close row per shard it
 closes, about 1,900 rows an epoch at the baseline's rate.
@@ -399,8 +398,8 @@ closes, about 1,900 rows an epoch at the baseline's rate.
 step refuses before the next runs:
 
 1. **Parse** (CEN-J19), no reads. As today, plus: each epoch's shard
-   entries are strictly increasing by shard id, and every entry's
-   `serve_credit_bit` is set (CVP-D8).
+   entries are strictly increasing by shard id, and each wire entry's
+   credit byte equals `1` (CVP-D8).
 2. **Window** (CEN-J25), no reads: finalization and claim age, from the
    claim's epochs and the connecting height.
 3. **The claim's signature** (CEN-J25): Auth-P, the persona key's
@@ -431,6 +430,17 @@ step refuses before the next runs:
 10. **The backing** (CEN-J25): the membership-only FCMP++ proof, which
     binds the backing key to a leaf of the tree, then Auth-B, that key's
     hybrid signature over the backing-role message.
+
+**Limit of the count check.** A wrong stored member count and a padded or
+incomplete claim can cause the same mismatch at step 7. A missing Served
+row and a claim naming an unserved shard can give the same answer at
+step 8. In either case the validator refuses under CEN-J23. Distinguishing
+store damage would require enumerating the persona's other settlement
+rows, defeating the point-read bound. The RPC already enumerates that
+persona's Served rows to build the reply. If their number differs from
+the stored count, it reports the SI-25 `MemberCountMismatch` fault.
+`member_rows_drive_the_claim_judge_and_wallet_reader` exercises both
+read paths on the same damaged rows.
 
 Steps 3, 6, 7 and 8 are the order Rick set. The claim's signature is
 Auth-P alone. Today one function checks Auth-B and then Auth-P
@@ -496,12 +506,8 @@ refused, and every epoch at or before the join is one.
 - **CEN-J15:** the join's close reads the stored row, and its
   `r_market` read takes `EpochFloor<Claimable>` (CVP-D3).
 - **CEN-L8:** the slash pass's write set gains `archival_market_member`.
-- **A new CEN-L row** for the `archival_shard_close` write. No row owns
-  the per-height archival length fold today (CEN-L10 is the
-  freeze-era segment rule), so the build mints one. CEN-L8 also says
-  "the epoch close freezes r_market and sigma-work", and it should say
-  the slash pass, which is where the Rust writes them; the build
-  corrects that too.
+- **CEN-L18:** the closing block writes `archival_shard_close` when
+  the per-height archival length fold crosses a shard boundary.
 - `DAEMON_REDB_STORE.md` §7.5's counts change with the rows.
 
 ## 5. The test at the close
@@ -534,15 +540,18 @@ Chain L and Chain M, which carry slashes, releases and reinstates across
 many epochs. A property test in `shekyl-archival-retention` holds the
 work-sum equality over generated gathers at the function's level.
 
-Red edits that must fail it:
+Each of the six CVP-D6 edits below was applied separately to the production
+path. Each test failed under its edit and passed after restoration.
+[PR #2132 records the six runs](https://github.com/Shekyl-Foundation/shekyl-core/pull/2132#issuecomment-8237023074).
 
-- the pass writes a member row from the record at a later height;
-- the pass writes a row for a non-member;
-- the pass writes a `ServedCount` other than the Served-row count;
-- the prune drops any `R_market` row before the claim floor;
-- the shared work calculation floors per shard instead of once;
-- a close row is written at a height whose fold did not cross that
-  shard's end.
+| Deliberate edit | Test that failed | Observed difference |
+|---|---|---|
+| Check eligibility at `E+1` when settling `E` | `a_later_slash_leaves_the_settled_epochs_membership_intact` | The later slash removed the one-shard member from `E`. |
+| Admit a disqualified persona | `the_pass_keeps_each_member_with_its_served_rows_and_no_one_else` | Persona `0202…` appeared with two shards. |
+| Store a Served count one higher than the pass computed | `a_slash_waits_out_an_epoch_with_no_observation` | The audit read a count of two for one Served row. |
+| Retire the market row at the claim floor | `each_per_epoch_table_retires_at_its_familys_floor_and_the_read_asserts_it` | Epoch 2 disappeared while it was still claimable. |
+| Floor each shard before summing | `the_work_floors_once_over_the_summed_terms` | Two shards with seven holders each yielded 284 milli instead of 285. |
+| Record the block after each shard closed | `the_shard_close_rows_are_the_archival_folds_walk` | The stored heights were 948, 965 and 982. The independent block walk gave 947, 964 and 981. |
 
 A store test pops the settling block and reconnects a branch with a
 different slash. The member, `R_market` and `Σwork` rows follow the
@@ -563,15 +572,19 @@ With the whole-epoch re-gather gone, the build deletes:
   `EmissionEpochSnapshot`, `EmissionEpochStanding`,
   `EmissionEpochFacts`, `EpochCloseBondFacts`, `emission_epoch_facts`,
   and the `bond_records()` read in `judge_emission_claim`;
-- in `close.rs`: `ServedAt`, the many-persona gather whose only readers
-  are claims, `gather_epoch_snapshot`'s `claimant` parameter (the pass
-  keeps the function), its slot scan, and `shard_close_height` (CVP-D4);
-- in `consensus_state.rs`: `as_of_e_served_work`, replaced by
-  `epoch_market` and `persona_served_work`. `sigma_work_milli` stays
-  (CVP-D1);
+- in `close.rs`: `ServedAt`, the whole-epoch `gather_epoch_snapshot`,
+  its slot scan and the binary-searched `shard_close_height` (CVP-D4).
+  The settling pass supplies the eligible members' Served sets to
+  `settle_epoch` and reads each credited shard's close on demand;
+- in `consensus_state.rs`: `as_of_e_served_work` and
+  `epoch_close_compute`. The pass uses `settle_epoch` to build the
+  market and total. `EpochClock` prices each member's shards and floors
+  their summed micro-units once (CVP-D1);
 - in `emission_verify.rs`: `EmissionEpochSource`'s whole-epoch inputs,
-  `claimant_reward_share` and `ClaimantShare` (replaced by
-  `persona_served_work` and `reward_share_floor`),
+  `claimant_reward_share` and `ClaimantShare`. The verifier compares
+  the claim with `PersonaEpochView::terms`, which carries the entries,
+  work and reward bound to the member view. The retired gather also takes
+  its errors and checks with it, including
   `ClaimantShareError`, `EmissionVerifyError::GatherMalformed` and
   `ClaimantIndexOutOfRange`, which describe a malformed whole-epoch
   gather that no longer exists, `WorkClaimDuplicateShard` and the
@@ -622,8 +635,7 @@ each epoch's view takes their place. The wallet's join filter
 ([emission_claim.rs at c298372b64, lines 490–495](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-engine-core/src/engine/emission_claim.rs#L490-L495)) becomes
 "the reply carries a view for this epoch", and the builder's slot scan
 ([emission_claim.rs at c298372b64, lines 795–817](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-engine-core/src/engine/emission_claim.rs#L795-L817)) goes
-with the universe it scanned. These are the Wallet lane's files; the
-build PR carries both halves, as #2097 does.
+with the universe it scanned. The builder consumes the same sealed terms as the validator.
 
 With the reply persona-sized, every list in it has a maximum a consensus
 constant sets (CVP-D7). #2078 lets the wallet read `archival_claim_show`
@@ -681,9 +693,10 @@ ascending entries with the bit set, so no forged chain's bytes change:
 The staking sim's two claim models build entries in holdings order and
 in shard-index order ([market.rs at c298372b64, lines 140–155](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-staking-sim/src/coupled/fees/free_entry/market.rs#L140-L155),
 [cohort.rs at c298372b64, lines 126–140](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-staking-sim/src/coupled/fees/cohort.rs#L126-L140)). No chain
-carries their bytes; the build sorts them. The bit is then
-constant on the wire. Taking it off is a change to the claim's shape;
-whether it joins the holdings round is CVP-Q5.
+carries their bytes. The Rust `ShardWorkEntry` stores the shard id and
+scarcity. The encoder and both signing messages write the constant credit
+byte `1`, and the parser refuses any other value. CVP-Q5 removes that
+byte in the pre-genesis holdings and STS-Q3 round.
 
 ## 8. Wargame
 
@@ -769,34 +782,29 @@ table moves to `Claimable` and the `Pricing` family is deleted
 row per shard, written by the block that closes it, counts as a fact the
 close stored (CVP-D4).
 
-**CVP-Q4 — OPEN — the zero `R_market` rows.** After this change the
-settling block's largest cost is the row it writes for every closed shard
-with no member (§3.1): 500,000 rows at ten years, 10 million at the
-escalation's high band, each with its undo key, and as many deletes at
-the claim floor (CVP-D3), 26 epochs on. ARW-Q4 ruled them written;
-CEN-J15 prices a join from them and reads a shard with no row as a
-store fault. Writing rows only for
-shards with a member would make the settling block's writes grow with
-the members, not the chain, but CEN-J15 would then read "no row below
-the closed-shard count" as a count of zero, which rule 43 refuses unless
-the absence is typed. That is a change to J15's surface and to ARW-Q4,
-not to the claim. Recommendation: leave the rows as ARW-Q4 rules in this
-round. The cost is the FOLLOWUPS row "The settling block's zero
-`R_market` rows", decided against a measurement of the settling block
-on the floor device.
+**CVP-Q4 — RULED 2026-12-30 — retain zero `R_market` rows in this PR.**
+The settling pass writes a count for each closed shard under ARW-Q4 and
+retains it through the claim floor. CEN-J15 can distinguish a priced
+shard with zero stakers from a missing price. Measure the settling block
+on the floor device before genesis (§3.1). If the block is too slow,
+remove the zero rows and change CEN-J15's input to a typed answer that
+distinguishes “no stakers” from “never priced”. The settlement writer
+owns the measurement under [FOLLOWUPS](../FOLLOWUPS.md).
 
-**CVP-Q5 — OPEN — the serve credit bit.** Under CVP-D8 every entry's bit
-is set, so the field carries nothing. Removing it changes the claim's
-wire and signed message, as removing the holdings does. Recommendation:
-it joins the holdings and STS-Q3 round, and the FOLLOWUPS row names it.
+**CVP-Q5 — RULED 2026-12-30 — retire the serve credit bit in two steps.**
+This PR removes the field from the Rust entry type. The claim encoder
+and signed messages keep the constant credit byte, and the parser
+requires it to be `1`. Before genesis, the holdings and STS-Q3 round
+removes the byte from both the claim wire and its signed messages. The
+[claim-shape follow-up](../FOLLOWUPS.md) tracks that round.
 
 ## 10. In step with `STAKING_SERVICE.md`
 
 1. **The holdings round is STS-Q3's round.** Removing the claim's
-   holdings and STS-Q3 (a claim that is not a spend) both change the
-   claim's shape, so they are one round, before genesis. This design
-   does not open it. It is recorded as a FOLLOWUPS row, which confirms
-   that nothing but the equality check decides on the claim's holdings:
+   holdings and the constant credit byte from the wire and signed messages
+   is part of the same pre-genesis round as STS-Q3 (a claim that is not
+   a spend). The FOLLOWUPS row records that only the equality check
+   decides on the claim's holdings:
    the parse bounds it ([emission_wire.rs at c298372b64, lines 456–465](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_wire.rs#L456-L465)),
    the encoder writes it, and the hybrid auth signs its bytes
    ([emission_auth.rs at c298372b64, line 188](https://github.com/Shekyl-Foundation/shekyl-core/blob/c298372b644557673001423ee2950f50e712b24b/rust/shekyl-archival-retention/src/emission_auth.rs#L188)). No other

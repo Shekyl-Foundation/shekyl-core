@@ -375,8 +375,7 @@ pub struct AssembledClaims {
     /// Strictly increasing (window order) — the vin's `settlement_epochs`.
     pub settlement_epochs: Vec<u64>,
     /// Per-epoch canonical work-claim rows, aligned with
-    /// `settlement_epochs` (module doc: credited shards only, sorted by
-    /// `shard_id`, `serve_credit_bit = true`).
+    /// `settlement_epochs`. Each row lists the credited shards in increasing ID order.
     pub work_claim: Vec<WorkEpochClaim>,
     /// Per-epoch recomputed shares, aligned — verbatim the derivation's
     /// rewards (the builder never invents an amount), strictly positive.

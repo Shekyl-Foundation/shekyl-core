@@ -229,7 +229,6 @@ pub fn emission_vin_for(p_pubkey: Vec<u8>, epochs: &[u64]) -> Input {
                 epoch,
                 shard_entries: vec![ShardWorkEntry {
                     shard_id: 7,
-                    serve_credit_bit: true,
                     scarcity_micro: 1_000,
                 }],
             })
