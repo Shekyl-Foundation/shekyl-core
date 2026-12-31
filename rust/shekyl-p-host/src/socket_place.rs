@@ -147,10 +147,17 @@ impl ServePlan {
             );
             Forward::Unix(self.line.clone())
         }
+        // On Windows the loopback port serves only the Tor its target
+        // holds, and each launch holds the Tor it spawns there (`SH-14`).
         #[cfg(windows)]
         {
             let _measured = self;
-            Forward::Loopback(target.addr())
+            Forward::TorOnly {
+                at: target.addr(),
+                listener: shekyl_tor_control_client::control::ServingListener::serving(
+                    target.served_tor().clone(),
+                ),
+            }
         }
     }
 }

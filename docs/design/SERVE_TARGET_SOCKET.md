@@ -406,18 +406,40 @@ bytes, and a peer reading the socket directly must take that inside the
 through Tor. What the stall rule does through Tor is `RQP-Q3`'s reading
 and the floor BA-T62 states (`REQUESTER_PROGRESS.md` §6 and §8 item 1).
 
-**`SH-14`, what the build owes — PROPOSED.** The ruling names the
-mechanism; these are its conditions as this round reads them:
+**`SH-14`, as built** (its own pull request after the cutover's,
+§10 item 4):
 
-- The Tor's process ID is the incarnation's: a respawned Tor has a new
-  one, and the host checks against the Tor it holds now. The supervisor
-  gives it with the launch.
-- The check runs on accept, before the first byte is read, and a
-  connection that fails it is closed with nothing read and nothing
-  written.
-- The lookup is a Win32 call, so it is `unsafe` code of the kind rule
-  145 lists, in the crate that already carries the Windows account and
-  process calls, not in `shekyl-p-serve`.
+- The bind mints the record of the one Tor the endpoint serves
+  (`shekyl_win_sec::ServedTor`), carried by the endpoint's Windows
+  target and empty until a Tor is held in it. The host forwards the
+  onion with that record, and the supervisor hands it to every launch.
+  The spawn holds the Tor it launched there while it still holds the
+  child, so the process ID is that child's; the record then keeps a
+  handle to the Tor's process, so the ID is not reused while it is held.
+  The hold ends when that Tor is reaped, before its exit is reported,
+  and a respawned Tor, with its new ID, is held anew.
+- The check runs in the connection's own task, after the accept and
+  before anything is read or written: an accepted connection is a type
+  nothing can read until it is admitted. A connection that fails it is
+  closed with nothing read and nothing written, and is not counted. A
+  lookup that fails is counted as an accept error, which raises the
+  listener's alarm.
+- A connection is served only when the lookup finds exactly one row
+  whose local end is the connection's peer and whose remote end is the
+  listener, and that row's process is the held Tor, still running. No
+  Tor held, a Tor that has ended, no row, more than one, or any other
+  process closes it. The listener binds IPv4 loopback and no other, as
+  the run below measured.
+- The lookup (`GetExtendedTcpTable`, the connections class) is `unsafe`
+  code of the kind rule 145 lists, in `shekyl-win-sec`, the crate that
+  carries the Windows account and process calls; `shekyl-p-serve` takes
+  it through a Windows-only edge. The table is bytes this process did
+  not produce (rule 44): its size is capped at 16 MiB before it sizes a
+  buffer, it is read at most four times as it grows, and its entry count
+  is checked against its rows before it sizes a loop.
+- A test dials the endpoint from its own process, as the Tor would, so
+  the test endpoint holds the test's process as the Tor served. The
+  check is not switched off for it.
 - **Verified on Windows, in part** (2026-12-24,
   [`serve_target_windows_owner_20261224.md`](../benchmarks/serve_target_windows_owner_20261224.md)):
   without elevation, under a user account, the lookup named the other
@@ -436,15 +458,8 @@ mechanism; these are its conditions as this round reads them:
   closes `SH-14`, and it may be relied on (Rick, 2026-12-25).
 - **Build condition** (Rick, 2026-12-25): the staking service's Windows
   install test repeats the check under the service's own account once
-  that account is named.
-- **What the run adds to the rule.** A connection is served only when
-  the lookup finds exactly one row and its process is the host's Tor;
-  no row, or any other process, closes it. A client that connected and
-  closed still shows its own process, so it is told apart the same way.
-  A process ID is reused once its process is reaped, so the check is
-  against a Tor the host holds a handle to, alive, and the ID is dropped
-  when that Tor ends. The run measured `127.0.0.1`; the Windows serve
-  target binds IPv4 loopback and no other.
+  that account is named. The account is not named yet, so that test
+  waits for it (`docs/FOLLOWUPS.md`).
 
 What the results fix:
 
@@ -1241,7 +1256,7 @@ All ruled by Rick on 2026-12-23, on the pull request.
    before `SH-15`'s (Rick, 2026-12-28): on Windows the host accepts a
    connection only when its other end belongs to the Tor it launched,
    and closes any other before reading, on the conditions of §4.2. It
-   gates alpha.14.
+   gates alpha.14. Built (§4.2, "`SH-14`, as built").
 5. `SH-15`, in its own pull request after `SH-14`'s (Rick,
    2026-12-28), on these conditions. It gates alpha.14.
    - it has its own acceptance run, with the rule live (Rick,

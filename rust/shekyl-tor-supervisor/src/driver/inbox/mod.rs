@@ -48,7 +48,7 @@ use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
 #[cfg(unix)]
 use shekyl_tor_control_client::control::PortLinePath;
 use shekyl_tor_control_client::control::{
-    BootstrapState, ControlReply, EventSink, Fed, EVENT_QUEUE_EVENTS,
+    BootstrapState, ControlReply, EventSink, Fed, ServingListener, EVENT_QUEUE_EVENTS,
 };
 use shekyl_tor_control_client::supervisor::{Input, SayAsk};
 use shekyl_tor_status::ManagedTor;
@@ -106,17 +106,40 @@ pub(super) enum Left {
 /// (`SERVE_TARGET_SOCKET.md` §4.7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Forward {
-    /// A loopback TCP listener: the daemon's P2P onion, and the serving
-    /// host on Windows. [`OnionPort::loopback`] still refuses any other
+    /// A loopback TCP listener that serves whoever reaches it: the
+    /// daemon's P2P onion. [`OnionPort::loopback`] still refuses any other
     /// address at the publish.
     ///
     /// [`OnionPort::loopback`]: shekyl_tor_control_client::control::OnionPort::loopback
     Loopback(SocketAddr),
+    /// A loopback TCP listener that serves only the Tor its record holds:
+    /// the serving host on Windows (`SH-14`). Each launch holds its Tor in
+    /// `listener`'s record; the publish is [`Self::Loopback`]'s.
+    #[cfg(windows)]
+    TorOnly {
+        /// The listener's address.
+        at: SocketAddr,
+        /// The listener's record of the Tor it serves.
+        listener: ServingListener,
+    },
     /// The serving host's Unix socket on Linux, macOS and FreeBSD
     /// (`SH-4`). The host keeps the socket and its path for as long as it
     /// serves; a respawned Tor reads the same path back from the driver.
     #[cfg(unix)]
     Unix(PortLinePath),
+}
+
+impl Forward {
+    /// The listener a launch holds its Tor in: the forward's, when it
+    /// serves only that Tor.
+    #[must_use]
+    pub fn listener(&self) -> ServingListener {
+        match self {
+            #[cfg(windows)]
+            Self::TorOnly { listener, .. } => listener.clone(),
+            _ => ServingListener::none(),
+        }
+    }
 }
 
 /// The cell: the value the loop has not taken yet, or nothing.

@@ -44,7 +44,7 @@ use crate::{
 use shekyl_tor_control_client::control::{
     parse_bootstrap_progress, parse_consensus_valid_after, parse_network_view,
     parse_service_descriptor, parse_socks_listeners, parse_traffic_read, Command, ControlReply,
-    RelayFingerprint, ServiceId, UploadRounds,
+    RelayFingerprint, ServiceId, ServingListener, UploadRounds,
 };
 use shekyl_tor_control_client::supervisor::{
     Action, DirectoryAnswer, DirectoryFetch, DirectoryPlan, Input, Launch, REPLY_BOUND,
@@ -362,6 +362,13 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         let Launch { binary, directory } = launch;
         // The guards are this boot's, read before anything a launch changes.
         let guard_state = self.managed.guard_state.clone();
+        // The listener the onion forwards to, which holds this launch's Tor
+        // when it serves only that Tor (`SH-14`). The host binds it and
+        // posts it before the instance starts.
+        let listener = self
+            .forward
+            .as_ref()
+            .map_or_else(ServingListener::none, Forward::listener);
         // The core reaps an incarnation before the next launch, so none is
         // held here; one that is would be lost by the launch, so it is
         // stopped first, in the same order.
@@ -430,6 +437,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
                         reply_deadline: REPLY_BOUND,
                         socks_timeout,
                         guard_state,
+                        listener: listener.clone(),
                     },
                     until,
                 )
@@ -444,6 +452,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
                         reply_deadline: REPLY_BOUND,
                         socks_timeout,
                         guard_state,
+                        listener: listener.clone(),
                     },
                     until,
                 )
@@ -602,6 +611,18 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         self.answer_later(number, async move {
             let outcome = match forward {
                 Forward::Loopback(at) => {
+                    asker
+                        .add_onion(
+                            &onion,
+                            ports.virtual_port,
+                            at,
+                            ports.max_streams,
+                            OnionPow::Enabled,
+                        )
+                        .await
+                }
+                #[cfg(windows)]
+                Forward::TorOnly { at, .. } => {
                     asker
                         .add_onion(
                             &onion,

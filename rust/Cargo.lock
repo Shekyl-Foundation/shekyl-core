@@ -4352,6 +4352,7 @@ dependencies = [
  "shekyl-runtime",
  "shekyl-thread-priority",
  "shekyl-types",
+ "shekyl-win-sec",
  "socket2",
  "subtle",
  "tokio",

@@ -19,6 +19,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane, [shard fetch](design/ARCHIVAL_SHARD_FETCH.md) (`SF-D14`)
   - Target: pre-genesis (due: before alpha.14)
 
+- **Repeat `SH-14`'s check under the staking service's own Windows account (Rick, 2026-12-25).** On Windows the serving host serves only the Tor it launched, found by the owning process of each connection's other end ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.2). It was verified under a user account and as `LocalService`. The staking service's install test repeats it under the service's own account, and that account is not named yet: `shekyl-service-install` makes no staking service on Windows. Blocked until the account is named. *Falsifier:* the Windows staking service installs under a named account and its install test has no check of the serving host's Tor.
+  - Owner: serving lane, with the staking service lane for the account ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.2)
+  - Target: pre-genesis
+
 - **The GUI says nothing when the serving socket is refused (Rick, 2026-12-29).** A host that cannot make its socket raises `serve-socket-refused {cause}` on the wallet's alarm board ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.6), and the GUI shows no alarm for it. The refusal's advice, in `shekyl-cli`'s alarm words (`serve_socket_cause`) and the host's start error, names `rpc-socket-file`, which a GUI user cannot set.
   - Owner: GUI lane, with the serving lane for the advice ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.6)
   - Target: pre-genesis

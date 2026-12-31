@@ -123,15 +123,17 @@ jobs:
               control::actor::live_tests::the_managed_tor_reports_the_pinned_proof_of_work_hash
               control::actor::live_tests::tors_data_directory_holds_no_onion_key_after_add_onion
               control::actor::live_tests::the_managed_tor_inherits_its_control_end_and_nothing_else
+          # The serving listener's record (`SH-14`) is Windows-only.
           - label: windows-x86_64
             host: x86_64-w64-mingw32
             runner: windows-latest
             exe: tor.exe
-            client_floor: 10
+            client_floor: 11
             client_tests: >-
               binary::tests::bundled_tor_matches_recorded_pin
               control::actor::live_tests::the_managed_tor_reports_the_pinned_proof_of_work_hash
               control::actor::live_tests::tors_data_directory_holds_no_onion_key_after_add_onion
+              control::actor::live_tests::the_spawn_holds_its_tor_in_the_listener_record_until_reaped
           # macOS: the inheritance test is Linux-only
           # (`cfg(target_os = "linux")`).
           - label: macos-aarch64
@@ -327,8 +329,10 @@ jobs:
           ../scripts/ci/require_live_tests.sh ignored-control.out ${{ matrix.target.client_tests }}
           # And guard the FULL set — not just that one — against a silent
           # coverage drop. Floor = this crate's current ignored count on the
-          # entry's platform: Linux 11 (pin + 9 actor + 1 launch), Windows
-          # and macOS 10, the descriptor-inheritance test being Linux-only.
+          # entry's platform: Linux 11 (pin + 9 actor + 1 launch), macOS
+          # 10, the descriptor-inheritance test being Linux-only, and
+          # Windows 11, the serving listener's record (`SH-14`) being
+          # Windows-only.
           # `-ge` so a new live test does not fail the lane before this floor
           # is raised with it. Lower the floor only when a test is
           # deliberately removed. `sed ... q`, not a pipe into `head`: the

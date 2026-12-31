@@ -453,31 +453,42 @@ impl PServeEndpoint {
                     drop(stream);
                     continue;
                 };
-                // The effective send buffer, before the first write (§5.2).
-                // A socket that will not report it is not served: the stall
-                // rule's reading of room rests on that size. Counted as an
-                // accept error, which the operator's board raises — unless
-                // the peer had already gone, which is a requester dropping
-                // its connection, not the listener failing.
-                match L::install_send_buffer(&stream) {
-                    Ok(()) => {}
-                    Err(InstalledSendBufferError::PeerGone) => {
-                        drop(stream);
-                        continue;
-                    }
-                    Err(
-                        InstalledSendBufferError::Io(_) | InstalledSendBufferError::Reported { .. },
-                    ) => {
-                        writer.record_accept_error();
-                        drop(stream);
-                        continue;
-                    }
-                }
                 let provider = Arc::clone(&provider);
                 let signer = Arc::clone(&signer);
                 let connection_writer = writer.clone();
                 let probes = probes.clone();
                 tokio::spawn(async move {
+                    // Admitted first, in this task, so a slow check holds
+                    // up no other connection: on Windows only the host's
+                    // own Tor is served (`SH-14`). One this listener does
+                    // not serve is closed unread, and counted nowhere. A
+                    // check that failed is the listener failing, counted as
+                    // an accept error, which the operator's board raises.
+                    let stream = match L::admit(stream).await {
+                        Ok(Some(stream)) => stream,
+                        Ok(None) => return,
+                        Err(_) => {
+                            connection_writer.record_accept_error();
+                            return;
+                        }
+                    };
+                    // The effective send buffer, before the first write
+                    // (§5.2). A socket that will not report it is not
+                    // served: the stall rule's reading of room rests on
+                    // that size. Counted as an accept error — unless the
+                    // peer had already gone, which is a requester dropping
+                    // its connection, not the listener failing.
+                    match L::install_send_buffer(&stream) {
+                        Ok(()) => {}
+                        Err(InstalledSendBufferError::PeerGone) => return,
+                        Err(
+                            InstalledSendBufferError::Io(_)
+                            | InstalledSendBufferError::Reported { .. },
+                        ) => {
+                            connection_writer.record_accept_error();
+                            return;
+                        }
+                    }
                     // Errors are swallowed by design: a failed connection
                     // must produce no log line and no differing response,
                     // or the failure itself becomes an observable. `.ok()`

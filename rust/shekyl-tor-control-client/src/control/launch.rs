@@ -974,6 +974,7 @@ mod tests {
             disk_writes: DiskWrites::Deferred,
             exit_observer: None,
             handshake: crate::control::HandshakeWait::Bounded,
+            listener: crate::control::ServingListener::none(),
             leak: None,
         }
     }
@@ -1574,6 +1575,7 @@ mod tests {
             disk_writes: DiskWrites::Deferred,
             exit_observer: None,
             handshake: crate::control::HandshakeWait::Bounded,
+            listener: crate::control::ServingListener::none(),
             leak: None,
         };
         let pair = ControlPair::new().expect("control pair");
@@ -1884,6 +1886,7 @@ fn main() {
             disk_writes: DiskWrites::Deferred,
             exit_observer: None,
             handshake: crate::control::HandshakeWait::Bounded,
+            listener: crate::control::ServingListener::none(),
             leak: None,
         };
         prepare_data_directory(&managed.data_dir)

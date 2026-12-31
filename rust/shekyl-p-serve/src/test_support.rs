@@ -9,6 +9,12 @@
 //! Unix system each test makes its own owner-only directory with the account
 //! crate's fixture and binds there, so two tests that serve the same fixture
 //! persona never meet at one name. Nothing is read from the environment.
+//!
+//! On Windows the endpoint serves only the Tor its target holds (`SH-14`).
+//! A test dials the endpoint from its own process, as the Tor would, so a
+//! [`TestEndpoint`] holds this process as that Tor for as long as it lives.
+//! Nothing is switched off: the check runs on every connection, and a
+//! connection from any other process is closed unread.
 //! Compiled for this crate's tests and, under `test-support`, for other
 //! crates' tests.
 
@@ -82,10 +88,43 @@ impl Default for TestPlace {
 }
 
 /// A bound endpoint and the place it is bound in. The endpoint is dropped
-/// first, so its socket goes before its directory.
+/// first, so its socket goes before its directory. On Windows it holds
+/// this process as the Tor the endpoint serves.
 pub struct TestEndpoint {
     endpoint: PServeEndpoint,
     _place: TestPlace,
+    #[cfg(windows)]
+    _tor: shekyl_win_sec::TorHold,
+}
+
+impl TestEndpoint {
+    /// `endpoint`, bound at `place`, serving this process.
+    ///
+    /// # Panics
+    /// On Windows, this process could not be held as the Tor served.
+    fn serving_this_process(endpoint: PServeEndpoint, place: TestPlace) -> Self {
+        #[cfg(windows)]
+        let tor = hold_this_process(endpoint.target());
+        Self {
+            endpoint,
+            _place: place,
+            #[cfg(windows)]
+            _tor: tor,
+        }
+    }
+}
+
+/// Hold this process as the Tor `target` serves (`SH-14`): a test dials
+/// the endpoint from its own process, as the host's Tor does.
+///
+/// # Panics
+/// This process could not be opened.
+#[cfg(windows)]
+pub fn hold_this_process(target: &ServeTarget) -> shekyl_win_sec::TorHold {
+    target
+        .served_tor()
+        .hold(std::process::id())
+        .expect("this process held as the Tor served")
 }
 
 impl Deref for TestEndpoint {
@@ -118,10 +157,7 @@ pub async fn try_bind(
 ) -> Result<TestEndpoint, BindRefused> {
     let place = TestPlace::new();
     let endpoint = PServeEndpoint::bind(place.place(), provider, signer).await?;
-    Ok(TestEndpoint {
-        endpoint,
-        _place: place,
-    })
+    Ok(TestEndpoint::serving_this_process(endpoint, place))
 }
 
 /// [`PServeEndpoint::bind_with_probes`] at a fresh [`TestPlace`].
@@ -137,10 +173,7 @@ pub async fn bind_with_probes(
     let endpoint = PServeEndpoint::bind_with_probes(place.place(), provider, signer, probes)
         .await
         .expect("bind");
-    TestEndpoint {
-        endpoint,
-        _place: place,
-    }
+    TestEndpoint::serving_this_process(endpoint, place)
 }
 
 /// Connect to `target` as the host's Tor does.

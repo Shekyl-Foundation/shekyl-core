@@ -103,6 +103,7 @@ fn an_upload_before_the_add_onion_reply_is_read() {
                 reply_deadline: Duration::from_secs(5),
                 socks_timeout: SocksTimeout::TorDefault,
                 guard_state: None,
+                listener: shekyl_tor_control_client::control::ServingListener::none(),
             },
             tokio::time::sleep(Duration::from_secs(5)),
         )
@@ -279,6 +280,7 @@ fn a_launch_that_cannot_make_its_directory_says_why() {
                 reply_deadline: Duration::from_secs(5),
                 socks_timeout: SocksTimeout::TorDefault,
                 guard_state: None,
+                listener: shekyl_tor_control_client::control::ServingListener::none(),
             },
             tokio::time::sleep(Duration::from_secs(5)),
         )
