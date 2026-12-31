@@ -71,8 +71,8 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: economics sim lane, [input ruling 6](design/ECONOMICS_SIM_INPUTS.md#input-rulings)
   - Target: pre-genesis
 
-- **Check whether per-bond work precision is sufficient for small portfolios.** [H’s year-one results](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#550-market-observations-for-archive-attacks) show a 2.14–2.32% rounding loss at ten shards under fresh yearly placement, one size at a time and zero operating cost. In L, measure lost credit and zero-credit bonds down to one shard per bond.
-  - Owner: economics sim and settlement lanes, [input ruling 9](design/ECONOMICS_SIM_INPUTS.md#input-disposition-sequence) and [reward arithmetic](design/ARCHIVAL_REWARD_ARITHMETIC.md)
+- **Check whether per-bond work precision is sufficient for small portfolios.** [L’s regrouping of H](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#554-bond-grouping-and-rounding-loss) measures singleton losses of 21.68–22.14%, 0.617–0.666% and 0.098–0.126% of pooled credit in years 1, 10 and 30. No honest bond rounded to zero. These pending readings split ten-shard portfolios after fresh yearly placement with zero operating cost. They leave the precision decision open.
+  - Owner: settlement lane and Rick, [input ruling 9](design/ECONOMICS_SIM_INPUTS.md#input-disposition-sequence) and [reward arithmetic](design/ARCHIVAL_REWARD_ARITHMETIC.md)
   - Target: pre-genesis
 
 - **Set the fee-rate unit before freezing the wire format.** In [#2067's extended grid](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#549-fee-feedback-over-longer-traces), all eight served exceptions still above 50 bp spanned one floor step (four Standard atomic units per byte). Check the reachable rates and wire precision separately from the minimum fee.

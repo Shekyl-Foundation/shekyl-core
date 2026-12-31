@@ -7964,6 +7964,280 @@ year-one ten-shard persona counts on K's input. I expect the
 current weight to give the start commit's counts, with no
 change to those counts in years 10 and 30.
 
+**Method and scope, pending review.** Repeat J and K on
+`d6cdc0f803`. Every observed market here uses **fresh yearly
+placement, one honest size at a time, zero operating cost and
+all market holders serving**. Each year stands alone. Keep both
+ages, each seed, all three last-block prices and the campaigns
+of §5.52. Immediate response keeps §5.53's exclusions and four
+youngest-cohort ranks. The launch reading has no placement.
+
+Double the bond size from one through the production maximum
+(`MAX_HOLDINGS_SHARDS`, 4,096). Stop at one whole campaign if
+smaller, without duplicates. For a purchase of d shards in groups
+of z, price ⌊d/z⌋ full bonds and one shorter bond if needed. For
+each bond sum production scarcity in micro-work and floor once to
+credited milli-work. Merging groups over the same shards cannot
+lower the sum. Pooling all d before flooring gives its upper bound,
+even when a bond that large is unavailable.
+
+Pay each bond separately against the resulting total. Lost credit
+reduces the denominator. Only the atomic remainders from dividing
+the purse stay undistributed. For mirrored groups the attacker's
+unrounded share increases with its credited sum even as each
+responder's credit increases in step. Pool the responders too for
+that bound. For fixed four-shard responders pool only the attacker.
+The two bounds have different denominators.
+
+For positive prices report the first **total** holder count below
+cost, including the attacker, once per age and grouping. Equality
+covers cost. For equal mirrored bonds each bond's share is
+`w / (honest + holders × bonds × w)`. Work w never rises with
+holders, so doubling to bracket the crossing and then bisecting
+is exact, including over a sum of paying epochs. With a shorter
+last bond walk every count. In a test with three shards grouped
+two plus one, age zero, one honest milli and 2,500 atomic units,
+income falls to 35 at 68 holders and returns to 36 at 69. The
+first failure against a bill of 36 remains 68. No search uses
+fixed responders. Zero price has no ratio or crossing.
+
+Price one post, a whole claim window and one release separately
+from gross income. Use the free-entry basket's midpoint ids,
+Standard rate, wallet shapes and longest legal claim prefixes.
+Use at least the bond size for the id range on a young chain.
+Freeze work and reward for the window. The market quote uses the
+reading year's mirrored payout for each length, including a short
+last bond. The JSON gives the maximum batch and transaction count.
+A zero reward has no legal claim. Its row says `zero_reward`, charges
+only post and release, and remains distinct from `does_not_fit`
+(a missing window fee). These quotes measure size without testing
+cash or scheduling actual sends.
+The 0.75 SKL per shard stays locked regardless of grouping. Carry
+is zero, with **2% annual carry** equal to 0.015 SKL per shard-year
+as a separate sensitivity.
+
+**Baseline, pending review.** The additional prediction held.
+In a disposable copy of `d6cdc0f803`, run `price_year` on K's
+market inputs for years 1, 10 and 30. Compare the current post
+with the same post shortened by 32 bytes at the input to the
+weight calculator. Keep every other operand fixed. The shorter
+post recovered all 198 of K's annual books (two sizes, eleven
+costs and three seeds per year). The current post reproduced all
+198 start-commit books. The extra bytes come from #2097's
+`JoinMarketTerms.exit_outputs`. The market post weight in the
+alpha.13 fee test moved from 24,923 to 24,955.
+
+For the ten-shard, zero-cost markets the year-one populations
+fell from 1,852,450 to 1,852,118, from 1,928,997 to 1,928,651
+and from 2,005,494 to 2,005,134. Their loss range moved from
+2.1384–2.3160% to 2.1381–2.3151%. Their year-10 and year-30
+observations stayed identical. Separately, one claim-capacity
+population changed in each of years 10 and 30. The isolated
+weight check covers only the two annual book sizes.
+
+**Worked example, pending review.** Use fresh yearly placement,
+year one, the 4,096-shard honest market at seed 1592594996,
+age-zero stuffing of 100 shards and the youngest cohort's
+minimum of 9,837 honest holders. With the attacker each share
+gets ⌊1,000,000 / 9,838⌋ = 101 micro. Four shards give 404 micro
+and zero credit. Six bonds of 16 give one milli each. The last
+four shards give zero, so seven bonds credit six milli against
+ten pooled. Mirrored holders lift the denominator from 43,099,587
+to 43,099,587 + 9,838 × 6 = 43,158,615. Each positive bond gets
+⌊1,139,620,007,630,021 / 43,158,615⌋ = 26,405,388 atomic units.
+The attacker gets 158,432,328. With responders fixed at
+four their bonds earn zero here and the attacker gets 158,649,294.
+
+**Immediate response, pending review.** Fresh yearly placement
+under the assumptions above. Extend §5.53's table using the same
+maximum of gross annual income divided by positive cost, in percent,
+over both ages, the campaigns within the published limits, all three
+prices and nine markets. Include miner prices even outside that
+miner's capacity. Zero cost has no ratio. Use mirrored responders.
+Each entry reads **one / four / largest / pooled**. Largest is
+the smaller of 4,096 and the campaign. Pooling can exceed the
+legal bond size.
+
+| Stuffed → read | Minimum | p10 | p50 | p90 |
+| --- | --- | --- | --- | --- |
+| 1 → 1 | 0.2902 / 0.4349 / 0.4862 / 0.4862 | 0.2901 / 0.4345 / 0.4572 / 0.4572 | 0.2901 / 0.4341 / 0.4370 / 0.4370 | 0.2901 / 0.3624 / 0.4138 / 0.4138 |
+| 1 → 10 | 2.3696 / 2.3712 / 2.3712 / 2.3712 | 1.2629 / 1.2646 / 1.2647 / 1.2647 | 0.9438 / 0.9472 / 0.9485 / 0.9485 | 0.7536 / 0.7587 / 0.7588 / 0.7588 |
+| 1 → 30 | 0.2763 / 0.2763 / 0.2763 / 0.2763 | 0.0921 / 0.0921 / 0.0921 / 0.0921 | 0.0690 / 0.0691 / 0.0691 / 0.0691 | 0.0460 / 0.0460 / 0.0461 / 0.0461 |
+| 10 → 10 | 1.2824 / 1.2824 / 1.2824 / 1.2824 | 0.6771 / 0.6822 / 0.6839 / 0.6839 | 0.5130 / 0.5130 / 0.5130 / 0.5130 | 0.4104 / 0.4104 / 0.4104 / 0.4104 |
+| 10 → 30 | 0.3322 / 0.3322 / 0.3322 / 0.3322 | 0.1107 / 0.1107 / 0.1107 / 0.1107 | 0.0831 / 0.0831 / 0.0831 / 0.0831 | 0.0553 / 0.0553 / 0.0554 / 0.0554 |
+| 30 → 30 | 20.7385 / 20.7385 / 20.7385 / 20.7385 | 6.9059 / 6.9111 / 6.9128 / 6.9128 | 5.1846 / 5.1846 / 5.1846 / 5.1846 | 3.4426 / 3.4530 / 3.4563 / 3.4563 |
+
+Prediction 1 held on direction and on the absence of a crossing
+at any observed rank. At the year-one minimum the extrema were
+0.290% and 0.486% against 0.30% and 0.49% predicted. In the
+1 → 10 cell the largest size gave 2.371% against 2.38%. The
+10 → 10 maximum was 1.282% against 1.29%. The three year-30
+minima matched the predictions to three decimals. Holding the
+responders at four in 1 → 1 moved the largest ratio at the minimum rank from
+0.29016% to 0.28994% for singles and from 0.48617% to 0.48629%
+for the largest size. Neither response rule covered positive cost,
+even at its own pooled bound.
+
+Without response, fresh yearly placement gives the same positive
+price conclusions as §5.52 at every size. The sole holder gets
+integral milli-work per shard. The maximum income/cost at 1 → 1
+is 289.912%. At 10 → 10 and 30 → 30 it is 10.260% and 20.739%.
+These are annual rates on a fixed market. They give no estimate
+of how long a sole holder keeps that position.
+
+**Honest regrouping, pending review.** Use H's fresh yearly
+placement of ten-shard owners. Split each portfolio in pick order
+without changing the owners, holders or ages. Recompute total
+credit, divide the purse again and take the lower median bond.
+Use the first bond at that work for the claim's encoded work
+widths. The table spans the three seeds. Each reward and fee
+covers a 26-epoch window, at frozen rates, in SKL. This is a
+regrouping only. Actual entrants at each size would face different
+costs and could choose to stay out.
+
+| Year | Shards per bond | Lost % of pooled credit | Zero-credit bonds | Median reward | Claim fees |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 21.6828–22.1363 | 0 | 1.7490–1.7591 | 7.1644 |
+| 1 | 2 | 10.5906–11.6956 | 0 | 3.0639–3.1023 | 7.1755 |
+| 1 | 5 | 4.2787–4.6286 | 0 | 7.1811–7.8845 | 7.2137 |
+| 1 | 10 | 2.1381–2.3151 | 0 | 14.7231–16.0959 | 7.2718 |
+| 10 | 1 | 0.6168–0.6656 | 0 | 1.1543–1.2361 | 5.4813 |
+| 10 | 2 | 0.3245–0.3494 | 0 | 2.3177–2.4979 | 5.4929 |
+| 10 | 5 | 0.1300–0.1399 | 0 | 5.8230–6.2653 | 5.5281 |
+| 10 | 10 | 0.0650–0.0700 | 0 | 11.6543–12.5552 | 5.5865 |
+| 30 | 1 | 0.0982–0.1260 | 0 | 0.0624–0.0740 | 0.3197 |
+| 30 | 2 | 0.0638–0.0789 | 0 | 0.1287–0.1528 | 0.3203 |
+| 30 | 5 | 0.0281–0.0336 | 0 | 0.3288–0.3919 | 0.3224 |
+| 30 | 10 | 0.0140–0.0168 | 0 | 0.6610–0.7899 | 0.3257 |
+
+Prediction 3 held on each loss range and missed on zero credit.
+Every honest bond retained some work. At every date the median
+single and pair earned less than the window's claim fees alone.
+At five and ten shards the median earned more, with one exception
+among the five-shard year-one readings where reward fell below
+7.214 SKL. Post and release remain separate from that comparison.
+
+**Market fees, pending review.** Same fresh yearly placement.
+Quoted fees per shard for a single-shard attacker were
+4.529–11.698 SKL in year 1 (including zero-reward bonds),
+8.925–8.932 in year 10 and 0.5201–0.5204 in year 30. Across
+complete quotes fees exceeded only zero-price U stuffing. Prediction
+4 held on the zero-price, relay and earlier miner comparisons.
+It missed on year-30 E, which cost 1.1091 SKL per shard. The launch
+comparisons follow below.
+
+**Claim encoding.** Of 32,940 individual bond-length quotes in
+the fresh yearly placement sweep, 816 had zero reward and 32,037
+needed multiple claims. The other 87 had positive reward but
+could not fit even one epoch. All were 4,096-shard bonds on
+older stuffed shards, 27 at year 10 and 60 at year 30. In those
+rows each shard's scarcity occupied four bytes as an unsigned
+varint. Crossing from three bytes adds 4,096 bytes per epoch.
+Every sampled four-byte case at that size failed to fit, and every
+other positive-reward quote fit at least one epoch. Gross rewards
+in those 87 rows are allocations only. The instrument leaves the
+window fee and combined fee per shard unset there.
+
+**Launch without placement, pending review.** Keep §5.53's four
+traffic paths, honest work without rounding, immediate legal entry
+and all honest traffic. This gives the minimum attacker income for
+that response. There is no feedback to block weights or the purse.
+U and E denote the unenforced and enforced miner packings. Neither
+path forecasts demand.
+
+For a purchase, close all shards on the same sampled block. Compare
+K's four-shard purchase with separate campaigns of 64 and 4,096
+shards. Vary grouping within each fixed quantity. For the latter
+two quantities every group divides the purchase. At one holder,
+each shard contributes an integral number of milli-work units.
+Only division of the purse changes with grouping. Across all four
+paths a 33% miner could never fit a 4,096-shard purchase in one
+period. The counts of periods that fit 64 under U / E were 0 / 0
+at baseline, 26 / 26 at steady 15 and 27 / 26 at both lighter loads,
+including the short tail. The JSON marks both limits on each purchase.
+
+For example, buy 64 shards in epoch 3 at steady 15. Singles and
+one bond earn 3,703.20235 SKL per shard through year-end to the
+precision shown. **The first count below E cost moves from 2,653
+total holders to 22,447.** At those occupancies a single shard's
+share of work can round to zero well before a larger bond's does.
+This sensitivity assumes every new holder mirrors the whole purchase.
+
+Continuous mining pays stuffing costs at once. Keep shards in closure
+order across periods, wait for the last member of each group to
+qualify and retain each member's own age. At 33% the table shows
+gross year-one income in SKL. The last two columns count shards
+at size 4,096 that are still in a partial group or in a complete
+group awaiting its first earning close.
+
+| Sends per block | Price | One | Four | 64 | 4,096 | Partial | Complete, waiting |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard | U | 544,072 | 534,560 | 434,775 | 0 | 524 | 0 |
+| Standard | E | 698,450 | 690,204 | 596,824 | 0 | 822 | 0 |
+| 15 | U or E | 3,079,935 | 3,075,315 | 2,960,246 | 0 | 2,167 | 0 |
+| 5 | U | 13,857,639 | 13,850,028 | 13,741,526 | 3,359,284 | 2,080 | 0 |
+| 5 | E | 11,104,822 | 11,097,045 | 10,948,128 | 0 | 2 | 4,096 |
+| 1 | U | 22,740,669 | 22,738,882 | 22,673,818 | 8,413,661 | 3,156 | 0 |
+| 1 | E | 21,221,695 | 21,219,630 | 21,147,335 | 0 | 19 | 4,096 |
+
+Prediction 2 held. Relative to four, size 4,096 first earns in
+epoch 20 at steady 5 under U and loses 75.75% of income. At
+steady 1 it first earns in epoch 17 and loses 63.00%. Under E
+at those two loads the miner completes one group too late to
+earn. At 10% no path fills a 4,096-shard bond.
+
+The fee comparison freezes one fully served fresh bond at each
+period's closing Standard rate and depth. For the gross amount
+encoded in its claim use its own share alongside that close's
+honest work, carrying the last closed purse and work into the open
+tail. This is a size quote even where the miner could never fill
+the bond. Fees per shard exceeded neither relay cost nor either
+standard traffic miner cost. They exceeded U cost in every steady
+period, where U was free. At steady 15, 5 and 1 respectively,
+singles cost 12.58–13.11, 12.54–13.06 and 12.27–12.77 SKL per
+shard and exceeded E cost in all 27 periods. For size 64 the
+counts were 5, 10 and 21. For 4,096 they were 1, 2 and 4.
+
+**Reproduction and checks, pending review.** Predictions were
+committed at `9c618afdf5`, the additional price prediction at
+`2493c575cf` and the instrument at `3afd067392`. Use the release
+economics simulator with `--launch` and separately with
+`--goal6 --placement-year=1 --placement-year=10 --placement-year=30`.
+Both annual runs price through year 135. The selections restrict
+placement only. Wall times exclude compilation and overlap other
+work.
+
+| Run | Seconds | JSON SHA-256 |
+| --- | ---: | --- |
+| Start, launch (matches K) | 12.892 | `31d8dd6eb5411b8a5b9cad125a236cfa1270abe8c9d807749043e32f69e4b099` |
+| L, launch | 14.450 | `abaf3e100761c24f0120953d950f2a02b9d7f3b7a9fc6f74bcc5410bcea8eb86` |
+| Start, annual | 5,145.211 | `f06b79b52d0d8dd2c7e60a05d9edb1ef0be9c90e6967451e392d837eb9026989` |
+| L, annual | 4,815.407 | `8fad0710d3361046606b26ba191280707c64de0c105c51b336b0243cbb3af5b9` |
+
+Removing the new fields reproduced the entire parsed annual
+baseline, including all 27 observations and 297 placement cells.
+An independent calculation from the JSON checked 39,060 annual
+purse splits, 17,748 positive-price crossings, both sides of
+each crossing above one, and the singleton losses from H's
+holder counts by age. It also checked the ten-shard totals
+against the original portfolios' work histogram. Each
+market retains its own size and seed.
+
+Independent integer arithmetic on the launch JSON reconciled
+42,569 purse splits over 2,268 purchases and 208 continuous
+campaigns. All 5,103 positive-price crossings failed at the
+reported count and covered cost at its predecessor where present.
+Removing L's additions recovered the entire parsed launch baseline.
+
+The CI profile nextest filter
+`test(/goal6::|miner_stuffer::|launch::|population::|rounding::|grouping::/)`
+took 2.246, 1.776 and 1.331 seconds before (24 tests) and 1.700,
+1.306 and 1.739 seconds after (27 tests). The ranges overlap.
+The three added tests cover merging, the crossing search and
+short bonds. The launch tests use small groups and short paths.
+Neither full report runs in PR CI. All four Stage 2 release
+narrations matched their fixtures unchanged.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
