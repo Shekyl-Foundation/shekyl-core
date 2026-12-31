@@ -39,8 +39,11 @@ rand = "0.8"
 hex = "0.4"
 zeroize = { workspace = true }
 shekyl-logging = { path = "../shekyl-logging" }
-# The option table and its one load (`INPUT_GRAMMAR.md` IG-15, §12.4).
+# The settlement schedule's check and process latch, `ScheduleLevers`: the
+# regtest `dev-` rows this server shares with the daemon are judged and armed
+# there, as the daemon's are (`MARKET_STAKE_ENTRY.md` SL-D15, §3.15).
 shekyl-archival-retention = { path = "../shekyl-archival-retention" }
+# The option table and its one load (`INPUT_GRAMMAR.md` IG-15, §12.4).
 shekyl-options = { path = "../shekyl-options" }
 shekyl-daemon-config = { path = "../shekyl-daemon-config" }
 shekyl-engine-core = { path = "../shekyl-engine-core" }

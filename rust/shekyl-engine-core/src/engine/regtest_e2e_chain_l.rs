@@ -58,8 +58,7 @@ pub(super) async fn start_at(event: &str) -> (RegtestDaemon, Arc<ForgedEvent>) {
         Box::new(move |store| fill_from.open(&cached, store)),
     )
     .await;
-    let armed = schedule.arm();
-    assert_eq!(armed, schedule.seb, "the armed schedule is Chain L's");
+    schedule.arm();
     assert_eq!(
         daemon.height().await,
         at.height().to_raw() + 1,

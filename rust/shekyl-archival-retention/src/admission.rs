@@ -88,8 +88,8 @@ use core::ffi::CStr;
 use shekyl_types::BlockHeight;
 
 use crate::bond_wire::{HoldingsDescriptor, HoldingsKind};
-use crate::constants::effective_settlement_epoch_blocks;
 use crate::reward_arithmetic::work_milli_from_micro;
+use crate::schedule_latch::effective_settlement_epoch_blocks;
 use crate::{scarcity_micro, ShardClose};
 
 /// Consensus admission threshold, **milli**. One milli is the smallest

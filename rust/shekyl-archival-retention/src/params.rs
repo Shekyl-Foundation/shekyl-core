@@ -14,9 +14,9 @@
 //! same functions with them; [`ArchivalParams::validate`] is the door, so a
 //! sweep cannot build a set the shipped build would refuse.
 //!
-//! The one sanctioned second door into the epoch length is the fakechain
-//! schedule lever (`constants::arm_settlement_epoch_override`), whose
-//! unarmed value is this set's.
+//! The one sanctioned second door into the epoch length is the regtest
+//! schedule latch ([`crate::ScheduleLevers::arm`]), whose unarmed value is
+//! this set's.
 //!
 //! Kept out, with their class in §5.26: the reorg depth, the shard length
 //! and the holdings cap are structural constants read below this crate;

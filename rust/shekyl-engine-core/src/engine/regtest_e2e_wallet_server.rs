@@ -91,15 +91,20 @@ impl WalletServer {
     }
 
     /// A server on `channel`, which a test points where it likes: another
-    /// node's bundle, or an endpoint in front of the node.
+    /// node's bundle, or an endpoint in front of the node. `schedule` is the
+    /// schedule of the node the channel reaches, named by the caller because
+    /// the channel alone does not say which node that is.
     pub(super) fn spawn_on(
         wallet_dir: &Path,
         channel: &ChannelClient,
+        schedule: Option<RegtestSchedule>,
         log_dir: &Path,
         tag: &str,
     ) -> Self {
         let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
-        Self::spawn_with(wallet_dir, channel, config_dir, log_dir, tag, None, None)
+        Self::spawn_with(
+            wallet_dir, channel, config_dir, log_dir, tag, None, schedule,
+        )
     }
 
     fn spawn_with(
@@ -140,7 +145,7 @@ impl WalletServer {
             .arg(&log)
             .args(["--log-level", "info"]);
         if let Some(schedule) = schedule {
-            schedule.configure(&mut cmd);
+            schedule.pass_rows_to(&mut cmd);
         }
         if let Some(tor_file) = tor_file {
             cmd.arg("--tor-file").arg(tor_file);

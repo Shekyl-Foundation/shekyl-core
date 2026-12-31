@@ -13,16 +13,16 @@
 
 use std::num::NonZeroUsize;
 
+use shekyl_daemon_config::resolve::owner_refusal;
 use shekyl_daemon_config::sections::{log_location_creatable, DaemonConfig, Tor};
 use shekyl_daemon_config::{
     account, announce, marker, owner_socket, resolve, Lock, Platform, TABLE,
 };
-#[cfg(test)]
-use shekyl_options::Code;
 use shekyl_options::{Diagnostic, Source};
 
 use crate::levers;
 use crate::run::tell;
+use shekyl_archival_retention::ScheduleLevers;
 
 /// What the walk found: the network id a start needs, and the warnings
 /// that change no verdict (the Tor pin's, IG-Q59).
@@ -112,10 +112,13 @@ pub(crate) fn walk(
     {
         return Err(vec![owner_refusal(resolved, refusal.row(), refusal.rule())]);
     }
-    if let Err(refusal) =
-        levers::check_settlement_schedule(dev.settlement_epoch_blocks, dev.archival_reorg_depth)
+    if let Err(refused) = ScheduleLevers::new(dev.settlement_epoch_blocks, dev.archival_reorg_depth)
     {
-        return Err(vec![owner_refusal(resolved, refusal.row(), refusal.rule())]);
+        return Err(vec![owner_refusal(
+            resolved,
+            Some(refused.lever().name()),
+            &refused.to_string(),
+        )]);
     }
     if let Some(threads) = config.mine.threads {
         let host = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
@@ -219,11 +222,10 @@ fn accepted_lines(
     (out, err)
 }
 
-pub(crate) use resolve::owner_refusal;
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shekyl_options::Code;
     use std::ffi::OsString;
     use std::path::Path;
 

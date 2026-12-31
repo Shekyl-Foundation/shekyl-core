@@ -123,8 +123,8 @@ every `scripts/ci` gate green. Code anchors re-read at this tree:
 (`codec/property.rs`), `StoreCannot::{RetentionNotInsideEpoch,
 RetentionBelowReorgCap}` (`store/error.rs`), `UndoFault::FloorMismatch`
 (`store/invariant.rs`), `RuleSet::{reorg_cap, fakechain}`
-(`chain-rules/src/rule_set.rs`), `settlement_epoch_override_floor` /
-`parse_reorg_cap_override` (`archival-retention/src/constants.rs`),
+(`chain-rules/src/rule_set.rs`), `settlement_epoch_floor` /
+`ScheduleLevers::new` (`archival-retention/src/schedule_latch.rs`),
 `PqcAuths` (`store/tx_reads.rs`),
 `ReadSnapshot::h_scarce` (`store/read.rs`). *Superseded stamp, retained:*
 `dev` = `9532b58f5` + PR #856's tree + the S-ALT increment's tree

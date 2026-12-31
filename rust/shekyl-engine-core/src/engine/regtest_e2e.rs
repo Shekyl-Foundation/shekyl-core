@@ -187,7 +187,9 @@ fn the_read_window_pace_keeps_the_persona_inside_its_anchor_gate() {
     );
 }
 
-/// The pair selected for the daemon, wallet server and in-process wallet.
+/// A regtest schedule as an operator writes it: the two `dev-` rows a test
+/// hands its daemon, its wallet server and its own process, so all three
+/// run one schedule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RegtestSchedule {
     pub(super) seb: u64,
@@ -195,16 +197,22 @@ pub(super) struct RegtestSchedule {
 }
 
 impl RegtestSchedule {
-    /// Arm this test process before its first epoch calculation.
-    fn arm(self) -> u64 {
-        shekyl_archival_retention::arm_settlement_epoch_override(
-            Some(self.seb),
-            Some(self.reorg_cap),
-        )
-        .expect("the test process arms its schedule before any epoch arithmetic")
+    /// The pair checked as a start checks its rows.
+    fn levers(self) -> shekyl_archival_retention::ScheduleLevers {
+        shekyl_archival_retention::ScheduleLevers::new(Some(self.seb), Some(self.reorg_cap))
+            .expect("a harness schedule is a pair the rows admit")
     }
 
-    fn configure(self, command: &mut Command) {
+    /// Arm this test process, as the wallet server arms itself, before its
+    /// first epoch calculation.
+    fn arm(self) {
+        self.levers()
+            .arm()
+            .expect("the test process arms its schedule before any epoch arithmetic");
+    }
+
+    /// Pass the two rows on a spawned binary's command line.
+    fn pass_rows_to(self, command: &mut Command) {
         command.args([
             "--dev-settlement-epoch-blocks",
             &self.seb.to_string(),
@@ -1412,7 +1420,7 @@ impl RegtestDaemon {
         // The daemon reads no environment, so `None` has nothing to scrub:
         // a lever in the developer's or CI's shell cannot reach it.
         if let Some(schedule) = schedule {
-            schedule.configure(&mut cmd);
+            schedule.pass_rows_to(&mut cmd);
         }
         let recipe: Vec<std::ffi::OsString> = cmd.get_args().map(ToOwned::to_owned).collect();
         let child = shekyl_spawn::spawn_lock::spawn(&mut cmd)
@@ -7090,8 +7098,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // not hand it to.
     let tor = RegtestDaemon::live_tor_binary();
     let (daemon, _relays) = RegtestDaemon::start_tor_mesh(&seed, Some(SCHEDULE), tor.clone()).await;
-    let armed = SCHEDULE.arm();
-    assert_eq!(armed, SEB, "armed schedule must be the lever value");
+    SCHEDULE.arm();
 
     // The shard the market bond names must be closed, final and priced
     // before the join (CEN-J15, `shekyl-chain-rules` `tx_bond.rs`): fill
@@ -7727,8 +7734,7 @@ async fn e2e_release_accepted_and_connected() {
     // latch is irreversible and per-process — run this walk alone).
     let seed = [0x66u8; shekyl_crypto_pq::account::SEED_BYTES];
     let daemon = RegtestDaemon::start_for_seed_with_schedule(&seed, Some(SCHEDULE)).await;
-    let armed = SCHEDULE.arm();
-    assert_eq!(armed, SEB, "armed schedule must be the lever value");
+    SCHEDULE.arm();
     let slot = PSlot::from_raw(SLOT);
 
     // The shard the market bond names must be closed, final and priced
@@ -8066,8 +8072,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     // latch is irreversible and per-process — run this walk alone).
     let seed = [0x77u8; shekyl_crypto_pq::account::SEED_BYTES];
     let daemon = RegtestDaemon::start_for_seed_with_schedule(&seed, Some(SCHEDULE)).await;
-    let armed = SCHEDULE.arm();
-    assert_eq!(armed, SEB, "armed schedule must be the lever value");
+    SCHEDULE.arm();
     let slot = PSlot::from_raw(SLOT);
 
     // The shard the market bond names must be closed, final and priced

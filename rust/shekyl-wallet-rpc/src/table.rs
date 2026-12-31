@@ -97,8 +97,8 @@ const ROWS: &[Row] = &[
     row("log-category", LOG_CATEGORY, Default::Value("none"), Surface::Both, "A log level for one subsystem, as subsystem=level; `none` is no overrides."),
     row("log-size-max", BYTES, Default::Value("1GiB"), Surface::Both, "The disk a named log file may use, live file and archives together."),
     row(TOR_FILE_OPTION, Kind::PATH, Default::Unset, Surface::Both, "The Tor binary a serving wallet runs. Unset, the bundled one is found; on FreeBSD, the system's /usr/local/bin/tor. Either way it must match the pinned build; on FreeBSD, which runs the system's tor, it is held to the system tor's check instead."),
-    shekyl_daemon_config::table::SETTLEMENT_EPOCH_BLOCKS,
-    shekyl_daemon_config::table::ARCHIVAL_REORG_DEPTH,
+    shekyl_daemon_config::table::DEV_SETTLEMENT_EPOCH_BLOCKS_ROW,
+    shekyl_daemon_config::table::DEV_ARCHIVAL_REORG_DEPTH_ROW,
 ];
 
 /// `shekyl-wallet-rpc`'s table.

@@ -13,8 +13,8 @@
 use shekyl_types::BlockHeight;
 
 use crate::consensus_state::shard_age_milli;
-use crate::constants::effective_settlement_epoch_blocks;
 use crate::reward_arithmetic::{reward_share_floor, scarcity_micro, work_milli_from_micro};
+use crate::schedule_latch::effective_settlement_epoch_blocks;
 
 /// One frozen shard's coverage operands as marshaled by the daemon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

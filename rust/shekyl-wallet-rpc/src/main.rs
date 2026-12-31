@@ -118,14 +118,16 @@ fn verify(loaded: &Loaded) -> ExitCode {
 #[tokio::main]
 async fn serve(loaded: Loaded) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let Loaded {
-        settlement,
+        schedule,
         server,
         logging,
         effective,
         default_wallet_dir,
         open_at_start,
     } = loaded;
-    settlement.arm()?;
+    // Before the runtime's first wallet opens, so every epoch the wallet
+    // works out is the schedule its rows named (SL-D15).
+    schedule.arm()?;
     let _guard = shekyl_logging::init(logging)?;
     // The listen posture and the daemon endpoint are refused before any
     // directory is made. The load already refused them; this is the
