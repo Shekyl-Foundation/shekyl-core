@@ -448,11 +448,12 @@ TEST_ONLY: dict[tuple[str, str], str] = {
     (
         "shekyl-crypto-pq",
         "test-utils",
-    ): "exposes test-support helpers that take no seed: an ephemeral, non-derived "
-    "hybrid keypair (generate_ephemeral_keypair_for_tests), an FN-DSA key made "
-    "undecodable in place (corrupt_fn_dsa_half_for_tests) and the persona's "
-    "onion-seed derivation (derive_p_hs_id_seed). A non-derived key must never "
-    "reach a wallet. Enabled from dev edges only; shekyl-p-serve's test-signer "
+    ): "exposes test-support helpers: an ephemeral, non-derived hybrid keypair "
+    "(generate_ephemeral_keypair_for_tests), an FN-DSA key made undecodable in "
+    "place (corrupt_fn_dsa_half_for_tests), the persona's onion-seed derivation "
+    "(derive_p_hs_id_seed), and a stored transaction key holding chosen bytes "
+    "(StoredTxKey::from_seed_for_tests) for the key store's pinned vectors. A "
+    "non-derived key must never reach a wallet. Enabled from dev edges only; shekyl-p-serve's test-signer "
     "no longer forwards it (it never needed it: F-7, CHAIN_FORGE.md CF-1b)",
     (
         "shekyl-ct-balance",
