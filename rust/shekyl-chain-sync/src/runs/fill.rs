@@ -39,20 +39,30 @@
 //! body this node does not hold.
 //!
 //! **A silent announcer does not keep the block from its holders** (#2140's
-//! follow-up, Rick 2026-12-29). While a fill lasts, its block stays out of
-//! the batched body span ([`Reach::Announcers`] and [`Reach::Holders`]
-//! alike), so the blocks below it are sourced as they were. When the last
-//! 2009 has gone unanswered for [`ASK_ANOTHER_AFTER`] and every announcer
-//! left has been asked (full places alone do not count), the reach widens
-//! to [`Reach::Holders`] for as long as the fill lasts. The planner then
+//! follow-up, Rick 2026-12-29; the rule completed 2026-12-31). While a
+//! fill lasts, its block stays out of the batched body span
+//! ([`Reach::Announcers`] and [`Reach::Holders`] alike), so the blocks
+//! below it are sourced as they were. When the last 2009 has gone
+//! unanswered for [`ASK_ANOTHER_AFTER`] and none can be sent now, whether
+//! the announcers ran out or the places did, the reach widens to
+//! [`Reach::Holders`] for as long as the fill lasts. The planner then
 //! fetches that block alone, its own 2013, from a session that holds it
 //! and has no 2009 out for it, while the 2009 stays out. One span a call:
-//! the batch when it has a source, and otherwise the holder's block. The
-//! fill ends when a full copy is kept on the entry's side. A skeleton, a
-//! copy the entry's side does not keep, or one that only joins a wait
-//! already under way, leaves the fill and its 2009s in place. A 2009 is not sent to a session that did not announce the
-//! block: one that does not hold it closes the asker
-//! (`MissingTxsRefused::UnknownBlock`), where a 2013 comes back missed.
+//! the batch when it has a source, and otherwise the holder's block.
+//!
+//! **A whole body that binds always wins**, whatever the reach: it is
+//! dropped only when the block is accepted or its body is already on the
+//! entry's side. Kept, it ends the fill. A skeleton, a copy the entry's
+//! side does not keep, or one that only joins a wait already under way,
+//! leaves the fill and its 2009s in place. A 2009 is not sent to a session
+//! that did not announce the block: one that does not hold it closes the
+//! asker (`MissingTxsRefused::UnknownBlock`), where a 2013 comes back
+//! missed.
+//!
+//! **A short announce starts a fill only above a block the node has**:
+//! the block's parent is connected, or its body is on the entry's side.
+//! Below that, during a catch-up, the body planner fetches the block, and
+//! the announcer counts as a source for it (`runs::entry`).
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -86,14 +96,14 @@ pub const ASKED_INBOUND_MOST: usize = ASKED_MOST - 1;
 /// Who may deliver a fill's block. It only widens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Reach {
-    /// Its announcers, by 2009. The body planner leaves the block alone,
-    /// and a 2013 answer for it is dropped without fault.
+    /// Its announcers, by 2009. The body planner leaves the block alone;
+    /// a whole copy a 2013 already out brings is still kept, and ends the
+    /// fill.
     Announcers,
     /// Its announcers, and any session that holds it, by its own 2013: the
-    /// last 2009 went unanswered for [`ASK_ANOTHER_AFTER`], and every
-    /// announcer left had been asked. The block stays out of the batched
-    /// span. The fill ends when a full copy of that 2013 is kept on the
-    /// entry's side.
+    /// last 2009 went unanswered for [`ASK_ANOTHER_AFTER`], and no 2009
+    /// could be sent then. The block stays out of the batched span. The
+    /// fill ends when a whole copy is kept on the entry's side.
     Holders,
 }
 
@@ -163,8 +173,9 @@ impl<K: Copy + Ord> Fill<K> {
         }
     }
 
-    /// Whether the body planner leaves the block to its announcers: a 2013
-    /// answer is dropped, and no holder is asked.
+    /// Whether the body planner leaves the block to its announcers: no
+    /// holder is asked. A whole copy a 2013 already out brings is still
+    /// kept, and ends the fill.
     pub(crate) const fn reserves(&self) -> bool {
         matches!(self.reach, Reach::Announcers)
     }
@@ -174,15 +185,13 @@ impl<K: Copy + Ord> Fill<K> {
         self.out.iter().any(|request| request.session == session)
     }
 
-    /// Whether the reach may widen: it has not, and every announcer left
-    /// has a 2009 out. An announcer the places keep waiting is still to be
-    /// asked, so full places do not widen it.
-    fn may_widen(&self) -> bool {
+    /// Whether the reach may widen: it has not. It is read only where no
+    /// 2009 can be sent now, whether the announcers ran out or the places
+    /// did (Rick, 2026-12-31): an announcer the places keep waiting may
+    /// wait for a place that never frees, while a session that holds the
+    /// block and did not announce it is never asked.
+    const fn may_widen(&self) -> bool {
         self.reserves()
-            && self
-                .announcers
-                .iter()
-                .all(|announcer| self.asks(*announcer))
     }
 
     /// `session` announced the block too.
@@ -406,9 +415,9 @@ where
                     self.fills.remove(&block);
                 }
             } else if fill.may_widen() {
-                // The last 2009 has gone unanswered for the stagger and every
-                // announcer left has been asked: a session that holds the
-                // block may deliver it, in a 2013 the planner sends this step.
+                // The last 2009 has gone unanswered for the stagger and none
+                // can be sent now: a session that holds the block may
+                // deliver it, in a 2013 the planner sends this step.
                 fill.reach = Reach::Holders;
             }
             return;
@@ -438,26 +447,18 @@ where
         });
     }
 
-    /// Whether `hash` is a fill the body planner still leaves to its
-    /// announcers. A block no fill holds is not.
-    pub(in crate::runs) fn fill_reserves(&self, hash: BlockHash) -> bool {
-        self.fills.get(&hash).is_some_and(Fill::reserves)
-    }
-
     /// Whether `hash` is a fill a holder may deliver, on its own 2013.
     pub(in crate::runs) fn open_to_holders(&self, hash: BlockHash) -> bool {
         self.fills.get(&hash).is_some_and(|fill| !fill.reserves())
     }
 
-    /// A full copy of `hash` was stored for the entry. A fill that had
-    /// widened to holders ends; its 2009s are left to expire, and a late
-    /// reply changes nothing. A copy that only joined a wait already under
-    /// way is not this: that copy was not stored. A fill still reserved to
-    /// its announcers, and a block no fill holds, are left as they are.
-    pub(in crate::runs) fn kept_from_holder(&mut self, hash: BlockHash) {
-        if self.open_to_holders(hash) {
-            self.fills.remove(&hash);
-        }
+    /// A whole copy of `hash` that binds was stored for the entry, from a
+    /// 2013, whatever the fill's reach (Rick, 2026-12-31): the fill ends,
+    /// its 2009s are left to expire, and a late reply changes nothing. A
+    /// copy that only joined a wait already under way is not this: that
+    /// copy was not stored.
+    pub(in crate::runs) fn kept_whole(&mut self, hash: BlockHash) {
+        self.fills.remove(&hash);
     }
 
     /// Arm a wake at the earliest time an asked fill may ask another

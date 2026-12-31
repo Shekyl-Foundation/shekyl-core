@@ -124,14 +124,14 @@ where
                 self.close(session, CloseCause::Bind(refused.rule), out);
                 return;
             }
-            // A block whose body is on the entry's side already, or that
-            // an announce is still filling from its announcers, was reached
-            // first by another copy: this one, bound, is dropped without
-            // fault, and the fill and the body there are left as they are.
-            // A fill open to holders ends only once a full copy is kept
-            // (`Sync::kept_from_holder`). A skeleton is wanted again in
-            // full, and it is not that copy.
-            if self.body_taken(hash) || self.fill_reserves(hash) {
+            // A whole body that binds wins whatever a fill's reach (Rick,
+            // 2026-12-31): it is dropped only when the block is accepted or
+            // its body is already on the entry's side, where another copy
+            // reached it first, without fault. Kept, it ends the block's
+            // fill (`Sync::kept_whole`), and the fill's 2009s are left to
+            // expire. A skeleton is wanted again in full, and it is not
+            // that copy.
+            if self.body_taken(hash) {
                 continue;
             }
             let Some(offered) = OfferedBody::from_full(body) else {
@@ -156,7 +156,7 @@ where
             // Joining a wait already under way stores nothing: the older
             // copy stays, and so does the fill.
             if matches!(place, Hold::Kept) {
-                self.kept_from_holder(hash);
+                self.kept_whole(hash);
             }
             self.bodies_dropped(place.dropped());
         }

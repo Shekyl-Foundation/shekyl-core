@@ -446,6 +446,22 @@ where
         }
     }
 
+    /// `session` announced `hash`, which is in `T`: it holds the block, and
+    /// its frontier rises to it, so the body planner may fetch it there.
+    fn announced_source(&mut self, session: K, hash: BlockHash) {
+        let Some(height) = self.tree.connecting(hash) else {
+            return;
+        };
+        if let Some(peer) = self.peers.get_mut(&session) {
+            let higher = peer
+                .frontier
+                .is_none_or(|(have, _)| height.to_raw() >= have.to_raw());
+            if higher {
+                peer.frontier = Some((height, hash));
+            }
+        }
+    }
+
     /// Bind an announced body to the header now in `T` and offer it to the
     /// entry. A body short of what its block lists binds what it carries
     /// (`bind_announced`) and is filled (`runs::fill`). A body that does
@@ -459,9 +475,11 @@ where
         out: &mut Vec<Command<K>>,
     ) {
         let mut short = false;
+        let mut parent = None;
         // A block that does not parse lists nothing: it goes on to the
         // binding, which refuses it.
         if let Ok(block) = Block::from_bytes(&body.block) {
+            parent = Some(block.header.previous);
             // More than any valid block lists: filling it would ask for
             // what the server must refuse, and the answer could only be a
             // block that does not bind. The counts are carried as `u32`
@@ -487,6 +505,22 @@ where
         if short {
             if let Some(fill) = self.fills.get_mut(&hash) {
                 fill.announced_by(session);
+                return;
+            }
+            // A fill starts only above a block the node has (Rick,
+            // 2026-12-31): the parent is connected (it is not in `T`, so
+            // main holds it) or its body is on the entry's side. Below
+            // that, in a catch-up, the entry could not use the block yet,
+            // and a silent announcer would hold it from the planner for
+            // `ASK_ANOTHER_AFTER` a block. The planner fetches it, and the
+            // announcer is a source for it.
+            let had = parent.is_some_and(|parent| {
+                !self.tree.contains(parent)
+                    || self.body_taken(parent)
+                    || self.awaiting.contains_key(&parent)
+            });
+            if !had {
+                self.announced_source(session, hash);
                 return;
             }
             self.fills.insert(hash, Fill::new(session, body.clone()));
