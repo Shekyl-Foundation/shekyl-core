@@ -7915,6 +7915,47 @@ Independent integer calculations checked the youngest-cohort ranks,
 All 60 cases with zero responding holders matched J exactly. The
 four release narrations also matched their labelled fixtures.
 
+### 5.54 Bond grouping and rounding loss
+
+**Predictions, 2026-12-30, before the runs.** L starts at
+`d6cdc0f803`. Repeat the §5.53 paths and the §5.50 selection.
+The market readings assume fresh yearly placement with one honest
+size per market and zero operating cost. Launch keeps the same
+traffic sensitivities, without placement. Compare gross income with
+stuffing cost separately from persona fees.
+
+1. For immediate response I expect the maximum positive-price
+   income/cost ratio at the minimum honest rank to move from K's
+   four-shard figure to the following percentages. The biggest
+   proportional effect should be in the crowded first year. I expect
+   no positive-price cell to cover cost at any grouping or rank.
+
+| Stuffed → read | One | Four in K | Largest |
+| --- | ---: | ---: | ---: |
+| 1 → 1 | 0.30 | 0.435 | 0.49 |
+| 1 → 10 | 2.36 | 2.371 | 2.38 |
+| 1 → 30 | 0.276 | 0.276 | 0.276 |
+| 10 → 10 | 1.28 | 1.282 | 1.29 |
+| 10 → 30 | 0.332 | 0.332 | 0.332 |
+| 30 → 30 | 20.739 | 20.739 | 20.739 |
+
+2. Continuous mining should lose income as groups grow because
+   the last shard delays the entire bond. At 33% I expect the
+   largest size to earn nothing at baseline and 15 sends per block.
+   Against four shards I expect at least a 60% loss at 5 sends
+   and a 40–70% loss at one without enforcement. I expect no
+   earnings at either light load with enforcement at that size.
+3. Regrouping ten-shard portfolios into singles should discard
+   18–27% of pooled credit in year 1, 0.3–1% in year 10 and
+   0.05–0.3% in year 30. I expect some zero-credit singles only
+   in year 1.
+4. I expect one post, a full window of claims and one release
+   together to exceed stuffing cost for every zero-cost packing,
+   for singles at the enforced price on each steady launch path,
+   and for singles against the year-30 enforced price. I expect
+   fees below relay cost throughout and below either positive
+   baseline miner cost in years 1 and 10.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
