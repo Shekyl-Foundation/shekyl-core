@@ -18,8 +18,12 @@
 //!                         postcard payload.
 //! ```
 //!
+//! Beside the pair are the wallet's other companions, each the base and a
+//! suffix: [`COMPANIONS`] lists every one, and is the list a reader of
+//! "every file of this wallet" takes.
+//!
 //! Every orchestrator entry point takes a single `base` path and this
-//! module derives both companion paths from it. Centralizing the rule
+//! module derives every companion path from it. Centralizing the rule
 //! prevents the "some call sites use `.wallet.keys`, some use
 //! `_keys.wallet`, some forget the dot" drift we saw in the Monero-
 //! lineage codebase.
@@ -60,6 +64,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::family::FamilyFile;
 use crate::Network;
 
 /// Extension suffix appended to the user-provided base path to derive
@@ -324,6 +329,123 @@ pub fn txkeys_path_from(base: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
+/// What a wallet's companion is on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionShape {
+    /// One of the wallet's files, by what it holds.
+    File(FamilyFile),
+    /// The wallet's Tor data directory ([`tor_data_dir_from`]).
+    Directory,
+}
+
+/// What a create does with a companion that a wallet deleted from the same
+/// base left behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtCreate {
+    /// The keys file: one there refuses the create
+    /// ([`WalletFileError::KeysFileAlreadyExists`](crate::WalletFileError::KeysFileAlreadyExists)).
+    Refused,
+    /// The wallet file: the create writes its own in its place.
+    Replaced,
+    /// Sealed under the earlier wallet's keys, which the new wallet could
+    /// never open: removed before the new wallet writes anything.
+    Removed,
+    /// Kept only when it opens under the new wallet's seal key; any other
+    /// refuses the create and is named, never deleted or renamed (Rick,
+    /// 2026-12-29). The create that derives that key checks it, in the
+    /// wallet engine.
+    Checked,
+    /// Left as it is.
+    Kept,
+}
+
+/// One name that follows a wallet's base, and what it is.
+#[derive(Debug, Clone, Copy)]
+pub struct Companion {
+    /// What follows the wallet file's name; empty for the wallet file.
+    pub suffix: &'static str,
+    /// This file's path function, which appends [`Self::suffix`] to the base.
+    pub path_from: fn(&Path) -> PathBuf,
+    /// A file of the wallet's, or its Tor directory.
+    pub shape: CompanionShape,
+    /// What a create does with one already there.
+    pub at_create: AtCreate,
+}
+
+/// Every name that shares a wallet's base, in one list: the wallet file
+/// and each file and directory beside it whose name is the wallet file's
+/// name and a suffix.
+///
+/// What reads it: the sweep that makes the wallet's files private
+/// ([`crate::family`]) names a file by its entry here, and a create
+/// ([`AtCreate`]) handles a leftover by its entry here. A person moving a
+/// wallet closes it and renames every one of these
+/// (`docs/USER_GUIDE.md`, "Moving a wallet"). A suffix and its path
+/// function added to this file without an entry here fails
+/// `every_path_function_is_a_listed_companion`.
+pub const COMPANIONS: [Companion; 10] = [
+    Companion {
+        suffix: KEYS_FILE_SUFFIX,
+        path_from: keys_path_from,
+        shape: CompanionShape::File(FamilyFile::Keys),
+        at_create: AtCreate::Refused,
+    },
+    Companion {
+        suffix: "",
+        path_from: state_path_from,
+        shape: CompanionShape::File(FamilyFile::Wallet),
+        at_create: AtCreate::Replaced,
+    },
+    Companion {
+        suffix: TX_KEYS_SUFFIX,
+        path_from: txkeys_path_from,
+        shape: CompanionShape::File(FamilyFile::TxKeys),
+        at_create: AtCreate::Checked,
+    },
+    Companion {
+        suffix: PSCAN_STATE_SUFFIX,
+        path_from: pscan_state_path_from,
+        shape: CompanionShape::File(FamilyFile::PScan),
+        at_create: AtCreate::Removed,
+    },
+    Companion {
+        suffix: PENDING_POST_SUFFIX,
+        path_from: pending_post_path_from,
+        shape: CompanionShape::File(FamilyFile::Pending),
+        at_create: AtCreate::Removed,
+    },
+    Companion {
+        suffix: STAKING_OUTCOMES_SUFFIX,
+        path_from: staking_outcomes_path_from,
+        shape: CompanionShape::File(FamilyFile::Outcomes),
+        at_create: AtCreate::Removed,
+    },
+    Companion {
+        suffix: MULTISIG_STATE_SUFFIX,
+        path_from: multisig_state_path_from,
+        shape: CompanionShape::File(FamilyFile::Multisig),
+        at_create: AtCreate::Removed,
+    },
+    Companion {
+        suffix: P_STORE_SUFFIX,
+        path_from: p_store_path_from,
+        shape: CompanionShape::File(FamilyFile::PStore),
+        at_create: AtCreate::Kept,
+    },
+    Companion {
+        suffix: CURVE_TREE_STORE_SUFFIX,
+        path_from: curve_tree_store_path_from,
+        shape: CompanionShape::File(FamilyFile::CurveTree),
+        at_create: AtCreate::Kept,
+    },
+    Companion {
+        suffix: TOR_DATA_DIR_SUFFIX,
+        path_from: tor_data_dir_from,
+        shape: CompanionShape::Directory,
+        at_create: AtCreate::Kept,
+    },
+];
+
 /// The wallet directory's name inside the per-account root (rule 83 IG-13).
 pub const WALLET_DIR_NAME: &str = "wallets";
 
@@ -495,6 +617,73 @@ mod tests {
             p_store_path_from(base).parent(),
             state_path_from(base).parent()
         );
+    }
+
+    /// Every path function of this file is in [`COMPANIONS`], with the suffix
+    /// it appends, and every suffix this file defines is listed. Red edit: add
+    /// a suffix and its `*_from` function here without an entry in the list.
+    #[test]
+    fn every_path_function_is_a_listed_companion() {
+        let source = include_str!("paths.rs");
+        // Each `pub fn` whose signature, with its whitespace collapsed, takes
+        // a base and returns a path.
+        let functions = source
+            .split("pub fn ")
+            .skip(1)
+            .filter(|rest| {
+                let signature = rest.split('{').next().unwrap_or_default();
+                let collapsed: String = signature.split_whitespace().collect::<Vec<_>>().join(" ");
+                collapsed.ends_with("(base: &Path) -> PathBuf")
+            })
+            .count();
+        let suffixes: Vec<&str> = source
+            .lines()
+            .filter_map(|line| line.strip_prefix("pub const "))
+            .filter_map(|rest| {
+                let (name, value) = rest.split_once(": &str = ")?;
+                name.ends_with("_SUFFIX")
+                    .then(|| value.trim_end_matches(';').trim_matches('"'))
+            })
+            .collect();
+        assert!(functions > 0, "the scan found no path function");
+        assert!(!suffixes.is_empty(), "the scan found no suffix");
+
+        assert_eq!(functions, COMPANIONS.len(), "a path function is not listed");
+        for suffix in &suffixes {
+            assert!(
+                COMPANIONS.iter().any(|c| c.suffix == *suffix),
+                "{suffix} is not listed"
+            );
+        }
+        let base = Path::new("/w/primary.wallet");
+        let mut paths = std::collections::BTreeSet::new();
+        for companion in COMPANIONS {
+            let mut expected = base.as_os_str().to_owned();
+            expected.push(companion.suffix);
+            let path = (companion.path_from)(base);
+            assert_eq!(path, PathBuf::from(expected), "{companion:?}");
+            assert!(paths.insert(path), "{companion:?} is listed twice");
+        }
+    }
+
+    /// The Tor directory is the one directory; every other companion is one
+    /// of the wallet's files, each kind once.
+    #[test]
+    fn every_companion_but_the_tor_directory_is_a_file_of_its_own_kind() {
+        let mut kinds = Vec::new();
+        for companion in COMPANIONS {
+            match companion.shape {
+                CompanionShape::File(kind) => kinds.push(kind.name()),
+                CompanionShape::Directory => {
+                    assert_eq!(companion.suffix, TOR_DATA_DIR_SUFFIX);
+                }
+            }
+        }
+        let listed = kinds.len();
+        kinds.sort_unstable();
+        kinds.dedup();
+        assert_eq!(kinds.len(), listed);
+        assert_eq!(listed, COMPANIONS.len() - 1);
     }
 
     /// The default wallet directory is `wallets/<network>` in the per-account

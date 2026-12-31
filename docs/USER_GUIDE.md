@@ -1442,6 +1442,37 @@ mainnet> wallet password
 
 prompts for the current password, then the new one twice.
 
+### Moving a wallet
+
+A wallet is more than its `<name>.wallet` file. Every file and folder
+whose name starts with `<name>.wallet` belongs to it:
+
+| Name | What it holds |
+|---|---|
+| `<name>.wallet.keys` | the wallet's keys, sealed by your password |
+| `<name>.wallet` | the wallet's records |
+| `<name>.wallet.txkeys` | the keys that prove your payments |
+| `<name>.wallet.pscan` | a staker's scan progress |
+| `<name>.wallet.pending` | a staking step not yet sent |
+| `<name>.wallet.outcomes` | how your staking steps ended |
+| `<name>.wallet.multisig` | a group wallet's signing records |
+| `<name>.wallet.pstore` | what a staker serves to the network |
+| `<name>.wallet.curvetree` | the chain data your sends need |
+| `<name>.wallet.tor` (a folder) | the wallet's own Tor state |
+
+A wallet has only the ones it uses. To move a wallet to another folder or
+name:
+
+1. Close it (`wallet close`, or stop the program that has it open).
+2. Rename or move **every** name in the table that is there, giving each
+   the same new `<name>`.
+3. Open it from its new place.
+
+Never copy a wallet to move it: two copies are two wallets that each keep
+records the other never sees. If you leave `<name>.wallet.txkeys` behind,
+the wallet opens but cannot prove the payments it sent until the file is
+back beside it.
+
 ---
 
 ## Troubleshooting

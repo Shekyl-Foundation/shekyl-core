@@ -76,14 +76,11 @@ use shekyl_os_account::private_file::{keep_private, KeepError, Kept};
 use shekyl_os_account::private_file::{CREATING_SUFFIX, REPLACING_SUFFIX};
 
 use crate::error::WalletFileError;
-use crate::paths::{
-    CURVE_TREE_STORE_SUFFIX, KEYS_FILE_SUFFIX, MULTISIG_STATE_SUFFIX, PENDING_POST_SUFFIX,
-    PSCAN_STATE_SUFFIX, P_STORE_SUFFIX, STAKING_OUTCOMES_SUFFIX, TX_KEYS_SUFFIX,
-};
+use crate::paths::{CompanionShape, COMPANIONS};
 
 /// One of the files a wallet is made of, by what it holds. A staged sibling
 /// (`<file>.new`, `<file>.creating`) is its file's kind: it holds the same
-/// bytes.
+/// bytes. Each kind's suffix is its entry in [`COMPANIONS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FamilyFile {
     /// The wallet file itself: the sealed ledger.
@@ -107,19 +104,6 @@ pub enum FamilyFile {
 }
 
 impl FamilyFile {
-    /// Every kind, with the suffix that follows the wallet file's name.
-    const SUFFIXES: [(Self, &'static str); 9] = [
-        (Self::Wallet, ""),
-        (Self::Keys, KEYS_FILE_SUFFIX),
-        (Self::CurveTree, CURVE_TREE_STORE_SUFFIX),
-        (Self::PStore, P_STORE_SUFFIX),
-        (Self::PScan, PSCAN_STATE_SUFFIX),
-        (Self::Pending, PENDING_POST_SUFFIX),
-        (Self::Outcomes, STAKING_OUTCOMES_SUFFIX),
-        (Self::Multisig, MULTISIG_STATE_SUFFIX),
-        (Self::TxKeys, TX_KEYS_SUFFIX),
-    ];
-
     /// The kind's one-word name, for a log line and a wire's `data.file`:
     /// the file's suffix without its dot, and `wallet` for the wallet file.
     #[must_use]
@@ -144,10 +128,12 @@ impl FamilyFile {
             .iter()
             .find_map(|staged| rest.strip_suffix(staged.as_bytes()))
             .unwrap_or(rest);
-        Self::SUFFIXES
+        COMPANIONS
             .iter()
-            .find(|(_, suffix)| suffix.as_bytes() == live)
-            .map(|(kind, _)| *kind)
+            .find_map(|companion| match companion.shape {
+                CompanionShape::File(kind) if companion.suffix.as_bytes() == live => Some(kind),
+                CompanionShape::File(_) | CompanionShape::Directory => None,
+            })
     }
 }
 
@@ -297,37 +283,53 @@ mod tests {
         member(OsStr::new(base), OsStr::new(name))
     }
 
+    /// Every file the list derives is known as its own kind, and the Tor
+    /// directory's name is no file's.
     #[test]
     fn every_derived_path_is_a_known_member() {
         let base = Path::new("primary.wallet");
-        let derived = [
-            (crate::paths::state_path_from(base), FamilyFile::Wallet),
-            (crate::paths::keys_path_from(base), FamilyFile::Keys),
-            (
-                crate::paths::curve_tree_store_path_from(base),
-                FamilyFile::CurveTree,
-            ),
-            (crate::paths::p_store_path_from(base), FamilyFile::PStore),
-            (crate::paths::pscan_state_path_from(base), FamilyFile::PScan),
-            (
-                crate::paths::pending_post_path_from(base),
-                FamilyFile::Pending,
-            ),
-            (
-                crate::paths::staking_outcomes_path_from(base),
-                FamilyFile::Outcomes,
-            ),
-            (
-                crate::paths::multisig_state_path_from(base),
-                FamilyFile::Multisig,
-            ),
-            (crate::paths::txkeys_path_from(base), FamilyFile::TxKeys),
-        ];
-        assert_eq!(derived.len(), FamilyFile::SUFFIXES.len());
-        for (path, file) in derived {
+        for companion in COMPANIONS {
+            let path = (companion.path_from)(base);
+            let expected = match companion.shape {
+                CompanionShape::File(file) => Some(Member::Known(file)),
+                CompanionShape::Directory => Some(Member::Beside),
+            };
             assert_eq!(
                 member(base.as_os_str(), path.as_os_str()),
-                Some(Member::Known(file)),
+                expected,
+                "{companion:?}"
+            );
+        }
+    }
+
+    /// Every kind is in the list. `next` is exhaustive, so a new kind does not
+    /// compile until it is placed in the walk. Red edit: drop a kind's entry
+    /// from `COMPANIONS`.
+    #[test]
+    fn every_kind_is_a_listed_companion() {
+        fn next(file: Option<FamilyFile>) -> Option<FamilyFile> {
+            match file {
+                None => Some(FamilyFile::Wallet),
+                Some(FamilyFile::Wallet) => Some(FamilyFile::Keys),
+                Some(FamilyFile::Keys) => Some(FamilyFile::CurveTree),
+                Some(FamilyFile::CurveTree) => Some(FamilyFile::PStore),
+                Some(FamilyFile::PStore) => Some(FamilyFile::PScan),
+                Some(FamilyFile::PScan) => Some(FamilyFile::Pending),
+                Some(FamilyFile::Pending) => Some(FamilyFile::Outcomes),
+                Some(FamilyFile::Outcomes) => Some(FamilyFile::Multisig),
+                Some(FamilyFile::Multisig) => Some(FamilyFile::TxKeys),
+                Some(FamilyFile::TxKeys) => None,
+            }
+        }
+        let kinds: Vec<_> = std::iter::successors(next(None), |file| next(Some(*file))).collect();
+        assert!(!kinds.is_empty());
+        for file in &kinds {
+            assert_eq!(
+                COMPANIONS
+                    .iter()
+                    .filter(|c| c.shape == CompanionShape::File(*file))
+                    .count(),
+                1,
                 "{file}"
             );
         }
@@ -377,13 +379,17 @@ mod tests {
 
     #[test]
     fn every_kind_has_its_own_name() {
-        let mut names: Vec<_> = FamilyFile::SUFFIXES
+        let mut names: Vec<_> = COMPANIONS
             .iter()
-            .map(|(file, _)| file.name())
+            .filter_map(|c| match c.shape {
+                CompanionShape::File(file) => Some(file.name()),
+                CompanionShape::Directory => None,
+            })
             .collect();
+        let listed = names.len();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), FamilyFile::SUFFIXES.len());
+        assert_eq!(names.len(), listed);
     }
 
     #[cfg(unix)]

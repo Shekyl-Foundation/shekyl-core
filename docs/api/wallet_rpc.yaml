@@ -1664,8 +1664,8 @@ components:
           -29001 WALLET_CLOSED            lifecycle: no wallet open
           -29002 WALLET_FILE_EXISTS       create, restore: refusing to
                                           overwrite. data: {"file": "..."},
-                                          the file in the way: wallet,
-                                          keys, or tx-keys, a .txkeys file
+                                          the file in the way: keys, or
+                                          tx-keys, a .txkeys file
                                           under the new wallet's name that
                                           is not that wallet's (another
                                           seed's, no store, or a version

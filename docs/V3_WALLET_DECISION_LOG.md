@@ -8247,3 +8247,28 @@ The three new genesis hashes change the network IDs that bind the
 wallet’s signing and archival exit vectors and the spend intents in
 `docs/test_vectors/TX_SEED_HEDGE_V1.json`. Regenerate those vectors
 under this decision. Regtest’s recipients and network ID carry over.
+
+## 2026-12-31 — `save_as` is deleted; one list names every file of a wallet
+
+**Decision** (Rick, 2026-12-31). `WalletFile::save_as`, with its test and
+its errors `SaveAsTargetExists` and `SaveAsCrossFilesystem`, is deleted.
+`paths::COMPANIONS` is the one list of every name that shares a wallet's
+base: keys, wallet, txkeys, pscan, pending, outcomes, multisig, pstore,
+curvetree and the Tor folder. Each entry says whether it is a file or the
+folder and what a create does with one left behind; the create's cleanup
+and the sweep that makes a wallet's files private read it, and a test
+fails when a path function is added to `paths.rs` without an entry. The
+user guide says how to move a wallet: close it, rename every name in the
+list, never copy.
+
+**Why.** Nothing outside its tests called `save_as`, and it moved the keys
+and wallet files while leaving `.wallet.txkeys` at the old name: a wallet
+moved with it would open with its store missing and prove none of its
+earlier sends. Moving three or more files instead of two adds a way for a
+move to stop halfway, for a method with no caller (rule 15).
+
+**What moved.** `-29002 WALLET_FILE_EXISTS`'s `data.file` is `keys` or
+`tx-keys`; `wallet` was `save_as`'s.
+
+**Reopen** if a wallet program offers moving a wallet: the move then takes
+every name in `COMPANIONS`, as its own design.
