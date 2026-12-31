@@ -340,6 +340,7 @@ since the swap.** The likely cause Rick named holds in the logs; nothing
 was changed. Each node has a new onion address at every start. Below 48
 white addresses a node discloses none unless `--p2p-disclose-early` runs,
 and that ends 24 hours after the node starts.
+
 - The four load nodes run with `p2p-disclose-early=true` (their
   effective-configuration line). Each started once, at 2026-12-29
   13:15:50Z to 13:15:57Z, and none was started again, so their span ran
@@ -382,6 +383,20 @@ from 08:41:47Z to 08:46:40Z because its origin's pin was spent until the
 epoch ended, and logged "Tor is carrying" a second time at 08:46:40Z;
 whether that hold is in the window is asked of Rick.
 
+**Set 2026-12-31, before any figure of the run's texture was read: how
+the two rulings are computed** (`shekyl-dev` `da460663`). A send is due
+at its `t_due` in the send loop's log. `watcher.py --leave-out-due FROM
+TO` counts the sends due in that window as `left out` in
+`send_groups.tsv` and judges them by no score; their messages stay
+`own`, so their bursts are never a false alarm. It is run once more for
+each host, with that host's window, to its own output. `halves.py` reads
+the hosts' reduced tables (`whose.tsv`, `what.tsv`, `block_cost.tsv`): a
+host's rows of the build it ran first are the first half's, the other
+build's the second half's. In a half, a build's figure is the mean of
+its two hosts' figures, the difference is paced less unpaced, and the
+average is the mean of the two halves' differences. Every host's own
+figures are reported as well.
+
 **Read 2026-12-31, during the run (Rick): the eight "stalled" lines
 against the blocks.** All eight are on the host reachable from outside,
 for heights 1374, 1375, 1410, 1414, 1417, 1432, 1437 and 1445. Each line
@@ -393,12 +408,14 @@ missing transactions), when the line was written; and 1.3 to 2.2 s after
 the line it announced the block to its own peers, so it had connected
 it. Each stall lasted about 2 s and ended without any action. They match
 neither fix the build lacks:
+
 - not #2145, whose stall is permanent and whose dropped request logs "a
   body request was planned with no place: not sent": no measuring node
   logged that line in the run, and each of these ended in seconds;
 - not #2158, whose block waits about 1,024 s on one silent announcer:
   here two or three peers announced each block and it came within about
   2 s.
+
 The build counts the node as stalled when it is behind and has nothing in
 flight that it tracks; the fetch of a block's missing transactions seems
 not to be among those, so the line marks that fetch. This is read from
