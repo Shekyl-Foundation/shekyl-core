@@ -384,45 +384,11 @@ fn chain_closing_two_shards() -> crate::harness::MockChain {
         })
 }
 
-/// Exemption 1. `SCC-Q3` on `SHT-Q2`'s partition: the height whose
-/// archival fold first reached a shard's end, found by binary search over
-/// `cumulative_archival_len` — a function of the fold sequence, which is
-/// the only thing the `MockChain` here carries.
-#[test]
-fn shard_close_height_is_the_block_whose_fold_reached_the_shards_end() {
-    let chain = chain_closing_two_shards();
-    let parent = BlockHeight::from_raw(4);
-    chain.with_view(|view| {
-        assert_eq!(
-            shard_close_height(&view, ShardId::from_raw(0), parent),
-            Ok(BlockHeight::from_raw(1))
-        );
-        assert_eq!(
-            shard_close_height(&view, ShardId::from_raw(1), parent),
-            Ok(BlockHeight::from_raw(3))
-        );
-        assert_eq!(
-            closed_shards_before(&view, BlockHeight::from_raw(5))
-                .map(shekyl_economics::ClosedShardCount::get),
-            Ok(2)
-        );
-        // Shard 2 is open through the parent: no height places its close,
-        // and the search says so rather than returning the tip.
-        assert_eq!(
-            shard_close_height(&view, ShardId::from_raw(2), parent),
-            Err(ViewRead::Corrupt(Corrupt::ShardCloseUnplaced {
-                shard: ShardId::from_raw(2),
-                at: parent,
-            }))
-        );
-    });
-}
-
 /// Exemption 1. `SHT-Q1`'s falsifier (i), run on `g(age)`'s operand
 /// (`SHT-8` item 2; `ARCHIVAL_SHARD_COUNT_CUTOVER.md` §F's `g(age)` row).
 /// The operand is the height search, read through one [`ClosedUniverse`]:
 /// every shard below the count is `ClosedAt` exactly
-/// [`shard_close_height`] of that universe's parent, and the next shard —
+/// the height written by its closing block, and the next shard —
 /// at the count, fold short of its end — is `Open`. Age of that operand
 /// is the retention falsifier
 /// `shard_close_age_is_zero_while_open_and_the_fold_height_once_closed`.
@@ -434,12 +400,6 @@ fn shard_close_is_the_fold_height_below_the_universe_and_open_at_it() {
     // make: connecting 5 reads parent 4, the parent the height search above
     // names. Two shards are closed on this chain.
     let connecting = BlockHeight::from_raw(5);
-    let parent = BlockHeight::from_raw(
-        connecting
-            .to_raw()
-            .checked_sub(1)
-            .expect("connecting is past genesis"),
-    );
     chain.with_view(|view| {
         let universe = ClosedUniverse::before(&view, connecting).expect("parent is recorded");
         assert_eq!(
@@ -449,17 +409,13 @@ fn shard_close_is_the_fold_height_below_the_universe_and_open_at_it() {
                 .get()
         );
         assert_eq!(universe.count().get(), 2);
-        for shard in 0..universe.count().get() {
+        for (shard, expected) in [(0, 1), (1, 3)] {
             let close = shard_close(&view, ShardId::from_raw(shard), &universe)
                 .expect("a shard below the count has a close height");
             let ShardClose::ClosedAt(closed_at) = close else {
                 panic!("shard {shard} is below the closed universe");
             };
-            assert_eq!(
-                shard_close_height(&view, ShardId::from_raw(shard), parent)
-                    .expect("the search places the same height"),
-                closed_at
-            );
+            assert_eq!(BlockHeight::from_raw(expected), closed_at);
         }
         let open = universe.count().get();
         assert_eq!(
@@ -619,39 +575,22 @@ fn the_final_universe_counts_the_shards_the_predicate_accepts() {
     });
 }
 
-/// Exemption 3. A fold that fell back below a shard's end after reaching
-/// it — a sequence the store's monotone `cumulative_archival_len` cannot
-/// hold — is the cut the search cannot verify (SI-13): height 0 reached the end, the later
-/// heights fell back below it, the search steps past the fallen middle,
-/// lands on the tip, and finds the fold there short of the end — so it
-/// refuses rather than name the tip (or height 0, which it never probed
-/// as such) as the close.
+/// The closed count requires a row written no later than its parent.
 #[test]
-fn shard_close_height_refuses_a_fold_that_is_not_monotone_at_the_cut() {
-    let w = SHARD_LENGTH.to_raw();
-    let folds = [w, w - 1, w - 1];
-    let chain =
-        folds
-            .iter()
-            .enumerate()
-            .fold(crate::harness::MockChain::default(), |chain, (h, &fold)| {
-                chain.push(
-                    RecordedBlock {
-                        cumulative_archival_len: ArchivalLength::from_raw(fold),
-                        ..recorded(1_000 + h as u64)
-                    },
-                    root(0x11),
-                )
-            });
-    chain.with_view(|view| {
-        assert_eq!(
-            shard_close_height(&view, ShardId::from_raw(0), BlockHeight::from_raw(2)),
-            Err(ViewRead::Corrupt(Corrupt::ShardCloseUnplaced {
-                shard: ShardId::from_raw(0),
-                at: BlockHeight::from_raw(2),
-            }))
-        );
-    });
+fn a_closed_shard_requires_its_historical_row() {
+    for row in [None, Some(BlockHeight::from_raw(5))] {
+        let chain = chain_closing_two_shards().with_shard_close(ShardId::from_raw(0), row);
+        chain.with_view(|view| {
+            let universe = ClosedUniverse::before(&view, BlockHeight::from_raw(5)).unwrap();
+            assert_eq!(
+                shard_close(&view, ShardId::from_raw(0), &universe),
+                Err(ViewRead::Corrupt(Corrupt::ShardCloseUnplaced {
+                    shard: ShardId::from_raw(0),
+                    at: BlockHeight::from_raw(4),
+                }))
+            );
+        });
+    }
 }
 
 // ---- exemption 3: CEN-L7's claim arm and the close, behind the rows -----

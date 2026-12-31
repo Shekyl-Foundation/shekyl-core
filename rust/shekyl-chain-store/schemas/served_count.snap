@@ -1,0 +1,9 @@
+# shekyl-chain-store canonical codec snapshot (rule 142). Do not edit by hand:
+#   UPDATE_SNAPSHOTS=1 cargo test -p shekyl-chain-store codec::snapshot_tests
+# and bump SCHEMA_VERSION in src/codec/schema_version.rs in the same PR.
+codec = served_count
+fixed_width = 2
+[fixtures]
+one_served_row = 0100
+distinct = 0201
+holdings_maximum = 0010

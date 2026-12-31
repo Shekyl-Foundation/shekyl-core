@@ -19,10 +19,12 @@ use core::marker::PhantomData;
 use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_difficulty::{CumulativeDifficulty, GENESIS_DIFFICULTY};
-use shekyl_types::archival::{RMarket, SigmaWorkMilli};
+use shekyl_types::archival::{
+    BondRecord, RMarket, ServedCount, SettlementOutcome, SettlementRow, SigmaWorkMilli,
+};
 use shekyl_types::{
     BlockCount, BlockHash, BlockHeight, BlockWeight, CurveTreeRoot, KeyImage, LongTermWeight,
-    SectionRoot, SettlementEpoch, ShardId, TxHash,
+    PCanonicalId, SectionRoot, SettlementEpoch, ShardId, TxHash,
 };
 use shekyl_units::AtomicUnits;
 use shekyl_wire::transaction::PQC_HYBRID_SINGLE_KEY_LEN;
@@ -94,6 +96,7 @@ type Brand<'id> = PhantomData<fn(&'id ()) -> &'id ()>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MockChain {
     recorded: Vec<RecordedBlock>,
+    shard_closes: BTreeMap<ShardId, BlockHeight>,
     /// `trees[h]` = the tree state at height `h`; `trees.len() == recorded.len() + 1`.
     ///
     /// The mock is **told** its tree, never derives it: it records no
@@ -145,13 +148,11 @@ pub struct MockChain {
     /// denominator, per epoch ([`with_gather`](Self::with_gather)). Empty
     /// unless a fixture settles an epoch.
     sigma_works: BTreeMap<SettlementEpoch, SigmaWorkMilli>,
-    /// The slash watermark: the last epoch whose slash pass has run. A
-    /// planted price or work total is a row that pass wrote, so planting
-    /// either raises this to its epoch. With the prices, budgets and work
-    /// totals, the archival reads this chain plants;
-    /// every other archival read answers *no bonds*. The draw row is the
-    /// zero row and the drawable digest is the empty set's: this chain
-    /// has no bond history, and the count treats a missing row as a hole.
+    /// Claim rows keyed exactly as their point reads. `served_at` projects the same settlement rows.
+    bonds: BTreeMap<PCanonicalId, BondRecord>,
+    members: BTreeMap<(PCanonicalId, SettlementEpoch), ServedCount>,
+    settlements: BTreeMap<(PCanonicalId, SettlementEpoch), BTreeMap<ShardId, SettlementRow>>,
+    /// The last settled slash epoch. Planting a price or work total advances it.
     slash_watermark: Option<SettlementEpoch>,
 }
 
@@ -159,6 +160,7 @@ impl Default for MockChain {
     fn default() -> Self {
         Self {
             recorded: Vec::new(),
+            shard_closes: BTreeMap::new(),
             trees: vec![PlantedTree::EMPTY],
             weights: Vec::new(),
             key_images: BTreeSet::new(),
@@ -169,12 +171,70 @@ impl Default for MockChain {
             r_market: BTreeMap::new(),
             budgets: BTreeMap::new(),
             sigma_works: BTreeMap::new(),
+            bonds: BTreeMap::new(),
+            members: BTreeMap::new(),
+            settlements: BTreeMap::new(),
             slash_watermark: None,
         }
     }
 }
 
 impl MockChain {
+    /// Plant the current record against which J23 checks the claimant's holdings.
+    #[must_use]
+    pub fn with_bond_record(mut self, persona: PCanonicalId, record: BondRecord) -> Self {
+        self.bonds.insert(persona, record);
+        self
+    }
+
+    /// Plant the slash pass's served-shard count for one member epoch.
+    #[must_use]
+    pub fn with_market_member(
+        mut self,
+        persona: PCanonicalId,
+        epoch: SettlementEpoch,
+        count: ServedCount,
+    ) -> Self {
+        self.members.insert((persona, epoch), count);
+        self
+    }
+
+    /// Plant a settlement visible to both the verifier's point read and the wallet's served-set read.
+    #[must_use]
+    pub fn with_settlement_row(
+        mut self,
+        persona: PCanonicalId,
+        epoch: SettlementEpoch,
+        shard: ShardId,
+        row: SettlementRow,
+    ) -> Self {
+        self.settlements
+            .entry((persona, epoch))
+            .or_default()
+            .insert(shard, row);
+        self
+    }
+
+    fn served_rows(
+        &self,
+        persona: &PCanonicalId,
+        epochs: &BTreeSet<SettlementEpoch>,
+    ) -> BTreeMap<SettlementEpoch, Vec<ShardId>> {
+        epochs
+            .iter()
+            .filter_map(|&epoch| {
+                let rows = self.settlements.get(&(*persona, epoch))?;
+                let shards: Vec<_> = rows
+                    .iter()
+                    .filter_map(|(&shard, row)| {
+                        (row.outcome() == SettlementOutcome::Served).then_some(shard)
+                    })
+                    .collect();
+                (!shards.is_empty()).then_some((epoch, shards))
+            })
+            .collect()
+    }
+
     /// Plant the chain's `total_burned` fold — what CEN-F17's supply
     /// operand reads beside the parent's accumulator. A fold above the
     /// accumulator is the corrupt view F17 halts on.
@@ -284,9 +344,30 @@ impl MockChain {
         tree_after: PlantedTree,
         weights: RecordedWeights,
     ) -> Self {
+        let before = self
+            .recorded
+            .last()
+            .map_or(shekyl_types::ArchivalLength::from_raw(0), |parent| {
+                parent.cumulative_archival_len
+            });
+        let closes = shekyl_types::shards_closed_by(before, block.cumulative_archival_len)
+            .expect("a mock block extends its parent's archival fold");
+        let height = BlockHeight::from_raw(self.recorded.len() as u64);
+        self.shard_closes
+            .extend(closes.iter().map(|shard| (shard, height)));
         self.recorded.push(block);
         self.trees.push(tree_after);
         self.weights.push(weights);
+        self
+    }
+
+    /// Plant a shard-close inconsistency in a fixture for the reader's corruption check.
+    #[cfg(test)]
+    pub(crate) fn with_shard_close(mut self, shard: ShardId, row: Option<BlockHeight>) -> Self {
+        match row {
+            Some(height) => self.shard_closes.insert(shard, height),
+            None => self.shard_closes.remove(&shard),
+        };
         self
     }
 
@@ -585,24 +666,9 @@ impl<'id> ChainView<'id> for MockView<'_, 'id> {
         })
     }
 
-    // No bonds. Archival state is derived from connected posts and settled
-    // epochs; a constructed record would test the construction (DRS-E4
-    // §5.2, *No `Mock*` archival state*). The witness for a 4.J rule over a
-    // held shard is a real chain that posted the bond, through `connect`.
-    // The planted reads are the market price (`MockChain::with_r_market`,
-    // which says why: CEN-J15's accept over a closed shard has no driven
-    // witness, a shard being `SHARD_LENGTH` of real proof bytes), the
-    // frozen budget and the work total
-    // (`MockChain::with_close`, `with_gather`:
-    // CEN-J25's refusal needs an epoch CEN-J23 admits, and J23's a closed
-    // epoch not yet settled), and the slash watermark the price is read at.
-    crate::archival_reads!(
-        empty,
-        r_market from chain.r_market,
-        sigma_work from chain.sigma_works,
-        budget from chain.budgets,
-        slash_watermark from chain.slash_watermark
-    );
+    // Row-level fixtures exercise the reader's attribution. The real slash pass
+    // and the chain-driven settlement audit witness how these rows are written.
+    crate::archival_reads!(mock chain);
 }
 
 mod assert;

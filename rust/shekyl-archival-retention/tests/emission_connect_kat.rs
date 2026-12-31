@@ -69,7 +69,6 @@ fn build_connect_vin() -> ArchivalRewardEmissionVin {
                 epoch,
                 shard_entries: vec![ShardWorkEntry {
                     shard_id: SHARD,
-                    serve_credit_bit: true,
                     scarcity_micro: 250,
                 }],
             })

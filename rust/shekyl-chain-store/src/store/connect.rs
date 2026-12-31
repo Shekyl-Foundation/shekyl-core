@@ -84,7 +84,8 @@
 
 use shekyl_chain_rules::{ChainValid, DrawableMemo, RuleSet, TxIdentity};
 use shekyl_types::{
-    ArchivalLength, BlockHash, BlockHeight, CommitmentBytes, OneTimePubkey, OutputIndexInTx,
+    shards_closed_by, ArchivalLength, BlockHash, BlockHeight, CommitmentBytes, OneTimePubkey,
+    OutputIndexInTx,
 };
 use shekyl_units::AtomicUnits;
 use shekyl_wire::{Ct, Input, Transaction};
@@ -97,9 +98,9 @@ use crate::codec::{
 use crate::ids::{AmountIndex, OutputSlot, OutputStorageId, TxStorageId};
 use crate::lmdb_order::LmdbHashKey;
 use crate::schema::{
-    BLOCKS, BLOCK_HEIGHTS, BLOCK_INFO, BLOCK_POW, CURVE_TREE_ROOTS, OUTPUT_AMOUNTS, OUTPUT_TXS,
-    RULE_SET_IN_FORCE, SPENT_KEYS, TXS_ARCHIVAL_LEN, TXS_PQC_AUTHS, TXS_PQC_AUTH_HASH,
-    TXS_PRUNABLE, TXS_PRUNABLE_HASH, TXS_PRUNED, TX_INDICES, TX_OUTPUTS,
+    ARCHIVAL_SHARD_CLOSE, BLOCKS, BLOCK_HEIGHTS, BLOCK_INFO, BLOCK_POW, CURVE_TREE_ROOTS,
+    OUTPUT_AMOUNTS, OUTPUT_TXS, RULE_SET_IN_FORCE, SPENT_KEYS, TXS_ARCHIVAL_LEN, TXS_PQC_AUTHS,
+    TXS_PQC_AUTH_HASH, TXS_PRUNABLE, TXS_PRUNABLE_HASH, TXS_PRUNED, TX_INDICES, TX_OUTPUTS,
 };
 
 use super::bundle_view::StoreBundleView;
@@ -352,6 +353,28 @@ impl<'id> WriteBatch<'_, 'id> {
         };
         self.open_insert_table(BLOCK_INFO, StoreInvariant::TipMismatch)?
             .insert(height, info.encoded().as_encoded())?;
+        // The shards this block's fold closed (CVP-D4): every shard whose
+        // end the cumulative length reached or passed in this block, from
+        // the same two fold values `block_info` records. Insert-once: a
+        // shard closes at one height (SI-44). The fold only grows, so a
+        // shrink is SI-13.
+        let closed =
+            shards_closed_by(parent_archival_len, cumulative_archival_len).map_err(|_| {
+                self.poison().arm(StoreInvariant::FoldNotMonotone {
+                    cell: "block_info.cumulative_archival_len",
+                    height,
+                })
+            })?;
+        if !closed.is_empty() {
+            let mut closes = self.open_insert_table(
+                ARCHIVAL_SHARD_CLOSE,
+                StoreInvariant::ShardPlacement(super::ShardPlacementFault::Rewritten),
+            )?;
+            let at = BlockHeight::from_raw(height);
+            for shard in closed.iter() {
+                closes.insert(shard.to_raw(), at.encoded().as_encoded())?;
+            }
+        }
         // The PoW `form` computed under the block's seed and this verdict
         // accepted (CEN-D1/D2/D3), recorded so a switch re-forms the block
         // without hashing it again (ruling 3, 2026-10-15).

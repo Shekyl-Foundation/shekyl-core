@@ -8,19 +8,15 @@
 | Component | Location | Role |
 |-----------|----------|------|
 | `reward_arithmetic` | `rust/shekyl-archival-retention/src/reward_arithmetic.rs` | Integer `g(age)`, scarcity and the payout floor — **no `f64`** (`#![deny(clippy::float_arithmetic)]`) |
-| `consensus_state` | `rust/shekyl-archival-retention/src/consensus_state.rs` | Pure `R_market` / `good_through` / `shard_age` / epoch-timing replay + `epoch_close_compute` (whole-epoch aggregation) |
-| caller | `shekyl-chain-rules` `archival::close` | The slash pass's gather: builds the epoch's snapshot, calls `epoch_close_compute` once, and hands `R_market` and `Σwork` to the store as an `EpochGather` |
+| `consensus_state` | `rust/shekyl-archival-retention/src/consensus_state.rs` | `settle_epoch` counts the eligible holders of each Served shard and sums their work into the epoch total. |
+| caller | `shekyl-chain-rules` `archival::close` | The slash pass selects eligible members, supplies their Served shards and branch-local closes, then writes market counts, member counts and total work from its `EpochGather`. |
 
-**Boundary (PR 123):** all consensus arithmetic — market membership, scarcity,
-linear credit, shard age, `R_market` / `Σwork` aggregation — lives in
-`shekyl-archival-retention` behind one coarse call, `epoch_close_compute`.
-The slash pass's gather (`shekyl-chain-rules`, `archival::close`) builds
-the epoch's snapshot of bond records, shards and the pairs settled Served,
-folds it through `epoch_close_compute`, and hands the returned `R_market`
-and `Σwork` to the store as the epoch's `EpochGather`. Fine-grained arithmetic FFI exports
-(`curve_milli`, `scarcity_milli`, `max_claim_age_w`, `settlement_epoch_blocks`)
-were deleted with their C++ callers; per `125-rust-architecture.mdc` coarse
-FFI discipline, no per-row arithmetic crosses the boundary.
+The pass and the claim reader price a served shard with `EpochClock::shard_micro`.
+Each member's work floors the sum of those terms once. After settlement, the
+sealed `PersonaEpochView` checks that work against the stored total and uses
+`reward_share_floor` to compute the member's share of the budget. The verifier,
+wallet and forge consume the resulting entries and reward.
+[Claim verification over a persona-sized view](CLAIM_VERIFY_PERSONA_VIEW.md).
 
 Constants are emitted from `config/consensus_constants.json` via `shekyl-archival-retention/build.rs`:
 
@@ -94,10 +90,10 @@ clippy does not). Escape hatch for a genuinely-benign, reviewed use: an inline
 
 ## Shard age
 
-`consensus_state::shard_age_milli(close_height, freeze_height, settlement_epoch_blocks)`
-derives age from the `archival_shard_segment` `freeze_height` and
-`SETTLEMENT_EPOCH_BLOCKS`, and feeds `g(age)` inside `epoch_close_compute`. C++ passes
-`freeze_height` through; it does not compute age.
+`EpochClock::shard_micro` prices age at the epoch's close. A closed shard
+uses the block height from its stored `archival_shard_close` row.
+`ShardClose::age_milli` passes that height and the epoch's schedule to
+`shard_age_milli`. An open shard contributes zero age.
 
 **Shared with retention (age-realization invariant, genesis-frozen).** This same
 `shard_age_milli` normalization is the *one* age the retention lock consumes: the
@@ -112,7 +108,7 @@ both. Retention must not fork a separate normalization. Pinned at
 fraction**, not a raw epoch count:
 
 ```text
-age_epochs   = floor((close_height − freeze_height) / SETTLEMENT_EPOCH_BLOCKS)
+age_epochs   = floor((close_height − shard_close_height) / SETTLEMENT_EPOCH_BLOCKS)
 chain_epochs = floor(close_height / SETTLEMENT_EPOCH_BLOCKS)
 age_milli    = floor(age_epochs · 1000 / chain_epochs)        ∈ [0, 1000]
 ```

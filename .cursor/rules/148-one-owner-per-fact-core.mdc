@@ -92,9 +92,11 @@ what peers sent and no block has yet settled.
 | `chain-store/table/archival_drawable_digest` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_issued_digest` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_issued_draw` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_market_member` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_r_market` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_release_journal` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_settlement` | chain | daemon | The chain, or an index the block connect derives from it | |
+| `chain-store/table/archival_shard_close` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_sigma_work` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_slash_applied` | chain | daemon | The chain, or an index the block connect derives from it | |
 | `chain-store/table/archival_slash_log` | chain | daemon | The chain, or an index the block connect derives from it | |

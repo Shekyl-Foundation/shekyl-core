@@ -76,7 +76,7 @@
 //!   read off the chain through
 //!   [`closed_shards_before`](crate::closed_shards_before); the C++ walked
 //!   a segment table. A shard's close height, which the close's age term
-//!   needs, is [`shard_close_height`] — the smallest height at which the
+//!   needs, is the stored close height — the smallest height at which the
 //!   cumulative archival fold reaches the shard's end, a binary search
 //!   over that fold (`DRS_E4_ARCHIVAL_WRITER.md` §3.7). SI-13, enforced
 //!   when the store connects each block, keeps the fold non-decreasing,
@@ -112,6 +112,7 @@ mod admission;
 mod arm;
 mod branch;
 mod bundle;
+mod claim_view;
 mod close;
 mod count;
 mod delta;
@@ -131,11 +132,10 @@ pub use bundle::{
     DrawTargets, Drawn, SectionCharge, SectionCheckFailed, SectionRefused, SectionStanding,
     SupportCarry, SupportSeat, SupportStepFault, WindowClosed,
 };
-pub(crate) use close::{accrue, gather_epoch_snapshot, gather_universe, EpochSnapshot, ServedAt};
-pub use close::{
-    closed_and_final, final_close_height, final_from, shard_close, shard_close_height,
-    ClosedUniverse,
-};
+pub(crate) use claim_view::claimed_epoch_view;
+pub use claim_view::{member_epoch_view, persona_claim_source, PersonaClaimSource};
+pub(crate) use close::accrue;
+pub use close::{closed_and_final, final_close_height, final_from, shard_close, ClosedUniverse};
 pub(crate) use count::CountMemo;
 pub(crate) use count::L17;
 pub use count::{

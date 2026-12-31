@@ -44,8 +44,8 @@ use crate::codec::{SchemaVersion, SettlementEpochBlocks};
 
 pub use super::invariant::{
     AccrualFault, AdmissionWriteFault, BodyHolderFault, CellFault, DigestFault, DrawRowFault,
-    DrawableFault, EdgeFault, HeldRegion, LeafCountFault, LeafDensity, SettlementFault, SlashFault,
-    StoreInvariant, UndoFault,
+    DrawableFault, EdgeFault, HeldRegion, LeafCountFault, LeafDensity, SettlementFault,
+    ShardPlacementFault, SlashFault, StoreInvariant, UndoFault,
 };
 
 /// Why a store operation failed, by class.

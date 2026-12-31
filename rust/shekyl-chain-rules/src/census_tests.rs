@@ -320,6 +320,7 @@ fn the_implemented_rows_are_exactly_the_landed_slices() {
             CenRow::K7,
             CenRow::K8,
             CenRow::K9,
+            CenRow::L18,
             CenRow::M2,
             CenRow::M8
         ],
@@ -330,7 +331,9 @@ fn the_implemented_rows_are_exactly_the_landed_slices() {
          fork choice's match (K6) and the demoted rows (K7) are the switch's (DRS-E5 a5), \
          proved by the ingest's switch tests; the pool door's full NIC set (M2, DRS-E5 \
          PR-b), witnessed by the door and a block of one agreeing over real spends; a \
-         block's bodies through that door (K9) and its verification cache (M8)"
+         block's bodies through that door (K9) and its verification cache (M8); the shard \
+         closes the block's archival fold closes (L18, CVP-D4), written by the store's \
+         block batch"
     );
     let policy_implemented: Vec<PolicyRow> = PolicyRow::ALL
         .iter()
@@ -467,7 +470,10 @@ fn registries_are_the_expected_size_at_this_increment() {
     // 154 → 155 on 2026-12-26: CEN-J38 (a Release pays the outputs its
     // join registered) minted with its implementation
     // (`REGISTERED_EXIT_OUTPUTS.md` REO-D3).
-    assert_eq!(CenRow::ALL.len(), 155);
+    // 155 → 156 on 2026-12-28: CEN-L18 (the shard closes the block's
+    // archival fold closes) minted, held by the store
+    // (`CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D4).
+    assert_eq!(CenRow::ALL.len(), 156);
     assert_eq!(PolicyRow::ALL.len(), 8);
 }
 

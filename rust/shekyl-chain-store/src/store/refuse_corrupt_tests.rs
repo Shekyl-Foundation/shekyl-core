@@ -146,13 +146,9 @@ fn a_decreasing_tx_count_is_the_fold_belt_observed_by_the_validator() {
     );
 }
 
-/// The close's age fault — the archival fold does not place a closed
-/// shard's end at one height (`Corrupt::ShardCloseUnplaced`, DRS-E4
-/// commit 4) — is SI-13 on the archival cell, the row the prune's descent
-/// arms for the same fold: observed by the validator, halting the writer
-/// at the connecting height.
+/// A missing close row for a closed shard halts the writer under SI-44.
 #[test]
-fn an_unplaced_shard_close_is_the_fold_monotone_belt_observed_by_the_validator() {
+fn an_unplaced_shard_close_halts_the_writer() {
     let path = tmp("connect-refuse-corrupt-shard-close");
     let store = ChainStore::create(&path, EPOCH).expect("create");
     connect_chain(&store, &[Vec::new()]);
@@ -165,12 +161,12 @@ fn an_unplaced_shard_close_is_the_fold_monotone_belt_observed_by_the_validator()
             })
             .into())
     });
-    let row = StoreInvariant::FoldNotMonotone {
-        cell: "block_info.cumulative_archival_len",
-        height: 0,
-    };
+    let row = StoreInvariant::ShardPlacement(super::ShardPlacementFault::Unplaced {
+        shard: ShardId::from_raw(0),
+        at: BlockHeight::ZERO,
+    });
     expect_row(&out, row);
-    assert_eq!(row.row(), 13);
+    assert_eq!(row.row(), 44);
     assert_eq!(
         store.connect_state(),
         ConnectState::Halted {
@@ -517,6 +513,21 @@ fn a_settlement_integrity_fault_is_si25_under_the_check_it_failed() {
     let epoch = shekyl_types::SettlementEpoch::from_raw(3);
     let persona = shekyl_types::PCanonicalId::from_bytes([0xa1; 32]);
     let shard = shekyl_types::ShardId::from_raw(7);
+    let expected = shekyl_types::archival::ServedCount::new(1).unwrap();
+    let observed_market = Some(shekyl_types::archival::RMarket::from_raw(0));
+    let clock = shekyl_archival_retention::EpochClock::new(
+        epoch,
+        shekyl_archival_retention::SettlementSchedule::GENESIS,
+        shekyl_archival_retention::ValidArchivalParams::SHIPPED,
+    )
+    .unwrap();
+    let cause = shekyl_archival_retention::PersonaEpochView::new(
+        clock,
+        shekyl_types::archival::SigmaWorkMilli::from_raw(0),
+        shekyl_units::AtomicUnits::from_raw(0),
+        Vec::new(),
+    )
+    .expect_err("a member view requires a Served shard");
     for (check, observed) in [
         (
             SettlementCheck::IssuedIndexDigest,
@@ -529,6 +540,54 @@ fn a_settlement_integrity_fault_is_si25_under_the_check_it_failed() {
         (
             SettlementCheck::SupportPassesExceedCounted { persona },
             SettlementFault::SupportPassesExceedCounted { persona },
+        ),
+        (
+            SettlementCheck::ServedPastHoldings {
+                persona,
+                served: 4_097,
+            },
+            SettlementFault::ServedPastHoldings {
+                persona,
+                served: 4_097,
+            },
+        ),
+        (
+            SettlementCheck::MemberCountMismatch {
+                persona,
+                expected,
+                actual: 0,
+            },
+            SettlementFault::MemberCountMismatch {
+                persona,
+                expected,
+                actual: 0,
+            },
+        ),
+        (
+            SettlementCheck::MemberMarketInvalid {
+                shard,
+                observed: observed_market,
+            },
+            SettlementFault::MemberMarketInvalid {
+                shard,
+                observed: observed_market,
+            },
+        ),
+        (
+            SettlementCheck::MemberEpochUnsettled { persona },
+            SettlementFault::MemberEpochUnsettled { persona },
+        ),
+        (
+            SettlementCheck::SettledWithoutBudget,
+            SettlementFault::SettledWithoutBudget,
+        ),
+        (
+            SettlementCheck::UnplaceableMemberEpoch,
+            SettlementFault::UnplaceableMemberEpoch,
+        ),
+        (
+            SettlementCheck::InvalidMemberView { persona, cause },
+            SettlementFault::InvalidMemberView { persona, cause },
         ),
         (
             SettlementCheck::BeaconNotRecorded,

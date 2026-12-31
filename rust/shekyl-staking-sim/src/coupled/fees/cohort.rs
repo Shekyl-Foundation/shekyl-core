@@ -130,7 +130,6 @@ pub(super) fn sample(y: &Snapshot, epochs: usize, carry: CapitalCarry) -> Vec<Pe
                         .filter(|(_, ok)| **ok)
                         .map(|(s, _)| ShardWorkEntry {
                             shard_id: ids[s],
-                            serve_credit_bit: true,
                             scarcity_micro: u32::try_from(scarcity_micro(
                                 served[s] as u64,
                                 world.shards[s].reward_age_milli(),

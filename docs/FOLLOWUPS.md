@@ -51,19 +51,23 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: DRS chain lane; [RPC wire](design/INPUT_GRAMMAR.md) §17
   - Target: pre-genesis (trigger: before mainnet genesis)
 
-- **State `claimant_reward_share` over a persona-sized view, and shape `archival_claim_show` to it (Rick, 2026-12-26).** The read's `epoch` lists carry each epoch's bonds and credits, which no consensus count bounds, so it is the one wallet read with no reply bound. The question: can the share be stated over the persona's credits, each credited shard's holders and credited work, and the epoch's stored Σwork, with the verifier and the wallet calling it on the same inputs? If so, the read carries only that view, every list bounded by a consensus constant, and the wallet reads it under that bound.
-  - Owner: DRS chain lane; [RPC wire](design/INPUT_GRAMMAR.md) §17
-  - Target: pre-genesis
-
 - **Bound every daemon read in the RPC client, not only the wallet's (Rick, 2026-12-26).** The wallet's client offers no unbounded read ([OWNERSHIP_ROUND](design/OWNERSHIP_ROUND.md) package 3); the RPC client's other users still read whole. Before `Rpc` loses its unbounded calls: a cap or paging for the seven replies no client can bound (`chain_alt`, `peer_connections`, `sync_status`, `relay_stats`, `ban_list`, `rpc_client_list`, and `option_show`'s values); caps for `peer_list` and `txpool_list` that a client can know; the CLI console's call by method name; chain-ingest's fetch; the `wss-q1b` bench; and the tunnel, which forwards bodies it does not read.
   - Owner: RPC lane; [RPC wire](design/INPUT_GRAMMAR.md) §17
   - Target: pre-genesis
 
-- **The settling block's zero `R_market` rows (CVP-Q4).** `archival_r_market` moves to the Claimable family, so a zero row stays for the claim window. The pass still writes one row per closed shard (ARW-Q4). Stopping those writes is a change to CEN-J15 and to ARW-Q4, decided against a measurement of the settling block on the floor device ([CVP-Q4](design/CLAIM_VERIFY_PERSONA_VIEW.md)).
+- **The settling block's zero `R_market` rows (CVP-Q4).** Keep ARW-Q4's row for each closed shard, including zero, through the claim floor. Measure the settling block on the floor device before genesis. If it is too slow, drop the zero rows and give CEN-J15 a typed price result that distinguishes a shard with no stakers from one never priced. [CVP-Q4](design/CLAIM_VERIFY_PERSONA_VIEW.md) was ruled 2026-12-30.
   - Owner: [settlement writer](design/ARCHIVAL_SETTLEMENT_WRITER.md) with [CVP-Q4](design/CLAIM_VERIFY_PERSONA_VIEW.md)
   - Target: pre-genesis
 
-- **Take the holdings off the emission claim, in one round with STS-Q3 (Rick, 2026-12-26).** Ruled in principle, before genesis. Both change the claim's shape: the holdings leave the claim's wire and its signed message, and [STS-Q3](design/STAKING_SERVICE.md) asks whether a claim can be a credit rather than a spend. Nothing but CEN-J25's equality check (`HoldingsMismatch`) decides on the claim's holdings: the parse bounds them, the encoder writes them and the hybrid auth signs their bytes; no other code reads them. Four builders write them (the wallet's and the stake engine's from the record, chain-ingest's assembly from its terms, the chain forge from its held shards), and the round changes all four ([CVP §10](design/CLAIM_VERIFY_PERSONA_VIEW.md)).
+- **Show that a member's work sum fits, or refuse overflow.** `WorkMilli::from_terms` sums micro-units with `saturating_add`. A member has at most 4,096 shards and each `EpochClock::shard_micro` term fits in a `u32`. After the open PRs land, pin the upper bound on the `u64` sum with a test at both maxima, or return and propagate an overflow error. [CVP-D1](design/CLAIM_VERIFY_PERSONA_VIEW.md), ruled 2026-12-28.
+  - Owner: `CVP-` — [`CLAIM_VERIFY_PERSONA_VIEW.md`](design/CLAIM_VERIFY_PERSONA_VIEW.md) CVP-D1
+  - Target: pre-genesis
+
+- **One wire name for a shard's close: `closing_height`.** The claim source's old shard element and `shard_coverage`'s shard element still call it `freeze_height`, while `shard_fetch`, `shard_coverage`'s `unfinal` and the claim source's new epoch view (#2132) call the same height `closing_height`: one fact, two names (rule 83). Rename both to `closing_height`, rule `frozen_count`'s name with them, and delete the glossary's `freeze` row under `shard` once nothing uses it ([INPUT_GRAMMAR](design/INPUT_GRAMMAR.md) §18, §19; Rick, 2026-12-28). Falsify by a wire `freeze_height` on `dev`.
+  - Owner: RPC wire lane, [RPC wire](design/RPC_WIRE.md)
+  - Target: pre-genesis
+
+- **Take the holdings and constant serve credit byte off the emission claim in the STS-Q3 round.** Before genesis remove both from the claim wire and signed messages. This PR removes only the Rust credit field. The encoder and signing messages write `1` and the parser requires it. Rick ruled the holdings round on 2026-12-26 and added the credit byte on 2026-12-30 ([CVP-Q5](design/CLAIM_VERIFY_PERSONA_VIEW.md)). [STS-Q3](design/STAKING_SERVICE.md) asks whether a claim can be a credit rather than a spend. Nothing but CEN-J23's equality check (`HoldingsMismatch`) decides on the claim's holdings: the parse bounds them, the encoder writes them and the hybrid auth signs their bytes; no other code reads them. Four builders write them (the wallet's and the stake engine's from the record, chain-ingest's assembly from its terms, the chain forge from its held shards), and the round changes all four ([CVP §10](design/CLAIM_VERIFY_PERSONA_VIEW.md)).
   - Owner: the claim's shape round, [STS-Q3](design/STAKING_SERVICE.md) with [CVP-Q1](design/CLAIM_VERIFY_PERSONA_VIEW.md)
   - Target: pre-genesis
 
