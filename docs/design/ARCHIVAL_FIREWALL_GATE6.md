@@ -936,8 +936,8 @@ the double-match-is-unreachable invariant rather than assuming it.
 
 **Membership-only emission:** Backing UTXOs are spent under `P`'s **per-output** key material
 (not the account key); the verifier omits the key image from the spent set per the emission
-leg. Because there is **no key image** on this path, the entire quantum spend-authority property
-rests on one binding: the membership proof and the ML-DSA check must reference the **same proven
+leg. The backing authorization depends on a discrete-log binding ([PL-D2](FCMP_SPEND_LINKABILITY.md)).
+While that binding holds, the membership proof and the ML-DSA check reference the **same proven
 leaf at the same input index**, not merely each reference *a* leaf. The mechanism that delivers
 this ([`FCMP_MEMBERSHIP_ONLY.md`](../completed/FCMP_MEMBERSHIP_ONLY.md) §7, verified at source 2026-06-13): the
 `Fcmp` membership leg opens the proven leaf's PQC commitment `CM` to the supplied key's point
