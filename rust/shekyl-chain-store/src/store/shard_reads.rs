@@ -157,8 +157,7 @@ enum Reach {
 ///
 /// The caller asks only for a shard the tip fold has already closed, so
 /// the tip meets `target`. A landing that does not is a fold that went
-/// backwards ([`StoreInvariant::FoldNotMonotone`]), the same post-condition
-/// `shard_close_height` holds on its own search.
+/// backwards ([`StoreInvariant::FoldNotMonotone`]).
 fn smallest_reaching(
     snap: &ReadSnapshot<'_>,
     tip: BlockHeight,

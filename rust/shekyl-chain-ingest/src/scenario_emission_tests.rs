@@ -11,9 +11,8 @@
 //! claims its reward with a transaction `emission_assembly` built the way
 //! the engine handler builds one. `validate` admits it on the block after
 //! the pass; the fold writes the claim onto the record; the store holds
-//! what the verdict derived. That is the one admitted claim the row pins,
-//! and the one place the pass's gather and the claim verify's re-gather
-//! are held to each other on a driven chain. Beside it, three refusals
+//! what the verdict derived. The paid amount ties the pass's whole-epoch
+//! result to the claimant's stored view on a driven chain. Beside it, three refusals
 //! with a pipeline witness nowhere else: the same claim in the pass block
 //! itself is CEN-J23's (closed, not yet settled), listed with a twin it is
 //! CEN-G9's (slice 8 row 9 retired the mutation family's `DuplicateClaim`
@@ -33,9 +32,9 @@
 //! the backing and the fee — paid by the funding spend, which is why the
 //! spend pays a [`Recipient`] and the tree [`Spender::own`]s what it
 //! paid. The reward is the close's own arithmetic re-run over the rows
-//! the test knows it fed: `epoch_close_compute` over the one bond, the
+//! the test knows it fed: `settle_epoch` over the one bond, the
 //! one shard and the one Served pair must equal the close the fold wrote,
-//! and `claimant_reward_share` over the persisted `Σwork` and budget is
+//! and `reward_share_floor` over the persona's work, persisted `Σwork` and budget is
 //! the amount the claim names. A reward of zero would stop the test
 //! before the claim: a claim for nothing is not what the row admits.
 //!
@@ -66,10 +65,7 @@
 //! against the wallet-side root as a self-check, as the spend's FCMP does.
 
 use shekyl_archival_retention::{
-    claimant_reward_share, emission_vin_verify_auth, emission_vin_verify_backing,
-    epoch_close_compute, shard_contribution_micro, CreditPair, EmissionEpochSource, EpochCloseBond,
-    EpochCloseInputs, EpochCloseShard, ShardClose, ShardWorkEntry, WorkEpochClaim,
-    RELEASE_COOLDOWN_EPOCHS,
+    emission_vin_verify_auth, emission_vin_verify_backing, WorkEpochClaim, RELEASE_COOLDOWN_EPOCHS,
 };
 use shekyl_chain_rules::{
     judge_lone_against, judge_lone_stateless, AdmissionPolicy, CenRow, ClaimProofs, EmissionProofs,
@@ -275,56 +271,24 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
     // where the fill closed it and long final, one Served pair. Ages are
     // read at the epoch's own close height. The pass's rows must be this
     // arithmetic, and the claim below is built from it.
-    let bonds = [EpochCloseBond {
-        join_settlement_epoch: join_epoch.to_raw(),
-        bad_intervals: &[],
-    }];
-    let shards = [EpochCloseShard {
-        shard_id: 0,
-        close: ShardClose::ClosedAt(closed.close_height),
-    }];
-    let pairs = [CreditPair {
-        bond_idx: 0,
-        shard_idx: 0,
-    }];
-    let inputs = EpochCloseInputs::under_schedule(
+    let view = crate::emission_assembly::single_member_epoch(
         settled_schedule(),
-        served.to_raw(),
-        count_at_close,
-        &bonds,
-        &shards,
-        &pairs,
-        shekyl_archival_retention::archival_params(),
+        served,
+        persona.id(),
+        closed.close_height,
+        close.budget(),
     );
-    let result = epoch_close_compute(&inputs).expect("the pair indexes its bond and shard");
-    let share = claimant_reward_share(&EmissionEpochSource {
-        inputs: inputs.clone(),
-        persisted_sigma_work_milli: result.sigma_work_milli,
-        claimant_bond_idx: Some(0),
-        budget: close.budget().to_raw(),
-    })
-    .expect("the claimant indexes its bond");
-    assert!(share.is_member, "the one server is in the market");
-    assert!(
-        share.reward > 0,
-        "the one server of the one shard is owed the epoch's budget share \
-         (budget {}, Σwork {})",
-        close.budget().to_raw(),
-        result.sigma_work_milli
-    );
-    let scarcity = shard_contribution_micro(&inputs, &result.r_market_by_shard, 0);
+    let reward = view.terms().reward().to_raw();
+    assert!(reward > 0, "the single server is owed a share");
+
     let terms = ClaimTerms {
         holdings: shard_set(vec![0]),
         settlement_epochs: vec![served.to_raw()],
         work_claim: vec![WorkEpochClaim {
             epoch: served.to_raw(),
-            shard_entries: vec![ShardWorkEntry {
-                shard_id: 0,
-                serve_credit_bit: true,
-                scarcity_micro: u32::try_from(scarcity).expect("a per-entry term fits (F-C)"),
-            }],
+            shard_entries: view.terms().entries().to_vec(),
         }],
-        reward_amount_plain: vec![share.reward],
+        reward_amount_plain: vec![reward],
     };
 
     // The claim is assembled against the pass block's height and connects
@@ -392,13 +356,24 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         .iter()
         .map(|(shard, r)| (shard.to_raw(), r.to_raw()))
         .collect();
-    assert_eq!(r_market, vec![(0, result.r_market_by_shard[0])]);
-    assert_eq!(gather.sigma_work().to_raw(), result.sigma_work_milli);
+    assert_eq!(r_market, vec![(0, view.shards()[0].r_market().to_raw())]);
+    assert_eq!(gather.sigma_work().to_raw(), view.sigma_work().to_raw());
+    // CVP-D2: the pass stores the member it counted, with its count of
+    // Served rows at the epoch: one, on shard 0.
+    assert_eq!(
+        gather
+            .members()
+            .iter()
+            .map(|(member, served)| (*member, served.get()))
+            .collect::<Vec<_>>(),
+        [(persona.id(), 1)],
+        "the one member, with its one Served row"
+    );
 
     // The store-backed RPC (DRS-X PR 3) over the chain as it now stands —
     // the pass connected, the claim not yet listed. The claim source lists
-    // `served` with the claim verify's own gather, which is the arithmetic
-    // above, and `served + 1`, whose pass has not run, without one. The
+    // the persona's member view for `served`. The next epoch has yet to
+    // settle and has no member view. The
     // coverage list holds the closed shard with its one bond and the
     // market the pass wrote.
     scenario
@@ -406,7 +381,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
             use shekyl_daemon_rpc::reads::{archival_claim_show, shard_coverage};
             use shekyl_rpc_types::kinds::{Count, Height, Integer};
             use shekyl_rpc_types::nullable::Nullable;
-            use shekyl_rpc_types::wire::archival::{ClaimBond, ClaimShard, Credit, PersonaQuery};
+            use shekyl_rpc_types::wire::archival::{PersonaQuery, ServedShard};
             let store = std::sync::Arc::new(crate::test_support::open_store_under(
                 path,
                 &rules.in_force(BlockHeight::ZERO),
@@ -426,11 +401,29 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
             .unwrap_or_else(|_| panic!("the claim source"));
             // The wire carries the gather tip; `connecting` is the count.
             assert_eq!(source.height.0 + 1, connecting.to_raw());
+            // The member row the pass wrote is the one it gathered.
+            assert_eq!(
+                store
+                    .begin_read()
+                    .expect("read")
+                    .market_member(
+                        &persona.id(),
+                        served,
+                        shekyl_chain_rules::EpochFloor::<shekyl_chain_rules::Claimable>::under(
+                            connecting,
+                            settled_schedule(),
+                        ),
+                    )
+                    .expect("read")
+                    .map(shekyl_types::archival::ServedCount::get),
+                Some(1),
+                "archival_market_member[(P, served)] is the gather's count"
+            );
             assert_eq!(
                 source.joined_epoch,
                 Nullable(Some(Integer(join_epoch.to_raw())))
             );
-            assert_eq!(source.shard, vec![Integer(0)]);
+            assert_eq!(&source.shard[..], &[Integer(0)]);
             // The next block is the first of `served + 2`, and the
             // persona's last pass is in `served`: outside the cooldown's
             // window (`served + 1` and `served + 2`), so the source names no
@@ -447,46 +440,21 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
                 .iter()
                 .find(|e| e.id.0 == served.to_raw())
                 .expect("the served epoch is in the window");
-            assert!(
-                row.budget.0.is_some(),
-                "Σwork(served) is a row: the epoch is claimable"
-            );
-            assert_eq!(row.work.0, result.sigma_work_milli);
-            assert_eq!(
-                row.budget.0.map(|budget| budget.to_atomic_units().to_raw()),
-                Some(close.budget().to_raw())
-            );
+            assert_eq!(row.work.0, view.sigma_work().to_raw());
+            assert_eq!(row.budget.to_atomic_units(), close.budget());
             assert_eq!(row.closing_height.0, count_at_close);
             assert_eq!(
-                row.bond,
-                vec![ClaimBond {
-                    joined_epoch: Integer(join_epoch.to_raw()),
-                    failure: vec![],
-                }]
-            );
-            assert_eq!(
-                row.shard,
-                vec![ClaimShard {
+                &row.shard[..],
+                &[ServedShard {
                     id: Integer(0),
-                    freeze_height: Height(closed.close_height.to_raw()),
-                    segment: true,
+                    closing_height: Nullable(Some(Height(closed.close_height.to_raw()))),
+                    served_count: Count(view.shards()[0].r_market().to_raw()),
                 }]
             );
-            assert_eq!(
-                row.credit,
-                vec![Credit {
-                    bond: Integer(0),
-                    shard: Integer(0),
-                }]
-            );
-            assert_eq!(row.claimant, Nullable(Some(Integer(0))));
-            let next = source
+            assert!(source
                 .epoch
                 .iter()
-                .find(|e| e.id.0 == served.to_raw() + 1)
-                .expect("the epoch after is in the window");
-            assert!(next.budget.0.is_none(), "its pass has not run");
-            assert!(next.bond.is_empty());
+                .all(|epoch| epoch.id.0 <= served.to_raw()));
 
             let coverage = shard_coverage(&facts).unwrap_or_else(|_| panic!("coverage"));
             assert_eq!(coverage.height.0, at_pass.to_raw());
@@ -500,7 +468,7 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
             assert_eq!(listed.freeze_height.0, closed.close_height.to_raw());
             assert_eq!(
                 listed.served_count.0,
-                Some(Count(result.r_market_by_shard[0]))
+                Some(Count(view.shards()[0].r_market().to_raw()))
             );
             assert!(coverage.unfinal.is_empty());
             drop(facts);

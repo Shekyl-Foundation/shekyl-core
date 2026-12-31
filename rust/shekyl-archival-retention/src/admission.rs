@@ -6,7 +6,7 @@
 //! **D3/R3 — admission-time viability predicate.**
 //!
 //! Admit a bond only if its holdings score **non-zero credited work**, evaluated
-//! through the *same* chain that pays: [`shard_work_micro`] →
+//! through the *same* chain that pays: [`scarcity_micro`] →
 //! [`work_milli_from_micro`]. The admission predicate **is** the payment
 //! predicate, so the two cannot drift.
 //!
@@ -88,9 +88,9 @@ use core::ffi::CStr;
 use shekyl_types::BlockHeight;
 
 use crate::bond_wire::{HoldingsDescriptor, HoldingsKind};
-use crate::consensus_state::{shard_work_micro, ShardClose};
 use crate::constants::effective_settlement_epoch_blocks;
 use crate::reward_arithmetic::work_milli_from_micro;
+use crate::{scarcity_micro, ShardClose};
 
 /// Consensus admission threshold, **milli**. One milli is the smallest
 /// representable credit, which pins the contested band — and therefore the gaming
@@ -315,7 +315,7 @@ impl ParentStateHoldings<'_> {
 /// ## The close is a variant, not a sentinel
 ///
 /// An **open** shard scores `age_milli = 0` — exactly as the reward path does
-/// ([`crate::consensus_state::shard_contribution_micro`], whose age term is
+/// ([`crate::EpochClock::shard_micro`], whose age term is
 /// [`ShardClose::age_milli`]). That fact **cannot be recovered from a height
 /// alone**: `0` is a legitimate close height (the genesis band, the "oldest"),
 /// so an open shard and a genesis-band shard are indistinguishable by value,
@@ -325,8 +325,8 @@ impl ParentStateHoldings<'_> {
 /// score lower. [`ShardClose::Open`] carries the fact as a variant, so the
 /// mistake has no field to be written into.
 ///
-/// On `SHT-Q2`'s partition the close is the archival fold's
-/// (`shekyl_chain_rules::shard_close_height`), read on the view at the parent;
+/// On `SHT-Q2`'s partition the close is the archival fold's stored placement
+/// (`shekyl_chain_rules::shard_close`), read on the view at the parent;
 /// the C++ validator's segment pair reaches here through
 /// [`ShardClose::from_wire`] at the FFI, CEN-L10's ruled divergence.
 pub fn parent_state_shards_from_gather(
@@ -356,7 +356,7 @@ pub fn parent_state_shards_from_gather(
 
 /// Credited work (milli) a holding would score at the read-point.
 ///
-/// Runs the **same** per-shard function as the reward path ([`shard_work_micro`])
+/// Runs the **same** per-shard function as the reward path ([`scarcity_micro`])
 /// with `serve_credit = true`, which makes the hypothesis explicit and
 /// single-sourced: admission asks *"if this bond serves, does it credit
 /// anything?"*, so the serve flag is assumed deliberately, never silently
@@ -375,7 +375,7 @@ pub fn parent_state_shards_from_gather(
 /// This is not a bootstrap patch; it is the model, and two failures fall out of
 /// getting it wrong:
 ///
-/// 1. **The sole-holder inversion.** `shard_work_micro` returns `0` for
+/// 1. **The sole-holder inversion.** `scarcity_micro` returns `0` for
 ///    `r_market == 0` (correct on the paying path: a bond with no serve credit is
 ///    not in the market). Without `+1`, the first archiver to take a rare shard —
 ///    the *maximal-scarcity, most valuable* participant — scores zero and is
@@ -389,11 +389,10 @@ pub fn credited_work_at_admission(holdings: &ParentStateHoldings<'_>) -> u64 {
         .shards
         .iter()
         .map(|s| {
-            shard_work_micro(
+            scarcity_micro(
                 s.r_market.saturating_add(1),
                 s.age_milli,
                 holdings.age_weight_milli,
-                true,
             )
         })
         .fold(0u64, u64::saturating_add);
@@ -548,7 +547,7 @@ mod tests {
     fn aggregates_in_micro_not_per_shard() {
         // r_eff = 4_000 ⇒ 250 micro/shard.
         assert_eq!(
-            work_milli_from_micro(shard_work_micro(4_000, 0, AGE_WEIGHT, true)),
+            work_milli_from_micro(scarcity_micro(4_000, 0, AGE_WEIGHT)),
             0,
             "premise: a single shard at this depth is sub-milli"
         );
@@ -607,7 +606,7 @@ mod tests {
 
     /// **The age term must match the reward path on BOTH arms.** An open shard
     /// scores `age_milli = 0` at payment
-    /// ([`crate::consensus_state::shard_contribution_micro`]), so it must score 0
+    /// ([`crate::EpochClock::shard_micro`]), so it must score 0
     /// here too — `SHT-Q1`'s falsifier on the admission surface: no height
     /// closes the shard; it is open until its bytes arrive.
     ///

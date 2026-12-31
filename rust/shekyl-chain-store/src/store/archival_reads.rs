@@ -42,8 +42,8 @@
 //!   against.
 //! - **A17** [`served_at`] — the shards a persona's rows say were Served at
 //!   the epochs a caller names: one hop of that persona's shards, then a
-//!   point read of each epoch (`SO-D2`). What the claim's gather credits
-//!   (`SO-D11`).
+//!   point read of each epoch (`SO-D2`). The RPC uses this index to discover
+//!   the claimant's served shards (`CVP-D7`).
 //! - **A18** [`block_draws`] — what the draw's count rule recorded for one
 //!   block (`SO-D12`). `None` until a block writes it.
 //! - **A23** [`support_row`] — the complete trees that block seated and
@@ -107,8 +107,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use redb::ReadableTable;
 use shekyl_chain_rules::{
-    AtHeight, BlockDrawsFloor, Claimable, EpochFamily, EpochFloor, Pricing, ReleaseJournalFloor,
-    Settling, SlashLogFloor,
+    AtHeight, BlockDrawsFloor, Claimable, EpochFamily, EpochFloor, ReleaseJournalFloor, Settling,
+    SlashLogFloor,
 };
 use shekyl_store_codec::{BlobKind, CodecError};
 pub use shekyl_types::archival::{
@@ -120,16 +120,18 @@ use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch, ShardId};
 use shekyl_units::AtomicUnits;
 
 use crate::archival_snapshot::{ArchivalSnapshot, SnapshotFamily, SnapshotFault};
-use crate::codec::{BondRecord, BundleReferencesBytes, RMarket, SigmaWorkMilli, SlashLogEntry};
+use crate::codec::{
+    BondRecord, BundleReferencesBytes, RMarket, ServedCount, SigmaWorkMilli, SlashLogEntry,
+};
 use crate::ids::{
     IssuedDrawKey, ReleaseJournalKey, SettlementKey, SlashAppliedKey, SlashLogKey, SupportIssuedKey,
 };
 use crate::schema::{
     ARCHIVAL_BLOCK_DRAWS, ARCHIVAL_BOND, ARCHIVAL_BUDGET, ARCHIVAL_BUDGET_ACCRUING,
     ARCHIVAL_BUNDLE_REFERENCES, ARCHIVAL_DRAWABLE_DIGEST, ARCHIVAL_ISSUED_DIGEST,
-    ARCHIVAL_ISSUED_DRAW, ARCHIVAL_RELEASE_JOURNAL, ARCHIVAL_R_MARKET, ARCHIVAL_SETTLEMENT,
-    ARCHIVAL_SIGMA_WORK, ARCHIVAL_SLASH_APPLIED, ARCHIVAL_SLASH_LOG, ARCHIVAL_SUPPORT_BLOCK,
-    ARCHIVAL_SUPPORT_ISSUED, ARCHIVAL_SUPPORT_SETTLEMENT,
+    ARCHIVAL_ISSUED_DRAW, ARCHIVAL_MARKET_MEMBER, ARCHIVAL_RELEASE_JOURNAL, ARCHIVAL_R_MARKET,
+    ARCHIVAL_SETTLEMENT, ARCHIVAL_SIGMA_WORK, ARCHIVAL_SLASH_APPLIED, ARCHIVAL_SLASH_LOG,
+    ARCHIVAL_SUPPORT_BLOCK, ARCHIVAL_SUPPORT_ISSUED, ARCHIVAL_SUPPORT_SETTLEMENT,
 };
 
 use super::chain_reads::{self, undecodable, ReadFault, ReadTables};
@@ -144,6 +146,8 @@ const SLASH_LOG: &str = "archival_slash_log";
 const R_MARKET: &str = "archival_r_market";
 /// The `archival_sigma_work` cell as faults name it.
 const SIGMA_WORK: &str = "archival_sigma_work";
+/// The `archival_market_member` cell as faults name it.
+const MARKET_MEMBER: &str = "archival_market_member";
 /// The `archival_budget` cell as faults name it.
 const BUDGET: &str = "archival_budget";
 /// The `archival_budget_accruing` cell as faults name it.
@@ -318,6 +322,37 @@ pub(super) fn release_journal_after<T: ReadTables>(
     Ok(out)
 }
 
+/// Height of the block whose archival fold closed the shard (CVP-D4).
+pub(super) fn shard_close_row<T: ReadTables>(
+    txn: &T,
+    shard: ShardId,
+) -> Result<Option<BlockHeight>, ReadFault> {
+    chain_reads::cell(
+        txn,
+        crate::schema::ARCHIVAL_SHARD_CLOSE,
+        shard.to_raw(),
+        "archival_shard_close",
+    )
+}
+
+/// All placements in shard order, including an extra row beyond the closed prefix.
+#[cfg(any(test, feature = "settlement-audit"))]
+pub(super) fn shard_close_rows<T: ReadTables>(
+    txn: &T,
+) -> Result<Vec<(ShardId, BlockHeight)>, ReadFault> {
+    let table = txn.table(crate::schema::ARCHIVAL_SHARD_CLOSE)?;
+    let mut placements = Vec::new();
+    for item in table.iter()? {
+        let (key, value) = item?;
+        let height = value
+            .value()
+            .decode()
+            .map_err(|cause| undecodable("archival_shard_close", cause))?;
+        placements.push((ShardId::from_raw(key.value()), height));
+    }
+    Ok(placements)
+}
+
 /// **A6.** `archival_r_market[(shard, epoch)]`. `None` is an epoch that never
 /// closed for this shard; a written `RMarket(0)` is a closed epoch with no
 /// co-holders (SAR-8 — the C++ returned `0` for both).
@@ -325,7 +360,7 @@ pub(super) fn r_market<T: ReadTables>(
     txn: &T,
     shard: ShardId,
     epoch: SettlementEpoch,
-    floor: EpochFloor<Pricing>,
+    floor: EpochFloor<Claimable>,
 ) -> Result<Option<RMarket>, ReadFault> {
     kept(R_MARKET, epoch, floor)?;
     chain_reads::cell(
@@ -345,6 +380,49 @@ pub(super) fn sigma_work<T: ReadTables>(
 ) -> Result<Option<SigmaWorkMilli>, ReadFault> {
     kept(SIGMA_WORK, epoch, floor)?;
     chain_reads::cell(txn, ARCHIVAL_SIGMA_WORK, epoch.to_raw(), SIGMA_WORK)
+}
+
+/// `archival_market_member[(persona, epoch)]` — the member's count of
+/// Served rows at `epoch` (CVP-D2). `None` is a persona that was not a
+/// market member at `epoch`, or an epoch not settled yet: never a zero,
+/// which the codec refuses.
+pub(super) fn market_member<T: ReadTables>(
+    txn: &T,
+    persona: &PCanonicalId,
+    epoch: SettlementEpoch,
+    floor: EpochFloor<Claimable>,
+) -> Result<Option<ServedCount>, ReadFault> {
+    kept(MARKET_MEMBER, epoch, floor)?;
+    chain_reads::cell(
+        txn,
+        ARCHIVAL_MARKET_MEMBER,
+        (persona.to_bytes(), epoch.to_raw()),
+        MARKET_MEMBER,
+    )
+}
+
+/// Enumerate the complete stored member set for a post-commit settlement audit.
+#[cfg(any(test, feature = "settlement-audit"))]
+pub(super) fn epoch_members<T: ReadTables>(
+    txn: &T,
+    epoch: SettlementEpoch,
+    floor: EpochFloor<Claimable>,
+) -> Result<BTreeMap<PCanonicalId, ServedCount>, ReadFault> {
+    kept(MARKET_MEMBER, epoch, floor)?;
+    let table = txn.table(ARCHIVAL_MARKET_MEMBER)?;
+    let mut members = BTreeMap::new();
+    for row in table.iter()? {
+        let (key, value) = row?;
+        let (persona, stored_epoch) = key.value();
+        if stored_epoch == epoch.to_raw() {
+            let count = value
+                .value()
+                .decode()
+                .map_err(|cause| undecodable(MARKET_MEMBER, cause))?;
+            members.insert(PCanonicalId::from_bytes(persona), count);
+        }
+    }
+    Ok(members)
 }
 
 /// **A8.** `archival_budget[epoch]` — the frozen `budget(E)` close row. The

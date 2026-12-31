@@ -68,31 +68,35 @@ fn the_settling_floor_is_the_epoch_its_pass_settles() {
     }
 }
 
-/// CEN-J15 reads at the watermark as of the parent: the latest epoch whose
-/// pass is at or below it. That is never below the pricing floor, and is
-/// the floor itself in the first block of an epoch. Red edit: `LAG = k` —
-/// that first block's price is refused.
+/// CEN-J15 reads `R_market` at the watermark as of the parent: the latest
+/// epoch whose pass is at or below it. `R_market` is a claimable table
+/// (CVP-D3), so that epoch must never be below the claimable floor, which
+/// holds because `ArchivalParams::validate` requires `W > k`. Red edit:
+/// shrink the claimable `LAG` to `k` — the first block of an epoch reads its
+/// watermark one below the floor.
 #[test]
-fn the_pricing_floor_is_the_lowest_watermark_a_block_reads_at() {
+fn the_join_price_reads_at_or_above_the_claimable_floor() {
     let schedule = schedule();
     let watermark = |parent: u64| {
         (0..EPOCHS)
             .take_while(|&e| schedule.slash_deadline_height(e) <= parent)
             .last()
     };
-    let mut touched = 0;
+    let mut retiring = 0;
     for h in heights() {
         let Some(read) = watermark(h.to_raw() - 1) else {
             continue;
         };
-        let floor = EpochFloor::<Pricing>::under(h, schedule);
+        let floor = EpochFloor::<Claimable>::under(h, schedule);
         assert!(floor.retains(SettlementEpoch::from_raw(read)), "at {h:?}");
-        if h.to_raw().is_multiple_of(SEB) && floor.kept_from().is_some() {
-            assert_eq!(kept(floor), read, "the first block of an epoch, {h:?}");
-            touched += 1;
+        if floor.kept_from().is_some() {
+            retiring += 1;
         }
     }
-    assert!(touched > 0, "the tight case was reached");
+    assert!(
+        retiring > 0,
+        "heights whose claimable floor retires were read"
+    );
 }
 
 /// The batch of `B` retires below the floor of `(B − 1)·SEB + 1`, the
@@ -123,7 +127,6 @@ fn every_height_that_can_follow_a_batch_reads_at_or_above_what_it_retired() {
     }
     holds::<Claimable>(schedule());
     holds::<Settling>(schedule());
-    holds::<Pricing>(schedule());
 }
 
 /// A chain younger than a family's reach retires nothing of it, and a
@@ -140,7 +143,7 @@ fn a_young_chain_retires_nothing() {
         EpochFloor::<Settling>::at_boundary(BlockHeight::from_raw(SEB), schedule),
         EpochFloor::NONE
     );
-    assert!(EpochFloor::<Pricing>::NONE.retains(SettlementEpoch::from_raw(0)));
+    assert!(EpochFloor::<Settling>::NONE.retains(SettlementEpoch::from_raw(0)));
 }
 
 /// The Release journal keeps rows strictly above `h_open` of the settling

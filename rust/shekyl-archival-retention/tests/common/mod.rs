@@ -3,48 +3,12 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Shared fixture decoders for the epoch-close KATs (`consensus_state_kat`;
-//! `reward_gate_kat` was deleted with the M1 gate's retirement,
-//! `ARCHIVAL_REWARD_GATE_M1.md` §13). The JSON → `EpochClose*` shape lives in
-//! one place so a fixture-schema change edits one decoder, not several that
-//! could silently drift apart.
-//!
-//! These are computational-replay fixtures, not byte-pinned crypto vectors, so
-//! centralizing the decode carries none of the `30-cryptography.mdc`
-//! reproducible-from-source obligation that keeps the emission-vin KAT fixtures
-//! inlined.
-
-// Each test binary that pulls this module in uses a subset of the decoders;
-// the unused ones would otherwise trip `-D dead_code` per binary.
-#![allow(dead_code)]
-
+//! Decode the frozen JSON indices at the fixture edge. The settling pass
+//! receives the same distinct persona and shard identities as the node.
 use serde_json::Value;
-use shekyl_archival_retention::{
-    BadInterval, CreditPair, EpochCloseBond, EpochCloseResult, EpochCloseShard, ShardClose,
-    ShardCloseWire,
-};
-
-/// Owned bond storage. `EpochCloseBond` borrows its interval slice, so the
-/// fixture-owned vectors must outlive the `epoch_close_compute` call that
-/// borrows them — decode into this, then [`bonds_as_slice`] to borrow.
-pub struct BondOwned {
-    pub join: u64,
-    pub bad: Vec<BadInterval>,
-}
-
-impl BondOwned {
-    pub fn as_bond(&self) -> EpochCloseBond<'_> {
-        EpochCloseBond {
-            join_settlement_epoch: self.join,
-            bad_intervals: &self.bad,
-        }
-    }
-}
-
-/// Borrow a slice of owned bonds as `EpochCloseBond`s for one compute call.
-pub fn bonds_as_slice(owned: &[BondOwned]) -> Vec<EpochCloseBond<'_>> {
-    owned.iter().map(BondOwned::as_bond).collect()
-}
+use shekyl_archival_retention::{good_through, BadInterval, ShardClose, ShardCloseWire};
+use shekyl_types::{PCanonicalId, ShardId};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub fn parse_bad_intervals(v: &Value) -> Vec<BadInterval> {
     v.as_array()
@@ -57,51 +21,50 @@ pub fn parse_bad_intervals(v: &Value) -> Vec<BadInterval> {
         .collect()
 }
 
-pub fn parse_bonds(v: &Value) -> Vec<BondOwned> {
-    v.as_array()
-        .expect("bonds")
-        .iter()
-        .map(|b| BondOwned {
-            join: b["join_epoch"].as_u64().expect("join_epoch"),
-            bad: parse_bad_intervals(&b["bad_intervals"]),
-        })
-        .collect()
+pub struct CloseFixture {
+    pub served: BTreeMap<PCanonicalId, BTreeSet<ShardId>>,
+    pub shards: Vec<(ShardId, ShardClose)>,
 }
 
-pub fn parse_shards(v: &Value) -> Vec<EpochCloseShard> {
-    v.as_array()
-        .expect("shards")
+pub fn close_fixture(ec: &Value) -> CloseFixture {
+    let eligible: Vec<_> = ec["bonds"]
+        .as_array()
+        .unwrap()
         .iter()
-        .map(|s| EpochCloseShard {
-            shard_id: s["shard_id"].as_u64().expect("shard_id"),
-            // The KAT vectors carry the wire's pair (the C++ RPC's names).
-            close: ShardClose::from_wire(ShardCloseWire {
-                has_segment: s["has_segment"].as_bool().expect("has_segment"),
-                freeze_height: s["freeze_height"].as_u64().expect("freeze_height"),
-            }),
+        .map(|b| {
+            good_through(
+                b["join_epoch"].as_u64().unwrap(),
+                ec["settlement_epoch"].as_u64().unwrap(),
+                &parse_bad_intervals(&b["bad_intervals"]),
+            )
         })
-        .collect()
-}
-
-pub fn parse_pairs(v: &Value) -> Vec<CreditPair> {
-    v.as_array()
-        .expect("credit_pairs")
+        .collect();
+    let shards: Vec<_> = ec["shards"]
+        .as_array()
+        .unwrap()
         .iter()
-        .map(|p| CreditPair {
-            bond_idx: usize::try_from(p["bond"].as_u64().expect("bond idx")).unwrap(),
-            shard_idx: usize::try_from(p["shard"].as_u64().expect("shard idx")).unwrap(),
+        .map(|s| {
+            (
+                ShardId::from_raw(s["shard_id"].as_u64().unwrap()),
+                ShardClose::from_wire(ShardCloseWire {
+                    has_segment: s["has_segment"].as_bool().unwrap(),
+                    freeze_height: s["freeze_height"].as_u64().unwrap(),
+                }),
+            )
         })
-        .collect()
-}
-
-pub fn expected_result(v: &Value) -> EpochCloseResult {
-    EpochCloseResult {
-        r_market_by_shard: v["r_market_by_shard"]
-            .as_array()
-            .expect("r_market_by_shard")
-            .iter()
-            .map(|x| x.as_u64().expect("count"))
-            .collect(),
-        sigma_work_milli: v["sigma_work_milli"].as_u64().expect("sigma_work_milli"),
+        .collect();
+    let mut served: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+    for pair in ec["credit_pairs"].as_array().unwrap() {
+        let bond = pair["bond"].as_u64().unwrap();
+        let shard = shards[usize::try_from(pair["shard"].as_u64().unwrap()).unwrap()].0;
+        if eligible[usize::try_from(bond).unwrap()] {
+            let mut id = [0; 32];
+            id[..8].copy_from_slice(&bond.to_le_bytes());
+            served
+                .entry(PCanonicalId::from_bytes(id))
+                .or_default()
+                .insert(shard);
+        }
     }
+    CloseFixture { served, shards }
 }

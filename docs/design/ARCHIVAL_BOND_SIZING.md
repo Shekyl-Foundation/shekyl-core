@@ -26,7 +26,7 @@ The bond to hold an archival shard is small next to what a seat earns, and a sla
 | A slash needs 11 Missed in the last 13 observed epochs. The fastest slash is about five months, and serving 3 epochs in 13 avoids it for good. | `failure_window.rs`; `archival_failure_window_m` 11, `_n` 13 |
 | The epoch's budget is the whole staker inflow: the stakers' emission plus their part of the burned fees. | `ARCHIVAL_BUDGET_SCHEDULE.md` §1 |
 | A shard's work is `g(age) / r_market`: more for older shards, split by the number of holders. Rarity is already in the reward. | `reward_arithmetic.rs::scarcity_micro`; age weight 2000 milli |
-| `r_market` counts only holders with serve credit. A bond that does not serve earns nothing and dilutes nobody. | `consensus_state.rs::as_of_e_served_work`; test `bonded_without_serve_credit_not_in_r_market` |
+| `r_market` counts only holders with serve credit. A bond that does not serve earns nothing and dilutes nobody. | `consensus_state.rs::settle_epoch` over the pass's eligible Served sets; test `the_pass_keeps_each_member_with_its_served_rows_and_no_one_else` |
 | The operator's selection list ranks shards by the bonded count and shows the served count beside it. | `shard_coverage.rs`; `ARCHIVAL_SHARD_SELECTION_LIST.md` SL-D4, SL-D5 |
 
 ## 3. A non-serving bond can divert entry

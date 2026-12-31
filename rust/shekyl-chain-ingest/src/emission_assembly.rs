@@ -115,6 +115,32 @@ pub struct ClaimTerms {
     pub reward_amount_plain: Vec<u64>,
 }
 
+/// Settle the one served pair of a driven claim fixture and return its signed
+/// claim inputs. The driver independently compares this with the store.
+#[cfg(test)]
+pub(crate) fn single_member_epoch(
+    schedule: shekyl_archival_retention::SettlementSchedule,
+    epoch: shekyl_types::SettlementEpoch,
+    persona: shekyl_types::PCanonicalId,
+    close: shekyl_types::BlockHeight,
+    budget: shekyl_units::AtomicUnits,
+) -> shekyl_archival_retention::PersonaEpochView {
+    use shekyl_archival_retention::{
+        settle_epoch, EpochClock, PersonaEpochView, PersonaShard, ShardClose, ValidArchivalParams,
+    };
+    use shekyl_types::ShardId;
+    let clock = EpochClock::new(epoch, schedule, ValidArchivalParams::SHIPPED)
+        .expect("fixture epoch closes");
+    let shard = ShardId::from_raw(0);
+    let close = ShardClose::ClosedAt(close);
+    let outcome = settle_epoch(clock, &[(persona, [shard].into())].into(), |_| {
+        Ok::<_, core::convert::Infallible>(close)
+    })
+    .unwrap();
+    let row = PersonaShard::new(shard, outcome.prices[&shard], close).expect("member market");
+    PersonaEpochView::new(clock, outcome.sigma_work, budget, vec![row]).expect("settled view")
+}
+
 /// One claim's seeds, one per draw of randomness (`CHAIN_FORGE.md` §5.2):
 /// the spend side's range proof, blinds and membership proof (S1–S3), the
 /// backing's membership-only proof (S4), Auth-B under the backing output's

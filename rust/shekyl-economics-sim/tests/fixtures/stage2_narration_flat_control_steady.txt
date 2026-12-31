@@ -442,7 +442,7 @@ makes the slash/Reinstate cycle and the dilution MORE profitable -- so max is
 the ALARM-RAISING end. Tables below run the MEDIAN (1.0418 SKL/shard/epoch);
 the max (278.1075) is reported as the bound beneath each.
   TJ-4 CORRECTION (reward path, verified): a ZERO-service P earns NOTHING
-(shard_work_micro returns 0 without serve credit; reward pays on credited
+(settlement prices only served shards; reward pays on credited
 work), so the m-1 unslashable epochs are free of SLASH, not free MONEY.
 The inequality is only non-trivial when the pair is being credited, i.e.
 at attestation fraction f > 0 — so the derived quantity is a break-even f.

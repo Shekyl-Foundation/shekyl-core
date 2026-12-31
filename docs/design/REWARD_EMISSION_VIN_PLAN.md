@@ -215,10 +215,10 @@ canonical bytes (not a `ShekylAddress`).
 ## 2. ML-DSA hard merge gate (binding constraint)
 
 `FcmpMembershipOnly` is classically secure only (`R_O` leg is curve25519).
-The entire quantum spend-authority property of emission backing rests on the
-vin verifying an **ML-DSA-65 signature** over the vin context, against the
-`pqc_pk` whose hash `H(pqc_pk)` the membership proof binds in-circuit
-(`FCMP_MEMBERSHIP_ONLY.md` §7). Per the absence-of-claim-is-claim-of-absence
+The vin verifies the ML-DSA-65 signature under the presented key. Binding
+that key to the backing leaf requires sound FCMP++ membership
+([PL-D2 §4.5](FCMP_SPEND_LINKABILITY.md)). The historical merge gate below
+required both checks. Per the absence-of-claim-is-claim-of-absence
 rule this is a **merge blocker**, not a checklist item:
 
 > The consensus-activating sub-PR (**PR-E3**) is not mergeable unless its

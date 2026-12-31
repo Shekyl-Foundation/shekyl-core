@@ -263,7 +263,7 @@ pub(crate) mod emission_budget;
 pub(crate) mod emission_claim;
 // Emission claim-source RPC decode (`EMISSION_CLAIM_BUILDER.md` §7, PR 1):
 // the wallet-side twin of the daemon's claim-source serializer, producing
-// the verify-side `EmissionEpochSource`/`ClaimantBondRecord` views the
+// the shared `PersonaEpochView` and `ClaimantBondRecord` that
 // PR-2 assembly consumes.
 pub(crate) mod emission_source;
 pub mod error;

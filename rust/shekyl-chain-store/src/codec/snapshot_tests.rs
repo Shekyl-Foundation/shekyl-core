@@ -120,7 +120,7 @@ use super::{
     BundleResidence, Canonical, Coded, CoverageGaps, CurveTreeState, DrawableDigest, FiledMark,
     FirstPayingHeight, FollowingDegraded, HeldShard, Holdings, IssuedDigest, IssuedDraw, LayerHash,
     LeafCount, OutKey, OutTx, ProbeCell, PropertyCell, QueuedBody, QueuedBundle, RMarket,
-    RecordedPow, RuleSetInForce, SchemaVersion, SettlementEpochBlocks, SettlementRow,
+    RecordedPow, RuleSetInForce, SchemaVersion, ServedCount, SettlementEpochBlocks, SettlementRow,
     SigmaWorkMilli, SlashLogEntry, SlashedHolding, SupportCount, SupportIssued, SupportRow,
     SupportSeats, TreeDepth, TxIndex, TxOutputIndices, UndoEntry, UndoLog, PROPERTY_CELLS,
     SCHEMA_VERSION,
@@ -758,6 +758,16 @@ impl Fixtures for RMarket {
         vec![
             ("zero_coholders_written", RMarket::from_raw(0)),
             ("distinct", RMarket::from_raw(0x0102_0304_0506_0708)),
+        ]
+    }
+}
+impl Fixtures for ServedCount {
+    fn fixtures() -> Vec<(&'static str, Self)> {
+        let count = |n| ServedCount::new(n).expect("one to the holdings maximum");
+        vec![
+            ("one_served_row", count(1)),
+            ("distinct", count(0x0102)),
+            ("holdings_maximum", count(4_096)),
         ]
     }
 }
@@ -1548,6 +1558,7 @@ snapshotted_codecs! {
     SigmaWorkMilli => codec_snapshot_sigma_work_milli in Chain,
     SlashLogEntry => codec_snapshot_slash_log_entry in Chain,
     SettlementRow => codec_snapshot_settlement_row in Chain,
+    ServedCount => codec_snapshot_served_count in Chain,
     IssuedDraw => codec_snapshot_issued_draw in Chain,
     IssuedDigest => codec_snapshot_issued_digest in Chain,
     BlockDraws => codec_snapshot_block_draws in Chain,

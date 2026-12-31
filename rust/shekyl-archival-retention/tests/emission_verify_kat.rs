@@ -8,8 +8,8 @@
 //!
 //! Every rejection KAT is an armed trigger against a §7.1 step over a
 //! production-shaped fixture: the honest claim is **built from the same
-//! sourcing functions the verify recomputes with** (`as_of_e_served_work`,
-//! `sigma_work_milli`, `reward_share_floor`), so an accept asserts the
+//! sourcing functions the verify recomputes with** (`EpochClock::work`,
+//! `settle_epoch`, `reward_share_floor`), so an accept asserts the
 //! numerator-is-a-denominator-term identity, and each single-field mutation
 //! must flip the verdict to its specific error. The positive membership-only
 //! proof path is pinned in `shekyl-fcmp`'s KATs and the FFI roundtrip — not
@@ -18,21 +18,21 @@
 use shekyl_archival_retention::emission_verify::{
     emission_vin_verify, emission_vin_verify_auth, emission_vin_verify_backing,
     emission_vin_verify_claims, emission_vin_verify_claims_under, AuthVerified, BackingVerified,
-    ClaimantBondRecord, EmissionEpochSource, EmissionVerifyContext, EmissionVerifyError,
+    ClaimantBondRecord, EmissionVerifyContext, EmissionVerifyError,
 };
-use shekyl_archival_retention::CreditPair as Pair;
 use shekyl_archival_retention::{
-    as_of_e_served_work, credited_work_milli, epoch_close_height, reward_share_floor,
-    sigma_work_milli, ArchivalRewardEmissionVin, EpochCloseBond, EpochCloseInputs, EpochCloseShard,
-    HoldingsDescriptor, HoldingsKind, MembershipOnlyBacking, SettlementEpochBlocks,
-    SettlementSchedule, ShardClose, ShardSet, ShardWorkEntry, WorkEpochClaim,
-    ARCHIVAL_REWARD_AGE_WEIGHT_MILLI, MAX_CLAIM_AGE_W, SETTLEMENT_EPOCH_BLOCKS,
+    epoch_close_height, settle_epoch, ArchivalRewardEmissionVin, EpochClock, EpochViewError,
+    HoldingsDescriptor, HoldingsKind, MembershipOnlyBacking, PersonaEpochView, PersonaShard,
+    SettlementEpochBlocks, SettlementSchedule, ShardClose, ShardSet, ShardWorkEntry,
+    ValidArchivalParams, WorkEpochClaim, MAX_CLAIM_AGE_W,
 };
 use shekyl_archival_retention::{EmissionAuthRole, RewardCommit, EMISSION_KAT_SHAPE};
 use shekyl_crypto_pq::multisig::{SINGLE_KEY_CANONICAL_LEN, SINGLE_SIG_CANONICAL_LEN};
 use shekyl_crypto_pq::signature::{HybridEd25519MlDsa, HybridSecretKey, SignatureScheme};
 use shekyl_types::BlockHeight;
 use shekyl_types::TxSignableHash;
+use shekyl_types::{archival::SigmaWorkMilli, PCanonicalId, SettlementEpoch, ShardId};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Claimed settlement epoch for the base fixture.
 const E: u64 = 5;
@@ -50,94 +50,74 @@ const SHARD_B: u64 = EMISSION_KAT_SHAPE.shard_b;
 /// work = its shard-A term only.
 struct Fixture {
     epoch: u64,
-    bonds: Vec<EpochCloseBond<'static>>,
-    shards: Vec<EpochCloseShard>,
-    pairs: Vec<Pair>,
+    claimant_intervals: Vec<shekyl_archival_retention::BadInterval>,
 }
 
 impl Fixture {
     fn new(epoch: u64) -> Self {
-        let shape = EMISSION_KAT_SHAPE;
-        let close = epoch_close_height(epoch).expect("fixture epoch closes");
         Self {
             epoch,
-            bonds: vec![
-                EpochCloseBond {
-                    join_settlement_epoch: shape.join_settlement_epoch,
-                    bad_intervals: &[],
-                },
-                EpochCloseBond {
-                    join_settlement_epoch: shape.join_settlement_epoch,
-                    bad_intervals: &[],
-                },
-            ],
-            shards: vec![
-                EpochCloseShard {
-                    shard_id: shape.shard_a,
-                    close: ShardClose::ClosedAt(BlockHeight::from_raw(
-                        close - shape.shard_a_freeze_offset,
-                    )),
-                },
-                EpochCloseShard {
-                    shard_id: shape.shard_b,
-                    close: ShardClose::ClosedAt(BlockHeight::from_raw(
-                        close - shape.shard_b_freeze_offset,
-                    )),
-                },
-            ],
-            pairs: shape
-                .credit_pairs
-                .iter()
-                .map(|&(bond_idx, shard_idx)| Pair {
-                    bond_idx,
-                    shard_idx,
-                })
-                .collect(),
+            claimant_intervals: Vec::new(),
         }
     }
 
-    fn inputs(&self) -> EpochCloseInputs<'_> {
-        EpochCloseInputs {
-            settlement_epoch: self.epoch,
-            close_block_height: epoch_close_height(self.epoch).expect("close height"),
-            settlement_epoch_blocks: SETTLEMENT_EPOCH_BLOCKS,
-            age_weight_milli: ARCHIVAL_REWARD_AGE_WEIGHT_MILLI,
-            bonds: &self.bonds,
-            shards: &self.shards,
-            credit_pairs: &self.pairs,
+    fn clock(&self, schedule: SettlementSchedule) -> EpochClock {
+        EpochClock::new(
+            SettlementEpoch::from_raw(self.epoch),
+            schedule,
+            ValidArchivalParams::SHIPPED,
+        )
+        .unwrap()
+    }
+
+    fn view_for(&self, member: usize) -> PersonaEpochView {
+        let shape = EMISSION_KAT_SHAPE;
+        let clock = self.clock(SettlementSchedule::GENESIS);
+        let at = clock.close_height().to_raw();
+        let shards = [SHARD_A, SHARD_B].map(ShardId::from_raw);
+        let closes: BTreeMap<_, _> = shards
+            .into_iter()
+            .zip(
+                [shape.shard_a_freeze_offset, shape.shard_b_freeze_offset]
+                    .map(|offset| ShardClose::ClosedAt(BlockHeight::from_raw(at - offset))),
+            )
+            .collect();
+        let personas = [1, 2].map(|n| PCanonicalId::from_bytes([n; 32]));
+        let mut served: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+        for (bond, shard) in shape.credit_pairs {
+            if bond == shape.claimant_bond_idx
+                && !shekyl_archival_retention::good_through(
+                    shape.join_settlement_epoch,
+                    self.epoch,
+                    &self.claimant_intervals,
+                )
+            {
+                continue;
+            }
+            served
+                .entry(personas[bond])
+                .or_default()
+                .insert(shards[shard]);
         }
+        let out = settle_epoch(clock, &served, |s| Ok::<_, ()>(closes[&s])).unwrap();
+        let rows = served[&personas[member]]
+            .iter()
+            .map(|s| PersonaShard::new(*s, out.prices[s], closes[s]).unwrap())
+            .collect();
+        PersonaEpochView::new(
+            clock,
+            out.sigma_work,
+            shekyl_units::AtomicUnits::from_raw(BUDGET),
+            rows,
+        )
+        .unwrap()
     }
-
-    /// The persisted `Σwork(E)` this fixture's close would have stored —
-    /// derived through the same sourcing function the verify recomputes with.
-    fn persisted_sigma(&self) -> u64 {
-        let served = as_of_e_served_work(&self.inputs()).expect("well-formed fixture");
-        sigma_work_milli(&served.work_by_bond, &served.member)
-    }
-
-    /// Claimant's honest `(work_P, expected reward)` under [`Self::persisted_sigma`].
     fn honest_claim(&self) -> (u64, u64) {
-        let served = as_of_e_served_work(&self.inputs()).expect("well-formed fixture");
-        let work = served.work_by_bond[0];
-        assert!(served.member[0] && work > 0, "fixture claimant must earn");
-        // D3/R2: the plateau no longer gates the reward path, so the credited term
-        // is the work itself for a member. Derived by **calling** the production
-        // function rather than restating its result: `credited = work` would be a
-        // mirror that keeps passing if the membership gate ever changes, which is
-        // exactly the drift this fixture exists to catch.
-        let credited = credited_work_milli(work, served.member[0]);
-        let reward = reward_share_floor(BUDGET, credited, self.persisted_sigma());
-        assert!(reward > 0, "fixture reward must be wire-encodable (>0)");
-        (work, reward)
+        let view = source(self);
+        (view.terms().work().to_raw(), view.terms().reward().to_raw())
     }
-
-    /// The claimant's single-shard scarcity in **micro** — the value the wire
-    /// carries per entry (the D1 fix). For this one-shard fixture it equals the
-    /// whole per-bond micro sum, so verify's micro-space aggregate compare
-    /// accepts it.
     fn honest_scarcity_micro(&self) -> u64 {
-        let served = as_of_e_served_work(&self.inputs()).expect("well-formed fixture");
-        served.work_micro_by_bond[0]
+        u64::from(source(self).terms().entries()[0].scarcity_micro)
     }
 }
 
@@ -160,7 +140,6 @@ fn honest_vin(fx: &Fixture) -> ArchivalRewardEmissionVin {
             epoch: fx.epoch,
             shard_entries: vec![ShardWorkEntry {
                 shard_id: SHARD_A,
-                serve_credit_bit: true,
                 scarcity_micro: u32::try_from(fx.honest_scarcity_micro())
                     .expect("fixture scarcity fits u32"),
             }],
@@ -183,7 +162,6 @@ struct Ctx {
     height: u64,
     bond_holdings: HoldingsDescriptor,
     claimed: Vec<u64>,
-    join: u64,
     vout_sum: u64,
     fee: u64,
 }
@@ -198,7 +176,6 @@ impl Ctx {
             height: epoch_close_height(fx.epoch).expect("close") + 1,
             bond_holdings: holdings(),
             claimed: vec![],
-            join: EMISSION_KAT_SHAPE.join_settlement_epoch,
             vout_sum: reward - fee,
             fee,
         }
@@ -208,7 +185,6 @@ impl Ctx {
         EmissionVerifyContext {
             current_block_height: self.height,
             bond: Some(ClaimantBondRecord {
-                join_settlement_epoch: self.join,
                 holdings: &self.bond_holdings,
                 claimed_settlement_epochs: &self.claimed,
             }),
@@ -218,13 +194,8 @@ impl Ctx {
     }
 }
 
-fn source(fx: &Fixture) -> EmissionEpochSource<'_> {
-    EmissionEpochSource {
-        inputs: fx.inputs(),
-        persisted_sigma_work_milli: fx.persisted_sigma(),
-        claimant_bond_idx: Some(EMISSION_KAT_SHAPE.claimant_bond_idx),
-        budget: BUDGET,
-    }
+fn source(fx: &Fixture) -> PersonaEpochView {
+    fx.view_for(EMISSION_KAT_SHAPE.claimant_bond_idx)
 }
 
 // ---------------------------------------------------------------------------
@@ -239,7 +210,7 @@ fn claims_accept_minimal_valid_emission() {
     let fx = Fixture::new(E);
     let vin = honest_vin(&fx);
     let ctx = Ctx::accepting(&fx);
-    let claims = emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)])
+    let claims = emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)])
         .expect("honest claim accepts");
     assert_eq!(claims.epochs_to_commit(), &[E]);
     assert_eq!(claims.total_reward(), fx.honest_claim().1);
@@ -297,23 +268,22 @@ fn a_claim_after_the_claimants_release_verifies() {
 
     // The gather after the release: the claimant's interval log carries the
     // clean close; nothing else in `E`'s rows moved.
-    let log: &'static [_] = Box::leak(Box::new([released.interval_close]));
     let mut after = Fixture::new(E);
-    after.bonds[EMISSION_KAT_SHAPE.claimant_bond_idx].bad_intervals = log;
-    assert_eq!(after.persisted_sigma(), before.persisted_sigma());
+    after.claimant_intervals.push(released.interval_close);
+    assert_eq!(source(&after).sigma_work(), source(&before).sigma_work());
 
     let mut vin = honest_vin(&after);
     vin.holdings = released.post_holdings.clone();
     let mut ctx = Ctx::accepting(&after);
     ctx.height = epoch_close_height(E + 1).expect("close") + 1;
     ctx.bond_holdings = released.post_holdings.clone();
-    let claims = emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&after)])
+    let claims = emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&after)])
         .expect("a claim after the release verifies");
     assert_eq!(claims.epochs_to_commit(), &[E]);
     assert_eq!(claims.total_reward(), reward);
 
     vin.holdings = pre_release;
-    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&after)]).unwrap_err();
+    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&after)]).unwrap_err();
     assert!(
         matches!(err, EmissionVerifyError::HoldingsMismatch),
         "the pre-release holdings: {err}"
@@ -340,14 +310,14 @@ fn finalization_boundary() {
     let mut ctx = Ctx::accepting(&fx);
 
     ctx.height = epoch_close_height(E).unwrap(); // == h_close(E)
-    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err();
+    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)]).unwrap_err();
     assert!(
         matches!(err, EmissionVerifyError::EpochNotFinalized { epoch, .. } if epoch == E),
         "at h_close: {err}"
     );
 
     ctx.height = epoch_close_height(E).unwrap() + 1;
-    emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)])
+    emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)])
         .expect("accepts at h_close + 1");
 }
 
@@ -373,7 +343,7 @@ fn finalization_boundary_under_a_passed_schedule() {
     );
 
     ctx.height = short_close;
-    let err = emission_vin_verify_claims_under(short, &vin, &ctx.as_context(), &[source(&fx)])
+    let err = emission_vin_verify_claims_under(short, &vin, &ctx.as_context(), &[&source(&fx)])
         .unwrap_err();
     assert!(
         matches!(err, EmissionVerifyError::EpochNotFinalized { epoch, .. } if epoch == E),
@@ -381,7 +351,31 @@ fn finalization_boundary_under_a_passed_schedule() {
     );
 
     ctx.height = short_close + 1;
-    emission_vin_verify_claims_under(short, &vin, &ctx.as_context(), &[source(&fx)])
+    assert!(matches!(
+        emission_vin_verify_claims_under(short, &vin, &ctx.as_context(), &[&source(&fx)]),
+        Err(EmissionVerifyError::MemberScheduleMismatch { epoch: E })
+    ));
+
+    let clock = fx.clock(short);
+    let row = PersonaShard::new(
+        ShardId::from_raw(SHARD_A),
+        source(&fx).shards()[0].r_market(),
+        ShardClose::ClosedAt(clock.close_height()),
+    )
+    .unwrap();
+    let total = SigmaWorkMilli::from_raw(clock.work(&[row]).to_raw());
+    let short_view = PersonaEpochView::new(
+        clock,
+        total,
+        shekyl_units::AtomicUnits::from_raw(BUDGET),
+        vec![row],
+    )
+    .unwrap();
+    let mut short_vin = vin.clone();
+    short_vin.work_claim[0].shard_entries = short_view.terms().entries().to_vec();
+    short_vin.reward_amount_plain[0] = BUDGET;
+    ctx.vout_sum = BUDGET - ctx.fee;
+    emission_vin_verify_claims_under(short, &short_vin, &ctx.as_context(), &[&short_view])
         .expect("accepts at the short schedule's h_close + 1");
 
     // Under `GENESIS`, the passed form is the latched form.
@@ -390,10 +384,10 @@ fn finalization_boundary_under_a_passed_schedule() {
         SettlementSchedule::GENESIS,
         &vin,
         &ctx.as_context(),
-        &[source(&fx)],
+        &[&source(&fx)],
     )
     .unwrap_err();
-    let latched = emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err();
+    let latched = emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)]).unwrap_err();
     assert_eq!(under.to_string(), latched.to_string());
 }
 
@@ -408,13 +402,13 @@ fn claim_age_boundary() {
     let mut ctx = Ctx::accepting(&fx);
 
     // Tip epoch C = E + W → floor = E: still claimable.
-    ctx.height = (E + MAX_CLAIM_AGE_W) * SETTLEMENT_EPOCH_BLOCKS + 1;
-    emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)])
+    ctx.height = (E + MAX_CLAIM_AGE_W) * SettlementSchedule::GENESIS.blocks().get() + 1;
+    emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)])
         .expect("accepts at the window floor");
 
     // Tip epoch C = E + W + 1 → floor = E + 1: expired.
-    ctx.height = (E + MAX_CLAIM_AGE_W + 1) * SETTLEMENT_EPOCH_BLOCKS + 1;
-    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err();
+    ctx.height = (E + MAX_CLAIM_AGE_W + 1) * SettlementSchedule::GENESIS.blocks().get() + 1;
+    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)]).unwrap_err();
     assert!(
         matches!(err, EmissionVerifyError::EpochClaimExpired { epoch, floor }
             if epoch == E && floor == E + 1),
@@ -436,7 +430,7 @@ fn bond_posture_rejections() {
     let mut no_bond = ctx.as_context();
     no_bond.bond = None;
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &no_bond, &[source(&fx)]).unwrap_err(),
+        emission_vin_verify_claims(&vin, &no_bond, &[&source(&fx)]).unwrap_err(),
         EmissionVerifyError::BondMissing
     ));
 
@@ -444,20 +438,9 @@ fn bond_posture_rejections() {
     let mut drifted = Ctx::accepting(&fx);
     drifted.bond_holdings.shard_ids = ShardSet::new(vec![SHARD_A, SHARD_B]).unwrap();
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &drifted.as_context(), &[source(&fx)]).unwrap_err(),
+        emission_vin_verify_claims(&vin, &drifted.as_context(), &[&source(&fx)]).unwrap_err(),
         EmissionVerifyError::HoldingsMismatch
     ));
-
-    // Join epoch too late: E < E_join + 1.
-    let mut late_join = Ctx::accepting(&fx);
-    late_join.join = E;
-    let err =
-        emission_vin_verify_claims(&vin, &late_join.as_context(), &[source(&fx)]).unwrap_err();
-    assert!(
-        matches!(err, EmissionVerifyError::EpochBeforeJoin { epoch, join_settlement_epoch }
-            if epoch == E && join_settlement_epoch == E),
-        "late join: {err}"
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -474,7 +457,7 @@ fn dedup_read_only_rejects_claimed_epoch() {
     let mut ctx = Ctx::accepting(&fx);
     ctx.claimed = vec![E - 2, E];
 
-    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err();
+    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)]).unwrap_err();
     assert!(matches!(
         err,
         EmissionVerifyError::EpochAlreadyClaimed { epoch } if epoch == E
@@ -486,6 +469,23 @@ fn dedup_read_only_rejects_claimed_epoch() {
 // Step 4 — work recompute polarity
 // ---------------------------------------------------------------------------
 
+/// A stored denominator below one member's work could otherwise price a reward above budget.
+#[test]
+fn member_work_cannot_exceed_the_stored_total() {
+    let fx = Fixture::new(E);
+    let view = source(&fx);
+    let total = SigmaWorkMilli::from_raw(view.terms().work().to_raw() - 1);
+    assert!(matches!(
+        PersonaEpochView::new(
+            fx.clock(SettlementSchedule::GENESIS),
+            total,
+            view.budget(),
+            view.shards().to_vec()
+        ),
+        Err(EpochViewError::WorkAboveTotal { .. })
+    ));
+}
+
 /// Wrong-epoch polarity: the marshaled snapshot must be for the claimed `E`;
 /// a mismatch is a loud marshaling error, never a silent mis-verification.
 #[test]
@@ -495,7 +495,7 @@ fn wrong_epoch_source_rejects() {
     let vin = honest_vin(&fx);
     let ctx = Ctx::accepting(&fx);
 
-    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&wrong)]).unwrap_err();
+    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&wrong)]).unwrap_err();
     assert!(
         matches!(err, EmissionVerifyError::EpochSourceMisaligned { claimed, marshaled, .. }
             if claimed == E && marshaled == E + 1),
@@ -512,36 +512,20 @@ fn wrong_claimant_rejects() {
     let vin = honest_vin(&fx);
     let ctx = Ctx::accepting(&fx);
 
-    let mut src = source(&fx);
-    src.claimant_bond_idx = Some(1);
-    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[src]).unwrap_err();
-    assert!(
-        matches!(err, EmissionVerifyError::WorkTotalMismatch { epoch, .. } if epoch == E),
-        "wrong claimant: {err}"
-    );
+    let src = fx.view_for(1);
+    assert!(matches!(
+        emission_vin_verify_claims(&vin, &ctx.as_context(), &[&src]),
+        Err(EmissionVerifyError::ServedShardsMismatch { epoch: E })
+    ));
 }
 
 #[test]
-fn out_of_range_claimant_index_rejects_not_panics() {
-    // A malformed gather whose claimant_bond_idx exceeds the bond rows must be
-    // a structured consensus rejection, never an indexing panic on the verify
-    // path (mirrors the FFI numerator's ERR_INDEX_RANGE guard).
+fn missing_epoch_view_is_refused() {
     let fx = Fixture::new(E);
-    let vin = honest_vin(&fx);
-    let ctx = Ctx::accepting(&fx);
-
-    let mut src = source(&fx);
-    // One bond row in the fixture gather; index 99 is out of range.
-    src.claimant_bond_idx = Some(99);
-    let err = emission_vin_verify_claims(&vin, &ctx.as_context(), &[src]).unwrap_err();
-    assert!(
-        matches!(
-            err,
-            EmissionVerifyError::ClaimantIndexOutOfRange { epoch, claimant_bond_idx, .. }
-                if epoch == E && claimant_bond_idx == 99
-        ),
-        "out-of-range claimant index: {err}"
-    );
+    assert!(matches!(
+        emission_vin_verify_claims(&honest_vin(&fx), &Ctx::accepting(&fx).as_context(), &[]),
+        Err(EmissionVerifyError::EpochSourceMisaligned { .. })
+    ));
 }
 
 #[test]
@@ -553,57 +537,22 @@ fn work_claim_entry_polarity() {
     let mut vin = honest_vin(&fx);
     vin.work_claim[0].shard_entries[0].scarcity_micro += 1;
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err(),
+        emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)]).unwrap_err(),
         EmissionVerifyError::ScarcityMismatch {
             shard_id: SHARD_A,
             ..
         }
     ));
 
-    // Credit bit asserted on a shard the claimant never served.
+    // The claim adds a shard the claimant never served.
     let mut vin = honest_vin(&fx);
     vin.work_claim[0].shard_entries.push(ShardWorkEntry {
         shard_id: SHARD_B,
-        serve_credit_bit: true,
         scarcity_micro: 1,
     });
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err(),
-        EmissionVerifyError::ServeCreditBitMismatch {
-            shard_id: SHARD_B,
-            claimed: true,
-            ..
-        }
-    ));
-
-    // Credit bit denied on the shard the ledger says was served.
-    let mut vin = honest_vin(&fx);
-    vin.work_claim[0].shard_entries[0].serve_credit_bit = false;
-    assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err(),
-        EmissionVerifyError::ServeCreditBitMismatch {
-            shard_id: SHARD_A,
-            claimed: false,
-            ..
-        }
-    ));
-
-    // A truthful bit=false entry must carry zero scarcity — nonzero is
-    // unvalidated misinformation even though it adds no work.
-    let mut vin = honest_vin(&fx);
-    vin.work_claim[0].shard_entries.push(ShardWorkEntry {
-        shard_id: SHARD_B,
-        serve_credit_bit: false,
-        scarcity_micro: 250,
-    });
-    assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err(),
-        EmissionVerifyError::ScarcityMismatch {
-            shard_id: SHARD_B,
-            claimed: 250,
-            recomputed: 0,
-            ..
-        }
+        emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)]).unwrap_err(),
+        EmissionVerifyError::ServedShardsMismatch { epoch: E }
     ));
 
     // Omitting the credited shard leaves the entry sum short of the
@@ -611,8 +560,8 @@ fn work_claim_entry_polarity() {
     let mut vin = honest_vin(&fx);
     vin.work_claim[0].shard_entries.clear();
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err(),
-        EmissionVerifyError::WorkTotalMismatch { claimed: 0, .. }
+        emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)]).unwrap_err(),
+        EmissionVerifyError::ServedShardsMismatch { epoch: E }
     ));
 
     // Duplicate shard entries reject outright.
@@ -620,11 +569,10 @@ fn work_claim_entry_polarity() {
     let dup = vin.work_claim[0].shard_entries[0].clone();
     vin.work_claim[0].shard_entries.push(dup);
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err(),
-        EmissionVerifyError::WorkClaimDuplicateShard {
-            shard_id: SHARD_A,
-            ..
-        }
+        emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)]).unwrap_err(),
+        EmissionVerifyError::Structural(
+            shekyl_archival_retention::emission_wire::WireError::ShardsNotStrictlyIncreasing
+        )
     ));
 }
 
@@ -634,32 +582,14 @@ fn work_claim_entry_polarity() {
 #[test]
 fn no_credit_claimant_rejects() {
     let fx = Fixture::new(E);
-    let ctx = Ctx::accepting(&fx);
-
-    let mut src = source(&fx);
-    src.claimant_bond_idx = None;
-
-    // Asserting a credit bit with no credit row → step 4.
-    let vin = honest_vin(&fx);
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[src.clone()]).unwrap_err(),
-        EmissionVerifyError::ServeCreditBitMismatch {
-            shard_id: SHARD_A,
-            claimed: true,
-            ..
-        }
-    ));
-
-    // Truthful zero-work claim, positive reward → step 5 (recompute is 0).
-    let mut vin = honest_vin(&fx);
-    vin.work_claim[0].shard_entries[0] = ShardWorkEntry {
-        shard_id: SHARD_A,
-        serve_credit_bit: false,
-        scarcity_micro: 0,
-    };
-    assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[src]).unwrap_err(),
-        EmissionVerifyError::RewardMismatch { recomputed: 0, .. }
+        PersonaEpochView::new(
+            fx.clock(SettlementSchedule::GENESIS),
+            SigmaWorkMilli::from_raw(0),
+            shekyl_units::AtomicUnits::from_raw(BUDGET),
+            vec![]
+        ),
+        Err(EpochViewError::EmptyShards)
     ));
 }
 
@@ -676,7 +606,7 @@ fn economics_polarity() {
     let mut vin = honest_vin(&fx);
     vin.reward_amount_plain[0] += 1;
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &ctx.as_context(), &[source(&fx)]).unwrap_err(),
+        emission_vin_verify_claims(&vin, &ctx.as_context(), &[&source(&fx)]).unwrap_err(),
         EmissionVerifyError::RewardMismatch { epoch: E, .. }
     ));
 
@@ -685,7 +615,7 @@ fn economics_polarity() {
     let mut drifted = Ctx::accepting(&fx);
     drifted.vout_sum += 1;
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &drifted.as_context(), &[source(&fx)]).unwrap_err(),
+        emission_vin_verify_claims(&vin, &drifted.as_context(), &[&source(&fx)]).unwrap_err(),
         EmissionVerifyError::MintMismatch { .. }
     ));
 }
@@ -704,13 +634,13 @@ fn step_5_counts_the_fee_in_the_mint() {
     let vin = honest_vin(&fx);
     let honest = Ctx::accepting(&fx);
     assert!(honest.fee > 0, "the fixture pays a fee");
-    emission_vin_verify_claims(&vin, &honest.as_context(), &[source(&fx)])
+    emission_vin_verify_claims(&vin, &honest.as_context(), &[&source(&fx)])
         .expect("outputs plus fee equal the reward");
 
     let mut fee_high = Ctx::accepting(&fx);
     fee_high.fee += 1;
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &fee_high.as_context(), &[source(&fx)]).unwrap_err(),
+        emission_vin_verify_claims(&vin, &fee_high.as_context(), &[&source(&fx)]).unwrap_err(),
         EmissionVerifyError::MintMismatch { .. }
     ));
 
@@ -719,7 +649,7 @@ fn step_5_counts_the_fee_in_the_mint() {
     let mut whole = Ctx::accepting(&fx);
     whole.vout_sum += whole.fee;
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &whole.as_context(), &[source(&fx)]).unwrap_err(),
+        emission_vin_verify_claims(&vin, &whole.as_context(), &[&source(&fx)]).unwrap_err(),
         EmissionVerifyError::MintMismatch { .. }
     ));
 
@@ -727,7 +657,7 @@ fn step_5_counts_the_fee_in_the_mint() {
     overflow.vout_sum = u64::MAX;
     overflow.fee = 1;
     assert!(matches!(
-        emission_vin_verify_claims(&vin, &overflow.as_context(), &[source(&fx)]).unwrap_err(),
+        emission_vin_verify_claims(&vin, &overflow.as_context(), &[&source(&fx)]).unwrap_err(),
         EmissionVerifyError::MintOverflow {
             vout_sum: u64::MAX,
             fee: 1
@@ -879,7 +809,7 @@ fn auth_rejects_another_networks_signatures() {
                 matches!(
                     verdict.unwrap_err(),
                     EmissionVerifyError::AuthRejected {
-                        role: EmissionAuthRole::Backing
+                        role: EmissionAuthRole::Claim
                     }
                 ),
                 "{net}: a testnet emission must not verify"
@@ -903,7 +833,7 @@ fn auth_rejects_the_same_id_under_another_name() {
     assert!(matches!(
         emission_vin_verify_auth(&vin, &commits, &tx_hash, &renamed).unwrap_err(),
         EmissionVerifyError::AuthRejected {
-            role: EmissionAuthRole::Backing
+            role: EmissionAuthRole::Claim
         }
     ));
 }
@@ -920,7 +850,7 @@ fn auth_rejects_swapped_role_signatures() {
     assert!(matches!(
         emission_vin_verify_auth(&vin, &commits, &tx_hash, &testnet()).unwrap_err(),
         EmissionVerifyError::AuthRejected {
-            role: EmissionAuthRole::Backing
+            role: EmissionAuthRole::Claim
         }
     ));
 }
@@ -969,7 +899,7 @@ fn auth_rejects_tampered_tx_context() {
     assert!(matches!(
         emission_vin_verify_auth(&vin, &swapped_dest, &tx_hash, &testnet()).unwrap_err(),
         EmissionVerifyError::AuthRejected {
-            role: EmissionAuthRole::Backing
+            role: EmissionAuthRole::Claim
         }
     ));
 
@@ -977,7 +907,7 @@ fn auth_rejects_tampered_tx_context() {
     assert!(matches!(
         emission_vin_verify_auth(&vin, &commits, &other_tx_hash, &testnet()).unwrap_err(),
         EmissionVerifyError::AuthRejected {
-            role: EmissionAuthRole::Backing
+            role: EmissionAuthRole::Claim
         }
     ));
 }

@@ -1084,9 +1084,8 @@ Each shape's fields today, and their names under this Part. The names the types 
 **Curve tree** (`curve_show`): `root` (free-length hex today) → `root` (hash); `depth` → `layers`; `leaf_count` → `leaf_count`; `height` (`chain_height - 1` in one method) and `block_height` (the other) → `height`, ordinal.
 
 **Archival claim source** (`archival_claim_show`): `p_id` → `persona`; `chain_height` → `height` (ordinal, IG-Q45); — → `hash`, the hash of the block at `height`, read in the same snapshot (IG-Q84); `current_settled_epoch` → `settled_epoch`; `has_bond_record`, `join_settlement_epoch` → `joined_epoch` (`null`: no bond record); `holdings_kind` (0, 1) → `holding`, one-of `shards`, `complete-tree`; `held_shard_ids` → `shard` (a list); `claimed_settlement_epochs` → `claimed` (a list of epochs); `bonded_total_atomic` → `bond_total` (amount); `bad_interval_count` → `failure_count`; `has_last_served_epoch`, `last_served_epoch` → `served_epoch`, the last epoch the record passed a draw inside the release cooldown's window (`null`: no pass in the window; 4.3); — → `exit_outputs`, the hash of the release outputs the join registered (`null`: no bond record; 4.28); `epochs` → `epoch` (a list).
-- Its epoch element: `settlement_epoch` → `id`; `close_block_height` → `closing_height`; `sigma_work_milli` → `work` (milli, IG-Q54); `budget_atomic`, `has_budget_row` → `budget` (amount, `null`: no budget row); `bonds` → `bond`; `shards` → `shard`; `credit_pairs` → `credit`; `claimant_bond_idx` (`u64::MAX` for none) → `claimant` (an index into `bond`, `null` for none).
-- Its bond element: `join_settlement_epoch` → `joined_epoch`; `bad_intervals_flat` (flattened pairs) → `failure`, a list of `{from, to}`, inclusive: the intervals the bond failed.
-- Its shard element: `shard_id` → `id`; `freeze_height` → `freeze_height`; `has_segment` → `segment` (switch). Its credit element: `bond_idx`, `shard_idx` → `bond`, `shard` (indices).
+- From 4.29, each unclaimed member epoch carries its `id`, `closing_height`, stored `work` (milli), stored `budget` (amount), and a `shard` list ordered by id. Its length is the persona's recorded served count.
+- Each served shard carries its `id`, `served_count` (the number of market members on that shard), and `closing_height` (null when open at the epoch).
 
 **Shard coverage** (`shard_coverage`): `as_of_height` → `height`; `leaf_count` → `leaf_count`; `frozen_count` → `frozen_count`; `settled_epoch` → `settled_epoch`; `budget_atomic` → `budget` (amount); `sigma_work_milli` → `work` (milli); `profit_estimate_available` goes (`null` in `profit`); `shards` → `shard`, whose element is `shard_id` → `id`, `bonded_count` → `bonded_count`, `served_count` → `served_count`, `freeze_height` → `freeze_height`, `join_scarcity_micro` → `scarcity` (micro, IG-Q54), `expected_profit_atomic` → `profit` (amount, `null` when not estimated). A shard that no settlement pass has priced has `served_count` `null` (SL-D17). `unfinal` lists the closed shards that are not final, `{id, closing_height, final_height}`, oldest first: nobody can hold one, so they are not rows of `shard`.
 
@@ -1262,7 +1261,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | cache | randomx | a RandomX cache: the 256 MiB a seed's hashes are computed from, held by the node's one hasher | |
 | places | cache | the places the hasher has in use for caches, at most three; a count. The quantity the cap bounds: an upper bound on the cache memory, never a reading of it, since a place reserved for a build or one whose cache is being returned counts | |
 | joined | bond, claim | the epoch the bond joined | |
-| closing | epoch, shard | the epoch's closing height | |
+| closing | epoch, shard | the closing height: under `epoch`, the epoch's close; under `shard`, the block whose archival fold closed it (`null` in the claim source's epoch view: still open at that epoch) | |
 | hashing | template, pow | the bytes proof of work hashes | |
 | next | seed | the next seed | |
 | active | mine | the miner is running | |

@@ -9,8 +9,6 @@
 
 rust/shekyl-archival-retention/src/admission.rs	1	parent_height: u64,
 rust/shekyl-archival-retention/src/bond_duration.rs	1	pub fn from_add(add_settlement_epoch: u64, freeze_height: u64) -> Self {
-rust/shekyl-archival-retention/src/consensus_state.rs	3	close_block_height: u64,
-rust/shekyl-archival-retention/src/consensus_state.rs	1	pub close_block_height: u64,
 rust/shekyl-archival-retention/src/consensus_state.rs	1	pub fn epoch_close_due_at_height(block_height: u64) -> Option<u64> {
 rust/shekyl-archival-retention/src/consensus_state.rs	1	pub fn epoch_close_height(epoch: u64) -> Option<u64> {
 rust/shekyl-archival-retention/src/consensus_state.rs	1	pub fn last_settled_epoch_as_of_parent(parent_height: u64) -> u64 {

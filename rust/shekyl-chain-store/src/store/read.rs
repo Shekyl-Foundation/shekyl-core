@@ -40,8 +40,8 @@
 use core::ops::{Range, RangeInclusive};
 use redb::{Key, ReadOnlyTable, ReadTransaction, TableDefinition, Value};
 use shekyl_chain_rules::{
-    AtHeight, BlockDrawsFloor, Claimable, EpochFloor, Pricing, RecordedWeights,
-    ReleaseJournalFloor, Settling, SlashLogFloor, Tip,
+    AtHeight, BlockDrawsFloor, Claimable, EpochFloor, RecordedWeights, ReleaseJournalFloor,
+    Settling, SlashLogFloor, Tip,
 };
 use shekyl_types::{
     BlockCount, BlockHash, BlockHeight, CurveTreeRoot, GlobalOutputIndex, KeyImage, LongTermWeight,
@@ -54,7 +54,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::archival_snapshot::ArchivalSnapshot;
 use crate::codec::{
     ArchivalLastSlashEpochCell, BlockInfo, BondRecord, CurveTreeState, OutTx, PropertyCell,
-    RMarket, SigmaWorkMilli, SlashLogEntry, TotalBurnedCell, TxOutputIndices,
+    RMarket, ServedCount, SigmaWorkMilli, SlashLogEntry, TotalBurnedCell, TxOutputIndices,
 };
 use crate::ids::TxStorageId;
 use crate::lmdb_order::LmdbHashKey;
@@ -971,7 +971,7 @@ impl ReadSnapshot<'_> {
         &self,
         shard: ShardId,
         epoch: SettlementEpoch,
-        floor: EpochFloor<Pricing>,
+        floor: EpochFloor<Claimable>,
     ) -> Result<Option<RMarket>, StoreError> {
         archival_reads::r_market(&self.txn, shard, epoch, floor)
             .map_err(chain_reads::ReadFault::into_plain)
@@ -985,6 +985,38 @@ impl ReadSnapshot<'_> {
         floor: EpochFloor<Claimable>,
     ) -> Result<Option<SigmaWorkMilli>, StoreError> {
         archival_reads::sigma_work(&self.txn, epoch, floor)
+            .map_err(chain_reads::ReadFault::into_plain)
+    }
+
+    /// The member's count of Served rows at `epoch` (CVP-D2). `None` is a
+    /// persona that was not a market member there, or an epoch not
+    /// settled yet.
+    pub fn market_member(
+        &self,
+        persona: &PCanonicalId,
+        epoch: SettlementEpoch,
+        floor: EpochFloor<Claimable>,
+    ) -> Result<Option<ServedCount>, StoreError> {
+        archival_reads::market_member(&self.txn, persona, epoch, floor)
+            .map_err(chain_reads::ReadFault::into_plain)
+    }
+
+    /// The entire shard-close table in shard order, for comparison with the
+    /// independent block-info fold in settlement audits (CVP-D6).
+    #[cfg(any(test, feature = "settlement-audit"))]
+    pub fn shard_close_rows(&self) -> Result<Vec<(ShardId, BlockHeight)>, StoreError> {
+        archival_reads::shard_close_rows(&self.txn).map_err(chain_reads::ReadFault::into_plain)
+    }
+
+    /// All stored member rows at one epoch, including any orphan a settlement audit must detect.
+    /// This diagnostic scans the retained member table. Claim verification uses point reads.
+    #[cfg(any(test, feature = "settlement-audit"))]
+    pub fn epoch_members(
+        &self,
+        epoch: SettlementEpoch,
+        floor: EpochFloor<Claimable>,
+    ) -> Result<BTreeMap<PCanonicalId, ServedCount>, StoreError> {
+        archival_reads::epoch_members(&self.txn, epoch, floor)
             .map_err(chain_reads::ReadFault::into_plain)
     }
 

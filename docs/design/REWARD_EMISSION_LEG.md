@@ -408,8 +408,8 @@ revert cannot strand a citing emission: all citing emissions sit strictly above
 connecting height `(E+2)·SEB − 1 = h_close(E) + SEB − 1`, and an emission citing `E`
 is valid from connecting height `(E+2)·SEB = h_close(E) + SEB`. The `Σwork` row's
 existence is the citing gate (CEN-J23). The strict bound above stays true and no
-longer binds. The verify re-gathers `E` from its Served settlement rows over the
-universe the pass read
+longer binds. The verifier reads the claimant's frozen member count, Served rows, market counts
+and shard closes for the universe the pass priced
 ([`ARCHIVAL_SETTLEMENT_WRITER.md`](ARCHIVAL_SETTLEMENT_WRITER.md) §15).
 
 **Named reopen (not carried as live fork):** **Claimed-only** denominator — full budget
@@ -765,27 +765,16 @@ voiding pre-slash honest epochs (example and verifier rule in
 
 ### 7.1 Order of checks (consensus)
 
-Apply in order; fail-fast:
+The detailed rule is [CLAIM_VERIFY_PERSONA_VIEW.md §4](CLAIM_VERIFY_PERSONA_VIEW.md).
 
-1. **Structural** — tx type, vin counts, epoch list monotone unique, `|epochs| ≤ 15`;
-   exactly two spends and two outputs, exactly one of them public
-   ([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) SL-D13, `CEN-H22`).
-2. **Bond posture** — record **exists** (join-Market already done); holdings match;
-   `E ≥ E_join + 1` for all claimed epochs.
-3. **Dedup** — for each `E`, `claimed_settlement_epochs.check_and_set(E)` (atomic with
-   block connect).
-4. **Archival work** — recompute `work_P(E)` from state; compare to `work_claim`.
-5. **Economics** — recompute three-channel `reward_P(E)` (§4); compare to `reward_amount_plain`,
-   and require the rewards' sum to equal the public vout plus the fee (the claim pays
-   its fee from the mint, SL-D13).
-6. **Membership-only backing** — §7.2.
-7. **FCMP++ balance** — ordinary RCT balance equation including mint; the two spends
-   (the persona's pair, the backing among them) use the standard key-image path.
+1. Check the transaction shape, bounded and ordered epochs, strictly increasing shard IDs and set credit bits. Check epoch finalization and expiry.
+2. Verify Auth-P against the claim message bound to this transaction and network.
+3. Read the live bond record. Check holdings and reject a previously claimed epoch.
+4. Read the budget, total work and member count for each cited epoch. The entry count must match before reading any entry. Each entry must name a Served settlement. Read its market count and its close height when it belongs to the epoch's closed prefix.
+5. Recompute each scarcity term and the member's work. Compare the claimed reward to its share of the stored total. The sum of rewards must equal the public output plus the fee.
+6. Verify the membership-only backing proof (§7.2) and Auth-B. The ordinary spend proofs and balance equation apply to the fee inputs.
 
-(There is **no admission-threshold step**: gate 7 closed bonds-only — §7.4, §10.2.)
-
-On `pop_block`, reverse **3** (revert dedup bits) and bond mutations from **4–6** in
-block disconnect order (§8).
+Block connect records the claimed epochs atomically. Disconnect restores the previous claimed set.
 
 ### 7.2 Membership-only backing (ordinary transfer, not `C_stake`)
 
