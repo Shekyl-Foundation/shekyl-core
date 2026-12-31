@@ -9,3 +9,11 @@ note: constructor is not visible here due to private fields
    |
    | pub struct StoredTxKey(HeapSecret<TX_KEY_LEN>);
    |                        ^^^^^^^^^^^^^^^^^^^^^^ private field
+help: you might have meant to use an associated function to build this type
+   |
+16 -     StoredTxKey(secret)
+16 +     StoredTxKey::from_opened(_)
+   |
+16 -     StoredTxKey(secret)
+16 +     StoredTxKey::from_seed_for_tests(_)
+   |
