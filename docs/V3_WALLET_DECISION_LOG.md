@@ -8268,7 +8268,7 @@ earlier sends. Moving three or more files instead of two adds a way for a
 move to stop halfway, for a method with no caller (rule 15).
 
 **What moved.** `-29002 WALLET_FILE_EXISTS`'s `data.file` is `keys` or
-`tx-keys`; `wallet` was `save_as`'s.
+`tx-keys`; `wallet` was `save_as`'s (`wallet_rpc.yaml` 0.69.0).
 
 **Reopen** if a wallet program offers moving a wallet: the move then takes
 every name in `COMPANIONS`, as its own design.
