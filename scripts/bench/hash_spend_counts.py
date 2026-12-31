@@ -90,6 +90,37 @@ def native_commitments(depth, inputs, outputs, *, backing=0):
     return residual_and, permutations * POSEIDON_MUL + 2 * nodes
 
 
+def approval_choices(depth, inputs, outputs, m, n, *, backing=0):
+    """Comparable SHA3 costs for one roster and signer subset across the legs."""
+    if not 1 <= m <= n <= POLICY_SEATS:
+        raise ValueError("approval threshold and roster must satisfy 1 <= m <= n <= 5")
+    legs = inputs + backing
+    base = estimate(depth, inputs, outputs, backing=backing, slots=0)[0]
+    # B = tag || V || U || z || W || seat. Old B is already counted twice.
+    handle_bytes = 1 + 32 + 36 + 32 + 32 + 1
+    assert absorbs(handle_bytes) == absorbs(1 + 32 + 36 + 32)
+    # W = H(a) is new. The old approval-message hash pays for X = H(a,T,B).
+    single = base + legs * KECCAK_AND
+    # Public one-hot rows are derived by consensus from the signer bitmap.
+    # Select the appropriate private roster key with n ANDs per output bit.
+    group_slh = estimate(depth, inputs, outputs, backing=backing, slots=m)[0]
+    group_slh += legs * m * n * 384
+    # Additional members compute W, B and X. The main circuit also opens B.
+    group_secret = single + legs * (m - 1) * 4 * KECCAK_AND
+    group_secret += legs * m * n * DIGEST_BITS
+    uniform = estimate(depth, inputs, outputs, backing=backing)[0]
+    return single, group_slh, group_secret, uniform
+
+
+def approval_wire(inputs, outputs, m):
+    """Known wire terms for ordinary same-group spends, before proof frames."""
+    # Class discriminator is common. Visible groups add n, m and bitmap per leg.
+    extra_vs_slh = inputs * 32 * (2 * m - 1)  # extra handles and all responses
+    extra_vs_single = inputs * (3 + 64 * (m - 1))
+    single_room = 148_614 - 5_389 - 96 * inputs - 64 * outputs
+    return extra_vs_slh, extra_vs_single, single_room
+
+
 if __name__ == "__main__":
     capacities = (684, 2**20, 2**32, 2**64 - 1, (38 * 18)**7)
     print("SLH permutations and control AND allowance:", *slh_verifier())
@@ -103,3 +134,10 @@ if __name__ == "__main__":
             native = native_commitments(depth, inputs, outputs, backing=backing)
             print(inputs, outputs, backing, *counts, *native, sep="\t")
     print("\none-active-seat diagnostic at 2^20:", estimate(20, 1, 2, slots=1))
+    print("\nApproval choices at depth 20: inputs, m, n, single, group SLH, "
+          "group secret, uniform, extra bytes vs group SLH, vs single, single room")
+    for inputs in (1, 2):
+        for n in range(1, POLICY_SEATS + 1):
+            for m in range(1, n + 1):
+                print(inputs, m, n, *approval_choices(20, inputs, 2, m, n),
+                      *approval_wire(inputs, 2, m), sep="\t")
