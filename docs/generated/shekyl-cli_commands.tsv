@@ -10,6 +10,8 @@ wallet restore	flag	wallet restore	wallet-restore-height
 wallet password	command		wallet password
 wallet refresh	command		wallet refresh
 wallet rescan	command		wallet rescan
+wallet alarm	command		wallet alarm
+wallet alarm acknowledge	command		wallet alarm acknowledge
 balance	command		balance
 send	command		send
 send	flag	send	priority
@@ -64,8 +66,6 @@ shard fetch	command		shard fetch
 shard fetch	flag	shard fetch	png
 shard fetch	flag	shard fetch	size
 shard alarm	command		shard alarm
-operator alarm	command		operator alarm
-operator alarm acknowledge	command		operator alarm acknowledge
 mine start	command		mine start
 mine stop	command		mine stop
 mine status	command		mine status
