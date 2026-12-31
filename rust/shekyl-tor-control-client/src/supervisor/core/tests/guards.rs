@@ -296,12 +296,16 @@ fn an_expiry_without_a_sleep_is_rotated_on_time() {
 /// An expiry is rounded up to the whole second; a whole second stays as it
 /// is. Red edit: round down in `GuardExpiry::at`, and an expiry a fraction
 /// past a second reads as that second.
+///
+/// The smallest fraction is 100 ns: Windows keeps a `SystemTime` in 100 ns
+/// ticks, and a nanosecond added there is lost, so the time read back is
+/// the whole second.
 #[test]
 fn an_expiry_rounds_up_to_the_whole_second() {
     let second = UNIX_EPOCH + Duration::from_secs(WALL);
     assert_eq!(GuardExpiry::at(second), expiry_at(WALL));
     assert_eq!(
-        GuardExpiry::at(second + Duration::from_nanos(1)),
+        GuardExpiry::at(second + Duration::from_nanos(100)),
         expiry_at(WALL + 1)
     );
     assert_eq!(
