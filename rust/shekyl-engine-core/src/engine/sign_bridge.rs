@@ -14,10 +14,13 @@ use shekyl_bulletproofs::Bulletproof;
 use shekyl_crypto_pq::claim_key::ClaimAnchor;
 use shekyl_crypto_pq::derivation::derive_pqc_public_key;
 use shekyl_crypto_pq::label::sentinel_plaintext;
+use shekyl_crypto_pq::tx_seed_hedge::TxSeedHedgeKey;
 use shekyl_crypto_pq::TxKey;
 use shekyl_curve_tree::WidePath;
 use shekyl_network::NetworkId;
-use shekyl_tx_builder::outputs::{BuildSpendError, BuiltSpend, Payee, Recipient, RecipientKeys};
+use shekyl_tx_builder::outputs::{
+    BuildSpendError, BuiltSpend, HedgedSpendError, Payee, Recipient, RecipientKeys,
+};
 use shekyl_tx_builder::{
     phase1_payload_hashes, prepare_spend_proof, sign_pqc_auths, tx_prefix_hash_from_parts,
     InternalSignFault, OutputInfo, PqcAuth, SignFault, SignedProofs, SpendInput, SpendProofRequest,
@@ -297,6 +300,18 @@ impl From<BuildSpendError> for KeyEngineError {
             BuildSpendError::Extra(_) => Self::Primitive {
                 detail: "tx_extra does not encode",
             },
+            BuildSpendError::GroupNetwork => Self::Primitive {
+                detail: "a group output names a different network than the spend",
+            },
+        }
+    }
+}
+
+impl From<HedgedSpendError> for KeyEngineError {
+    fn from(err: HedgedSpendError) -> Self {
+        match err {
+            HedgedSpendError::Randomness(source) => Self::Randomness(source),
+            HedgedSpendError::Build(source) => source.into(),
         }
     }
 }
@@ -498,6 +513,7 @@ impl SendLayout {
 pub(crate) fn prepare_tx(
     local: &LocalKeys,
     exit: &ExitKeySets,
+    hedge: &TxSeedHedgeKey,
     tx: &TxToSign,
 ) -> Result<PreparedSpend, KeyEngineError> {
     let keys = local.keys();
@@ -534,9 +550,6 @@ pub(crate) fn prepare_tx(
     let fee = priced.fee;
     let change = priced.change;
 
-    // The transaction key: retained for the OUTBOUND proof (WI-RPC-3).
-    let tx_key = TxKey::random()?;
-
     // Each payment's keys, mapped once (the view key to X25519 by
     // `RecipientKeys`); the recipients borrow them.
     let payment_keys = payment_outputs
@@ -568,19 +581,22 @@ pub(crate) fn prepare_tx(
         });
     }
 
-    // The one builder every spend path uses places each output at the
-    // position the key derives (R-24), so the change sits anywhere, and
-    // writes tx_extra: the tx pubkey, every output's KEM ciphertext, and
-    // the `0x07` leaf entries (CEN-I19).
-    let built = BuiltSpend::build(&tx_key, &recipients)?;
-    let built_outputs = built.outputs();
-    let tx_extra = built.extra().to_vec();
-
     let SpendSide {
         spend_inputs,
         key_images,
         pqc_pubkeys,
     } = spend_side(&signer, tx)?;
+
+    // The transaction key and the outputs, from this one recipient list:
+    // its key images in the transaction's order, these payees and amounts,
+    // and the fee (`BuiltSpend::hedged`). The key is retained for the
+    // OUTBOUND proof (WI-RPC-3). The builder places each output at the
+    // position the key derives (R-24), so the change sits anywhere, and
+    // writes tx_extra: the tx pubkey, every output's KEM ciphertext, and
+    // the `0x07` leaf entries (CEN-I19).
+    let (tx_key, built) = BuiltSpend::hedged(hedge, &network_id, &key_images, &recipients, fee)?;
+    let built_outputs = built.outputs();
+    let tx_extra = built.extra().to_vec();
 
     // CT-5c: the real tree context from the assembled paths, used verbatim. The
     // pre-CT-5c synthetic root overwrite (`synthetic_tree_root_from_leaf_chunk`)
@@ -655,14 +671,16 @@ pub(crate) fn authorize_tx(
 /// A whole send in one call, on the caller's thread: [`prepare_tx`], the
 /// prover's half ([`prove_spend`]), the wire, and [`authorize_tx`]. The
 /// in-thread [`LocalKeys`] signs this way, in tests and benches only; the
-/// key owner runs the steps apart, with the proof on the prover.
+/// key owner runs the steps apart, with the proof on the prover. Its seeds
+/// are hedged under the tests' key ([`super::key_actor::test_hedge_key`]).
 #[cfg(any(test, feature = "bench-internals"))]
 pub(crate) fn sign_tx(
     local: &LocalKeys,
     exit: &ExitKeySets,
     tx: &TxToSign,
 ) -> Result<TxSignatures, KeyEngineError> {
-    let PreparedSpend { request, layout } = prepare_tx(local, exit, tx)?;
+    let hedge = super::key_actor::test_hedge_key();
+    let PreparedSpend { request, layout } = prepare_tx(local, exit, &hedge, tx)?;
     let signed = shekyl_tx_builder::prove_spend(request).map_err(|e| builder_refused(&e))?;
     let wire = layout.wire(&signed)?;
     let pqc_auths = authorize_tx(local, exit, tx, &wire)?;
