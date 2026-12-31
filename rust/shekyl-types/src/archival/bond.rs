@@ -435,11 +435,93 @@ impl SigmaWorkMilli {
     }
 }
 
+/// `archival_market_member[(P, E)]` — how many Served settlement rows a
+/// persona the slash pass judged a market member has at the epoch
+/// (`CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D2). The row exists for members
+/// only, so a count is never zero: the absent row is the non-member, and a
+/// stored zero would be a second spelling of it. A persona's Served rows
+/// are for shards it holds, so a count is at most [`MAX_HOLDINGS_SHARDS`]
+/// (CVP-D7). The stored width is `u16`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ServedCount(core::num::NonZeroU16);
+
+// The stored width holds every count the constructor admits.
+const _: () = assert!(MAX_HOLDINGS_SHARDS <= u16::MAX as usize);
+
+/// Why a [`ServedCount`] was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServedCountError {
+    /// Zero: a persona with no Served row has no member row.
+    Zero,
+    /// More than [`MAX_HOLDINGS_SHARDS`].
+    TooMany {
+        /// The count refused.
+        got: u64,
+    },
+}
+
+impl fmt::Display for ServedCountError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Zero => f.write_str("a served count of zero"),
+            Self::TooMany { got } => {
+                write!(f, "a served count of {got} exceeds {MAX_HOLDINGS_SHARDS}")
+            }
+        }
+    }
+}
+
+impl ServedCount {
+    /// A count of `n` Served rows.
+    ///
+    /// # Errors
+    ///
+    /// [`ServedCountError::Zero`] for `0`, [`ServedCountError::TooMany`]
+    /// above [`MAX_HOLDINGS_SHARDS`].
+    pub fn new(n: u64) -> Result<Self, ServedCountError> {
+        let over = ServedCountError::TooMany { got: n };
+        if usize::try_from(n).map_or(true, |n| n > MAX_HOLDINGS_SHARDS) {
+            return Err(over);
+        }
+        let narrow = u16::try_from(n).map_err(|_| over)?;
+        core::num::NonZeroU16::new(narrow)
+            .map(Self)
+            .ok_or(ServedCountError::Zero)
+    }
+
+    /// The count.
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0.get()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::format;
 
-    use super::{ReceiptSignPk, RECEIPT_SIGN_PK_LEN};
+    use super::{
+        ReceiptSignPk, ServedCount, ServedCountError, MAX_HOLDINGS_SHARDS, RECEIPT_SIGN_PK_LEN,
+    };
+
+    /// A served count is one to [`MAX_HOLDINGS_SHARDS`]: zero is the absent
+    /// member row, and a persona is Served on no more shards than it holds.
+    /// Red edits: admit zero; admit one past the maximum.
+    #[test]
+    fn a_served_count_is_one_to_the_holdings_maximum() {
+        let max = u64::try_from(MAX_HOLDINGS_SHARDS).expect("the maximum fits u64");
+        assert_eq!(ServedCount::new(0), Err(ServedCountError::Zero));
+        assert_eq!(ServedCount::new(1).map(ServedCount::get), Ok(1));
+        assert_eq!(ServedCount::new(max).map(|c| u64::from(c.get())), Ok(max));
+        assert_eq!(
+            ServedCount::new(max + 1),
+            Err(ServedCountError::TooMany { got: max + 1 })
+        );
+        assert_eq!(
+            ServedCount::new(u64::MAX),
+            Err(ServedCountError::TooMany { got: u64::MAX })
+        );
+    }
 
     /// Two keys that differ in either half print differently, and two that
     /// share only the encoding's header do not print alike. Red edit: print

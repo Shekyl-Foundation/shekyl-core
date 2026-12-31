@@ -134,7 +134,8 @@ pub use connect::Connected;
 pub use error::{
     AccrualFault, AltCannot, BodyHolderFault, CellFault, DigestFault, DrawRowFault, DrawableFault,
     EdgeFault, EngineError, ErrorClass, HeldRegion, LeafCountFault, LeafDensity, NotSealed,
-    QueueCannot, SettlementFault, SlashFault, StoreCannot, StoreError, StoreInvariant, UndoFault,
+    QueueCannot, SettlementFault, ShardPlacementFault, SlashFault, StoreCannot, StoreError,
+    StoreInvariant, UndoFault,
 };
 pub use halt::ConnectState;
 pub use keyed::{

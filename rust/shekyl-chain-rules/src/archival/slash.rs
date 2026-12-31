@@ -216,8 +216,8 @@ impl super::Transition {
         }
         // The emission gather, over the records as the epoch's slashes
         // left them: a record slashed for `epoch` carries the interval
-        // that opens at `epoch` and is out of its market, and that is the
-        // record a later claim's verify reads back (`close.rs`, `gather`).
+        // that opens at `epoch` and is out of its market. The gather freezes
+        // this membership for later claims on the same branch.
         self.gather(view, epoch)
     }
 

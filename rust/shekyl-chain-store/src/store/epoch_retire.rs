@@ -12,35 +12,32 @@
 //! because a generic walker would hide which shape a table has.
 
 use redb::WriteTransaction;
-use shekyl_chain_rules::{
-    BlockDrawsFloor, Claimable, EpochFloor, Pricing, SettlementSchedule, Settling,
-};
+use shekyl_chain_rules::{BlockDrawsFloor, Claimable, EpochFloor, SettlementSchedule, Settling};
 use shekyl_types::{BlockHeight, SettlementEpoch};
 
 use crate::apply_policy::ArchivalFamily;
 use crate::ids::{IssuedDrawKey, IssuedDrawTuple, SupportIssuedKey, SupportIssuedTuple};
 use crate::schema::{
     ARCHIVAL_BUDGET, ARCHIVAL_DRAWABLE_DIGEST, ARCHIVAL_ISSUED_DIGEST, ARCHIVAL_ISSUED_DRAW,
-    ARCHIVAL_R_MARKET, ARCHIVAL_SETTLEMENT, ARCHIVAL_SIGMA_WORK, ARCHIVAL_SLASH_APPLIED,
-    ARCHIVAL_SUPPORT_ISSUED, ARCHIVAL_SUPPORT_SETTLEMENT,
+    ARCHIVAL_MARKET_MEMBER, ARCHIVAL_R_MARKET, ARCHIVAL_SETTLEMENT, ARCHIVAL_SIGMA_WORK,
+    ARCHIVAL_SLASH_APPLIED, ARCHIVAL_SUPPORT_ISSUED, ARCHIVAL_SUPPORT_SETTLEMENT,
 };
 
 use super::error::{EngineError, StoreError};
 use super::write::WriteBatch;
 
-/// The three per-epoch floors a boundary retires below
+/// The two per-epoch floors a boundary retires below
 /// ([`EpochFloor::at_boundary`]). Each is the family's floor whatever the
 /// session applies: a stubbed family's tables are not opened, and hold no
 /// rows to retire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EpochFloors {
-    /// `archival_sigma_work`, `archival_budget`, `archival_settlement`.
+    /// `archival_sigma_work`, `archival_budget`, `archival_settlement`,
+    /// `archival_market_member`, `archival_r_market`.
     pub claimable: EpochFloor<Claimable>,
     /// `archival_issued_draw`, `archival_issued_digest`,
     /// `archival_drawable_digest`, `archival_slash_applied`.
     pub settling: EpochFloor<Settling>,
-    /// `archival_r_market`.
-    pub pricing: EpochFloor<Pricing>,
     /// `archival_block_draws`. The first retained height, beside the
     /// journal's floor.
     pub draws: BlockDrawsFloor,
@@ -56,7 +53,6 @@ impl EpochFloors {
         Self {
             claimable: EpochFloor::at_boundary(boundary, schedule),
             settling: EpochFloor::at_boundary(boundary, schedule),
-            pricing: EpochFloor::at_boundary(boundary, schedule),
             draws: BlockDrawsFloor::retired_by(
                 schedule.epoch_at_height(boundary.to_raw()),
                 schedule,
@@ -76,8 +72,9 @@ impl WriteBatch<'_, '_> {
     /// retired here (SI-32 refuses one that does not).
     ///
     /// The epoch-keyed tables and the epoch-major issued-draw index lose
-    /// one range. `archival_settlement` and `archival_slash_applied` are
-    /// keyed persona-first and `archival_r_market` shard-first, so their
+    /// one range. `archival_settlement`, `archival_market_member` and
+    /// `archival_slash_applied` are keyed persona-first and
+    /// `archival_r_market` shard-first, so their
     /// retirement walks the table: a cost linear in the rows each family
     /// keeps (its window of epochs), once an epoch.
     pub(super) fn retire_epoch_rows(&self, floors: EpochFloors) -> Result<EpochFloors, StoreError> {
@@ -100,6 +97,20 @@ impl WriteBatch<'_, '_> {
                     .retain(|(_, epoch), _| epoch >= kept)
                     .map_err(EngineError::Storage)?;
             }
+            // Rust-only, so no family governs it (CVP-D2).
+            txn.open_table(ARCHIVAL_MARKET_MEMBER)
+                .map_err(EngineError::Table)?
+                .retain(|(_, epoch), _| epoch >= kept)
+                .map_err(EngineError::Storage)?;
+            // The claim is `R_market`'s furthest reader (CVP-D3), so it
+            // retires with the claim's tables, zeros included, by the same
+            // epoch predicate: the value is never read here.
+            if policy.applies(ArchivalFamily::RMarket) {
+                txn.open_table(ARCHIVAL_R_MARKET)
+                    .map_err(EngineError::Table)?
+                    .retain(|(_, epoch), _| epoch >= kept)
+                    .map_err(EngineError::Storage)?;
+            }
         }
         if let Some(kept) = floors.settling.kept_from() {
             txn.open_table(ARCHIVAL_ISSUED_DRAW)
@@ -117,14 +128,6 @@ impl WriteBatch<'_, '_> {
                 txn.open_table(ARCHIVAL_SLASH_APPLIED)
                     .map_err(EngineError::Table)?
                     .retain(|(_, _, epoch), _| epoch >= kept)
-                    .map_err(EngineError::Storage)?;
-            }
-        }
-        if let Some(kept) = floors.pricing.kept_from().map(SettlementEpoch::to_raw) {
-            if policy.applies(ArchivalFamily::RMarket) {
-                txn.open_table(ARCHIVAL_R_MARKET)
-                    .map_err(EngineError::Table)?
-                    .retain(|(_, epoch), _| epoch >= kept)
                     .map_err(EngineError::Storage)?;
             }
         }

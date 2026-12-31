@@ -4,7 +4,7 @@
 >
 > **Status:** LIVING CONTRACT (spend-path hybrid). Address v2 / SLH-DSA-192s
 > message-signing field: [`design/WALLET_MESSAGE_SIGNING.md`](design/WALLET_MESSAGE_SIGNING.md)
-> SM-R-8 (freeze signed 2026-08-13). This doc remains SoT for spend/ownership
+> SM-R-8 (signed 2026-08-13). Layout provisional under [CMV-Q4](design/CURVE_MARGIN_ROUND.md) from 2026-12-30. The SLH-DSA-192s choice stands. This doc remains SoT for spend/ownership
 > Ed25519 + ML-DSA-65.
 
 ## Purpose

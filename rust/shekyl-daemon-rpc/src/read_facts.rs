@@ -15,8 +15,8 @@
 //! The values are typed chain facts. The handlers own the wire: hex, the
 //! 128-bit triples, the status strings and the refusals.
 
+use shekyl_archival_retention::PersonaEpochView;
 use shekyl_archival_retention::ShardCoverageIn;
-use shekyl_chain_rules::EmissionEpochFacts;
 use shekyl_types::archival::HoldingsKind;
 use shekyl_types::{
     ArchivalLength, BlockHash, BlockHeight, ChainCount, CurveTreeRoot, ExitOutputsHash, KeyImage,
@@ -156,12 +156,8 @@ pub struct ClaimSource {
     pub tip_hash: BlockHash,
     pub current_settled_epoch: SettlementEpoch,
     pub bond: Option<ClaimantBond>,
-    /// Every epoch of the claim window, ascending, as the claim verify's
-    /// own gather reads it (`emission_epoch_facts`, CEN-J23): an epoch its
-    /// citing gate admits — budget, `Σwork` and close height all present —
-    /// carries the snapshot; any other carries none and is unclaimable
-    /// (`SO-D11d`, `SO-D11g`).
-    pub epochs: Vec<EmissionEpochFacts>,
+    /// Unclaimed member epochs in the live claim window, oldest first.
+    pub epochs: Vec<PersonaEpochView>,
 }
 
 /// The coverage list's operands: the shards a join can hold, unranked.

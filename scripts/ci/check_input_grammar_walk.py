@@ -101,7 +101,7 @@ KEYWORD = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 KEYWORD_SURFACES = {"wallet-rpc"}
 # The names that predate the wallet's rename, and how many are left.
 OLD_NAMES_REL = "scripts/ci/wallet_names_before_rename.tsv"
-OLD_NAMES_COUNT = 214
+OLD_NAMES_COUNT = 184
 
 QUALIFIERS = {"max", "min"}
 # Value keywords a parameters cell names that are values, not names.
