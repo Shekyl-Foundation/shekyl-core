@@ -108,6 +108,20 @@ For the arithmetic alternative change the ledger tree alone to Poseidon2 over th
 |---|---:|---:|---:|---:|
 | Byte commitments, approvals and transaction controls | 1,109,770,264 | 2,219,386,228 | 4,439,695,316 | 3,328,963,652 |
 
+A second arithmetic profile uses Poseidon2 throughout the new note relation, including P, A, V, D, C, L, B and N. The approved-message digest remains SHA3 and the private approvals still verify FIPS SHAKE. Pack external byte strings in fixed-length 128-bit limbs. Native digests occupy one field each. Initialize the capacity lane with the fixed function and arity, absorb two words per permutation and zero-fill an unused rate lane. An ordinary leg takes 24 permutations before the marker, outputs or path, including two evaluations of B. A marker takes four, a created output takes four, and a tree node takes one. This is a costed encoding proposal. A production profile would need canonical field serialization, reviewed commitment and keyed-hash instantiations and independent vectors.
+
+| All new commitments in Pallas, nonlinear field constraints only | 1 in, 2 out | 2 in, 2 out | 4 in, 16 out | Emission with backing |
+|---|---:|---:|---:|---:|
+| Depth 10 | 11,060 | 20,200 | 51,920 | 28,380 |
+| Depth 20 | 13,480 | 25,040 | 61,600 | 35,640 |
+| Depth 32 | 16,384 | 30,848 | 73,216 | 44,352 |
+| Depth 64 | 24,128 | 46,336 | 104,192 | 67,584 |
+| Depth 66 | 24,612 | 47,304 | 106,128 | 69,036 |
+
+| All new commitments in Pallas, remaining binary ANDs | 1 in, 2 out | 2 in, 2 out | 4 in, 16 out | Emission with backing |
+|---|---:|---:|---:|---:|
+| Approval digest, private approvals and transaction controls | 1,109,232,664 | 2,218,464,628 | 4,436,930,516 | 3,327,696,452 |
+
 Today the leaf scalar uses cSHAKE256 on the canonical hybrid key followed by scalar reduction. The v2 record uses a separate cSHAKE256 on the canonical key, anchor, little-endian amount and blind. The claim anchor uses the repository's network-name frame. For new-genesis notes none of those old preimages is recomputed in this live circuit. Wallet setup computes the legacy claim anchor and recovery digest outside and binds the latter in A. The new verifier hashes the fresh hybrid key outside and uses only that digest inside. Admitting old leaves would require an explicit conversion relation and different costs.
 
 **Prediction check.** At depth 20 the one-seat diagnostic costs 223,193,448 ANDs for one input and two outputs, within the recorded 150–300 million estimate. The full private-policy shape costs 1,110,543,384. **The per-input forecast missed the proposed uniform shape by at least 3.7×.** The tree accounts for 773,120 ANDs, about 0.35% in the diagnostic and 0.070% in the uniform shape. Both satisfy the below-2% forecast. Size and latency predictions remain untested. They concerned a single proof and must be renewed separately for the two-component wire and full shape before a run.

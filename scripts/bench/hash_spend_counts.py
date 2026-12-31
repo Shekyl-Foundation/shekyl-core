@@ -71,13 +71,35 @@ def estimate(depth, inputs, outputs, *, backing=0, slots=POLICY_SEATS):
     return common_and + tree_and, tree_and, common_and, field_mul
 
 
+def native_commitments(depth, inputs, outputs, *, backing=0):
+    """Use Poseidon2 for all new note/policy/marker hashes; keep FIPS SHAKE."""
+    legs = inputs + backing
+    _, _, common_and, _ = estimate(depth, inputs, outputs, backing=backing)
+    # The approval message and the standardized SLH verifier stay binary.
+    byte_hashes_replaced = (absorbs(1 + 2 + 48 * POLICY_SEATS) + 7) * legs
+    byte_hashes_replaced += inputs + 2 * outputs
+    residual_and = common_and - byte_hashes_replaced * KECCAK_AND
+
+    # Fixed-arity hashes with a domain/length IV and a rate of two fields.
+    # Pack external byte strings into 128-bit limbs. A native digest is one
+    # field. Each number below is an input field count before absorption.
+    leg_arities = (16, 5, 3, 4, 4, 2, 6, 6)  # P,A,D,C,L,V, key B, main B
+    leg_perms = sum((arity + 1) // 2 for arity in leg_arities)
+    nodes = legs * depth
+    permutations = leg_perms * legs + 4 * inputs + 4 * outputs + nodes
+    return residual_and, permutations * POSEIDON_MUL + 2 * nodes
+
+
 if __name__ == "__main__":
     capacities = (684, 2**20, 2**32, 2**64 - 1, (38 * 18)**7)
     print("SLH permutations and control AND allowance:", *slh_verifier())
+    print("Per row: inputs, outputs, backing, SHA3 AND, tree AND, mixed AND, "
+          "mixed field mul, native-commitment AND, native-commitment field mul")
     for leaves in capacities:
         depth = (leaves - 1).bit_length()
         print(f"\nleaves={leaves} binary_depth={depth}")
         for inputs, outputs, backing in [(1, 2, 0), (2, 2, 0), (4, 16, 0), (2, 2, 1)]:
             counts = estimate(depth, inputs, outputs, backing=backing)
-            print(inputs, outputs, backing, *counts, sep="\t")
+            native = native_commitments(depth, inputs, outputs, backing=backing)
+            print(inputs, outputs, backing, *counts, *native, sep="\t")
     print("\none-active-seat diagnostic at 2^20:", estimate(20, 1, 2, slots=1))
