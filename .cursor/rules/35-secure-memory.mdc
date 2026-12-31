@@ -149,10 +149,11 @@ has two parts:
 - **Every binary hardens its process first**, as the first statement of
   `main`, and refuses to start if hardening fails: the core limit is zero
   and, on Linux, the process is not dumpable.
-- **The long-lived secret types own locked storage.** They lock their
-  pages and exclude them from core dumps once, at construction. A caller
-  gets the protection by holding the type, never by calling an OS function
-  itself.
+- **The long-lived secret types are held in locked storage.** Their bytes
+  live in storage that is locked out of swap and excluded from core dumps
+  when it is mapped. A caller gets the protection by holding the type,
+  never by calling an OS function itself. Each repository's own rule names
+  the storage and lists the types.
 
 shekyl-core's implementations of both are core rule
 [`135-secure-memory-core`](https://github.com/Shekyl-Foundation/shekyl-core/blob/dev/.cursor/rules/135-secure-memory-core.mdc).
