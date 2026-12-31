@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+"""Stage 1 straight-line circuit cost model. No external packages or prover."""
+
+KECCAK_AND = 24 * 1600
+DIGEST_BITS = 256
+POLICY_SEATS = 5
+# HorizenLabs' Pallas width-3 Poseidon2, three multiplications per x^5.
+POSEIDON_MUL = (3 * 8 + 56) * 3
+
+
+def absorbs(message_bytes):
+    """SHA3-256 or SHAKE256, short output; include suffix and pad."""
+    return message_bytes // 136 + 1
+
+
+def slh_verifier():
+    """One private FIPS 205 SHAKE-192s verification of a 32-byte message."""
+    n, layers, height, trees, fors_height, chains = 24, 7, 9, 17, 14, 51
+    prefix = n + 32  # PK.seed and the uncompressed address
+    chain_steps = layers * chains * 15
+    path_nodes = trees * fors_height + layers * height
+    permutations = (
+        absorbs(3 * n + 2 + 32)  # R, pk, pure-SLH empty context header, message
+        + trees * absorbs(prefix + n)  # FORS leaf F
+        + path_nodes * absorbs(prefix + 2 * n)  # FORS and XMSS internal H
+        + absorbs(prefix + trees * n)  # compress FORS roots
+        + chain_steps * absorbs(prefix + n)  # fixed work, mask inactive steps
+        + layers * absorbs(prefix + chains * n)  # compress WOTS public keys
+    )
+    # Per WOTS step, select a 192-bit state and compare a digit to a constant.
+    # One conditional swap per authentication level; checksum sums 48 digits
+    # into ten bits with two ANDs per full-adder bit; gate the final root.
+    controls = (chain_steps * (8 * n + 4) + path_nodes * 8 * n
+                + layers * 48 * 10 * 2 + 8 * n)
+    return permutations, controls
+
+
+def estimate(depth, inputs, outputs, *, backing=0, slots=POLICY_SEATS):
+    legs = inputs + backing
+    cert_perms, cert_controls = slh_verifier()
+    # Policy digest over m,n and padded keys, anchor, destination, amount
+    # commitment, outpoint wrapper, marker-key commitment, two join handles,
+    # and role-specific authorization message. The backing leg omits N.
+    roster = absorbs(1 + 2 + 48 * POLICY_SEATS)
+    anchor_and_note = 4  # A, D, C and L
+    key_and_handles = 3  # V and one B opening in each proof
+    approval_message = 1
+    per_leg = roster + anchor_and_note + key_and_handles + approval_message
+    fixed_perms = per_leg * legs + inputs  # one N for each consuming input
+    # Creation proves D and C per output. In both profiles all non-tree
+    # commitments and all SLH calls keep their original SHA3/SHAKE encoding.
+    common_perms = fixed_perms + 2 * outputs + slots * legs * cert_perms
+    # Pairwise key inequality, zero padding, active/threshold/count logic.
+    policy_controls = (POLICY_SEATS * (POLICY_SEATS - 1) // 2 * (384 + 2)
+                       + POLICY_SEATS * (384 + 32) + 64)
+    # 70-bit checked integer sums, including a public adjustment on each side.
+    balance_controls = 2 * 70 * (inputs + outputs + 3)
+    common_and = (common_perms * KECCAK_AND + legs * policy_controls
+                  + legs * slots * cert_controls + balance_controls)
+    nodes = depth * legs
+    tree_and = nodes * (KECCAK_AND + DIGEST_BITS)
+    # Mixed tree lifts a 256-bit leaf by compressing its two 128-bit limbs.
+    # One multiplication per ordered child swap, plus one per direction bit
+    # for Booleanity when represented in the prime field.
+    field_mul = (nodes + legs) * POSEIDON_MUL + 2 * nodes
+    return common_and + tree_and, tree_and, common_and, field_mul
+
+
+if __name__ == "__main__":
+    capacities = (684, 2**20, 2**32, 2**64 - 1, (38 * 18)**7)
+    print("SLH permutations and control AND allowance:", *slh_verifier())
+    for leaves in capacities:
+        depth = (leaves - 1).bit_length()
+        print(f"\nleaves={leaves} binary_depth={depth}")
+        for inputs, outputs, backing in [(1, 2, 0), (2, 2, 0), (4, 16, 0), (2, 2, 1)]:
+            counts = estimate(depth, inputs, outputs, backing=backing)
+            print(inputs, outputs, backing, *counts, sep="\t")
+    print("\none-active-seat diagnostic at 2^20:", estimate(20, 1, 2, slots=1))
