@@ -60,12 +60,15 @@ fn a_synced_node_told_of_its_next_block_is_arriving() {
 }
 
 /// **A run still proving above the next block is a catch-up.** A long
-/// sync's first job is proven and its blocks connect but the last: the
-/// best verified header is the tip's child, and the run's next job is
-/// being proved above it. The node is `Behind`: its proof job has reached
-/// only the next block, and the chain it follows is longer.
+/// sync's first job is proven and its blocks connect but the last, in one
+/// tip event: the best verified header is the tip's child, and the run's
+/// next job is being proved above it. The node is `Behind`: its proof job
+/// has reached only the next block, and the chain it follows is longer.
 ///
-/// Red edit: drop the run test from the line.
+/// Red edits: drop the run test from the line (`Arriving`); select `H*`
+/// on a tip event before the connected headers leave `T` (the 255 blocks
+/// are past the reorg cap from the branch's old base, `H*` falls to the
+/// tip, and the node reads `Synced`).
 #[test]
 fn a_run_proving_above_the_next_block_is_behind() {
     let mut node = Node::synced();

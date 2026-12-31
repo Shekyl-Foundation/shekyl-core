@@ -498,8 +498,7 @@ fn a_body_listing_more_than_a_block_holds_closes_without_a_request() {
 /// `Synced`. It reads `Behind` at no step, which is what flipped the
 /// wire's `synchronized` once a block.
 ///
-/// Red edit: drop the parent test from the one-block line in `state_at`
-/// (`tree.parent` of a block proven by announce must be its parent).
+/// Red edit: return `Behind` for every heavier best header in `state_at`.
 #[test]
 fn an_announced_next_block_is_arriving_and_never_behind() {
     let rules = fixed(1, 64);

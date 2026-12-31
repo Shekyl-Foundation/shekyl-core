@@ -868,8 +868,14 @@ where
             Event::SessionClosed { session } => self.release_session(session),
             Event::Tip { tip } => {
                 let relay = self.relays_tip(main, tip)?;
-                self.observe(main, Some(tip.height))?;
+                // The connected headers leave `T` first, so a branch is
+                // rebased above the new tip before `H*` is selected. Selected
+                // first, a tip event that covers more than the reorg cap of
+                // a branch's blocks finds that branch's fork below the cap,
+                // and `H*` falls to the local tip until the next event: a
+                // catch-up read as on the best chain.
                 self.tree.connected(main, tip.height)?;
+                self.observe(main, Some(tip.height))?;
                 self.prune_served();
                 if relay {
                     out.push(Command::Relay {
