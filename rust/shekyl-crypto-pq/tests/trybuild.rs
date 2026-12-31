@@ -64,6 +64,16 @@ fn an_unencrypted_output_field_cannot_be_constructed_downstream() {
 /// sealed record holds it) and `TxKey::open` opens what was stored: that is
 /// the one door, named in `shekyl_crypto_pq::tx_key`'s docs, and a
 /// fixture cannot close it.
+///
+/// Two of the snapshots carry rustc's `help:` list of associated functions,
+/// so they move when `TxKey` or `StoredTxKey` gains one. Read the new one
+/// before regenerating: `tx_key_has_no_byte_constructor.stderr` lists the
+/// constructors (`TxKey::hedged` joined them), and
+/// `stored_tx_key_cannot_be_literal_constructed.stderr` lists
+/// `StoredTxKey::from_opened`, which is crate-private, and
+/// `StoredTxKey::from_seed_for_tests`, which exists only under the TEST_ONLY
+/// `test-utils` feature this test builds with. A new public constructor in
+/// either list is a new door, a finding against the crate.
 #[test]
 #[ignore = "checks its fixtures over the crate's whole dependency tree, ~19 min cold; run nightly by trybuild-ignored"]
 fn a_transaction_key_cannot_be_made_from_bytes_downstream() {
