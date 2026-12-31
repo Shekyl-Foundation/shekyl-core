@@ -1,10 +1,12 @@
 # The emission claim verified over a persona-sized view
 
-**Status:** Implementation in PR #2132. The validator, store, claim-source
-RPC, wallet and forge use the claimant's member view. The PR carries the
-post-settlement audit, branch tests and small-chain trace. Hosted trace
-publication and replay at the accepted consensus revision remain merge
-requirements. Rick ruled CVP-Q4 and CVP-Q5 on 2026-12-30 (§9). He
+**Status:** IMPLEMENTED on `dev` (#2132, merged 2026-12-31). The
+validator, store, claim-source RPC, wallet and forge use the claimant's
+member view. The post-settlement audit, branch tests and small-chain trace
+landed with it. The three hosted chains carry its rows, were published at
+`2e82511ac7` and replay on `dev` (§5.1). Open residue: CVP-Q4's
+floor-device measurement and the `closing_height` wire rename (FOLLOWUPS).
+Rick ruled CVP-Q4 and CVP-Q5 on 2026-12-30 (§9). He
 approved the direction on 2026-12-26 with five changes (member rows only, entries strictly increasing, the check
 order, the settling block's cost, the per-height length's retention),
 provided it stays in step with `STAKING_SERVICE.md` (§10). Revised
@@ -563,6 +565,28 @@ different slash. The member, `R_market` and `Σwork` rows follow the
 branch. A second pops the block that closed a shard and reconnects a
 branch that closes it at another height; the close row follows, and the
 `shards_closed_by` walk agrees with the new branch.
+
+### 5.1 The hosted chains replay on `dev` — RECORDED 2026-12-31
+
+The three hosted chains were forged and published at `2e82511ac7`, with
+the settlement and shard-close rows. Each was pulled by its pin in
+`hosted.toml` and replayed on `dev` at `6027b4b5b7` with
+`shekyl-chain-replay replay`, under the schedule its manifest records:
+every block under the production proof of work, the production validator
+and connect, held to the pinned trace.
+
+| Chain | Pin (digest, publish run) | Schedule (epoch, reorg cap) | Replay on `6027b4b5b7` |
+|---|---|---|---|
+| shard-fill | `0b77c5ee…a3b4`, [run 52873231604](https://github.com/Shekyl-Foundation/shekyl-test-chains/actions/runs/52873231604) | 100, 50 | 982 blocks connected; the tables digest matched at all 3 indexed events; the checkpoint after height 981 and all 19 final archival rows matched |
+| Chain L | `7b47b46f…74ce`, [run 52873263934](https://github.com/Shekyl-Foundation/shekyl-test-chains/actions/runs/52873263934) | 300, 10 | 5,213 blocks connected, 31 demoted across five switches; the tables digest matched at all 29 indexed events; the checkpoint after height 5,181 and all 240 final archival rows matched |
+| Chain M | `95974cd6…a904`, [run 52900124918](https://github.com/Shekyl-Foundation/shekyl-test-chains/actions/runs/52900124918) | 200, 10 | 1,125 blocks connected; the tables digest matched at all 65 indexed events; the checkpoint after height 1,124 and all 433 final archival rows matched |
+
+Chain M's corpus is the one pinned before #2132 (at `2dc94782c2`), byte
+for byte; only its trace and manifest changed. That earlier trace no
+longer replays: the same corpus on `6027b4b5b7` diverged from it at all
+65 indexed events, first after record 343 (`shard-0-closed`), while the
+checkpoint after height 1,124 and the 433 final archival rows still
+matched. The rows #2132 adds are what moved the tables digest.
 
 ## 6. What goes, and what stays
 
