@@ -313,7 +313,7 @@ The guard sets were read just before (23:58Z) and after (00:05Z).
   host reachable from outside logged no outbound session hiding its
   address and held its own send until Tor carried its traffic again, and
   the same host was out of reach of the operator's watchers for about two
-  minutes. Its capture ran on. Its sync logged "stalled" seven times
+  minutes. Its capture ran on. Its sync logged "stalled" eight times
   from 08:47Z to 11:17Z; the stuck-node watcher, reading every node each
   30 s, flagged none.
 - No packet was dropped, no capture ended or left a hole, every guard set
@@ -322,13 +322,91 @@ The guard sets were read just before (23:58Z) and after (00:05Z).
 - The liveness watcher stopped at its first fault, 08:35Z, and was not
   started again until 18:07Z; the stuck-node watcher ran throughout. The
   cycle reports due at 2026-12-30 08:00Z, 16:00Z and 2026-12-31 00:00Z,
-  08:00Z and 16:00Z were sent late, at 2026-12-31 18:15Z.
+  08:00Z and 16:00Z were sent late, at about 2026-12-31 19:12Z.
 
 **Set 2026-12-31 18:13Z, ahead of the end (Rick):** at 2027-01-01
 00:00:00Z each measuring host stops its send loop, then the capture's
 `tcpdump`, then `capture.py`, so the last capture file closes whole
 (`shekyl-dev` `30b5fca5`, `ba_t58/end.sh`). The node, its wallet and Tor
 run on until the undo.
+
+**Corrected 2026-12-31, during the run:** the "stalled" lines after the
+Tor loss are eight, not seven as first written, and the late cycle
+reports went at about 19:12Z, not 18:15Z.
+
+**Read 2026-12-31, during the run, before any figure of its texture
+(Rick): why the measuring nodes reach no other measuring node over Tor
+since the swap.** The likely cause Rick named holds in the logs; nothing
+was changed. Each node has a new onion address at every start. Below 48
+white addresses a node discloses none unless `--p2p-disclose-early` runs,
+and that ends 24 hours after the node starts.
+- The four load nodes run with `p2p-disclose-early=true` (their
+  effective-configuration line). Each started once, at 2026-12-29
+  13:15:50Z to 13:15:57Z, and none was started again, so their span ran
+  out at 2026-12-30 13:15:50Z to 13:15:57Z, before the swap. They log at
+  `warn`, with only `daemon` at `info`, so the line that marks the end is
+  not in their logs; the time is the start plus the span
+  (`P2P_DISCLOSE_EARLY_SPAN_NANOS`).
+- The measuring nodes logged the flag on at each start, and the end of
+  the span from their 2026-12-30 00:00Z start at 2026-12-31 00:00:06Z to
+  00:00:24Z, for Tor and for clearnet. The swap started them again at
+  00:03:55Z to 00:03:58Z with the flag on, and each published its new
+  onion address at 00:04:02Z to 00:04:06Z.
+- Since the swap, each measuring node's log and data directory hold its
+  own new onion address and none of the other three. Each load node's
+  data directory holds all four; with its span over, it discloses an
+  address only once it holds 48 white ones, and none reached a measuring
+  node. A measuring node is started
+  with the four load nodes' onion addresses only, so after the swap it
+  has no way to learn another measuring node's.
+
+**Ruled 2026-12-31, before any figure of the run's texture was read
+(Rick): how the halves are compared.** The two halves differ in more
+than the build: through the first 24 hours each measuring node held 7
+Tor sessions out, 7 in and 21 peers in all; since the swap, 4, 4 and 15.
+So paced is compared with unpaced inside each half, where both builds
+have the same peer counts, and the two differences are averaged. Both
+halves are reported beside the average, each with its Tor sessions and
+peers. One half is never compared with the other as if only the build had
+changed.
+
+**Ruled 2026-12-31, before any figure of the run's texture was read
+(Rick): the Tor loss from 08:33Z.** The results are given twice: with
+every send, and without the sends due from 2026-12-31 08:33:00Z until that
+host's Tor carried its traffic again. Each host's end is its first "Tor is
+carrying this node's traffic" line after the loss: the host reachable
+from outside 08:38:24Z, the floor device 08:37:27Z, and the other two
+08:37:29Z and 08:37:26Z. All of it lies in the second half's 08:00Z
+`idle` step. One of those two, after Tor was back, held its own send again
+from 08:41:47Z to 08:46:40Z because its origin's pin was spent until the
+epoch ended, and logged "Tor is carrying" a second time at 08:46:40Z;
+whether that hold is in the window is asked of Rick.
+
+**Read 2026-12-31, during the run (Rick): the eight "stalled" lines
+against the blocks.** All eight are on the host reachable from outside,
+for heights 1374, 1375, 1410, 1414, 1417, 1432, 1437 and 1445. Each line
+came 10 to 66 s after its block's timestamp. On the tap, each block's
+announcement reached the node from two or three peers about 1 s before
+the line; the node sent one one-cell `block_relay` request and was
+receiving its reply, 16 to 73 KB (by its size most likely the block's
+missing transactions), when the line was written; and 1.3 to 2.2 s after
+the line it announced the block to its own peers, so it had connected
+it. Each stall lasted about 2 s and ended without any action. They match
+neither fix the build lacks:
+- not #2145, whose stall is permanent and whose dropped request logs "a
+  body request was planned with no place: not sent": no measuring node
+  logged that line in the run, and each of these ended in seconds;
+- not #2158, whose block waits about 1,024 s on one silent announcer:
+  here two or three peers announced each block and it came within about
+  2 s.
+The build counts the node as stalled when it is behind and has nothing in
+flight that it tracks; the fetch of a block's missing transactions seems
+not to be among those, so the line marks that fetch. This is read from
+the timing, not from the code path. The sync logs its stalls' ends at
+`info`, below these nodes' level, so the end of each is read from the
+tap. The other measuring nodes logged no "stalled" line after the loss;
+two logged some in the 41 minutes after the swap (00:04Z to 00:44Z),
+which were not read against the tap.
 
 **The rehearsal, added 2026-12-28 in the warm-up, before any figure was
 read.** Each measuring host runs the capture and the send loop as at the
