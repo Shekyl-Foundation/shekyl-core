@@ -128,6 +128,7 @@ harness = [
 # and integration test are the forge. No build that ships has the driver,
 # so no build that ships is a second producer.
 forge = [
+    "shekyl-chain-store/settlement-audit",
     "pipeline",
     # The bundle producer's task, and its ring's draws from the forge's plan
     # (CHAIN_FORGE.md §4, the producer audit).
@@ -368,6 +369,8 @@ curve25519-dalek = { version = "4", default-features = false, features = ["alloc
 zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The scenario verifies the committed rows after settling a block (CVP-D6).
+shekyl-chain-store = { path = "../shekyl-chain-store", features = ["settlement-audit"] }
 # A test's log capture, whichever thread reaches a line first.
 shekyl-test-log = { path = "../shekyl-test-log" }
 sha2 = { workspace = true }

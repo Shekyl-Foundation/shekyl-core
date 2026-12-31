@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! `operator_alarm` and `operator_alarm_acknowledge` over HTTP (OA-1): the
+//! `wallet_alarm` and `wallet_alarm_acknowledge` over HTTP (OA-1): the
 //! wallet's own board, read and acknowledged through the server a client
 //! talks to.
 //!
@@ -130,7 +130,7 @@ async fn an_unchecked_wallet_reads_every_row_not_checked() {
     let state = state(&dir, AuthConfig::Disabled);
     open_wallet(&state).await;
 
-    let reply = rpc(&state, "operator_alarm", json!({})).await;
+    let reply = rpc(&state, "wallet_alarm", json!({})).await;
     let rows = reply["conditions"].as_array().expect("conditions");
     assert_eq!(
         rows.len(),
@@ -159,7 +159,7 @@ async fn an_unchecked_wallet_reads_every_row_not_checked() {
 /// until it is acknowledged by its own incident; acknowledging another
 /// incident changes nothing, and a second acknowledgment is harmless. Red
 /// edit: have `clear` drop a `LatchedRederived` alarm, or have
-/// `operator_alarm_acknowledge` ignore the incident it names.
+/// `wallet_alarm_acknowledge` ignore the incident it names.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_latched_fault_stays_until_its_incident_is_acknowledged() {
     let dir = TempDir::new().unwrap();
@@ -167,14 +167,14 @@ async fn a_latched_fault_stays_until_its_incident_is_acknowledged() {
     let alarms = open_wallet(&state).await;
 
     apply_pending_outcomes(&alarms, 1, 0);
-    let live = rpc(&state, "operator_alarm", json!({})).await;
+    let live = rpc(&state, "wallet_alarm", json!({})).await;
     let incident = row(&live, "pending-funds-integrity")["fault"]["incident"]
         .as_u64()
         .expect("a live fault names its incident");
 
     // The condition clears; the damage stands.
     apply_pending_outcomes(&alarms, 0, 0);
-    let cleared = rpc(&state, "operator_alarm", json!({})).await;
+    let cleared = rpc(&state, "wallet_alarm", json!({})).await;
     assert_eq!(
         row(&cleared, "pending-funds-integrity")["fault"],
         Value::Null
@@ -184,19 +184,19 @@ async fn a_latched_fault_stays_until_its_incident_is_acknowledged() {
         json!([{
             "incident": incident,
             "condition": "pending-funds-integrity",
-            "alarm": {"reservation-spent-elsewhere": {"record_count": 1, "held_count": 0}},
+            "problem": {"reservation-spent-elsewhere": {"record_count": 1, "held_count": 0}},
         }]),
     );
 
     let other = rpc(
         &state,
-        "operator_alarm_acknowledge",
+        "wallet_alarm_acknowledge",
         json!({ "incident": incident + 1 }),
     )
     .await;
     assert_eq!(other, json!({"acknowledged": false}));
     assert_eq!(
-        rpc(&state, "operator_alarm", json!({})).await["unacknowledged"]
+        rpc(&state, "wallet_alarm", json!({})).await["unacknowledged"]
             .as_array()
             .map(Vec::len),
         Some(1),
@@ -205,19 +205,19 @@ async fn a_latched_fault_stays_until_its_incident_is_acknowledged() {
 
     let acknowledged = rpc(
         &state,
-        "operator_alarm_acknowledge",
+        "wallet_alarm_acknowledge",
         json!({ "incident": incident }),
     )
     .await;
     assert_eq!(acknowledged, json!({"acknowledged": true}));
     assert_eq!(
-        rpc(&state, "operator_alarm", json!({})).await["unacknowledged"],
+        rpc(&state, "wallet_alarm", json!({})).await["unacknowledged"],
         json!([])
     );
     assert_eq!(
         rpc(
             &state,
-            "operator_alarm_acknowledge",
+            "wallet_alarm_acknowledge",
             json!({ "incident": incident })
         )
         .await,
@@ -245,7 +245,7 @@ async fn an_episode_that_flaps_between_reads_leaves_nothing() {
     );
     apply_chain_progress(&alarms, ChainProgressObservation::Advancing);
 
-    let reply = rpc(&state, "operator_alarm", json!({})).await;
+    let reply = rpc(&state, "wallet_alarm", json!({})).await;
     assert_eq!(
         row(&reply, "chain-progress")["arming"],
         json!({"armed": null})
@@ -266,7 +266,7 @@ async fn a_check_that_died_reads_check_stopped() {
     apply_chain_progress(&alarms, ChainProgressObservation::Advancing);
     assert_eq!(
         row(
-            &rpc(&state, "operator_alarm", json!({})).await,
+            &rpc(&state, "wallet_alarm", json!({})).await,
             "chain-progress"
         )["arming"],
         json!({"armed": null})
@@ -275,7 +275,7 @@ async fn a_check_that_died_reads_check_stopped() {
 
     assert_eq!(
         row(
-            &rpc(&state, "operator_alarm", json!({})).await,
+            &rpc(&state, "wallet_alarm", json!({})).await,
             "chain-progress"
         )["arming"],
         json!({"disarmed": "check-stopped"})
@@ -284,8 +284,8 @@ async fn a_check_that_died_reads_check_stopped() {
 
 /// A caller without the wallet RPC's credential gets no board: the request
 /// is refused before dispatch, and the reply carries no row. The credential
-/// is the grant (`operator_alarm.rs`, "Who may read it"). Red edit: route
-/// `operator_alarm` ahead of the authentication layer.
+/// is the grant (`wallet_alarm.rs`, "Who may read it"). Red edit: route
+/// `wallet_alarm` ahead of the authentication layer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_caller_without_the_credential_gets_no_board() {
     let dir = TempDir::new().unwrap();
@@ -293,7 +293,7 @@ async fn a_caller_without_the_credential_gets_no_board() {
         &dir,
         AuthConfig::Basic(BasicCredential::new("operator", "secret").expect("credential")),
     );
-    let (status, reply) = post(state, None, "operator_alarm", json!({})).await;
+    let (status, reply) = post(state, None, "wallet_alarm", json!({})).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(
         !reply.to_string().contains("conditions"),

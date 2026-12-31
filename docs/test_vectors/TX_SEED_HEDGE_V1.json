@@ -53,7 +53,7 @@
       "network": "testnet",
       "master_seed_hex": "c8cbced1d4d7dadde0e3e6e9eceff2f5f8fbfe0104070a0d101316191c1f2225282b2e3134373a3d404346494c4f5255585b5e6164676a6d707376797c7f8285",
       "hedge_key_hex": "462912ced8b2b1647800344ab9759d4bb493e4d4201e9137db04adda5dafb448",
-      "network_id_hex": "97b9e07965db217ff3b0f12e997b073e",
+      "network_id_hex": "699b7f5281496fa94c48367d03158c62",
       "key_images_hex": [
         "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
       ],
@@ -68,15 +68,15 @@
         }
       ],
       "fee": 0,
-      "intent_hex": "ee2ff49f42b2cd61477dc150570fc7cba63e9cd30ee9c9c00cac6bdeb916c4f9",
+      "intent_hex": "2ba20cf8f73fd1843499a313a24c83707f694fd7934614a6923dc529636b15f7",
       "fresh_hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-      "seed_hex": "d80b03ee5121f8f1d5138584b00e622e5502ae2c1fd16fa27f3b18780402e0a5"
+      "seed_hex": "9446489b1aa8e65c1fde84b6d71ef2a523b8f293fa805f207969dfb32e6c8d4a"
     },
     {
       "network": "mainnet",
       "master_seed_hex": "4d58636e79848f9aa5b0bbc6d1dce7f2fd08131e29343f4a55606b76818c97a2adb8c3ced9e4effa05101b26313c47525d68737e89949faab5c0cbd6e1ecf702",
       "hedge_key_hex": "091aa23aec1c0c824897593530de9a9488cc1c270c69ba4b5bd9c0a040cbc7fb",
-      "network_id_hex": "3eb6750ef7908cc495f0ca435fe41b9d",
+      "network_id_hex": "93c4cb52e431c3e02de6d5c6e8764565",
       "key_images_hex": [
         "000306090c0f1215181b1e2124272a2d303336393c3f4245484b4e5154575a5d",
         "0104070a0d101316191c1f2225282b2e3134373a3d404346494c4f5255585b5e",
@@ -98,9 +98,9 @@
         }
       ],
       "fee": 123456,
-      "intent_hex": "4f18862d97ede7a5fbbd8a7b132170cd0f17df3e9509804470b7c331c7b59dfd",
+      "intent_hex": "b3c2da08857fb00c10ea7b21267518fee1e8ec639558e918151ef3d93d831813",
       "fresh_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-      "seed_hex": "6774ff577e685f226b89c760ab5da59f2f7f0c16ec49248c250a7964632dfa98"
+      "seed_hex": "f629954297cea85752eb3161da9076cf759af33368161cedc305629259a85a0e"
     }
   ],
   "persona_vectors": [

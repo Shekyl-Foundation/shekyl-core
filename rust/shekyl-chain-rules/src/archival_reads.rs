@@ -24,22 +24,11 @@
 ///   is [`crate::DrawableEpoch::empty`]'s digest for the epoch asked. The store
 ///   answers `None` for a height or an epoch never written, and that
 ///   absence is the hole.
-/// * `archival_reads!(empty, r_market from <path>, sigma_work from <path>,
-///   budget from <path>, slash_watermark from <path>)`
-///   — `empty`, except that four reads answer from `self.<path>`:
-///   `r_market` from a `BTreeMap<(ShardId, SettlementEpoch), RMarket>` of
-///   planted prices, `sigma_work` and `budget` each from
-///   a map keyed by epoch, and `last_settled_slash_epoch` from an
-///   `Option<SettlementEpoch>`. The archival reads a no-bonds view may
-///   plant: CEN-J15's accept needs a shard priced at the slash watermark,
-///   CEN-J25's refusal an epoch that is closed and settled, CEN-J23's a
-///   closed epoch that is not yet settled, and no driven chain in the tree
-///   reaches any of them (`rules/tx_bond.rs`, J15's witness note;
-///   `rules/tx_emission_against.rs`). These are settled values the close
-///   and the slash pass wrote, not records, so planting them tests no
-///   construction. An absent key stays `None`. `block_draws`
-///   and `drawable_digest` are `empty`'s: this view has no bond history
-///   either, so it records the same zero row and the same empty digest.
+/// * `archival_reads!(mock chain)` — the harness's planted claim, shard-close, price,
+///   budget, total and watermark rows. Other archival reads have the empty policy.
+/// * `archival_reads!(empty, shard_close_row from <path>, r_market from <path>,
+///   sigma_work from <path>, budget from <path>, slash_watermark from <path>)`
+///   reads only those five planted values.
 /// * `archival_reads!(fault <expr>)` — every read returns `Err(<expr>)`.
 ///   The expression is pasted into each method, so it is a unit constructor
 ///   or another value that is cheap to repeat.
@@ -56,14 +45,18 @@ macro_rules! archival_reads {
     };
     (
         empty,
+        shard_close_row from $($closes:ident).+,
         r_market from $($price:ident).+,
         sigma_work from $($sigma:ident).+,
         budget from $($budget:ident).+,
         slash_watermark from $($mark:ident).+
     ) => {
         $crate::archival_reads!(
-            @methods {planted $($price).+ ; $($sigma).+ ; $($budget).+ ; $($mark).+}
+            @methods {planted $($closes).+ ; $($price).+ ; $($sigma).+ ; $($budget).+ ; $($mark).+}
         );
+    };
+    (mock $chain:ident) => {
+        $crate::archival_reads!(@methods {mock $chain});
     };
     (fault $err:expr) => {
         $crate::archival_reads!(@methods {fault $err});
@@ -99,11 +92,22 @@ macro_rules! archival_reads {
             (::std::vec::Vec<shekyl_types::archival::SlashLogEntry>);
             (persona, height, floor);
             (::std::vec::Vec::new()));
+        $crate::archival_reads!(@emit $policy; shard_close_row;
+            (shard: shekyl_types::ShardId);
+            (::core::option::Option<shekyl_types::BlockHeight>);
+            (shard);
+            (::core::option::Option::None));
+        $crate::archival_reads!(@emit $policy; market_member;
+            (persona: &shekyl_types::PCanonicalId, epoch: shekyl_types::SettlementEpoch,
+             floor: $crate::EpochFloor<$crate::Claimable>);
+            (::core::option::Option<shekyl_types::archival::ServedCount>);
+            (persona, epoch, floor);
+            (::core::option::Option::None));
         $crate::archival_reads!(@emit $policy; r_market;
             (
                 shard: shekyl_types::ShardId,
                 epoch: shekyl_types::SettlementEpoch,
-                floor: $crate::EpochFloor<$crate::Pricing>
+                floor: $crate::EpochFloor<$crate::Claimable>
             );
             (::core::option::Option<shekyl_types::archival::RMarket>);
             (shard, epoch, floor);
@@ -250,6 +254,37 @@ macro_rules! archival_reads {
             ::core::result::Result::Ok($empty)
         }
     };
+    (@emit {mock $chain:ident}; bond_record; ($($params:tt)*); ($ok:ty); ($persona:expr); ($empty:expr)) => {
+        fn bond_record(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
+            Ok(self.$chain.bonds.get($persona).cloned())
+        }
+    };
+    (@emit {mock $chain:ident}; bond_records; ($($params:tt)*); ($ok:ty); (); ($empty:expr)) => {
+        fn bond_records(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
+            Ok(self.$chain.bonds.iter().map(|(&id, record)| (id, record.clone())).collect())
+        }
+    };
+    (@emit {mock $chain:ident}; market_member; ($($params:tt)*); ($ok:ty); ($persona:expr, $epoch:expr, $floor:expr); ($empty:expr)) => {
+        fn market_member(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
+            $crate::archival_reads!(@touch $floor);
+            Ok(self.$chain.members.get(&(*$persona, $epoch)).copied())
+        }
+    };
+    (@emit {mock $chain:ident}; settlement_row; ($($params:tt)*); ($ok:ty); ($persona:expr, $shard:expr, $epoch:expr, $floor:expr); ($empty:expr)) => {
+        fn settlement_row(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
+            $crate::archival_reads!(@touch $floor);
+            Ok(self.$chain.settlements.get(&(*$persona, $epoch)).and_then(|rows| rows.get(&$shard)).copied())
+        }
+    };
+    (@emit {mock $chain:ident}; served_at; ($($params:tt)*); ($ok:ty); ($persona:expr, $epochs:expr, $floor:expr); ($empty:expr)) => {
+        fn served_at(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
+            $crate::archival_reads!(@touch $floor);
+            Ok(self.$chain.served_rows($persona, $epochs))
+        }
+    };
+    (@emit {mock $chain:ident}; $name:ident; $($rest:tt)*) => {
+        $crate::archival_reads!(@emit {planted $chain.shard_closes ; $chain.r_market ; $chain.sigma_works ; $chain.budgets ; $chain.slash_watermark}; $name; $($rest)*);
+    };
     // Planted rows are values the close and the slash pass wrote. The
     // floor is the store's to compare, and a planted view keeps every row
     // it was given, so these arms `@touch` the floor and read their map.
@@ -258,30 +293,35 @@ macro_rules! archival_reads {
     // `sigma_work` and `budget` are those maps, and an absent key stays
     // `None`. `last_settled_slash_epoch` reads its field. Every other
     // archival read is `empty`'s.
-    (@emit {planted $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; r_market; ($($params:tt)*); ($ok:ty); ($shard:expr, $epoch:expr, $floor:expr); ($empty:expr)) => {
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; shard_close_row; ($($params:tt)*); ($ok:ty); ($shard:expr); ($empty:expr)) => {
+        fn shard_close_row(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
+            Ok(self.$($closes).+.get(&$shard).copied())
+        }
+    };
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; r_market; ($($params:tt)*); ($ok:ty); ($shard:expr, $epoch:expr, $floor:expr); ($empty:expr)) => {
         fn r_market(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
             $crate::archival_reads!(@touch $floor);
             ::core::result::Result::Ok(self.$($price).+.get(&($shard, $epoch)).copied())
         }
     };
-    (@emit {planted $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; sigma_work; ($($params:tt)*); ($ok:ty); ($epoch:expr, $floor:expr); ($empty:expr)) => {
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; sigma_work; ($($params:tt)*); ($ok:ty); ($epoch:expr, $floor:expr); ($empty:expr)) => {
         fn sigma_work(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
             $crate::archival_reads!(@touch $floor);
             ::core::result::Result::Ok(self.$($sigma).+.get(&$epoch).copied())
         }
     };
-    (@emit {planted $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; budget; ($($params:tt)*); ($ok:ty); ($epoch:expr, $floor:expr); ($empty:expr)) => {
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; budget; ($($params:tt)*); ($ok:ty); ($epoch:expr, $floor:expr); ($empty:expr)) => {
         fn budget(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
             $crate::archival_reads!(@touch $floor);
             ::core::result::Result::Ok(self.$($budget).+.get(&$epoch).copied())
         }
     };
-    (@emit {planted $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; last_settled_slash_epoch; ($($params:tt)*); ($ok:ty); ($($arg:expr),*); ($empty:expr)) => {
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; last_settled_slash_epoch; ($($params:tt)*); ($ok:ty); ($($arg:expr),*); ($empty:expr)) => {
         fn last_settled_slash_epoch(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
             ::core::result::Result::Ok(self.$($mark).+)
         }
     };
-    (@emit {planted $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; drawable_digest; ($($params:tt)*); ($ok:ty); ($epoch:expr, $floor:expr); ($empty:expr)) => {
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; drawable_digest; ($($params:tt)*); ($ok:ty); ($epoch:expr, $floor:expr); ($empty:expr)) => {
         $crate::archival_reads!(@empty_digest ($($params)*); $ok; $epoch; $floor);
     };
     (@empty_digest ($($params:tt)*); $ok:ty; $epoch:expr; $floor:expr) => {
@@ -292,7 +332,7 @@ macro_rules! archival_reads {
             ))
         }
     };
-    (@emit {planted $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; $name:ident; ($($params:tt)*); ($ok:ty); ($($arg:expr),*); ($empty:expr)) => {
+    (@emit {planted $($closes:ident).+ ; $($price:ident).+ ; $($sigma:ident).+ ; $($budget:ident).+ ; $($mark:ident).+}; $name:ident; ($($params:tt)*); ($ok:ty); ($($arg:expr),*); ($empty:expr)) => {
         fn $name(&self, $($params)*) -> ::core::result::Result<$ok, Self::Fault> {
             $crate::archival_reads!(@touch $($arg),*);
             ::core::result::Result::Ok($empty)

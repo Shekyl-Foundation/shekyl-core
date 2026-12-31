@@ -16,28 +16,35 @@ claim you have to take on trust. See [Reproducing genesis](#3-reproducing-genesi
 |---|---|
 | Recipients per network | 11: five founders and six Foundation seed nodes (regtest: five test wallets) |
 | Founder allocation each | 20,000 SKL (`20,000,000,000,000` atomic) |
-| Seed-node allocation each | 60 SKL (`60,000,000,000` atomic) on mainnet, stagenet and testnet |
-| Total at genesis | 100,360 SKL on mainnet, stagenet and testnet (`100,360,000,000,000` atomic); regtest 100,000 SKL (`100,000,000,000,000` atomic) |
-| Share of the 2^32 supply ceiling | 0.002337% on mainnet, stagenet and testnet |
-| Foundation allocation | the seed nodes' 360 SKL on mainnet, stagenet and testnet, for their archival bonds; nothing else |
+| Seed-node allocation each | 120 SKL (`120,000,000,000` atomic) on mainnet, stagenet and testnet |
+| Total at genesis | 100,720 SKL on mainnet, stagenet and testnet (`100,720,000,000,000` atomic); regtest 100,000 SKL (`100,000,000,000,000` atomic) |
+| Share of the 2^32 supply ceiling | 0.002345% on mainnet, stagenet and testnet |
+| Foundation allocation | the seed nodes' 720 SKL on mainnet, stagenet and testnet, for their archival bonds; nothing else |
 | Premine beyond the above | none |
 
 Amounts are in **SKL**, the abbreviation for the coin; its name is Shekyl.
 Genesis is the only block whose contents are not earned
 by proof of work, and it is deliberately small and public. The five founder
 allocations are identical; there is no tiered or preferential distribution
-among them. Each Foundation seed node on mainnet, stagenet and testnet receives 60 SKL so that it can post
+among them. Each Foundation seed node on mainnet, stagenet and testnet receives 120 SKL so that it can post
 a CompleteTree archival bond from its first blocks: a daemon discards a
 shard's transaction bodies two epochs after the shard closes, and the
 chain's earliest history survives only if an archival server holds it from
 the start (`GENESIS_TRANSPARENCY.md` §5). On mainnet, stagenet and testnet,
-the remaining 99.997663% of all SKL that will ever exist must be mined.
+the remaining 99.997655% of all SKL that will ever exist must be mined.
 
 Genesis outputs carry **cleartext amounts** (CT type Null) — unlike every
 later transaction, they are not confidential. That is intentional: the
 founding allocation is auditable by anyone, forever. Once spent, these
 outputs receive exactly the same FCMP++ membership privacy as any other
 output; the transparency is scoped to the allocation itself.
+
+At `dev` commit `578575746f`, the wallet priced a clean complete-tree post
+with one funding input at the block-one Standard rate (92,840 atomic units
+per weight unit). With maximum cover, the largest quote across proof depths
+1, 2 and 3 was **108.889747999 SKL**, at depth 2. That includes the 100 SKL
+bond, 1.228738 for funding, 2.281172 for the post, 2.659866 for release,
+1.969972 for collection and 0.749999999 in cover.
 
 ## 2. Allocations
 
@@ -71,19 +78,19 @@ with.
 | 3 | Founder allocation 3 | 20,000 SKL | `shekyl1q8ef7krzs…28ullsynf0pa` |
 | 4 | Founder allocation 4 | 20,000 SKL | `shekyl1qx4d333xv…yl8kes4rpvjk` |
 | 5 | Founder allocation 5 | 20,000 SKL | `shekyl1qywezyttw…9m92xsmu9xfg` |
-| 6 | Foundation seed node, Australia | 60 SKL | `shekyl1q8ul5rzve…u9qzkqrxvg9s` |
-| 7 | Foundation seed node, Brazil | 60 SKL | `shekyl1qyfp4s3px…epkfsqpqd4ug` |
-| 8 | Foundation seed node, EU | 60 SKL | `shekyl1qxhkhgdhn…vgfz7qeh5mkc` |
-| 9 | Foundation seed node, Japan | 60 SKL | `shekyl1qykskk0m7…mnwpkqlxt0vd` |
-| 10 | Foundation seed node, US-East | 60 SKL | `shekyl1qxw0qc6lc…p0tf5qqr0w3m` |
-| 11 | Foundation seed node, US-West | 60 SKL | `shekyl1q999awvyh…42lamsl9daua` |
+| 6 | Foundation seed node, Australia | 120 SKL | `shekyl1q8ul5rzve…u9qzkqrxvg9s` |
+| 7 | Foundation seed node, Brazil | 120 SKL | `shekyl1qyfp4s3px…epkfsqpqd4ug` |
+| 8 | Foundation seed node, EU | 120 SKL | `shekyl1qxhkhgdhn…vgfz7qeh5mkc` |
+| 9 | Foundation seed node, Japan | 120 SKL | `shekyl1qykskk0m7…mnwpkqlxt0vd` |
+| 10 | Foundation seed node, US-East | 120 SKL | `shekyl1qxw0qc6lc…p0tf5qqr0w3m` |
+| 11 | Foundation seed node, US-West | 120 SKL | `shekyl1q999awvyh…42lamsl9daua` |
 
 Genesis identity:
 
 ```text
-tx hash        26a731da2b84109f2b84ba3a1a32939838019e68dda73781fd9524a9a2873cc8
+tx hash        bef4037fb8fcdabdc110fef366c641e51763463ba81363f507175d8bb2bbf040
 minted         1796866523 (2026-12-10 01:35:23 UTC)
-block id       bedfe3b4b26f04623b4a62c98da1362a7736c6d528225f3f3cb8948f01d705ae
+block id       aa029719403b7fcbe9eff0c6a3e1bd01057a2a2ac673d5fa989aececad8d3773
 ```
 
 ### stagenet
@@ -97,19 +104,19 @@ Source of truth: [`config/genesis_recipients.stagenet.json`](../config/genesis_r
 | 3 | Founder allocation 3 | 20,000 SKL | `sshekyl1qywmgzk8…vjc9eq945auw` |
 | 4 | Founder allocation 4 | 20,000 SKL | `sshekyl1q8rk2wxf…mda6lqqt2rn4` |
 | 5 | Founder allocation 5 | 20,000 SKL | `sshekyl1qxwz8w4h…qtthdq0qv0st` |
-| 6 | Foundation seed node, Australia | 60 SKL | `sshekyl1q8q20ptt…74ymvs0pquur` |
-| 7 | Foundation seed node, Brazil | 60 SKL | `sshekyl1qyg03vdn…su24cq3dkgh7` |
-| 8 | Foundation seed node, EU | 60 SKL | `sshekyl1q90svpqp…v20u4qtu99vg` |
-| 9 | Foundation seed node, Japan | 60 SKL | `sshekyl1qxf8cprf…fjwpqsls3ffj` |
-| 10 | Foundation seed node, US-East | 60 SKL | `sshekyl1q9ma9csu…gl85nqq6jc9s` |
-| 11 | Foundation seed node, US-West | 60 SKL | `sshekyl1q8759fmt…dgh0zs73ljyc` |
+| 6 | Foundation seed node, Australia | 120 SKL | `sshekyl1q8q20ptt…74ymvs0pquur` |
+| 7 | Foundation seed node, Brazil | 120 SKL | `sshekyl1qyg03vdn…su24cq3dkgh7` |
+| 8 | Foundation seed node, EU | 120 SKL | `sshekyl1q90svpqp…v20u4qtu99vg` |
+| 9 | Foundation seed node, Japan | 120 SKL | `sshekyl1qxf8cprf…fjwpqsls3ffj` |
+| 10 | Foundation seed node, US-East | 120 SKL | `sshekyl1q9ma9csu…gl85nqq6jc9s` |
+| 11 | Foundation seed node, US-West | 120 SKL | `sshekyl1q8759fmt…dgh0zs73ljyc` |
 
 Genesis identity:
 
 ```text
-tx hash        0b3bfe1f6cc1820c491f3e1781f2c00ab6011d0bb358c52c058f0b65e4dbc926
+tx hash        d69b328e7db6c53ee90f8a786dd5bce962b1dbbb862bd337a5187f1294470bec
 minted         1796866523 (2026-12-10 01:35:23 UTC)
-block id       ad6d828326050df0ba9d4140840359aa6001cf36a345147459d63a5edbf8db83
+block id       0c3c15eacb69a2d4694aadcbb6ed19a5e4cb7a936efe0e8c3d3539e26d7e132f
 ```
 
 ### testnet
@@ -123,19 +130,19 @@ Source of truth: [`config/genesis_recipients.testnet.json`](../config/genesis_re
 | 3 | Developer 3 | 20,000 SKL | `tshekyl1q9hqaurw…9u556su2pkz4` |
 | 4 | Developer 4 | 20,000 SKL | `tshekyl1q8nx0z5w…5qv65qz3u27m` |
 | 5 | Developer 5 | 20,000 SKL | `tshekyl1qxgvt06s…383jmsmk4cue` |
-| 6 | Foundation seed node, Australia | 60 SKL | `tshekyl1qy47zpq3…dyaqrq4gelgw` |
-| 7 | Foundation seed node, Brazil | 60 SKL | `tshekyl1qxpr7dl8…87cv0scl98rn` |
-| 8 | Foundation seed node, EU | 60 SKL | `tshekyl1q8dsa2u0…5s9fkqdtsm3u` |
-| 9 | Foundation seed node, Japan | 60 SKL | `tshekyl1qyzy44f4…g0ekcqxnyqmf` |
-| 10 | Foundation seed node, US-East | 60 SKL | `tshekyl1q8ttuyh6…8vdzksjgl374` |
-| 11 | Foundation seed node, US-West | 60 SKL | `tshekyl1qx6vmrt2…20sxnscjqtea` |
+| 6 | Foundation seed node, Australia | 120 SKL | `tshekyl1qy47zpq3…dyaqrq4gelgw` |
+| 7 | Foundation seed node, Brazil | 120 SKL | `tshekyl1qxpr7dl8…87cv0scl98rn` |
+| 8 | Foundation seed node, EU | 120 SKL | `tshekyl1q8dsa2u0…5s9fkqdtsm3u` |
+| 9 | Foundation seed node, Japan | 120 SKL | `tshekyl1qyzy44f4…g0ekcqxnyqmf` |
+| 10 | Foundation seed node, US-East | 120 SKL | `tshekyl1q8ttuyh6…8vdzksjgl374` |
+| 11 | Foundation seed node, US-West | 120 SKL | `tshekyl1qx6vmrt2…20sxnscjqtea` |
 
 Genesis identity:
 
 ```text
-tx hash        44f4c2fbd24bbe58662883c7bb8d6f8b5ec32858b24754631d5e0f7ce7aed198
+tx hash        7e811377d38738f65801b744834d4901c348a631c5d692d33228f6333f509342
 minted         1796866523 (2026-12-10 01:35:23 UTC)
-block id       3a68e00d16d103702ea658aa63edcb7c4da64e4bf87dd0c3d05073f3179a286e
+block id       519fdaba9b7477e014aff0c158c5d6655869f8692263b38a25e91df569a14471
 ```
 
 ### regtest

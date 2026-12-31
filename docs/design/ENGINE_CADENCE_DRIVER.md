@@ -373,8 +373,8 @@ keeps `DriverLegParked`. A leg parks the rows its `CadencePark` names — the
 claim leg parks the backlog and the forfeit floor — so a panic cannot leave
 the second row looking checked.
 
-The reader is the wallet RPC's `operator_alarm` (and the CLI's
-`operator alarm`); see §5.
+The reader is the wallet RPC's `wallet_alarm` (and the CLI's
+`wallet alarm`); see §5.
 
 ### Leg 3 — per-epoch claim (every tick; may no-op)
 
@@ -846,10 +846,11 @@ is armed when a completed evaluation sweeps the forfeit floor, including
 a sweep that finds nothing to forfeit. A faulted fire arms `EpochClaim`
 only: it did not sweep, and the forfeit row stays unreported until one does.
 
-**The reader** (OA-1; Rick's brief 2026-11-28). `operator_alarm` returns
-every row and the acknowledgment queue; `operator_alarm_acknowledge
+**The reader** (OA-1; Rick's brief 2026-11-28). `wallet_alarm` returns
+every row and the acknowledgment queue; `wallet_alarm_acknowledge
 {incident}` clears a waiting fault by the incident the board showed
-(`wallet_rpc.yaml` 0.28.0; names proposed in `INPUT_GRAMMAR.md` Part M).
+(`wallet_rpc.yaml` 0.68.0; names ruled in `INPUT_GRAMMAR.md` Part M,
+Rick, 2026-12-29).
 The read is pull-only and side-effect free, with one fixed shape, so its
 timing is the caller's and never the board's: the covert-channel rule the
 crate states for emission holds for the reader too. A caller needs the

@@ -75,7 +75,7 @@ use shekyl_units::AtomicUnits;
 use shekyl_wire::BlockHeader;
 
 use crate::tree_growth::TreeFrontier;
-use crate::{Claimable, EpochFloor, Pricing, Settling};
+use crate::{Claimable, EpochFloor, Settling};
 
 /// The two weights the store records for one block (`block_info.weight`,
 /// `block_info.long_term_weight`) — what CEN-G6's two rolling medians are
@@ -237,7 +237,7 @@ pub struct RecordedBlock {
     /// (`shekyl_types::shard_of`), so the shards the chain through this
     /// block has closed are `0..shard_of(this)` — CEN-F17's `n`
     /// ([`closed_shards_before`](crate::closed_shards_before)) and the
-    /// close's age operand ([`shard_close_height`](crate::shard_close_height))
+    /// close's age operand ([`shard_close`](crate::shard_close))
     /// read it here.
     pub cumulative_archival_len: ArchivalLength,
 }
@@ -550,6 +550,17 @@ pub trait ChainView<'id>: HeaderView<'id> {
         floor: crate::SlashLogFloor,
     ) -> Result<Vec<SlashLogEntry>, Self::Fault>;
 
+    /// Height written by the block that closed this shard. Absence means the shard is open.
+    fn shard_close_row(&self, shard: ShardId) -> Result<Option<BlockHeight>, Self::Fault>;
+
+    /// The claimant's Served count at a settled epoch, absent for a nonmember.
+    fn market_member(
+        &self,
+        persona: &PCanonicalId,
+        epoch: SettlementEpoch,
+        floor: EpochFloor<Claimable>,
+    ) -> Result<Option<shekyl_types::archival::ServedCount>, Self::Fault>;
+
     /// **A6.** The market's co-holder count for `shard` at `epoch`, as the
     /// epoch's slash pass gathered it (`SO-D11`), or `None` for an epoch
     /// not gathered with the shard in it: not settled yet, or the shard was
@@ -559,14 +570,15 @@ pub trait ChainView<'id>: HeaderView<'id> {
     /// say (`SAR-Q6`). CEN-J15's admission operand, CEN-J25's work
     /// arithmetic.
     ///
-    /// `floor` is the pricing family's floor at the caller's connecting
-    /// height ([`EpochFloor`]); a read below it is refused (SI-32), never
-    /// answered `None` — the rows below it may have been retired.
+    /// `floor` is the claimable family's floor at the caller's connecting
+    /// height ([`EpochFloor`]; the claim is the table's furthest reader,
+    /// CVP-D3); a read below it is refused (SI-32), never answered `None` —
+    /// the rows below it may have been retired.
     fn r_market(
         &self,
         shard: ShardId,
         epoch: SettlementEpoch,
-        floor: EpochFloor<Pricing>,
+        floor: EpochFloor<Claimable>,
     ) -> Result<Option<RMarket>, Self::Fault>;
 
     /// **A7.** The frozen `Σwork(E)` for `epoch`, in milli-units, or `None`

@@ -9,7 +9,7 @@ use super::*;
 use crate::grouping::{credit, split, Credit, Split, Work};
 use crate::market_year::MarketYear;
 use shekyl_archival_retention::{
-    epoch_is_before_join, first_admissible_join, scarcity_micro, shard_age_milli,
+    first_admissible_join, good_through, scarcity_micro, shard_age_milli,
     ARCHIVAL_REORG_DEPTH_BLOCKS,
 };
 use shekyl_types::{BlockCount, BlockHeight};
@@ -35,7 +35,7 @@ impl Shard {
     }
 
     pub(super) fn age(self, epoch: u64, close: u64, schedule: SettlementSchedule) -> Option<u64> {
-        (!epoch_is_before_join(epoch, self.join)).then(|| {
+        good_through(self.join, epoch, &[]).then(|| {
             shard_age_milli(
                 BlockHeight::from_raw(close),
                 self.closed,

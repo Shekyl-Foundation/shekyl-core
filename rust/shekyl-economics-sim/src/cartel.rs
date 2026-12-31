@@ -24,8 +24,8 @@
 //!
 //! **The left-hand side needed correcting before it could be derived, and the
 //! correction comes from the reward path itself.** A zero-service `P` earns
-//! **nothing**: [`shekyl_archival_retention::consensus_state::shard_work_micro`]
-//! returns `0` without serve credit, `r_market_count` skips uncredited rows, and
+//! **nothing**: [`shekyl_archival_retention::settle_epoch`]
+//! prices only served shards, `r_market_count` skips uncredited rows, and
 //! `reward_share_floor` pays on credited work. So the `m − 1` epochs are free of
 //! **slash**, not free **money**, and the inequality is only non-trivial when
 //! the pair *is* being credited — i.e. when some fraction `f` of its epochs draw
@@ -557,7 +557,7 @@ pub fn tj_inequalities_report(
     writeln!(
         out,
         "  TJ-4 CORRECTION (reward path, verified): a ZERO-service P earns NOTHING\n\
-         (shard_work_micro returns 0 without serve credit; reward pays on credited\n\
+         (settlement prices only served shards; reward pays on credited\n\
          work), so the m-1 unslashable epochs are free of SLASH, not free MONEY.\n\
          The inequality is only non-trivial when the pair is being credited, i.e.\n\
          at attestation fraction f > 0 — so the derived quantity is a break-even f.\n\

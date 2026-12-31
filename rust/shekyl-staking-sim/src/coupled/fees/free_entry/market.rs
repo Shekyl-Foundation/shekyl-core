@@ -143,7 +143,7 @@ impl Basket {
         seed: u64,
         life: usize,
     ) -> Result<Persona, RefusalReason> {
-        let entries: Vec<_> = self
+        let mut entries: Vec<_> = self
             .holdings
             .shard_ids
             .iter()
@@ -152,11 +152,11 @@ impl Basket {
                 let micro = self.scarcity(i, book.min + u64::from(self.crowded_at(i, overlap)));
                 ShardWorkEntry {
                     shard_id,
-                    serve_credit_bit: true,
                     scarcity_micro: u32::try_from(micro).unwrap(),
                 }
             })
             .collect();
+        entries.sort_unstable_by_key(|entry| entry.shard_id);
         let credited =
             work_milli_from_micro(entries.iter().map(|e| u64::from(e.scarcity_micro)).sum());
         if credited < ADMISSION_MIN_WORK_MILLI {

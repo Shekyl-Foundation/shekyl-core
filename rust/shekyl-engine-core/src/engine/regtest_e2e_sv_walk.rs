@@ -179,12 +179,12 @@ impl Rig {
 
     fn fail(&self, what: &str) -> ! {
         panic!(
-            "{what}\nstaking_info: {}\noperator_alarm: {}\nwallet server log tail:\n{}",
+            "{what}\nstaking_info: {}\nwallet_alarm: {}\nwallet server log tail:\n{}",
             self.server
                 .call("staking_info", json!({}))
                 .map_or_else(|e| format!("{e:?}"), |v| v.to_string()),
             self.server
-                .call("operator_alarm", json!({}))
+                .call("wallet_alarm", json!({}))
                 .map_or_else(|e| format!("{e:?}"), |v| v.to_string()),
             tail(&self.server.log_text())
         )
@@ -712,7 +712,7 @@ async fn the_claim_leg_finds_nothing(rig: &Rig) {
     };
     let mut mined = 0u64;
     loop {
-        let board = rig.server.ok("operator_alarm", json!({}));
+        let board = rig.server.ok("wallet_alarm", json!({}));
         if checked(&board, "epoch-claim") && checked(&board, "claim-forfeiture") {
             break;
         }

@@ -538,9 +538,12 @@ pub struct WalletRead {
 
 /// The daemon reads the wallet makes in production, so whose every text,
 /// list and map states its maximum (Rick, 2026-12-26): the reads the
-/// wallet bounds (#2078). `archival_claim_show` is outside them by ruling;
-/// the other daemon reads are the RPC wire round's.
+/// wallet reply bounds, including the claim source (CVP-D7).
 pub const WALLET_READS: &[WalletRead] = &[
+    WalletRead {
+        method: "archival_claim_show",
+        switches: &[],
+    },
     WalletRead {
         method: "version",
         switches: &[],

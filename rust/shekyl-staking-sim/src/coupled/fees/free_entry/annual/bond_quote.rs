@@ -72,7 +72,6 @@ impl FeePoint {
             .zip(micro)
             .map(|(&shard_id, &work)| ShardWorkEntry {
                 shard_id,
-                serve_credit_bit: true,
                 scarcity_micro: u32::try_from(work).expect("production scarcity"),
             })
             .collect();

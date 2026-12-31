@@ -1422,14 +1422,21 @@ impl TestServing {
         }
     }
 
+    /// Where the serving socket goes: this test's own directory, named as an
+    /// operator names one, so a start never leans on a session directory the
+    /// account running the test may not have (a CI container has none).
     // On Windows there is no directory to hold, and the place is fixed.
     #[cfg_attr(windows, allow(clippy::unused_self))]
-    pub(crate) fn options(&self) -> crate::ServingOptions {
+    pub(crate) fn place(&self) -> crate::ServeSocketPlace {
         #[cfg(unix)]
         let place = crate::ServeSocketPlace::Named(self.dir.path().to_owned());
         #[cfg(windows)]
         let place = crate::ServeSocketPlace::Session;
-        crate::ServingOptions::new(crate::TorFile::discover(), place)
+        place
+    }
+
+    pub(crate) fn options(&self) -> crate::ServingOptions {
+        crate::ServingOptions::new(crate::TorFile::discover(), self.place())
     }
 }
 

@@ -30,7 +30,7 @@ dad2c649b44b1b3f2740934c6f999c37cb52323b09561cc16a4fc518391c913a  .cursor/rules/
 e66937b26e73927f2e0e168d99a5ab27868150d57ce9e1aaeaa32b87f21346ef  .cursor/rules/80-usability.mdc  core,gui
 8e6a59944764af5418bc99c23341251b87f37574447107ff5cc8256978de755f  .cursor/rules/81-no-protocol-knowledge.mdc  core,gui
 925b88e57e0402abf197da4990a3eb9f118731281e1c11016014ebf119386066  .cursor/rules/82-failure-mode-ux.mdc  core,gui
-5a3a52ef233d7d5a4fcd174ca5bceed2c9157bed9107cb74045de708753594a8  .cursor/rules/83-input-grammar.mdc  core,gui,prism
+03ab9316339e02553c367637afbc11e21c23b2504348f9837a29fa34c710e76f  .cursor/rules/83-input-grammar.mdc  core,gui,prism
 4a1806fb74ed69b364d2e9133744372045e8190eb675cb6f394565fa4a08cb32  .cursor/rules/90-commits.mdc  core,gui,prism
 7cb10bab623c625643353e833372948bf8d9b3a8808b57b07629fdd4edb8a84f  .cursor/rules/91-documentation-after-plans.mdc  core,gui,prism
 ad31eab97c6ff4330513f1dcd9cb2f441261a776e2558ca8c16472b5656872a0  .cursor/rules/92-copyright-header.mdc  core,gui,prism
