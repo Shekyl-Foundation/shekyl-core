@@ -7893,11 +7893,12 @@ never be mined.
 stays, because the tx-key retention check and invariant I-2 read it, but
 nothing writes it.
 
-## 2026-12-09 — Genesis funds the Foundation seed nodes' archival bonds
+## 2026-12-09 — Genesis funds the Foundation seed nodes' archival bonds — amount SUPERSEDED 2026-12-30
 
 **Decision** (Rick, 2026-12-09). Genesis on mainnet, stagenet and testnet
-pays each of the Foundation's six seed nodes 60 SHEKYL, beside the five
-20,000 SHEKYL founder allocations: 100,360 SHEKYL in all. Each seed node
+pays each of the Foundation's six seed nodes 60 SHEKYL (amount SUPERSEDED
+2026-12-30: 120 SKL, the entry of that date), beside the five
+20,000 SHEKYL founder allocations: 100,360 SHEKYL in all at this date. Each seed node
 posts a CompleteTree archival bond from its first blocks. The genesis tool
 takes the allocation from its recipients file and fixes no count or amount
 of its own; the transaction's 16-output ceiling is the only limit it adds.
@@ -8239,7 +8240,8 @@ its caller, with a resident index proposed against that measurement.
 ## 2026-12-30 — Fund a seed’s complete-tree bond at genesis (NI-R5)
 
 Rick ruled 120 SKL for each of the six Foundation seeds on testnet,
-stagenet and provisional mainnet. The wallet quote, including the send,
+stagenet and provisional mainnet. This amends the 60 SHEKYL amount in
+the 2026-12-09 entry above. The wallet quote, including the send,
 post, release, collect and cover, is recorded in [Genesis allocations](GENESIS_ALLOCATIONS.md#1-summary).
 The three new genesis hashes change the network IDs that bind the
 wallet’s signing and archival exit vectors and the spend intents in
