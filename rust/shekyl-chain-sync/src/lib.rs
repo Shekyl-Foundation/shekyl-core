@@ -24,6 +24,8 @@ mod announce_connected_tests;
 #[cfg(test)]
 mod announce_tests;
 #[cfg(test)]
+mod arriving_tests;
+#[cfg(test)]
 mod clock_refusal_tests;
 #[cfg(test)]
 mod continuation_tests;

@@ -57,6 +57,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use super::pool::{Admit, Arrival, Charged, PoolDoor, SessionDoor};
 use super::port::Port;
+pub use batch::keeps_offer_permits;
 pub(crate) use batch::Received;
 use batch::{BatchKey, Batches};
 use refill::Refill;
@@ -69,7 +70,8 @@ use super::snapshot::RelaySnapshot;
 use crate::driver::Driver;
 use crate::floor_diag::{AchievedOutConnections, FloorTransition, FloorWatch};
 use crate::graph::{
-    ConnectorId, NodeSync, OriginPublication, OriginVerdict, Relay, RelayNewError, StemWork, TxBlob,
+    ConnectorId, OriginPublication, OriginVerdict, Relay, RelayNewError, StemWork, SyncPosition,
+    TxBlob,
 };
 use crate::noise_queue::{NoiseQueues, WINDOW};
 use crate::stem_watch::TxId;
@@ -113,8 +115,8 @@ pub struct RelayParts<C: Clock + Clone + Send + Sync + 'static> {
     pub config: RelayConfig,
     /// The node's pool.
     pub pool: Arc<dyn PoolDoor>,
-    /// The node's sync state, as the chain publishes it.
-    pub node_sync: watch::Receiver<NodeSync>,
+    /// The node's sync position, as the chain publishes it.
+    pub node_sync: watch::Receiver<SyncPosition>,
     /// The timing engine the wake registers with.
     pub timing: Handle<C>,
     /// Where the task runs.
@@ -504,7 +506,7 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         refill_keys: 0,
         inbox_tx: inbox_tx_for_actor,
         runtime: runtime.clone(),
-        last_sync: NodeSync::Unsynchronised,
+        last_sync: SyncPosition::NoView,
         node_sync,
         owner,
         inbox,
@@ -551,10 +553,11 @@ struct Actor<C: Clock + Clone + Send + Sync + 'static> {
     /// Where the work the task hands off runs: the refill's request is
     /// built here, off the task.
     runtime: tokio::runtime::Handle,
-    /// The sync state at the last change: a turn to synchronised starts a
-    /// refill round.
-    last_sync: NodeSync,
-    node_sync: watch::Receiver<NodeSync>,
+    /// The sync position at the last change: a turn into the positions
+    /// that [keep offer permits](keeps_offer_permits) starts a refill
+    /// round; a block arriving and connecting is no turn.
+    last_sync: SyncPosition,
+    node_sync: watch::Receiver<SyncPosition>,
     owner: OwnerHandle<C>,
     inbox: mpsc::UnboundedReceiver<Cmd>,
     questions: mpsc::Receiver<Question>,
@@ -577,7 +580,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         // A node synchronised from its start has no turn to wait for: its
         // refill round starts now, and with no session yet the first one
         // established is asked.
-        if sync == NodeSync::Synchronised {
+        if keeps_offer_permits(sync) {
             self.refill.start();
             self.start_refill();
         }
@@ -833,9 +836,16 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         let sync = *self.node_sync.borrow_and_update();
         let now = self.now();
         self.driver.zone_mut().set_node_sync(sync, now);
-        let turned = sync == NodeSync::Synchronised && self.last_sync != NodeSync::Synchronised;
+        // The turns are between the two classes, never within one: a block
+        // arriving on the best chain and connecting (Synced, Arriving,
+        // Synced) starts no refill round and gives back no permit, and a
+        // run proving while behind (Behind, Following) is not a turn
+        // either.
+        let was = keeps_offer_permits(self.last_sync);
+        let keeps = keeps_offer_permits(sync);
+        let turned = keeps && !was;
         self.last_sync = sync;
-        if sync == NodeSync::Unsynchronised {
+        if was && !keeps {
             // The pool answers nothing while the node is behind: a session
             // waiting on its batch could not read the block the node needs.
             self.release_held();

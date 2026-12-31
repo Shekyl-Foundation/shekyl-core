@@ -37,7 +37,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use crossbeam_channel::SendError;
-use shekyl_types::{BlockHash, TxHash};
+use shekyl_types::{BlockHash, SyncPosition, TxHash};
 use shekyl_wire::Transaction;
 
 use super::lanes::{Charge, Outside, Source, SourceBound};
@@ -257,9 +257,27 @@ impl Drop for ReadLatch {
     }
 }
 
+/// Whether relayed offers are judged at `position`, or wait until the
+/// node is on the best chain (A4).
+///
+/// Behind, a relayed transaction is judged against a chain the node is
+/// leaving, and the work its proofs take is work the catch-up wants. While
+/// only the next block is arriving the node is on the best chain but for
+/// that block, and the pool judges as usual (Rick 2026-12-31): a block
+/// arriving holds no offer. The relay's `keeps_offer_permits` is this
+/// answer as the relay reads it; the node's test holds the two to one
+/// answer at every position.
+#[must_use]
+pub const fn judges_relayed(position: SyncPosition) -> bool {
+    match position {
+        SyncPosition::NoView | SyncPosition::Behind | SyncPosition::Following => false,
+        SyncPosition::Arriving | SyncPosition::Synced => true,
+    }
+}
+
 /// What the node's door and the proof workers send.
 pub(super) enum NodeMsg {
-    Behind(bool),
+    Position(SyncPosition),
     Shown(TxHash),
     Committed(TipChange),
     TipMoved(Sender<TipDone>),
@@ -615,10 +633,11 @@ impl NodeDoor {
         }));
     }
 
-    /// The node is behind the chain it knows of, or is synchronised again
-    /// (A4). While behind, relayed offers wait and are not judged.
-    pub fn set_behind(&self, behind: bool) {
-        let _stopped = self.inbox.send(NodeMsg::Behind(behind));
+    /// Where the node stands against the chain it knows of, as chain
+    /// sync publishes it (A4). Relayed offers are judged or wait as
+    /// [`judges_relayed`] reads it.
+    pub fn set_position(&self, position: SyncPosition) {
+        let _stopped = self.inbox.send(NodeMsg::Position(position));
     }
 
     /// The relay showed `txid`.

@@ -1092,6 +1092,9 @@ pub use archival::{
 pub mod relay;
 pub use relay::{NetZone, RelayMethod};
 
+pub mod sync;
+pub use sync::SyncPosition;
+
 scalar_u64! {
     /// **Wall-clock** seconds since the Unix epoch — a pool entry's
     /// `receive_time`, a relay clock's instant (DRS-E1 S-POOL, SPL-5).

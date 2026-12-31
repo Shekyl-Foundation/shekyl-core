@@ -29,7 +29,9 @@ use shekyl_chain_sync_runtime::caps::{advertised_tip, AdvertisedFault};
 use shekyl_chain_sync_runtime::executor::Executor;
 use shekyl_daemon_rpc::submit::{RelayNudge, SubmitEngine};
 use shekyl_mempool::owner::{DoorMaker, NodeDoor};
-use shekyl_p2p::{AdvertisedTip, Network, NetworkParts, NetworkPlan, NodeSync, SupervisorFeeds};
+use shekyl_p2p::{
+    AdvertisedTip, Network, NetworkParts, NetworkPlan, SupervisorFeeds, SyncPosition,
+};
 use shekyl_relay::owner::{PoolDoor, RelayHandle, RelayStopped};
 use shekyl_relay::{OriginPublication as RelayOrigin, TxId};
 use shekyl_transport_layer::Sockets;
@@ -203,7 +205,7 @@ fn publish_watches(
 ) -> Result<
     (
         tokio::sync::watch::Receiver<AdvertisedTip>,
-        tokio::sync::watch::Receiver<NodeSync>,
+        tokio::sync::watch::Receiver<SyncPosition>,
     ),
     OpenError,
 > {
@@ -229,19 +231,22 @@ fn publish_watches(
             }
         }
     });
-    let first = node_sync_of(*sync.borrow_and_update());
-    pool.set_behind(first == NodeSync::Unsynchronised);
+    // One word to both readers: the relay and the pool each name what
+    // they do at every position (`keeps_offer_permits`,
+    // `judges_relayed`), and the node's test holds the two to one answer.
+    let first = sync.borrow_and_update().position();
+    pool.set_position(first);
     let (node_sync_tx, node_sync) = tokio::sync::watch::channel(first);
     runtime.spawn(async move {
         while sync.changed().await.is_ok() {
-            let state = node_sync_of(*sync.borrow_and_update());
+            let state = sync.borrow_and_update().position();
             let changed = node_sync_tx.send_if_modified(|current| {
                 let changed = *current != state;
                 *current = state;
                 changed
             });
             if changed {
-                pool.set_behind(state == NodeSync::Unsynchronised);
+                pool.set_position(state);
             }
         }
     });
@@ -253,17 +258,6 @@ impl From<AdvertisedFault> for OpenError {
         match fault {
             AdvertisedFault::Store(error) => Self::Store(error),
             AdvertisedFault::Caps(fault) => Self::Caps(format!("{fault:?}")),
-        }
-    }
-}
-
-/// The relay owner's reading of chain sync's state: it relays what it
-/// receives only while the node is `Synced`.
-const fn node_sync_of(state: SyncState) -> NodeSync {
-    match state {
-        SyncState::Synced => NodeSync::Synchronised,
-        SyncState::NoView | SyncState::Behind { .. } | SyncState::Following { .. } => {
-            NodeSync::Unsynchronised
         }
     }
 }
@@ -325,4 +319,29 @@ fn install_submit(doors: &DoorMaker, rules: ChainRules, relay: RelayHandle, stem
         doors.clone(),
         SubmitEngine::new(rules.trust().network(), Some(origins), Some(stem)),
     );
+}
+
+#[cfg(test)]
+mod position_tests {
+    use shekyl_types::SyncPosition;
+
+    /// **The relay and the pool read one word one way.** The node hands
+    /// both the same position; the relay keeps a session's permit exactly
+    /// where the pool judges what the session sent. Were they to differ,
+    /// a relay keeping permits beside a pool holding its offers would
+    /// stall every session behind a batch that is not judged, or a relay
+    /// giving permits back beside a judging pool would let one session's
+    /// batches run ahead of it.
+    ///
+    /// Red edit: read `Arriving` as giving permits back in the relay alone.
+    #[test]
+    fn the_relay_keeps_permits_exactly_where_the_pool_judges() {
+        for position in SyncPosition::ALL {
+            assert_eq!(
+                shekyl_relay::keeps_offer_permits(position),
+                shekyl_mempool::owner::judges_relayed(position),
+                "{position:?}"
+            );
+        }
+    }
 }

@@ -134,7 +134,9 @@ use shekyl_relay_privacy::schedule::{EmbargoTimer, Millis};
 use shekyl_relay_privacy::stem_map::ConnectionId;
 
 use super::lane::{Admit, LaneQueue, Source};
-use super::{embargo_timer, NodeSync, Relay, RelayCarrier, RelayPlan, TxBlob};
+use super::{
+    embargo_timer, holds_local_origins, Relay, RelayCarrier, RelayPlan, SyncPosition, TxBlob,
+};
 use crate::stem_watch::TxId;
 
 /// How long an originated transaction that is held unsent (`AwaitSync`,
@@ -898,11 +900,12 @@ impl Relay {
         }
     }
 
-    /// The node's sync state, as chain sync publishes it (CS-5) and the
-    /// relay zone's poll passes on. A turn to synchronised makes every held
-    /// origin due now.
-    pub fn set_node_sync(&mut self, sync: NodeSync, now: Millis) {
-        if self.node_sync == NodeSync::Unsynchronised && sync == NodeSync::Synchronised {
+    /// The node's sync position, as chain sync publishes it (CS-5) and the
+    /// relay zone's poll passes on. A turn from a position that holds
+    /// origins to one that sends them makes every held origin due now; a
+    /// block arriving and connecting is no turn.
+    pub fn set_node_sync(&mut self, sync: SyncPosition, now: Millis) {
+        if holds_local_origins(self.node_sync) && !holds_local_origins(sync) {
             self.unsent_due_now(now);
         }
         self.node_sync = sync;

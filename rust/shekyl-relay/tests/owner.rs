@@ -21,7 +21,7 @@ use shekyl_levin::CAP_RESPONSE_TXPOOL_COMPLEMENT;
 use shekyl_p2p_session::harness::Wire;
 use shekyl_p2p_session::{CloseKind, Command};
 use shekyl_relay::owner::{Admit, QUESTIONS};
-use shekyl_relay::{transit_ms, ConnectorId, NodeSync, TxId};
+use shekyl_relay::{transit_ms, ConnectorId, SyncPosition, TxId};
 use shekyl_relay_privacy::params::DandelionParams;
 use shekyl_relay_privacy::schedule::EmbargoTimer;
 use support::pool::{AnswersOnDrop, Asked};
@@ -281,7 +281,7 @@ fn a_slow_complement_holds_its_lease_until_the_answer_is_queued() {
 #[test]
 fn a_local_origin_waits_for_sync_then_leaves() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     let mut successor = rig.outbound(1);
@@ -294,7 +294,7 @@ fn a_local_origin_waits_for_sync_then_leaves() {
     );
     assert!(rig.pool.shown().is_empty());
     rig.node_sync
-        .send(NodeSync::Synchronised)
+        .send(SyncPosition::Synced)
         .expect("the owner listens");
     // The turn asks the one session for a refill, which has nothing, and
     // the origin leaves. The refill's read comes back to the task as a
@@ -308,6 +308,26 @@ fn a_local_origin_waits_for_sync_then_leaves() {
         successor.inject_blocking(refill_answer(request, Vec::new(), false));
         support::batch_of(&first)
     };
+    assert_eq!(batch.txs, vec![blob(4)]);
+    assert!(!batch.fluff, "an origin stems");
+}
+
+/// **A local origin is not held while the next block arrives** (Rick
+/// 2026-12-31): the node is on the best chain but for that block, and its
+/// own transaction stems at once, as when synchronised. Held, it would
+/// leave at the connect with every other held origin, which is the tell
+/// the hold exists to avoid.
+/// Red edit: read `Arriving` as holding local origins.
+#[test]
+fn a_local_origin_leaves_while_a_block_arrives() {
+    let rig = Rig::build(Build {
+        node_sync: SyncPosition::Arriving,
+        ..Build::default()
+    });
+    let mut successor = rig.outbound(1);
+    let tx = id_of(&blob(4));
+    assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
+    let batch = rig.read_batch(&mut successor);
     assert_eq!(batch.txs, vec![blob(4)]);
     assert!(!batch.fluff, "an origin stems");
 }
@@ -383,7 +403,7 @@ fn a_slow_parse_holds_its_own_sessions_reads_and_no_other() {
 #[test]
 fn a_held_origin_that_departs_is_not_sent_after_sync() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     let mut successor = rig.outbound(1);
@@ -393,7 +413,7 @@ fn a_held_origin_that_departs_is_not_sent_after_sync() {
     rig.relay.departed(vec![id_of(&blob(4))]);
     thread::sleep(SETTLE);
     rig.node_sync
-        .send(NodeSync::Synchronised)
+        .send(SyncPosition::Synced)
         .expect("the owner listens");
     // The turn asks the one session for a refill; it has nothing.
     let (request, _) = rig.read_request(&mut successor);
@@ -590,7 +610,7 @@ fn closed_with(rig: &Rig, id: shekyl_p2p_session::SocketId) -> Option<CloseKind>
 #[test]
 fn a_turn_to_synchronised_asks_for_a_refill_and_relays_none_of_it() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     let mut first = rig.inbound(1);
@@ -601,7 +621,7 @@ fn a_turn_to_synchronised_asks_for_a_refill_and_relays_none_of_it() {
         "nothing asked while behind"
     );
     rig.node_sync
-        .send(NodeSync::Synchronised)
+        .send(SyncPosition::Synced)
         .expect("the owner listens");
     // One of the two is drawn.
     let (at, request) = rig.first_to_read(&mut [&mut first, &mut second], "the refill request");
@@ -631,13 +651,55 @@ fn a_turn_to_synchronised_asks_for_a_refill_and_relays_none_of_it() {
     );
 }
 
+/// **A block arriving is no turn** (Rick 2026-12-31). A synchronised
+/// node's next block arrives and connects (`Synced`, `Arriving`,
+/// `Synced`): no refill round starts, so no session is asked for one. A
+/// round per block would cost each session's pool listing every block.
+/// Red edit: start a round on every change into `Synced`.
+#[test]
+fn a_block_arriving_and_connecting_asks_no_refill() {
+    let rig = Rig::build(Build::default());
+    let mut peer = rig.inbound(1);
+    thread::sleep(SETTLE);
+    for position in [SyncPosition::Arriving, SyncPosition::Synced] {
+        rig.node_sync.send(position).expect("the owner listens");
+        thread::sleep(SETTLE);
+    }
+    assert!(rig.quiet(&mut peer), "a block arriving asked for a refill");
+}
+
+/// **Catching up ends at the next block too.** A node `Behind` whose best
+/// chain is now its tip's next block (`Arriving`) has turned: the refill
+/// round starts then, not when that block connects.
+/// Red edit: read `Arriving` as holding origins and permits.
+#[test]
+fn a_turn_from_behind_to_arriving_asks_for_a_refill() {
+    let rig = Rig::build(Build {
+        node_sync: SyncPosition::Behind,
+        ..Build::default()
+    });
+    let mut peer = rig.inbound(1);
+    thread::sleep(SETTLE);
+    assert!(rig.quiet(&mut peer), "nothing asked while behind");
+    rig.node_sync
+        .send(SyncPosition::Arriving)
+        .expect("the owner listens");
+    let (request, _) = rig.read_request(&mut peer);
+    peer.inject_blocking(refill_answer(request, Vec::new(), false));
+    rig.node_sync
+        .send(SyncPosition::Synced)
+        .expect("the owner listens");
+    thread::sleep(SETTLE);
+    assert!(rig.quiet(&mut peer), "the connect was a second turn");
+}
+
 /// A node synchronised from its start has no turn to wait for: the first
 /// session established is asked for a refill.
 /// Red edit: start a round only at a turn of the watch.
 #[test]
 fn a_node_synchronised_at_start_asks_its_first_session() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Synchronised,
+        node_sync: SyncPosition::Synced,
         answer_start_refill: false,
         ..Build::default()
     });
@@ -650,14 +712,14 @@ fn a_node_synchronised_at_start_asks_its_first_session() {
 #[test]
 fn a_refill_request_names_the_shown_pool() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     rig.pool
         .set_shown_ids(vec![TxId::from_bytes([3; 32]), TxId::from_bytes([4; 32])]);
     let mut peer = rig.inbound(1);
     rig.node_sync
-        .send(NodeSync::Synchronised)
+        .send(SyncPosition::Synced)
         .expect("the owner listens");
     let (_, request) = rig.read_request(&mut peer);
     assert_eq!(request.hashes, vec![[3; 32], [4; 32]]);
@@ -669,12 +731,12 @@ fn a_refill_request_names_the_shown_pool() {
 #[test]
 fn more_asks_again_only_once_the_pool_has_taken_the_batch() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     let mut peer = rig.inbound(1);
     rig.node_sync
-        .send(NodeSync::Synchronised)
+        .send(SyncPosition::Synced)
         .expect("the owner listens");
     let (first, _) = rig.read_request(&mut peer);
     rig.pool.defer_answers();
@@ -698,12 +760,12 @@ fn more_asks_again_only_once_the_pool_has_taken_the_batch() {
 #[test]
 fn a_refill_answer_is_parsed_on_its_sessions_task_not_the_relays() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     let mut asked = rig.inbound(1);
     rig.node_sync
-        .send(NodeSync::Synchronised)
+        .send(SyncPosition::Synced)
         .expect("the owner listens");
     let (request, _) = rig.read_request(&mut asked);
     // The other session opens once the one refill is asked, so the
@@ -743,12 +805,12 @@ fn a_refill_answer_is_parsed_on_its_sessions_task_not_the_relays() {
 #[test]
 fn a_refill_batch_at_the_pool_does_not_hold_the_sessions_reads() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     let mut peer = rig.inbound(1);
     rig.node_sync
-        .send(NodeSync::Synchronised)
+        .send(SyncPosition::Synced)
         .expect("the owner listens");
     let (request, _) = rig.read_request(&mut peer);
     rig.pool.defer_answers();
@@ -777,13 +839,13 @@ fn a_refill_batch_at_the_pool_does_not_hold_the_sessions_reads() {
 fn a_refill_the_pool_did_not_take_is_asked_for_again() {
     for verdict in [Admit::Ignored, Admit::Dropped, Admit::Fault] {
         let rig = Rig::build(Build {
-            node_sync: NodeSync::Unsynchronised,
+            node_sync: SyncPosition::Behind,
             ..Build::default()
         });
         rig.pool.script(&blob(5), verdict);
         let mut peer = rig.inbound(1);
         rig.node_sync
-            .send(NodeSync::Synchronised)
+            .send(SyncPosition::Synced)
             .expect("the owner listens");
         let (first, _) = rig.read_request(&mut peer);
         peer.inject_blocking(refill_answer(first, vec![blob(5)], false));
@@ -810,12 +872,12 @@ fn an_unasked_refill_closes_the_session_at_the_link_layer() {
 #[test]
 fn a_second_answer_to_one_request_closes_the_session() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     let mut peer = rig.inbound(1);
     rig.node_sync
-        .send(NodeSync::Synchronised)
+        .send(SyncPosition::Synced)
         .expect("the owner listens");
     let (request, _) = rig.read_request(&mut peer);
     // The pool answers later, from its own thread, as the owner does: the
@@ -846,12 +908,12 @@ fn a_second_answer_to_one_request_closes_the_session() {
 #[test]
 fn a_refill_answer_that_comes_late_is_taken_and_nobody_is_closed() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     let mut peer = rig.inbound(1);
     rig.node_sync
-        .send(NodeSync::Synchronised)
+        .send(SyncPosition::Synced)
         .expect("the owner listens");
     let (request, _) = rig.read_request(&mut peer);
     rig.advance(LATE);
@@ -880,7 +942,7 @@ fn a_refill_answer_that_comes_late_is_taken_and_nobody_is_closed() {
 #[test]
 fn a_batch_while_behind_reaches_the_pool_and_the_session_reads_on() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     rig.pool.defer_answers();
@@ -907,6 +969,36 @@ fn a_batch_while_behind_reaches_the_pool_and_the_session_reads_on() {
 #[test]
 fn a_synchronised_session_waits_for_its_batch_answers() {
     let rig = Rig::build(Build::default());
+    rig.pool.defer_answers();
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(vec![blob(1)], true));
+    peer.inject_blocking(new_transactions(vec![blob(2)], true));
+    support::wait_until("the first batch reached the pool", || {
+        rig.pool.admits().len() == 1
+    });
+    thread::sleep(SETTLE);
+    assert_eq!(
+        rig.pool.admits().len(),
+        1,
+        "the second waits on the first's permit"
+    );
+    rig.pool.answer_deferred();
+    support::wait_until("the second batch reached the pool", || {
+        rig.pool.admits().len() == 2
+    });
+}
+
+/// While the next block is arriving the pool judges as usual (Rick
+/// 2026-12-31), so the permit is held until its batch is answered, as
+/// when synchronised: a block arriving does not let one session's batches
+/// run ahead of the pool.
+/// Red edit: give the permit back while `Arriving`.
+#[test]
+fn a_session_waits_for_its_batch_answers_while_a_block_arrives() {
+    let rig = Rig::build(Build {
+        node_sync: SyncPosition::Arriving,
+        ..Build::default()
+    });
     rig.pool.defer_answers();
     let peer = rig.inbound(1);
     peer.inject_blocking(new_transactions(vec![blob(1)], true));
@@ -971,7 +1063,7 @@ fn falling_behind_gives_back_a_waiting_batchs_permit() {
         rig.pool.admits().len() == 1
     });
     rig.node_sync
-        .send(NodeSync::Unsynchronised)
+        .send(SyncPosition::Behind)
         .expect("the owner listens");
     support::wait_until("the second batch reached the pool", || {
         rig.pool.admits().len() == 2
@@ -1017,7 +1109,7 @@ fn a_busy_inbox_does_not_delay_the_permits_when_the_node_falls_behind() {
     // holds it when the held step ends and the red edit cannot pass.
     thread::sleep(SETTLE);
     rig.node_sync
-        .send(NodeSync::Unsynchronised)
+        .send(SyncPosition::Behind)
         .expect("the owner listens");
     rig.pool.release_offer(&blob(2));
     support::wait_until(
@@ -1039,7 +1131,7 @@ fn a_busy_inbox_does_not_delay_the_permits_when_the_node_falls_behind() {
 #[test]
 fn an_origin_read_counts_a_local_origin_still_in_the_inbox() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     let peer = rig.inbound(1);
@@ -1176,7 +1268,7 @@ fn an_empty_batch_reaches_nothing_and_the_session_reads_on() {
 #[test]
 fn a_stem_that_waited_while_behind_is_stemmed_on_once_synchronised() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     rig.pool.defer_answers();
@@ -1185,7 +1277,7 @@ fn a_stem_that_waited_while_behind_is_stemmed_on_once_synchronised() {
     sender.inject_blocking(new_transactions(vec![blob(9)], false));
     support::wait_until("the stem reached the pool", || rig.pool.admits().len() == 1);
     rig.node_sync
-        .send(NodeSync::Synchronised)
+        .send(SyncPosition::Synced)
         .expect("the owner listens");
     rig.pool.answer_deferred();
     let batch = next_batch(&rig, &mut successor, 1);
@@ -1200,7 +1292,7 @@ fn a_stem_that_waited_while_behind_is_stemmed_on_once_synchronised() {
 #[test]
 fn a_fluff_that_waited_while_behind_is_shown_and_fluffed_once_synchronised() {
     let rig = Rig::build(Build {
-        node_sync: NodeSync::Unsynchronised,
+        node_sync: SyncPosition::Behind,
         ..Build::default()
     });
     rig.pool.defer_answers();
@@ -1211,7 +1303,7 @@ fn a_fluff_that_waited_while_behind_is_shown_and_fluffed_once_synchronised() {
         rig.pool.admits().len() == 1
     });
     rig.node_sync
-        .send(NodeSync::Synchronised)
+        .send(SyncPosition::Synced)
         .expect("the owner listens");
     rig.pool.answer_deferred();
     support::wait_until("it was shown", || {

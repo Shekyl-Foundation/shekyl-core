@@ -153,14 +153,14 @@ impl NodeFacts for Surroundings {
         // chain's count, which chain sync publishes with `Behind`. The
         // latch is the store's, published by the connector. A closed watch
         // keeps its last value: the latch is one-way until a resync.
+        // `Arriving` reads as `Synced` in every field (Rick 2026-12-31):
+        // synchronized, not busy syncing, no chain ahead.
         let state = published_sync(&self.sync);
+        let (synchronized, busy_syncing) = synchronized_and_busy(state);
         Ok(SyncFacts {
             target: state.chain_ahead(),
-            synchronized: state == SyncState::Synced,
-            busy_syncing: matches!(
-                state,
-                SyncState::Behind { .. } | SyncState::Following { .. }
-            ),
+            synchronized,
+            busy_syncing,
             offline: self.offline,
             following_degraded: self.latch.borrow().is_some(),
             // An owner that has ended reads no headers, so its last word
@@ -279,12 +279,22 @@ fn millis(duration: std::time::Duration) -> u64 {
 }
 
 /// The wire's name for chain sync's state.
+/// `get_info`'s `synchronized` and `busy_syncing` at `state`.
+const fn synchronized_and_busy(state: SyncState) -> (bool, bool) {
+    match state {
+        SyncState::Synced | SyncState::Arriving => (true, false),
+        SyncState::Behind { .. } | SyncState::Following { .. } => (false, true),
+        SyncState::NoView => (false, false),
+    }
+}
+
 const fn chain_sync_state(state: SyncState) -> WireSyncState {
     match state {
         SyncState::NoView => WireSyncState::Unpeered,
         SyncState::Behind { .. } => WireSyncState::Behind,
         SyncState::Following { .. } => WireSyncState::Following,
-        SyncState::Synced => WireSyncState::Synced,
+        // The wire has no value of its own for it (Rick 2026-12-31).
+        SyncState::Arriving | SyncState::Synced => WireSyncState::Synced,
     }
 }
 
@@ -1020,5 +1030,31 @@ mod tests {
             (None, false, false),
             "a dropped publisher is no chain"
         );
+    }
+}
+
+#[cfg(test)]
+mod arriving_tests {
+    use super::{chain_sync_state, synchronized_and_busy, SyncState};
+
+    /// **A block arriving does not show on the wire** (#2141; Rick
+    /// 2026-12-31). A synced node hears of its next block and connects it
+    /// (`Synced`, `Arriving`, `Synced`): `synchronized` stays `true`,
+    /// `busy_syncing` `false`, the chain-ahead target absent, and the sync
+    /// state `synced` throughout, so a wallet reading the daemon is never
+    /// told it is syncing between two blocks.
+    ///
+    /// Red edit: read `Arriving` as `Behind` in `synchronized_and_busy`.
+    #[test]
+    fn a_block_arriving_reads_as_synced_on_the_wire() {
+        for state in [SyncState::Synced, SyncState::Arriving, SyncState::Synced] {
+            assert_eq!(synchronized_and_busy(state), (true, false), "{state:?}");
+            assert_eq!(
+                chain_sync_state(state),
+                chain_sync_state(SyncState::Synced),
+                "{state:?}"
+            );
+            assert_eq!(state.chain_ahead(), None, "{state:?}");
+        }
     }
 }

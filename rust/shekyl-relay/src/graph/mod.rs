@@ -33,6 +33,7 @@ use shekyl_relay_privacy::stem_map::{ConnectionId, SlotIndex};
 use shekyl_transport_layer::{declaration, Assessment, Declaration, NativeEncryption, YesNo};
 pub use shekyl_transport_layer::{ConnectorId, CoverClass};
 use shekyl_types::relay::RelayMethod;
+pub use shekyl_types::SyncPosition;
 
 use crate::noise_queue::NOISE_EPOCH_WINDOWS;
 use crate::stem_watch::{StemTally, StemTallySnapshot, StemWatch, TxId};
@@ -248,17 +249,21 @@ fn take_one_notice(queued: &mut VecDeque<TxBlob>) -> Vec<TxBlob> {
     queued.drain(..taken).collect()
 }
 
-/// Whether this node has finished synchronizing its chain.
+/// Whether a local origin is withheld at `position` (A4): the relay's own
+/// reading of chain sync's position, named here for every position.
 ///
-/// Origination reads this once, as its own type, so it cannot be transposed
-/// with `local_origin`. The FFI boundary is a `bool`; the conversion happens
-/// once, there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NodeSync {
-    /// The node may originate. A local transaction enters the stem graph.
-    Synchronised,
-    /// The node is still synchronizing. A local origin is withheld.
-    Unsynchronised,
+/// A node with no view, catching up, or filling backward does not know the
+/// chain its own transaction will be judged on, and an origin it sends
+/// then is told apart from the ones it relays by when it leaves: its
+/// origins wait for the turn. On the best chain, and while only its next
+/// block is arriving, sends go out as usual (Rick 2026-12-31): a block
+/// arriving is not a turn, so an origin is never held across one.
+#[must_use]
+pub const fn holds_local_origins(position: SyncPosition) -> bool {
+    match position {
+        SyncPosition::NoView | SyncPosition::Behind | SyncPosition::Following => true,
+        SyncPosition::Arriving | SyncPosition::Synced => false,
+    }
 }
 
 /// What the relay path should do with a batch of transactions.
@@ -532,7 +537,7 @@ pub struct Relay {
     embargoes: embargo::Embargoes,
     /// The node's sync state, as last reported. Unsynchronised until the
     /// first report, so an origin held before it waits.
-    node_sync: NodeSync,
+    node_sync: SyncPosition,
 }
 
 impl Relay {
@@ -634,7 +639,7 @@ impl Relay {
             noise,
             hidden_class_watch: hidden_slot::HiddenClassWatch::BeforeRebuild,
             embargoes: embargo::Embargoes::default(),
-            node_sync: NodeSync::Unsynchronised,
+            node_sync: SyncPosition::NoView,
         })
     }
 
@@ -1030,7 +1035,8 @@ impl Relay {
     /// routable is what lets the caller mirror the inherited retry-then-fluff:
     /// re-offer connections, ask again, and only then accept the fallback.
     ///
-    /// [`NodeSync::Unsynchronised`] combined with `local_origin` is checked
+    /// A position that [holds local origins](holds_local_origins) combined
+    /// with `local_origin` is checked
     /// *before* that predicate. The hold must not draw a stem, pin a source,
     /// or consume `rng`. A fluff epoch does not override it: publishing now
     /// is the outcome the hold exists to prevent.
@@ -1038,10 +1044,10 @@ impl Relay {
         &mut self,
         source: Option<ConnectionId>,
         local_origin: bool,
-        node_sync: NodeSync,
+        node_sync: SyncPosition,
         rng: &mut R,
     ) -> RelayPlan {
-        if local_origin && node_sync == NodeSync::Unsynchronised {
+        if local_origin && holds_local_origins(node_sync) {
             return RelayPlan::AwaitSync;
         }
         if local_origin && self.map.reserves_slot() {
@@ -1079,7 +1085,7 @@ impl Relay {
         &mut self,
         source: Option<ConnectionId>,
         local_origin: bool,
-        node_sync: NodeSync,
+        node_sync: SyncPosition,
         rng: &mut R,
     ) -> RelayPlan {
         match self.plan_relay(source, local_origin, node_sync, rng) {
@@ -1348,7 +1354,7 @@ impl Relay {
         &mut self,
         source: Option<ConnectionId>,
         local_origin: bool,
-        node_sync: NodeSync,
+        node_sync: SyncPosition,
         rng: &mut R,
     ) -> RelayDispatch {
         let plan = self.plan_relay(source, local_origin, node_sync, rng);
@@ -1366,7 +1372,7 @@ impl Relay {
         &mut self,
         source: Option<ConnectionId>,
         local_origin: bool,
-        node_sync: NodeSync,
+        node_sync: SyncPosition,
         rng: &mut R,
     ) -> RelayDispatch {
         let plan = self.plan_relay_with_refresh(source, local_origin, node_sync, rng);

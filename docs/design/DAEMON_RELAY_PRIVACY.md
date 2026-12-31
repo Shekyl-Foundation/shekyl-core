@@ -18800,6 +18800,12 @@ comes already carries more than this: with `s` nodes upstream it is
 relay ignored every transaction batch that arrived while the node was not
 synchronised. This section records why that loses stems, and the hold that
 replaces it.
+**Amended 2026-12-31 (Rick), #2141:** the relay and the pool read chain
+sync's position (`shekyl_types::SyncPosition`), and a node whose only
+missing block is its tip's next one is `Arriving`, which both read as
+synchronised (`keeps_offer_permits`, `judges_relayed`,
+`holds_local_origins`). Hearing of a block no longer opens the gap 101.1
+describes; catching up still does, and the hold below is for that.
 
 ### 101.1 The loss
 

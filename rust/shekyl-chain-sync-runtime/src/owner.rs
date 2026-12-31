@@ -2698,7 +2698,13 @@ where
             self.published.view_tx.borrow().state,
             SyncState::Behind { .. }
         );
-        if behind && matches!(view.state, SyncState::Synced | SyncState::Following { .. }) {
+        // A catch-up ends on the best chain: `Synced`, `Following`, or
+        // `Arriving` when the next block is already proven.
+        let reached = match view.state {
+            SyncState::Synced | SyncState::Following { .. } | SyncState::Arriving => true,
+            SyncState::NoView | SyncState::Behind { .. } => false,
+        };
+        if behind && reached {
             // The per-block profile (CS-5 §8): every phase the node timed
             // since it opened, once each time a sync reaches the best chain.
             match self.executor.artifact().to_json_line() {

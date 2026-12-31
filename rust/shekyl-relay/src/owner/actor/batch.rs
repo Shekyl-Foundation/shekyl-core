@@ -35,8 +35,25 @@ use shekyl_timing_engine::Clock;
 
 use super::super::pool::{Admit, Arrival, Charged};
 use super::{connection_id, Actor, Cmd};
-use crate::graph::{NodeSync, TxBlob};
+use crate::graph::{SyncPosition, TxBlob};
 use crate::stem_watch::TxId;
+
+/// Whether a session's permit is kept while the pool answers what it
+/// carried, at `position`: the relay's reading of when the pool judges a
+/// relayed transaction rather than holding it (`shekyl_mempool`'s
+/// `judges_relayed`; the node's test holds the two to one answer).
+///
+/// Behind, the pool holds a relayed batch until the turn, and the block
+/// the node waits for may be the session's next frame: the permit goes
+/// back at once. While only the next block is arriving the pool judges as
+/// usual (Rick 2026-12-31), so the permit comes back with its verdict.
+#[must_use]
+pub const fn keeps_offer_permits(position: SyncPosition) -> bool {
+    match position {
+        SyncPosition::NoView | SyncPosition::Behind | SyncPosition::Following => false,
+        SyncPosition::Arriving | SyncPosition::Synced => true,
+    }
+}
 
 /// A batch's name while the pool answers it. Minted by the task, never
 /// reused.
@@ -111,10 +128,9 @@ impl Kind {
 }
 
 impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
-    /// Hand what one notice carried to the pool. The permit is kept while
-    /// the node is synchronised, as the sync watch reads now, and given
-    /// back at once while it is behind: the block the node waits for may
-    /// be this session's next frame.
+    /// Hand what one notice carried to the pool. The permit is kept or
+    /// given back at once as [`keeps_offer_permits`] reads the sync watch
+    /// now.
     pub(super) fn offer(
         &mut self,
         session: &Established,
@@ -123,7 +139,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         taken: Taken,
     ) {
         let id = session.id();
-        let taken = (*self.node_sync.borrow() == NodeSync::Synchronised).then_some(taken);
+        let taken = keeps_offer_permits(*self.node_sync.borrow()).then_some(taken);
         let handed = received
             .into_iter()
             .map(|one| one.map(|(charged, relayed)| (charged, Some(relayed))))

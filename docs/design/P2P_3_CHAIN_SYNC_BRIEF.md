@@ -2,7 +2,7 @@
 
 **Families (registered in `IMPLEMENTATION_INDEX.md` §2, rule 194):** **`CS-Q`** (questions, ruled here) and **`CS-F`** (findings). Grep surface: `rg -n -e '\bCS-[QF]'`, because the serve-credit findings family `SCS-F` contains `CS-F` as a substring. `CSR-` is a separate family.
 **Ground:** `dev` at `24961a9a8` (2026-10-19), after #1101 (DRS-X Round 0), #1088 (the daemon-config cutover) and #1102 (the Rust pool); DRS-X PR 2 (#1123, open) read at `e3180b665` for the door's `BeyondCap`. The handler is 2,669 + 228 lines; `block_queue` is 651 (`.h` 115 + `.cpp` 536); `cryptonote_protocol_defs.h` is 300.
-**Status:** **CS-5, the cutover, is implemented (2026-11-01, #1237):** live sessions sync through the Rust owner, which the node owns and the seam's bind attaches; the C++ handler keeps RD's transaction routes only; `sync_info` is the owner's view (3.68); 2003, 2004, 2006 and 2007 are retired (§ CS-5 below). CS-1 implemented (2026-10-21); CS-2 model and its §5 harness are in `shekyl-chain-sync` (2026-10-22); CS-3 implemented (2026-10-23): the runtime half and CS-Q11's loopback harness. CS-4 (pre-cutover, pure Rust): the inbound claim tap, the relay, the state handle's publisher and the cutover's deletion table. The cutover follows the DRS-X flip. Round 0 RULED, Rick 2026-10-18: CS-Q1…CS-Q12 as recommended, with four amendments: the complement request is chain sync's (CS-Q1, CS-Q10); `Synced` reads verified headers only (CS-Q2 step 8); the long-run slot is paid for in PoW and goes to the most verified work (CS-Q2 step 3); `following_degraded` gets a Rust producer (§A, coupling 4). Three corrections to CS-Q2 and CS-Q3, confirmed 2026-10-19 (Rick): a body, with its attestation witness, is bound to its header before the offer, so a substituted body or witness never invalidates an honest header (CEN-G2, CEN-B4); `Synced` waits for PDM-Q5's backward fill, with `Following` until then; and the body form is per transaction. The objects response follows PWD-B3's continuation (Rick, 2026-10-20): every requested block is sent, deferred by the budget, or marked unavailable, and only an unmarked shortfall closes the session (CS-Q3.2). Ruled 2026-10-19 (Rick), from DRS-X PR 2's design review: `following_degraded` is set by ingest's three refusals and by the sync owner, all through the connector, its one writer (§A items 7 and coupling 4); header PoW follows the earned-seed rule; and a past-cap branch is checked as evidence under `Class::Evidence` (CS-Q2 step 3). **Amended 2026-10-22 (Rick):** CS-Q2 step 1 refuses a block count of 0, or cumulative work below that count. **Amended 2026-12-20 (Rick), shekyl-dev #65:** the opening's deadline bounds the peers' delivery, not this node's proving, so headers in hand and being proved there hold it until proven (CS-Q2 step 8 (b)); and a header proof job holds at most `HEADERS_PER_PROOF_JOB` (256) headers (CS-Q2 step 3). **Amended 2026-12-21 (Rick):** a node whose tip is the last header a run has proven stays `Behind` while more of that run is being proved (CS-Q2 step 8). **CS-1 is implemented (2026-10-21):** `form_header`, `judge_header`, `judge_header_cheap` and `bind_body` in `shekyl-chain-rules`; `PowBlob` and `BlockBody` in `shekyl-wire`; commands 2011–2014 in `shekyl-levin`, not admitted at ingress; the handler files are shrink-frozen (CS-Q9). CS-2, the sync model, is in `shekyl-chain-sync` (2026-10-22): the branch view, runs, the long-run slot, bodies, entry outcomes and close causes. **CS-3 is implemented (2026-10-23),** in `shekyl-chain-sync-runtime`, layered over the pure model in `shekyl-chain-sync` (Rick, 2026-10-23: ingest and the node depend on the model, the runtime on them): the router (the seam's post sink, attached to the node's owner since CS-5), the sync owner on its `chain-sync` row, the executor with `Class::Evidence`, serving 2011–2014 from the store, `Door::offer_bound` (formed with `form_judged`), the latch through the connector (`RaiseAlarm`, `WatchLatch`), and CS-Q11's loopback harness in `shekyl-p2p-harness` (`sync`).
+**Status:** **CS-5, the cutover, is implemented (2026-11-01, #1237):** live sessions sync through the Rust owner, which the node owns and the seam's bind attaches; the C++ handler keeps RD's transaction routes only; `sync_info` is the owner's view (3.68); 2003, 2004, 2006 and 2007 are retired (§ CS-5 below). CS-1 implemented (2026-10-21); CS-2 model and its §5 harness are in `shekyl-chain-sync` (2026-10-22); CS-3 implemented (2026-10-23): the runtime half and CS-Q11's loopback harness. CS-4 (pre-cutover, pure Rust): the inbound claim tap, the relay, the state handle's publisher and the cutover's deletion table. The cutover follows the DRS-X flip. Round 0 RULED, Rick 2026-10-18: CS-Q1…CS-Q12 as recommended, with four amendments: the complement request is chain sync's (CS-Q1, CS-Q10); `Synced` reads verified headers only (CS-Q2 step 8); the long-run slot is paid for in PoW and goes to the most verified work (CS-Q2 step 3); `following_degraded` gets a Rust producer (§A, coupling 4). Three corrections to CS-Q2 and CS-Q3, confirmed 2026-10-19 (Rick): a body, with its attestation witness, is bound to its header before the offer, so a substituted body or witness never invalidates an honest header (CEN-G2, CEN-B4); `Synced` waits for PDM-Q5's backward fill, with `Following` until then; and the body form is per transaction. The objects response follows PWD-B3's continuation (Rick, 2026-10-20): every requested block is sent, deferred by the budget, or marked unavailable, and only an unmarked shortfall closes the session (CS-Q3.2). Ruled 2026-10-19 (Rick), from DRS-X PR 2's design review: `following_degraded` is set by ingest's three refusals and by the sync owner, all through the connector, its one writer (§A items 7 and coupling 4); header PoW follows the earned-seed rule; and a past-cap branch is checked as evidence under `Class::Evidence` (CS-Q2 step 3). **Amended 2026-10-22 (Rick):** CS-Q2 step 1 refuses a block count of 0, or cumulative work below that count. **Amended 2026-12-20 (Rick), shekyl-dev #65:** the opening's deadline bounds the peers' delivery, not this node's proving, so headers in hand and being proved there hold it until proven (CS-Q2 step 8 (b)); and a header proof job holds at most `HEADERS_PER_PROOF_JOB` (256) headers (CS-Q2 step 3). **Amended 2026-12-21 (Rick):** a node whose tip is the last header a run has proven stays `Behind` while more of that run is being proved (CS-Q2 step 8). **Amended 2026-12-31 (Rick), #2141:** a node whose best verified header is its tip's child, with nothing more being proved above it, is `Arriving`, not `Behind`; the wire reports it as `synced`, the miner keeps its job, and the relay and the pool read it as on the best chain (CS-Q2 step 8). **CS-1 is implemented (2026-10-21):** `form_header`, `judge_header`, `judge_header_cheap` and `bind_body` in `shekyl-chain-rules`; `PowBlob` and `BlockBody` in `shekyl-wire`; commands 2011–2014 in `shekyl-levin`, not admitted at ingress; the handler files are shrink-frozen (CS-Q9). CS-2, the sync model, is in `shekyl-chain-sync` (2026-10-22): the branch view, runs, the long-run slot, bodies, entry outcomes and close causes. **CS-3 is implemented (2026-10-23),** in `shekyl-chain-sync-runtime`, layered over the pure model in `shekyl-chain-sync` (Rick, 2026-10-23: ingest and the node depend on the model, the runtime on them): the router (the seam's post sink, attached to the node's owner since CS-5), the sync owner on its `chain-sync` row, the executor with `Class::Evidence`, serving 2011–2014 from the store, `Door::offer_bound` (formed with `form_judged`), the latch through the connector (`RaiseAlarm`, `WatchLatch`), and CS-Q11's loopback harness in `shekyl-p2p-harness` (`sync`).
 **Parent:** [`P2P_3_IMPLEMENTATION_ROUND.md`](P2P_3_IMPLEMENTATION_ROUND.md) §4.2, row **CS**. [`DRS_X_STORE_FLIP.md`](DRS_X_STORE_FLIP.md) carries §A below as chain sync's Round 0 requirement.
 
 ## Constants (CS-1)
@@ -690,8 +690,11 @@ ingest deciding forks.**
      - The supplier is left out of the fan-out (`Command::Relay` names
        it).
      - The state is judged as of the connect. A synced node that fetches
-       the next block is behind by that block until it connects, and it
-       relays it.
+       the next block is `Arriving` until it connects, and it relays it.
+       A block that connects with its own child already proven above it
+       reads `Arriving` as of the connect and is not relayed, as it was
+       not when that state read `Behind` (the 2026-12-31 ruling named the
+       readers below and not this one).
    - `Refused`: the body matched its header (step 6), so the refusal is
      about the block the header commits to. Mark that header and its
      subtree in `T` invalid and close the session that served the body.
@@ -754,7 +757,13 @@ ingest deciding forks.**
         to the backward fill (`Following`), which is local; `Open` gives
         `NoView`.
      2. **Verified headers heavier than `L`** give `Behind`, whatever else
-        holds: a verified view exists.
+        holds: a verified view exists. **One block is the exception
+        (amended 2026-12-31, Rick):** when `H*`'s parent is `L`, the
+        opening is resolved, and no run's proven headers end at `H*` with
+        more being proved, the state is `Arriving`, or `Following` while
+        the fill is short of `C`. A run still proving above `H*` is a long
+        sync whose proof job has reached only the next block, and an `H*`
+        two blocks up is a catch-up: both stay `Behind`.
      3. **The opening is unresolved:** `NoView`.
      4. **A run's proven headers end at `L`, and its next headers are
         being proved:** `Behind` (amended 2026-12-21, Rick). A long run is
@@ -816,7 +825,7 @@ ingest deciding forks.**
      the node is `NoView`.
    - **`NoView`**: no verified view of the network.
    - **`Behind { have, best }`**: `work(L) < work(H*)`, over verified
-     headers; or the two are equal while more of the run that ends at `L`
+     headers, but for the one block `Arriving` names; or the two are equal while more of the run that ends at `L`
      is being proved (4). `have` equals `best` there, and the target is
      still the best verified chain's count: headers in hand are not
      counted until they are proven.
@@ -828,6 +837,29 @@ ingest deciding forks.**
      else (`ARCHIVAL_PRUNED_DAEMON_MODE.md:549-576`). `verified_to` is the
      fill's descending frontier, which the RPC shows as progress (rule
      80). The fill is local work, so no claim affects this state.
+   - **`Arriving`** (Rick, 2026-12-31; #2141): on the best verified chain
+     but for its next block, as (2) defines it. Every reader names what
+     it does there, in an exhaustive `match` of its own; the relay and
+     the pool read it as `shekyl_types::SyncPosition`, chain sync's state
+     without its payloads:
+     - **the wire** reports `synced`, not a new value, so `synchronized`
+       does not read `false` each time a peer announces a block
+       (`get_info`'s `synchronized` is `true` and `busy_syncing` `false`);
+     - **the miner** keeps its job: a block arriving withdraws no
+       template;
+     - **the pool** judges relayed offers, and **the relay** keeps a
+       session's permit until its batch is answered
+       (`judges_relayed`, `keeps_offer_permits`; the node's test holds
+       the two to one answer at every position);
+     - **local origins** are not held (`holds_local_origins`), so none
+       wait to leave together at the connect;
+     - **the turns** the relay acts on (a refill round, permits given
+       back, held origins due) are between {`NoView`, `Behind`,
+       `Following`} and {`Arriving`, `Synced`}, never within either: a
+       block arriving and connecting costs no refill;
+     - **the relay of a connected block** keeps its earlier answer (step
+       7);
+     - **a stall** (CS-5 F5) counts: `H*` is still wanted.
    - **`Synced`**: not `NoView`, `work(L) ≥ work(H*)` over verified
      headers with no more of the run that ends at `L` being proved, and
      the backward fill has reached `C`.

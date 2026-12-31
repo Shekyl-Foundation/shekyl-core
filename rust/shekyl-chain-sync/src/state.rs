@@ -8,7 +8,7 @@
 //! replaces one of these.
 
 use shekyl_difficulty::CumulativeDifficulty;
-use shekyl_types::{BlockHeight, ChainCount};
+use shekyl_types::{BlockHeight, ChainCount, SyncPosition};
 
 /// What sync publishes. Derived on every change from verified work, the
 /// sessions, the operator's [`Declaration`], the opening and the fill. A
@@ -33,6 +33,14 @@ pub enum SyncState {
         /// The best verified chain's block count: what sync works towards.
         target: ChainCount,
     },
+    /// On the best verified chain but for its next block (Rick
+    /// 2026-12-31): the best verified header is the local tip's child,
+    /// the opening is resolved, and no run is proving above that header.
+    /// A synced node passes through it at every block: it is not a
+    /// catch-up, the wire reads it as `synced`, and the miner keeps its
+    /// job. While the fill is short of its checkpoint the node is
+    /// [`Self::Following`] instead.
+    Arriving,
     /// On the best verified chain, while the backward fill is short of
     /// its checkpoint. `verified_to` is the fill's descending frontier.
     Following {
@@ -48,14 +56,28 @@ impl SyncState {
     /// The RPC `sync` parameter under `mine.syncing`.
     ///
     /// The spelling is the contract. The work and frontier payloads stay
-    /// off the wire.
+    /// off the wire. [`Self::Arriving`] has no spelling of its own: the
+    /// wire reads it as `synced` (Rick 2026-12-31).
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::NoView => "no_view",
             Self::Behind { .. } => "behind",
             Self::Following { .. } => "following",
-            Self::Synced => "synced",
+            Self::Arriving | Self::Synced => "synced",
+        }
+    }
+
+    /// The state without its payloads: the word the relay and the pool
+    /// read, each naming what it does at every position.
+    #[must_use]
+    pub const fn position(self) -> SyncPosition {
+        match self {
+            Self::NoView => SyncPosition::NoView,
+            Self::Behind { .. } => SyncPosition::Behind,
+            Self::Following { .. } => SyncPosition::Following,
+            Self::Arriving => SyncPosition::Arriving,
+            Self::Synced => SyncPosition::Synced,
         }
     }
 
@@ -64,11 +86,13 @@ impl SyncState {
     /// Every other state has no chain ahead of this node: it is on the best
     /// verified chain, or it has no view of one. Callers that ask a holder
     /// for a shard read this before they anchor a request at their own tip.
+    /// [`Self::Arriving`] is on the best chain: the one block arriving is
+    /// not a chain to catch up to, and the facts read it as `Synced` does.
     #[must_use]
     pub const fn chain_ahead(self) -> Option<ChainCount> {
         match self {
             Self::Behind { target, .. } => Some(target),
-            Self::NoView | Self::Following { .. } | Self::Synced => None,
+            Self::NoView | Self::Following { .. } | Self::Arriving | Self::Synced => None,
         }
     }
 }
@@ -127,6 +151,7 @@ mod tests {
         assert_eq!(behind.chain_ahead(), Some(target));
         assert_eq!(SyncState::NoView.chain_ahead(), None);
         assert_eq!(SyncState::Synced.chain_ahead(), None);
+        assert_eq!(SyncState::Arriving.chain_ahead(), None);
         assert_eq!(
             SyncState::Following {
                 verified_to: BlockHeight::from_raw(40),

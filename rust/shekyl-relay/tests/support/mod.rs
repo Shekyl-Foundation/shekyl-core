@@ -33,7 +33,7 @@ use shekyl_peer_policy::InboundCeiling;
 use shekyl_relay::owner::{
     start, Port, RefillKey, RelayConfig, RelayHandle, RelayParts, RelaySnapshot, Started,
 };
-use shekyl_relay::{ConnectorId, NodeSync, TxId};
+use shekyl_relay::{ConnectorId, SyncPosition, TxId};
 use shekyl_timing_engine::{EngineService, Handle, ManualClock, OwnerClass, OwnerHandle, Tick};
 use shekyl_transport_layer::Sockets;
 use tokio::sync::watch;
@@ -302,7 +302,7 @@ pub enum Draws {
 #[derive(Clone, Copy)]
 pub struct Build {
     pub noise: bool,
-    pub node_sync: NodeSync,
+    pub node_sync: SyncPosition,
     /// Build the relay with no connector: a node with no network.
     pub offline: bool,
     /// Configure a connector that hides this node's address beside the
@@ -322,7 +322,7 @@ impl Default for Build {
     fn default() -> Self {
         Self {
             noise: false,
-            node_sync: NodeSync::Synchronised,
+            node_sync: SyncPosition::Synced,
             offline: false,
             hidden: false,
             draws: Draws::Seeded,
@@ -338,7 +338,7 @@ pub struct Rig {
     pub pool: Arc<FakePool>,
     pub relay: RelayHandle,
     pub port: Arc<Port>,
-    pub node_sync: watch::Sender<NodeSync>,
+    pub node_sync: watch::Sender<SyncPosition>,
     pub timing: Handle<ManualClock>,
     pub others: Arc<Others>,
     /// Every lease dropped so far, as the layer reports it (`Owners::holds`):
@@ -490,7 +490,7 @@ impl Rig {
             start_refill: std::sync::atomic::AtomicBool::new(
                 build.answer_start_refill
                     && !build.offline
-                    && build.node_sync == NodeSync::Synchronised,
+                    && shekyl_relay::keeps_offer_permits(build.node_sync),
             ),
             engine,
             runtime,
