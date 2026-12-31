@@ -8001,9 +8001,22 @@ income falls to 35 at 68 holders and returns to 36 at 69. The
 first failure against a bill of 36 remains 68. No search uses
 fixed responders. Zero price has no ratio or crossing.
 
+**Holder counts and admission.** These crossings divide the purse
+at assumed holder counts. The sweep does not test admission.
+Consensus requires the joining market bond's entire set to credit
+at least one milli (`ADMISSION_MIN_WORK_MILLI`). It counts the
+applicant alongside the served holders visible in the parent state.
+On a new shard at age zero, a single-shard applicant credits
+⌊1,000,000 / 1,000⌋ = 1,000 micro at 1,000 total holders, just
+enough. At 1,001 it credits 999 micro and the join fails. A bond
+with zero credit in these readings would have had to join before
+the crowd appeared in the served count. The same test applies to
+a short last bond separately from the full bonds.
+
 Price one post, a whole claim window and one release separately
 from gross income. Use the free-entry basket's midpoint ids,
-Standard rate, wallet shapes and longest legal claim prefixes.
+Standard rate, wallet shapes and the longest claim prefixes the
+wallet's budget allows.
 Use at least the bond size for the id range on a young chain.
 Freeze work and reward for the window. The market quote uses the
 reading year's mirrored payout for each length, including a short
@@ -8128,15 +8141,29 @@ comparisons follow below.
 
 **Claim encoding.** Of 32,940 individual bond-length quotes in
 the fresh yearly placement sweep, 816 had zero reward and 32,037
-needed multiple claims. The other 87 had positive reward but
-could not fit even one epoch. All were 4,096-shard bonds on
-older stuffed shards, 27 at year 10 and 60 at year 30. In those
-rows each shard's scarcity occupied four bytes as an unsigned
-varint. Crossing from three bytes adds 4,096 bytes per epoch.
-Every sampled four-byte case at that size failed to fit, and every
-other positive-reward quote fit at least one epoch. Gross rewards
-in those 87 rows are allocations only. The instrument leaves the
-window fee and combined fee per shard unset there.
+needed multiple claims. In the other 87, **the wallet's proof
+reservation blocked even a single positive-reward epoch**. All
+were 4,096-shard bonds on older stuffed shards, 27 at year 10
+and 60 at year 30. Gross rewards there are allocations only.
+The window fee and combined fee per shard are unset.
+
+The wallet reserves 65,536 bytes (`MAX_BACKING_PROOF_BYTES`)
+inside its [119,185-byte framed input budget](ARCHIVAL_BOND_SIZING.md#claim-capacity-at-4096-holdings).
+Each scarcity that grows from a three-byte to a four-byte unsigned
+varint adds one byte per epoch. In the review check with the
+sampled shard ids, the reserved one-epoch input stops fitting
+between 2,400 and 2,500 four-byte entries at five layers and
+between 1,000 and 2,000 at six layers. All 4,096 entries were
+four bytes in each of the 87 misses. Every other positive-reward
+quote fit at least one epoch.
+
+With the proof sized to its actual depth, those one-epoch
+transactions weigh about 88,500–89,400 bytes, well below
+`TX_WEIGHT_LIMIT` of 148,614 bytes. Two such epochs fit together
+with a depth-sized proof. The current wallet still reserves the
+maximum. Production `size_claims` returns `SizeBoundExceeded`
+once a single epoch exceeds that budget. Retrying the same epoch
+cannot shrink it, so the reward expires under the current policy.
 
 **Launch without placement, pending review.** Keep §5.53's four
 traffic paths, honest work without rounding, immediate legal entry
@@ -8161,7 +8188,8 @@ one bond earn 3,703.20235 SKL per shard through year-end to the
 precision shown. **The first count below E cost moves from 2,653
 total holders to 22,447.** At those occupancies a single shard's
 share of work can round to zero well before a larger bond's does.
-This sensitivity assumes every new holder mirrors the whole purchase.
+Both 2,653 and 22,447 are payout crossings with mirrored purchases.
+Neither count establishes how many holders consensus would admit.
 
 Continuous mining pays stuffing costs at once. Keep shards in closure
 order across periods, wait for the last member of each group to

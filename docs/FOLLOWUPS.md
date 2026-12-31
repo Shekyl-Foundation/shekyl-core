@@ -95,7 +95,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: wallet lane, [market stake entry](design/MARKET_STAKE_ENTRY.md) SL-D10 and SL-D13 and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) sections 11 and 13
   - Target: pre-genesis (market entry)
 
-- **Check that the wallet can claim rewards before they expire.** [A3](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#551-a3-stranding-on-market-observations) fits one credited epoch per claim at 4,096 shards with the maximum proof reservation, below the 15-epoch cap. Test the modelled wallet sending one claim per wake every 12 epochs across several 26-epoch windows and count paid, pending and expired rewards separately.
+- **Check that the wallet can claim rewards before they expire.** At 4,096 shards the wallet's maximum proof reservation allowed one epoch per claim in [A3](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#551-a3-stranding-on-market-observations) and none in [87 positive-reward cases in L](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#554-bond-grouping-and-rounding-loss). When even one epoch exceeds the reserved budget, production `size_claims` returns `SizeBoundExceeded` and that reward expires. Address the single-epoch refusal and test one claim per wake every 12 epochs across several 26-epoch windows, counting paid, pending and expired rewards separately.
   - Owner: staking service and wallet lanes, [staking service](design/STAKING_SERVICE.md) STS-F6 and STS-Q14 and [claim capacity](design/ARCHIVAL_BOND_SIZING.md#claim-capacity-at-4096-holdings)
   - Target: pre-genesis
 
