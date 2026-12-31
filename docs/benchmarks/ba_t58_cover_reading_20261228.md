@@ -293,6 +293,43 @@ seen" holds what came by refill as well as what the 2009 asked for, and
 the logs cannot tell them apart. Passed to the lane that owns the relay;
 the build is unchanged.
 
+**Swapped 2026-12-31 (Rick, by hand, `go.sh swap` on each measuring
+host):** the send loops stopped at 00:01:55Z to 00:01:57Z, the nodes were
+started on the other build at 00:03:55Z to 00:03:58Z, and every node
+reported itself synced within 13 s; the send loops began again at
+00:04:03Z to 00:04:11Z. No alert, no late start. The host reachable from
+outside and the floor device now run `unpaced`, the other two `paced`.
+The guard sets were read just before (23:58Z) and after (00:05Z).
+
+**Read 2026-12-31, during the run, before any figure of its texture:**
+- Since the swap every measuring node holds 4 Tor sessions out and 4 in,
+  and 15 peers in all; through the first 24 hours it held 7, 7 and 21.
+  Its outbound Tor sessions are the four load hosts', the onion addresses
+  it is started with; before the swap it also reached the other three
+  measuring nodes over Tor, and since the swap it has not. Why is not yet
+  known. Each build has two hosts in each half, so neither build has the
+  fewer sessions alone, but the halves differ.
+- From 08:33Z to 08:38Z on 2026-12-31 the measuring nodes lost Tor: the
+  host reachable from outside logged no outbound session hiding its
+  address and held its own send until Tor carried its traffic again, and
+  the same host was out of reach of the operator's watchers for about two
+  minutes. Its capture ran on. Its sync logged "stalled" seven times
+  from 08:47Z to 11:17Z; the stuck-node watcher, reading every node each
+  30 s, flagged none.
+- No packet was dropped, no capture ended or left a hole, every guard set
+  read was taken, and every send loop ran without a break longer than its
+  own spacing (247 s at most).
+- The liveness watcher stopped at its first fault, 08:35Z, and was not
+  started again until 18:07Z; the stuck-node watcher ran throughout. The
+  cycle reports due at 2026-12-30 08:00Z, 16:00Z and 2026-12-31 00:00Z,
+  08:00Z and 16:00Z were sent late, at 2026-12-31 18:15Z.
+
+**Set 2026-12-31 18:13Z, ahead of the end (Rick):** at 2027-01-01
+00:00:00Z each measuring host stops its send loop, then the capture's
+`tcpdump`, then `capture.py`, so the last capture file closes whole
+(`shekyl-dev` `30b5fca5`, `ba_t58/end.sh`). The node, its wallet and Tor
+run on until the undo.
+
 **The rehearsal, added 2026-12-28 in the warm-up, before any figure was
 read.** Each measuring host runs the capture and the send loop as at the
 go, into files of their own that are not the run's, and the reducers run
