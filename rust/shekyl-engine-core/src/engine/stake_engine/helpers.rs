@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Shared funding-input preparation and vout construction (bond / claim).
+//! Shared funding-input preparation and vout construction (bond, claim, drain).
 
 use curve25519_dalek::Scalar;
 use shekyl_crypto_pq::archival_p::{ArchivalPKeys, ExitDestination};
@@ -11,14 +11,17 @@ use shekyl_crypto_pq::derivation::{derive_output_secrets, derive_pqc_public_key}
 use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_crypto_pq::label::sentinel_plaintext;
 use shekyl_crypto_pq::output::{recover_combined_ss, spend_key_image};
+use shekyl_crypto_pq::recipient::SoloRecipient;
 use shekyl_curve_generators::biased_hash_to_point;
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_standoff::draw::{draw_entry_gap, GapRng};
 use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 
 use crate::engine::stake_timing::DEFAULT_ENTRY_GAP;
+use shekyl_crypto_pq::tx_seed_hedge::TxSeedHedgeKey;
 use shekyl_curve_tree::{WideLeafChunk, WidePath};
-use shekyl_tx_builder::outputs::{BuiltOutput, BuiltSpend, Payee, Recipient};
+use shekyl_network::NetworkId;
+use shekyl_tx_builder::outputs::{BuiltOutput, BuiltSpend, HedgedSpendError, Payee, Recipient};
 use shekyl_tx_builder::SpendInput;
 use shekyl_types::GlobalOutputIndex;
 use zeroize::Zeroizing;
@@ -100,7 +103,7 @@ impl<'a> VoutPayee<'a> {
     }
 
     /// This destination as the recipient each output is built to.
-    fn recipient(&self) -> shekyl_crypto_pq::recipient::SoloRecipient<'_> {
+    pub(crate) fn recipient(&self) -> SoloRecipient<'_> {
         match self {
             Self::Base(destination) => destination.recipient(),
             Self::Exit(destination) => destination.recipient(),
@@ -109,7 +112,10 @@ impl<'a> VoutPayee<'a> {
 }
 
 /// Construct `amounts` as vouts to `P`'s base address, under the
-/// transaction key `tx_key` ([`construct_vouts_to`]).
+/// transaction key `tx_key` ([`construct_vouts_to`]). The production
+/// claim hedges instead ([`construct_hedged_vouts`]); a test that
+/// already holds the key builds through this.
+#[cfg(test)]
 pub(crate) fn construct_vouts_to_base(
     keys: &ArchivalPKeys,
     tx_key: &shekyl_crypto_pq::TxKey,
@@ -131,20 +137,41 @@ pub(crate) fn construct_vouts_to(
     tx_key: &shekyl_crypto_pq::TxKey,
     amounts: &[u64],
     error_site: &'static str,
-    mut capture: impl FnMut(usize, &BuiltOutput),
+    capture: impl FnMut(usize, &BuiltOutput),
 ) -> Result<ConstructedVouts, BondAssemblyError> {
     let label = sentinel_plaintext();
-    let recipient = payee.recipient();
-    let recipients: Vec<Recipient<'_>> = amounts
-        .iter()
-        .map(|&amount| Recipient {
-            payee: Payee::solo(recipient, &label),
-            amount,
-        })
-        .collect();
+    let recipients = vout_recipients(payee.recipient(), &label, amounts);
     let built = BuiltSpend::build(tx_key, &recipients)
         .map_err(|e| BondAssemblyError::build(error_site, e))?;
-    let positions: Vec<usize> = (0..amounts.len())
+    Ok(pack_vouts(&built, amounts.len(), capture))
+}
+
+/// `amounts` as the recipient list the builder is handed, each paying
+/// `payee` under `label`. [`construct_vouts_to`] and
+/// [`construct_hedged_vouts`] both build this list, so a release, a hedged
+/// persona spend and a drain encode a payee the same way.
+fn vout_recipients<'a>(
+    payee: SoloRecipient<'a>,
+    label: &'a [u8; 8],
+    amounts: &'a [u64],
+) -> Vec<Recipient<'a>> {
+    amounts
+        .iter()
+        .map(|&amount| Recipient {
+            payee: Payee::solo(payee, label),
+            amount,
+        })
+        .collect()
+}
+
+/// The outputs of `built`, in the builder's position order, with `capture`
+/// seeing each as `(i, &BuiltOutput)`, `i` its place in the amount list.
+fn pack_vouts(
+    built: &BuiltSpend,
+    amount_count: usize,
+    mut capture: impl FnMut(usize, &BuiltOutput),
+) -> ConstructedVouts {
+    let positions: Vec<usize> = (0..amount_count)
         .map(|i| {
             built
                 .position_of(i)
@@ -155,13 +182,59 @@ pub(crate) fn construct_vouts_to(
         capture(i, &built.outputs()[position]);
     }
     let outputs = built.outputs();
-    Ok(ConstructedVouts {
+    ConstructedVouts {
         output_infos: outputs.iter().map(|b| b.info.clone()).collect(),
         output_keys: outputs.iter().map(|b| b.output_key).collect(),
         view_tags: outputs.iter().map(|b| Some(b.view_tag)).collect(),
         tx_extra: built.extra().to_vec(),
         positions,
-    })
+    }
+}
+
+/// A spend whose outputs all pay one recipient. [`construct_hedged_vouts`]
+/// frames this and builds it as one recipient list. A bond credit, an
+/// emission claim and a drain are this shape; a wallet send is not, because
+/// its recipients differ.
+pub(crate) struct UniformSpend<'a> {
+    /// The signer's hedge key.
+    pub(crate) hedge: &'a TxSeedHedgeKey,
+    /// The chain the intent is framed under.
+    pub(crate) network: &'a NetworkId,
+    /// The spends' key images, in the transaction's order.
+    pub(crate) key_images: &'a [[u8; 32]],
+    /// Who every output pays.
+    pub(crate) payee: SoloRecipient<'a>,
+    /// What each output pays, in the order the builder is handed them.
+    pub(crate) amounts: &'a [u64],
+    /// The fee, in atomic units.
+    pub(crate) fee: u64,
+}
+
+/// `spend`'s outputs. One recipient list pays `spend.amounts` to
+/// `spend.payee`. [`BuiltSpend::hedged`] frames that list and builds it.
+/// The key's secret drops here; its public half is in the outputs'
+/// `tx_extra`. A failed draw is reported at `key_site`; a list the builder
+/// refuses, at `output_site`.
+pub(crate) fn construct_hedged_vouts(
+    spend: &UniformSpend<'_>,
+    key_site: &'static str,
+    output_site: &'static str,
+    capture: impl FnMut(usize, &BuiltOutput),
+) -> Result<ConstructedVouts, BondAssemblyError> {
+    let label = sentinel_plaintext();
+    let recipients = vout_recipients(spend.payee, &label, spend.amounts);
+    let (_, built) = BuiltSpend::hedged(
+        spend.hedge,
+        spend.network,
+        spend.key_images,
+        &recipients,
+        spend.fee,
+    )
+    .map_err(|err| match err {
+        HedgedSpendError::Randomness(source) => BondAssemblyError::build(key_site, source),
+        HedgedSpendError::Build(source) => BondAssemblyError::build(output_site, source),
+    })?;
+    Ok(pack_vouts(&built, spend.amounts.len(), capture))
 }
 
 /// One record's re-derived spend-side parts — the shared per-record body of

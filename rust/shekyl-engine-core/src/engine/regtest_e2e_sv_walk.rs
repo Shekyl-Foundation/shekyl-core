@@ -23,8 +23,6 @@
 //! attribute.
 #![cfg(test)]
 
-use std::net::SocketAddr;
-
 use serde_json::Value;
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use shekyl_p_loopback::{
@@ -34,6 +32,7 @@ use shekyl_p_loopback::{
 use shekyl_wire::{BondPostKind, Input};
 
 use super::body_fill::expected_shard_from;
+use super::outside_tor::OutsideTor;
 use super::wallet_server::{
     amount, create_wallet, fund, open, refresh, send, tail, RpcRefusal, WalletServer, PASSWORD,
 };
@@ -85,8 +84,6 @@ const BLOCK_MARGIN: u64 = 64;
 /// The pause after a round, for the server's legs to run on the new tip.
 const ROUND_PAUSE: Duration = Duration::from_millis(1_500);
 
-/// How long the second Tor may take to bootstrap.
-const OUTSIDE_TOR_READY: Duration = Duration::from_secs(300);
 /// How long the public Tor network may take to publish a persona's onion
 /// once its host has launched (the reference-age walk's budget).
 const ONION_BUDGET: Duration = Duration::from_secs(30 * 60);
@@ -115,85 +112,6 @@ fn posted_at_due_budget() -> Duration {
     DEFAULT_SERVING_LAUNCH_WINDOW
         .saturating_add(ONION_BUDGET)
         .saturating_add(SEND_AFTER_ONION)
-}
-
-/// A Tor the wallet does not own: the pinned binary, started by this test
-/// with a SOCKS port and nothing else, on the public network. Reads through
-/// it reach a persona's onion as any requester's do.
-struct OutsideTor {
-    child: Option<Child>,
-    socks: SocketAddr,
-    _dir: tempfile::TempDir,
-}
-
-impl OutsideTor {
-    async fn start(binary: &Path) -> Self {
-        let dir = tempfile::tempdir().expect("the outside Tor's directory");
-        let socks = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind an ephemeral port");
-            l.local_addr().expect("the port's address")
-        };
-        let blank = dir.path().join("torrc");
-        std::fs::write(&blank, b"").expect("an empty torrc");
-        let log = dir.path().join("tor.log");
-        let mut cmd = Command::new(binary);
-        cmd.env_clear();
-        // The bundle's libraries sit beside its binary.
-        if let Some(beside) = binary.parent() {
-            cmd.env("LD_LIBRARY_PATH", beside);
-        }
-        cmd.arg("-f")
-            .arg(&blank)
-            .arg("--defaults-torrc")
-            .arg(&blank)
-            .arg("--DataDirectory")
-            .arg(dir.path().join("data"))
-            .arg("--SocksPort")
-            .arg(socks.to_string())
-            .arg("--Log")
-            .arg(format!("notice file {}", log.display()))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let child = shekyl_spawn::spawn_lock::spawn(&mut cmd).expect("spawn the outside Tor");
-        let mut tor = Self {
-            child: Some(child),
-            socks,
-            _dir: dir,
-        };
-        let deadline = Instant::now() + OUTSIDE_TOR_READY;
-        loop {
-            let said = std::fs::read_to_string(&log).unwrap_or_default();
-            if said.contains("Bootstrapped 100%") {
-                return tor;
-            }
-            let exited = tor
-                .child
-                .as_mut()
-                .and_then(|child| child.try_wait().expect("try_wait"));
-            assert!(
-                exited.is_none(),
-                "the outside Tor exited before it bootstrapped ({exited:?}):\n{}",
-                tail(&said)
-            );
-            assert!(
-                Instant::now() < deadline,
-                "the outside Tor did not bootstrap within {OUTSIDE_TOR_READY:?}: the public \
-                 Tor network, and a rerun:\n{}",
-                tail(&said)
-            );
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    }
-}
-
-impl Drop for OutsideTor {
-    fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            drop(child.kill());
-            drop(child.wait());
-        }
-    }
 }
 
 /// A persona as a requester names it: its slot, and where and under which
@@ -261,12 +179,12 @@ impl Rig {
 
     fn fail(&self, what: &str) -> ! {
         panic!(
-            "{what}\nstaking_info: {}\noperator_alarm: {}\nwallet server log tail:\n{}",
+            "{what}\nstaking_info: {}\nwallet_alarm: {}\nwallet server log tail:\n{}",
             self.server
                 .call("staking_info", json!({}))
                 .map_or_else(|e| format!("{e:?}"), |v| v.to_string()),
             self.server
-                .call("operator_alarm", json!({}))
+                .call("wallet_alarm", json!({}))
                 .map_or_else(|e| format!("{e:?}"), |v| v.to_string()),
             tail(&self.server.log_text())
         )
@@ -794,7 +712,7 @@ async fn the_claim_leg_finds_nothing(rig: &Rig) {
     };
     let mut mined = 0u64;
     loop {
-        let board = rig.server.ok("operator_alarm", json!({}));
+        let board = rig.server.ok("wallet_alarm", json!({}));
         if checked(&board, "epoch-claim") && checked(&board, "claim-forfeiture") {
             break;
         }

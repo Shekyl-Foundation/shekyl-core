@@ -22,18 +22,19 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use shekyl_p_fetch::{ExpectedShard, FetchTarget, ServingEndpoint};
-use shekyl_p_serve::{PServeEndpoint, PassSigner, TestReceiptKeySigner};
+use shekyl_p_serve::test_support::{self, TestEndpoint};
+use shekyl_p_serve::{PassSigner, ServeTarget, TestReceiptKeySigner};
 use shekyl_socks::accept_userpass;
 use shekyl_sp_t3_spike::fixture::{FixtureShardProvider, FramedObject, LEAF_BYTES};
 use shekyl_sp_t3_spike::harness::{ClientLeg, APPARATUS_OWN_HEIGHT};
 use shekyl_sp_t3_spike::measure::FailureKind;
 use shekyl_types::BlockHeight;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 
 /// SOCKS5 proxy that accepts the username/password the client presents
 /// and forwards every CONNECT to `target`.
-async fn socks_forward(target: SocketAddr) -> SocketAddr {
+async fn socks_forward(target: ServeTarget) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind proxy");
     let proxy = listener.local_addr().expect("addr");
     tokio::spawn(async move {
@@ -41,6 +42,7 @@ async fn socks_forward(target: SocketAddr) -> SocketAddr {
             let Ok((mut client, _)) = listener.accept().await else {
                 return;
             };
+            let target = target.clone();
             tokio::spawn(async move {
                 accept_userpass(&mut client).await.ok()?;
                 let mut req = [0u8; 4];
@@ -60,7 +62,7 @@ async fn socks_forward(target: SocketAddr) -> SocketAddr {
                     .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
                     .await
                     .ok()?;
-                let mut upstream = TcpStream::connect(target).await.ok()?;
+                let mut upstream = test_support::connect(&target).await.ok()?;
                 tokio::io::copy_bidirectional(&mut client, &mut upstream)
                     .await
                     .ok()?;
@@ -79,14 +81,13 @@ fn payload() -> Arc<[u8]> {
         .into()
 }
 
-async fn persona(signer: Arc<TestReceiptKeySigner>) -> (PServeEndpoint, SocketAddr) {
-    let ep = PServeEndpoint::bind(
+async fn persona(signer: Arc<TestReceiptKeySigner>) -> (TestEndpoint, SocketAddr) {
+    let ep = test_support::bind(
         Arc::new(FixtureShardProvider::new(payload())),
         signer as Arc<dyn PassSigner>,
     )
-    .await
-    .expect("bind endpoint");
-    let proxy = socks_forward(ep.addr()).await;
+    .await;
+    let proxy = socks_forward(ep.target().clone()).await;
     (ep, proxy)
 }
 

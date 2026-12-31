@@ -8,8 +8,8 @@
 //! [`ArchivalDelta`] is the pin. The store writes what it is given.
 
 use shekyl_types::archival::{
-    BlockDraws, BondRecord, DrawableDigest, RMarket, SettlementRow, SigmaWorkMilli, SlashLogEntry,
-    SupportRow,
+    BlockDraws, BondRecord, DrawableDigest, RMarket, ServedCount, SettlementRow, SigmaWorkMilli,
+    SlashLogEntry, SupportRow,
 };
 use shekyl_types::{PCanonicalId, SettlementEpoch, ShardId};
 use shekyl_units::AtomicUnits;
@@ -341,6 +341,7 @@ pub struct EpochGather {
     pub(super) epoch: SettlementEpoch,
     pub(super) r_market: Vec<(ShardId, RMarket)>,
     pub(super) sigma_work: SigmaWorkMilli,
+    pub(super) members: Vec<(PCanonicalId, ServedCount)>,
 }
 
 impl EpochGather {
@@ -363,5 +364,15 @@ impl EpochGather {
     #[must_use]
     pub const fn sigma_work(&self) -> SigmaWorkMilli {
         self.sigma_work
+    }
+
+    /// Every market member at the epoch with its count of Served rows
+    /// there, in persona order (`CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D2):
+    /// the personas the gather holds whose `good_through` verdict counted
+    /// them into `R_market`. A persona with Served rows that is not a
+    /// member has no entry, and neither has one with none.
+    #[must_use]
+    pub fn members(&self) -> &[(PCanonicalId, ServedCount)] {
+        &self.members
     }
 }

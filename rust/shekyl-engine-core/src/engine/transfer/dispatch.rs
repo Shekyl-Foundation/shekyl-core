@@ -32,7 +32,8 @@ pub(super) struct DispatchFacts {
     pub(super) inputs: Vec<shekyl_engine_state::SendInputRef>,
     /// The key set the inputs are owned under.
     pub(super) signer: shekyl_engine_state::KeySet,
-    pub(super) retained: shekyl_engine_state::TxSecretKey,
+    /// The send's key, written to the key owner's file before the record.
+    pub(super) tx_key: shekyl_crypto_pq::tx_key::StoredTxKey,
     /// The recipients the journal records. A group still carries its
     /// address; the journal stores it with the row.
     pub(super) recipients: Vec<shekyl_engine_state::JournalRecipient>,
@@ -51,26 +52,30 @@ where
     FS: FeeSnapshotSource,
     TS: TransactionSubmitter,
 {
-    /// Write the dispatch record and save it before the bytes can leave
-    /// (A19; WI-RPC-3 pin 1, dispatch form), minting the [`DurableTxBytes`]
-    /// the submitter requires.
+    /// Write the send's key, then the dispatch record, and save it before
+    /// the bytes can leave (A19; WI-RPC-3 pin 1, dispatch form), minting
+    /// the [`DurableTxBytes`] the submitter requires.
     ///
     /// The accept verdict is an *observation* about network exposure,
     /// not its start: a crash, a kill or a dropped connection between
     /// the send and the verdict leaves a tx the network may still mine.
-    /// So the journal row (with the signed bytes), the retained per-tx
-    /// secret (the OUTBOUND proof) and the input set the F14 lock holds
-    /// are written and the whole ledger saved, under one write guard,
-    /// before the bytes can leave; only that save mints the
-    /// `DurableTxBytes` the submitter requires. Definite refusals
-    /// (terminal / retryable — provably unrelayed under single-egress,
-    /// §2.5) retire the record in their finalizers, so a never-accepted
-    /// build still leaves no secret residue.
+    /// So the send's key (the OUTBOUND proof) is written to the key
+    /// owner's own file and synced first (Rick, 2026-12-29: key, then
+    /// journal row, then broadcast); then the journal row (with the signed
+    /// bytes) and the input set the F14 lock holds are written and the
+    /// whole ledger saved, under one write guard, before the bytes can
+    /// leave; only that save mints the `DurableTxBytes` the submitter
+    /// requires. A key that is not stored ends the submit with
+    /// [`SubmitError::TxKeyNotStored`], before any record.
     ///
-    /// Second copy of the secret, accounted: from here the saved record
-    /// is the durable holder; the runtime copy stays on the in-flight
-    /// entry only so a §2.5 retryable restoration can re-dispatch, and
-    /// is wiped when the entry drops (`TxSecretKey` is zeroize-on-drop).
+    /// The key file never drops a record: a send that never left, or that
+    /// the daemon refused, keeps its key there, and a retried dispatch
+    /// writes it again. A proof opens the first record that opens.
+    ///
+    /// Second copy of the secret, accounted: from here the key file is the
+    /// durable holder; the runtime copy stays on the in-flight entry only
+    /// so a §2.5 retryable restoration can re-dispatch, and is wiped when
+    /// the entry drops (`TxKey` is zeroize-on-drop).
     ///
     /// On a failed save nothing left the wallet and the record is undone:
     /// the reservation goes back to `consumer_held` with its output locks,
@@ -90,10 +95,30 @@ where
             tx_bytes,
             inputs,
             signer,
-            retained,
+            tx_key,
             recipients,
             reference_height,
         } = dispatch;
+        // The key first: no record, and no bytes, without it.
+        if let Err(source) = self.signer.store_tx_key(dispatch_txid, tx_key).await {
+            let mut state = self
+                .state
+                .lock()
+                .map_err(|_| SubmitError::ReservationNotFound { reservation_id: id })?;
+            // Nothing left the wallet: the reservation goes back to
+            // `consumer_held` with its output locks, as before the flip.
+            if let Some(flight) = state.in_flight.remove(&id) {
+                state.consumer_held.insert(id, flight.entry);
+            }
+            emit_pending_tx_diagnostic(
+                self.sink.as_ref(),
+                PendingTxDiagnostic::SubmitNotSaved { reservation_id: id },
+            );
+            return Err(SubmitError::TxKeyNotStored {
+                reservation_id: id,
+                source,
+            });
+        }
         // The owner reads the tip at dispatch where it writes the record,
         // and saves the whole ledger in the same step
         // ([`LedgerHandle::record_dispatch`](super::super::ledger_owner::LedgerHandle)).
@@ -101,7 +126,6 @@ where
             .ledger
             .record_dispatch(DispatchEntry {
                 txid: dispatch_txid.to_bytes(),
-                retained,
                 fee: realized_fee,
                 recipients,
                 inputs,

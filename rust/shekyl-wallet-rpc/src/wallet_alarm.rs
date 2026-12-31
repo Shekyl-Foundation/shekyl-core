@@ -37,7 +37,7 @@
 use serde_json::Value;
 use shekyl_engine_core::{
     AlarmBoard, AlarmCondition, Arming, DegradedCause, DisarmedReason, HoldCause, IncidentId,
-    InstanceFault, OperatorAlarm, RaisedAlarm, TransportFault,
+    InstanceFault, OperatorAlarm, RaisedAlarm, ServeSocketFault, TransportFault,
 };
 use shekyl_rpc_types::Nullable;
 
@@ -46,7 +46,7 @@ use crate::params::{parse_required_object, require_empty_object};
 use crate::tenant::{require_open_engine, TenantState};
 use crate::types::{
     AlarmConditionView, AlarmIncidentView, AlarmOutstandingView, AlarmRowView, AlarmView,
-    ArmingView, DisarmedReasonView, ServeHoldCauseView, TransportCauseView,
+    ArmingView, DisarmedReasonView, ServeHoldCauseView, ServeSocketCauseView, TransportCauseView,
     WalletAlarmAcknowledgeParams, WalletAlarmAcknowledgeResult, WalletAlarmResult,
 };
 
@@ -130,6 +130,7 @@ fn condition_view(condition: AlarmCondition) -> AlarmConditionView {
         AlarmCondition::ServingPersona => AlarmConditionView::ServePersona,
         AlarmCondition::ServingStart => AlarmConditionView::ServeStart,
         AlarmCondition::ServingAwake => AlarmConditionView::ServeAwake,
+        AlarmCondition::ServeSocket => AlarmConditionView::ServeSocket,
     }
 }
 
@@ -279,6 +280,18 @@ fn alarm_view(alarm: OperatorAlarm) -> AlarmView {
         },
         OperatorAlarm::SleptWhileServing { epoch } => AlarmView::ServeSlept {
             epoch: Nullable::from(epoch),
+        },
+        OperatorAlarm::ServeSocketRefused { cause } => AlarmView::ServeSocketRefused {
+            cause: match cause {
+                ServeSocketFault::SessionMissing => ServeSocketCauseView::SessionMissing(()),
+                ServeSocketFault::PathLong => ServeSocketCauseView::PathLong(()),
+                ServeSocketFault::PathByte => ServeSocketCauseView::PathByte(()),
+                ServeSocketFault::Exposed => ServeSocketCauseView::Exposed(()),
+                ServeSocketFault::HeldElsewhere => ServeSocketCauseView::HeldElsewhere(()),
+                ServeSocketFault::PathTaken => ServeSocketCauseView::PathTaken(()),
+                ServeSocketFault::Unusable => ServeSocketCauseView::Unusable(()),
+                ServeSocketFault::Internal => ServeSocketCauseView::Internal(()),
+            },
         },
     }
 }

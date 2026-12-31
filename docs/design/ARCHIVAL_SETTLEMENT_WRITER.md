@@ -1056,6 +1056,12 @@ change.
 
 ### 15.9 As built
 
+CVP-D5 supersedes the historical claim-side re-gather described in this round.
+The slash pass computes the denominator once. Claims read the stored total and
+recompute only the claimant's numerator. The post-commit test in §17.3 checks
+the sum of all member terms.
+
+
 - **The gather runs after the epoch's own slashes**, over the records as
   the pass left them. A record slashed for `E` carries the bad interval
   that opens at `E`, so it is out of `E`'s market, and that is also the
@@ -1875,23 +1881,16 @@ which `good_through` skips. A Reinstate closes the one open interval at
 `R + 1` (`bond_connect.rs`, `reinstate_connect`), and `R` is after every
 settled epoch. No Rust path removes a bond record.
 
-### 17.3 Why the pass and a claim gather the same market
+### 17.3 Frozen membership and work
 
-The slash pass for `E` gathers `Σwork(E)` over the bond records as it
-left them (`close.rs`, `Transition::gather`). A claim on `E` re-gathers
-with the records as they are at the claim (`tx_emission_against.rs`,
-`J23::gather`). Market membership is `good_through` alone, and neither
-gather reads a record's holdings. No gather credits a complete tree:
-
-- a complete tree lists no shard (CEN-J14, `CompleteTreeWithShardIds`),
-  so it is drawn on the support stream only and no economy settlement row
-  is ever Served for it;
-- a record is never removed, and CEN-J14 refuses a JoinMarket for a
-  persona with a record (`RecordExists`), so no persona credited in `D`
-  becomes a tree, even across a release and a rejoin.
-
-So a tree slashed or released after the pass changes neither gather, and
-the two gathers read the same records and the same credits.
+The slash pass evaluates `good_through` after applying the epoch's slashes.
+For each member with Served rows it writes their count, counts the member
+in each shard's market, and adds its work to the epoch total. A later release
+or slash cannot change these rows. CEN-J23 reads the live record for holdings
+and dedup, then the frozen facts for the named persona and shards. CEN-J25
+prices them using the same work function as settlement. The committed-state
+audit sums the member terms and compares the sum with the stored total.
+See [CLAIM_VERIFY_PERSONA_VIEW.md](CLAIM_VERIFY_PERSONA_VIEW.md).
 
 ### 17.4 Retiring the per-epoch tables
 
@@ -1905,9 +1904,8 @@ epoch below `epoch(h) − LAG`, and each read takes that floor
 
 | Family | Tables | Last reader | `LAG` | Tight at |
 | --- | --- | --- | --- | --- |
-| Claimable | `archival_sigma_work`, `archival_budget`, `archival_settlement`, `archival_support_settlement` | a claim (CEN-J23, after the window check); the failure window (`settlement_retention_floor`) | `W` = `MAX_CLAIM_AGE_W` = 26 | a claim on the window's floor; the window's own bound, which is `epoch(h) − W` |
+| Claimable | `archival_sigma_work`, `archival_budget`, `archival_settlement`, `archival_support_settlement`, `archival_r_market`, `archival_market_member` | a claim (CEN-J23, after the window check); the failure window (`settlement_retention_floor`); CEN-J15's join price, at the slash watermark as of the parent, which sits inside the claim window because `W > k` (`ArchivalParams::validate`, `CVP-D3`) | `W` = `MAX_CLAIM_AGE_W` = 26 | a claim on the window's floor; the window's own bound, which is `epoch(h) − W` |
 | Settling | `archival_issued_draw`, `archival_support_issued`, `archival_issued_digest`, `archival_drawable_digest`, `archival_slash_applied` | the slash pass of the epoch, in epoch `E + k`; the Release cooldown (CEN-J16), whose window of `RELEASE_COOLDOWN_EPOCHS` epochs lies inside this floor | `k` = `SLASH_GRACE_EPOCHS` = 1 | the pass reads its own epoch |
-| Pricing | `archival_r_market` | CEN-J15, at the slash watermark as of the parent | `k + 1` = 2 | the first block of an epoch, whose parent ran the pass of `epoch − 1 − k` |
 
 `archival_drawable_digest`'s last reader is the pass's compare against
 the re-walk (`SO-D10g`, built in increment 2, §16.10), in the epoch the
@@ -1915,7 +1913,7 @@ pass settles.
 
 The claimable family's floor is the claim window's own floor,
 `claim_window_floor` (`EpochFamily::oldest_read`). CEN-J25's window,
-`emission_epoch_facts` and the failure window's walk all take the
+the claimant's member-view reads and the failure window's walk all take the
 claimable `EpochFloor`, so the window, the reads and the walk's stop are
 one value. The retention crate's `settlement_retention_floor`, the walk's
 ruled bound, is held equal to it at every height by
@@ -2022,20 +2020,21 @@ bundle bytes.
 - **The window checks** (`epoch_floor_tests`, over every height of a short
   schedule): the claimable floor is the claim window and the failure
   window's bound; the settling floor is the epoch the pass settles; the
-  pricing floor is the lowest watermark a block reads at; every height
+  lowest watermark a block prices a join at is at or above the claimable
+  floor; every height
   that can follow a batch reads at or above what it retired.
 
-### 17.8 Open
+### 17.8 Claim verification
 
-- **#1102's `emission_epoch_facts`** is routed through the same gather:
-  the claimable floor and the claim window. Each claimed
-  epoch answers with one `EmissionEpochStanding`: `Expired` (below the
-  claimable floor, with the window's floor; nothing is read, since its rows
-  may be retired), `Unsettled` (the rows it has), or `Settled` (the rows and
-  the snapshot). The submit shim carries the same state into its facts
-  (`EpochClaimStanding`), and the verifier refuses an expired epoch as
-  `EpochClaimExpired` at that floor before E7, so a submission is never
-  refused as a missing budget row and never becomes a `ShimFault`.
+The verifier checks the claim window before reading the epoch's budget,
+total work or member row. An expired epoch is refused at the claim floor.
+For an admitted epoch, the member's served count bounds settlement lookups.
+The verifier then reads each named shard's market count and branch-local
+closing height. The RPC discovers the same member's served shards through
+its persona index and lists only unclaimed member epochs. The slash pass
+continues to settle the whole market. The verifier's read order and the
+RPC contract are specified in [`CLAIM_VERIFY_PERSONA_VIEW.md`](CLAIM_VERIFY_PERSONA_VIEW.md)
+(CVP-D3 to CVP-D7).
 
 ## 18. `SO-D12u` — a section's byte bound — RULED 2026-12-12, BUILT
 

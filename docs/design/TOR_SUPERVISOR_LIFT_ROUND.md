@@ -866,7 +866,7 @@ change in review.
   board.
 - **Readers.** The wallet lane's reader: the wallet RPC methods
   `wallet_alarm` and `wallet_alarm_acknowledge`, and the CLI command
-  `wallet alarm` (`wallet_rpc.yaml` 0.66.0; `operator_alarm` from 0.28.0).
+  `wallet alarm` (`wallet_rpc.yaml` 0.68.0; `operator_alarm` from 0.28.0).
   Their names are `IG-Q115` in [`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md) Part M,
   ruled by Rick on 2026-12-29.
 

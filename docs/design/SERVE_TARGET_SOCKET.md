@@ -127,7 +127,7 @@ its proposals:
 | `SH-4` — PROPOSED | On Linux, macOS and FreeBSD the serve target is a Unix stream socket, and the onion's port line names it | §4.1 |
 | `SH-5` — RULED (`SH-Q2`) | Windows stays on TCP loopback, because the pinned Windows Tor does not connect to a Unix socket. Windows serving is not held; slow requesters can be cut there until requester progress is built | §4.2 |
 | `SH-6` — PROPOSED | The socket lives in the host account's runtime directory, never under a data directory, and its path is bounded | §4.3 |
-| `SH-7` — PROPOSED; its input RULED (`SH-Q3`) | The socket's name is a hash of the network and the persona's onion address, and exists only in a directory the host has verified | §4.4 |
+| `SH-7` — PROPOSED; its input RULED (`SH-Q3`; the network's name, Rick 2026-12-29) | The socket's name is the persona's onion address framed under the network's name, and exists only in a directory the host has verified | §4.4 |
 | `SH-8` — PROPOSED | A stale socket is replaced; a live one refuses the start; nothing else in the directory is touched | §4.5 |
 | `SH-9` — PROPOSED | No fallback. A start carries the refusal its layer already has: no runtime directory, `PortLinePath`'s constructor, or `OwnerSocketRefusal`. Tor's reply stays a publish error | §4.6 |
 | `SH-10` — PROPOSED | The host publishes through the Tor it launched: the driver's `Forward`, sent on that incarnation's asker | §4.7 |
@@ -152,8 +152,8 @@ publishes its address as a `SocketAddr` (`serve.rs:307`, `:447`).
 holds the stall rule, is generic over its stream (`serve.rs:1093`).
 
 **The stall rule.** `WRITE_TIMEOUT` is 600 s and `WRITE_STALL_TIMEOUT` is
-30 s (`serve.rs:189`, `:207`). The slowest pace served is a whole shard
-in `WRITE_TIMEOUT`. A constant assertion requires twice
+30 s (`serve.rs:189`, `:207`). The slowest pace the send buffer is
+sized for is a whole shard in `WRITE_TIMEOUT`. A constant assertion requires twice
 `SEND_BUFFER_BYTES` to drain inside the stall bound at that pace
 (`serve.rs:236`); the reasoning in the comment above it is Linux's.
 
@@ -533,9 +533,11 @@ its own start failure (§4.6).
 ### 4.4 `SH-7` — PROPOSED: the socket's name
 
 `shekyl-serve-<24 hexadecimal digits>.sock`, where the digits are the
-first 12 bytes of cSHAKE256 under a new customization,
-`shekyl/serve-socket-name-v1`, over the network id and the persona's
-onion address (the 32-byte v3 public key).
+first 12 bytes of the persona's onion address (the 32-byte v3 public
+key) framed under the network's name: `frame(shekyl/serve-socket-name-v1,
+name_id, [onion key])`, a `NameDomain` of one field (`NI-R15`, `NI-R17`;
+Rick, 2026-12-29). The host carries the network's `NameId` to the
+derivation, never a 16-byte array.
 
 - **A derived name and not a readable one**, as `RT-O10` rules for the
   rendezvous: nothing a person typed becomes a path component, and the
@@ -552,6 +554,12 @@ onion address (the 32-byte v3 public key).
   account meet at one path, where the second is refused. The onion
   address is public once published. The name is visible only inside a
   directory the host's account alone can read.
+- **The network's name, not its genesis-derived id** (Rick, 2026-12-29).
+  A persona's onion outlives a change of genesis: the key is derived
+  before any genesis (`NI-R15`). So two hosts for one persona, on two
+  chains with the same network name, must meet at one path, and the
+  second is refused, as two hosts on one chain are. Under the id they
+  would bind two names and both serve one onion.
 
 **RULED (Rick, 2026-12-23, `SH-Q3`):** accepted as proposed, on one
 condition: the derived name exists only inside a directory the host has
@@ -574,9 +582,18 @@ At start, at the socket's own path and nowhere else, by the existing
 - anything else at the path (a regular file, a link, another account's
   object): the start fails and names what it found. It is not removed.
 
-The host removes its socket when it stops. It never lists the directory
-and never removes a name it did not derive: the directory is shared with
-the account's other sockets.
+The host removes its socket when it stops, and only the socket its own
+bind made. The bind records the file's device and inode and keeps the
+directory open. The stop takes the directory's lock, as a start does,
+and removes the name through that descriptor only while it is still
+that file (`shekyl_owner_socket::BoundSocket`; Rick, 2026-12-28).
+It removes before its listener closes: an open listener keeps the
+inode, so no socket bound since can have the same device and inode.
+Suppose the first host's socket is removed under it, and a second host
+binds the same name. When the first host stops, the second's socket
+stays. The host never lists the directory and never removes a name it
+did not derive: the directory is shared with the account's other
+sockets.
 
 ### 4.6 `SH-9` — PROPOSED: no fallback, and each failure keeps its layer
 
@@ -589,14 +606,30 @@ one, and the host carries that one:
 | When | The type the host carries | What the operator is told |
 | --- | --- | --- |
 | The account has no runtime directory (FreeBSD run as a person; Linux with no session) | one new `HostError` variant. Nothing has been built yet, so no existing refusal names it | that there is none, and the ways forward the platform has, as `RT-O10` words them |
-| The path does not fit the port line: too long for `sun_path`, or a byte outside §4.1's set | `PortLinePath`'s constructor error, one `HostError` variant. Length and character are the same decision | the constructor's reason: the length and the limit, or the byte |
-| The directory is not this account's alone; a live socket answers; something else is at the path; the bind or the mode change failed | one `HostError` variant carrying the socket crate's `OwnerSocketRefusal` (`Directory`, `Path(SocketRefusal)`, `Socket`). Those arms already exist and move with the helpers (§4.8) | the refusal's own text |
+| The path does not fit the port line: too long for `sun_path`, or a byte outside §4.1's set | `PortLinePath`'s constructor error, one `HostError` variant. Length and character are the same decision | the constructor's reason: the limit, or the characters a port line carries. Neither the path's length nor the failing byte or its place (Rick, 2026-12-28) |
+| The directory is not this account's alone; a live socket answers; something else is at the path; the bind or the mode change failed | one `HostError` variant carrying the socket crate's `OwnerSocketRefusal` (`Directory`, `Path(SocketRefusal)`, `Socket`). Those arms already exist and move with the helpers (§4.8) | the refusal's kind, never its text: an I/O error by its kind alone, and the free text of an unknown or unremoved socket dropped, because that text can hold the directory |
 | Tor refuses the port line | `DaemonTorPublishError`, which the supervisor already says on a failed `ADD_ONION` (`Said::NotPublished`). The socket is up; this is not a bind failure and not a `HostError` | Tor's status, as a publish failure |
 
 Whether any start failure reaches a wallet code, and under which
 number, is settled in the build's pre-flight against the wallet
 contract as it then stands. A code reads the variant above, or the
 `OwnerSocketRefusal` arm inside it. It does not grow a parallel list.
+
+**The alarm (ruled 2026-12-28).** A refused socket raises
+`serve-socket-refused {cause}` on the board's `serve-socket` row. The
+cause is one keyword, read from the variant above
+(`HostError::socket_fault`): `session-missing`, `path-long`,
+`path-byte`, `exposed`, `held-elsewhere`, `path-taken`, `unusable` or
+`internal`. The alarm carries the keyword alone, and no log line names
+the path, the socket or the directory (hard invariant 5). The row is
+owned by what starts the serving task, not by the task. The starter
+makes the report (`serve_socket::StartReport`) and hands it to the
+task, which says on it whether the host made its socket. A refused
+start raises the row. Only a later start that succeeds clears it, or
+the wallet opened again with a fresh board; the task ending does not.
+The staking service owns the row the same way: it starts the host, so
+it makes the report. A Tor that refuses the port line is not this
+alarm (the last row above).
 
 ### 4.7 `SH-10` — PROPOSED: only the host's own Tor, and how it gets in
 
@@ -689,6 +722,21 @@ the listener and relies on inheritance. Over the Unix socket it sets
 `SO_SNDBUF` on every accepted connection, before the first write. That
 is what was measured, and it does not rest on whether a Unix listener's
 size is inherited on each system.
+
+**A peer that has gone is not a failing listener (Rick, 2026-12-29).** A
+socket that will not take or report the size is not served, and the
+accept loop counts it as an accept error, which raises
+`serve-listener-failing`. macOS refuses `SO_SNDBUF` with `EINVAL` on a
+Unix socket whose peer has closed (xnu's `sosetoptlock`), so a requester
+that opens a connection and drops it before the accept would raise the
+alarm. `EffectiveSendBuffer::apply` reads such a refusal as
+`InstalledSendBufferError::PeerGone`: the call failed and a `poll` that
+does not wait reports `POLLHUP`. The accept loop drops that connection
+without counting it. A live socket that refuses the call, or reports
+another size, is counted as before. On Linux and FreeBSD the call
+succeeds on such a socket, and `POLLHUP` is set only once the peer has
+closed both ways; macOS sets it also for a peer that has only stopped
+sending, whose call succeeds (the three probed by hand, 2026-12-29).
 
 **RULED (Rick, 2026-12-23; amended 2026-12-27):** `SEND_BUFFER_BYTES`
 becomes the effective buffer, 16,384 bytes, selected by Rick on §10
@@ -784,9 +832,21 @@ applies where the target is a Unix socket and is deleted there.
   from a second account is refused by the directory (run where the test
   host has a second account; elsewhere the directory's mode is asserted).
 - **Through a real Tor.** A live test publishes the host's onion over
-  the Unix target on Linux and macOS and fetches a shard through it. The
-  response is the one the Windows build gives over TCP for the same
-  shard and key: same head, same body, same envelope.
+  the Unix target on Linux and macOS and fetches a shard through it:
+  `a_persona_and_a_daemon_each_keep_their_own_tor`, on `tor-pin-verify`'s
+  Unix entries. A reader on a Tor of its own reads the persona's shard
+  through the onion once the onion is confirmed. After the persona's Tor
+  is killed and its next Tor confirms the onion, a reader on a new Tor
+  reads it again. A reader that read the onion before the restart is
+  refused by the old introduction points until it fetches the descriptor
+  again; on a build VM its dial took from 6.5 s to over three minutes. That is
+  the Tor client's, whatever the target. Each reader is the daemon's fetch
+  client. It checks the head, every body byte against the shard's rows,
+  and the envelope's countersignature under the persona's receipt key:
+  the checks it makes of any response, the Windows build's over TCP
+  among them. The envelope is not compared byte for byte, because no two
+  responses carry the same one. Its signature is randomized, and it signs
+  each request's fresh nonce.
 - **The start failures.** One test for each row of §4.6's table.
 
 ### 5.5 `SH-15` — RULED (Rick, 2026-12-28): the holder cuts a requester that is not progressing
@@ -839,7 +899,7 @@ accepted for the response, counted from the response's first write:
 
 **Assumption (Rick, 2026-12-28):** `P` is 120 s on `BA-T65`'s 52
 fetches. Its probe is the alpha.14 testnet's cut counters, which count
-pause cuts and pace cuts apart (§10 item 4).
+pause cuts and pace cuts apart (§10 item 5).
 
 **What `BA-T65` measured** (2026-12-28,
 [`serve_pace_pause_20261228.md`](../benchmarks/serve_pace_pause_20261228.md)):
@@ -882,7 +942,7 @@ longer.
   the client while the holder's socket never waited 6 s. **RULED (Rick,
   2026-12-28): the client's `body_stall` is `P`,** above every client
   gap measured, and one test ties the two, where today "mirrors" is a
-  comment (§10 item 4).
+  comment (§10 item 5).
 - **A longer bound than 30 s.** §9 rejects a longer stall bound,
   because it fits a timer to one system's window policy and lengthens
   what a silent connection costs. `P` is not fitted to a window policy:
@@ -1057,7 +1117,9 @@ All ruled by Rick on 2026-12-23, on the pull request.
      a path too long). The cutover gives the serve target's start its
      own alarm, carrying the variant of §4.6, as a Tor instance that
      does not start has one. That is a change to the wallet contract and
-     has a GUI half;
+     has a GUI half. Built in the cutover: `serve-socket-refused
+     {cause}` on the starter's `serve-socket` row, wallet contract
+     0.64.0 (§4.6's last paragraph);
    - the service directories named in `STAKING_SERVICE.md` and held to
      §4.3's bound and its characters. Named there in §3, under "Its
      runtime directory" (STS-Q11, Rick, 2026-12-24); read 2026-12-24:
@@ -1146,22 +1208,63 @@ All ruled by Rick on 2026-12-23, on the pull request.
    `BA-T63`'s arms run again on the cutover's build, on that buffer
    (Rick, 2026-12-27; amended the same day on `BA-T64`): at 7,000 bytes
    a second, no stall cut on a circuit that stayed up; at 5,000, no
-   stall cut; unshaped, all whole, with a median time no worse than
-   today's. The waits for room are recorded and are not part of the
-   bar.
-4. `SH-15`, in its own pull request after the cutover's (Rick,
-   2026-12-28), on these conditions:
+   stall cut; unshaped, every fetch that reaches the holder whole, with
+   no median line, since a median through Tor measures the network, not
+   the code (Rick, 2026-12-28). The waits for room are recorded and are not part of the
+   bar. At 7,000 a stall cut counts against the bar only when the bytes
+   the requester had received were below `SH-15`'s pace line
+   (`A` = 120 s) at the cut; every stall cut is recorded with that
+   replay. The timeline it reads is the requester's, test-only, and
+   nothing per request is added to the production holder (Rick,
+   2026-12-28). The run is `BA-T67`: the production holder and the
+   probe's socket holder in one session, at least 12 fetches in each
+   arm on each, with the socket holder's waits recorded beside
+   `BA-T64`'s at 16,384 (Rick, 2026-12-28). Run 2026-12-28
+   ([`serve_target_acceptance_20261228.md`](../benchmarks/serve_target_acceptance_20261228.md)):
+   unshaped, every fetch whole, and the production holder's median
+   7.69 s against today's 12.17 s, but the socket holder's 23.78 s; at
+   7,000 no stall cut that counts on either holder; at 5,000 one stall
+   cut on each. The cutover is accepted on that 5,000 result, which is
+   not run again: no fetch at 5,000 finishes, and the 30 s stall rule
+   is replaced by `SH-15`'s before alpha.14 (Rick, 2026-12-28). The
+   unshaped arm was run again alone on a quieter holder host
+   (2026-12-28, 20:40Z): every fetch that reached its holder was whole,
+   and seven fetches did not reach the production holder's onion. Two
+   production holders started fresh together, at `63a8e0491a` and
+   `7add1d3861`, were reached by all 24 of their fetches, 60 s and
+   10 min after publishing. The holder was not restarted during the
+   run: it started and published its onion once, and every requester
+   dialled after that publish (the record's "Not a restart"). The seven
+   are recorded as unexplained and do not block the cutover, and the cutover takes no further
+   acceptance runs (Rick, 2026-12-28).
+4. `SH-14`, in its own pull request right after the cutover's and
+   before `SH-15`'s (Rick, 2026-12-28): on Windows the host accepts a
+   connection only when its other end belongs to the Tor it launched,
+   and closes any other before reading, on the conditions of §4.2. It
+   gates alpha.14.
+5. `SH-15`, in its own pull request after `SH-14`'s (Rick,
+   2026-12-28), on these conditions. It gates alpha.14.
+   - it has its own acceptance run, with the rule live (Rick,
+     2026-12-28);
    - one test ties the fetch client's `body_stall` to the holder's `P`;
-   - `serving_cuts` counts pause cuts and pace cuts apart, and the
-     stall counter is replaced, not aliased; the names are proposed to
-     Rick under the input grammar before the build;
+   - `serving_cuts` counts pause cuts and pace cuts apart, under the
+     names `pause` and `slow`, worded as "the pause limit" and "the
+     start allowance" without their figures, which stay in §5.5;
+     `overrun` is unchanged, and the `stall` row is deleted with no
+     alias (names RULED, Rick, 2026-12-28);
    - `StallBound` is deleted with the 30 s rule; if the probe still
      needs to serve with the pause rule off, the `Off` variant itself
      is gated to test and bench builds;
    - §5.5 gives the cut times a requester actually sees: beside the
      ideal ones, those with the measured lead of accepted over
      delivered bytes, Windows's from `BA-T66` and Unix's from `BA-T64`
-     and `BA-T65`.
+     and `BA-T65`;
+   - `ARCHIVAL_BOND_SIZING.md` is corrected in the same pull request:
+     `served_count` counts responses written whole to the holder's
+     socket, on every platform, so it is an upper limit on responses
+     delivered, and the organic estimate built on it is an upper limit
+     too; the correction gives `BA-T66`'s figure and says a delivered
+     count waits for requester progress (Rick, 2026-12-28).
 
 **Callers of the endpoint's address**, all of which change in step 3:
 `shekyl-p-host/src/host.rs` (the one production use) and its `serve_addr`

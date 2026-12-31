@@ -1,6 +1,8 @@
 # FCMP++ 4-Scalar Leaf Circuit Audit Scope
 
-> **Last updated:** 2026-12-11
+> **Last updated:** 2026-12-30
+>
+> **4-scalar leaf circuit audit HELD** until the launch proof is chosen (CMV-Q4, 2026-12-30). The separate Unclamped Montgomery DH Composition review goes ahead. See the [curve margin round](design/CURVE_MARGIN_ROUND.md).
 >
 > **Phase:** 9 — Security Audit Preparation
 >

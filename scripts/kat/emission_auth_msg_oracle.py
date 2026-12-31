@@ -107,6 +107,18 @@ def varint(n: int) -> bytes:
             return bytes(out)
 
 
+def work_section(rows: list[dict]) -> bytes:
+    out = bytearray()
+    for row in rows:
+        entries = row["shard_entries"]
+        out.extend(varint(len(entries)))
+        for entry in entries:
+            out.extend(varint(entry["shard_id"]))
+            out.append(int(entry["serve_credit_bit"]))
+            out.extend(varint(entry["scarcity_micro"]))
+    return bytes(out)
+
+
 def repeated(desc: str) -> bytes:
     """A fixture blob described as `0xNN repeated K times` (K may be written
     `NAME (K)`)."""
@@ -168,8 +180,19 @@ def main() -> int:
     p_pubkey = repeated(doc["fixture"]["p_pubkey"])
     # Fields 2-9 are network-blind: any network's pinned bytes carry them.
     some = bytes.fromhex(next(iter(pinned.values())))
-    framed = {name: with_field1(some, p_id(name, p_pubkey)) for name in cs.NETWORKS}
-    prior = with_field1(some, cs.cshake256(p_pubkey, 32, s=PRIOR_P_ID_DOMAIN))
+    fields = [value for _, value in unframe(some)]
+    work = doc["fixture"]["work_claim"]
+    fields[5] = work_section(work)
+    current = b"".join(cs.framed(field) for field in fields)
+    framed = {name: with_field1(current, p_id(name, p_pubkey)) for name in cs.NETWORKS}
+    # CVP-D8 requires every entry to be credited. The historical fixture
+    # denied its second shard. Reconstruct precisely that field for its pins.
+    from copy import deepcopy
+    historical_work = deepcopy(work)
+    historical_work[0]["shard_entries"][1]["serve_credit_bit"] = False
+    fields[5] = work_section(historical_work)
+    historical = b"".join(cs.framed(field) for field in fields)
+    prior = with_field1(historical, cs.cshake256(p_pubkey, 32, s=PRIOR_P_ID_DOMAIN))
     field9_at, field9 = unframe(prior)[8]
     if field9 != backing_section(doc["fixture"]["backing"]):
         print("field 9 is not the fixture's backing section", file=sys.stderr)

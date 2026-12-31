@@ -1,10 +1,10 @@
 # Post Quantum Cryptography (PQC)
 
-> **Last updated:** 2026-11-08
+> **Last updated:** 2026-12-30
 >
 > **Status:** LIVING CONTRACT (spend-path hybrid). Address v2 / SLH-DSA-192s
 > message-signing field: [`design/WALLET_MESSAGE_SIGNING.md`](design/WALLET_MESSAGE_SIGNING.md)
-> SM-R-8 (freeze signed 2026-08-13). This doc remains SoT for spend/ownership
+> SM-R-8 (signed 2026-08-13). Layout provisional under [CMV-Q4](design/CURVE_MARGIN_ROUND.md) from 2026-12-30. The SLH-DSA-192s choice stands. This doc remains SoT for spend/ownership
 > Ed25519 + ML-DSA-65.
 
 ## Purpose
@@ -374,6 +374,51 @@ comes from its intent (`shekyl/multisig-intent-tx-seed-v1`); both split the
 same way. Pinned vectors: `docs/test_vectors/TX_SEED_V1.json`, written and
 checked by the independent oracle `scripts/kat/tx_seed_oracle.py`.
 
+**A wallet's seed is hedged** (`shekyl_crypto_pq::tx_seed_hedge`). A wallet
+never takes its seed from the OS alone. If the OS's generator repeated a draw
+(a virtual machine restored from a snapshot), two transactions would share
+one seed. They would carry the same `R`, which links them to one sender, and
+the same KEM root, so a payment proof that disclosed one seed would open the
+other transaction's outputs. So the draw is mixed with the spend it is for,
+under a key only the wallet holds:
+
+```
+hedge_key = HKDF-SHA-512(salt_for(network), master_seed)
+              .expand("shekyl/tx-seed-hedge-key-v1", 32)        // derived once, held by the key owner
+output_i  = frame("shekyl/tx-spend-intent-output-v1", network_id, [payee_i, u64_le(amount_i)])
+intent    = frame("shekyl/tx-spend-intent-v1", network_id,
+                  [key images in the tx's order, output_1 || ... || output_m, u64_le(fee)])
+seed      = HKDF-SHA-512(salt = hedge_key, ikm = 32 bytes from the OS)
+              .expand("shekyl/tx-seed-hedge-v1" || intent, 32)
+```
+
+Spends that land spend different key images, and two builds of one spend
+to different payees differ in their outputs, so a repeated draw still gives
+each its own seed. A draw an observer could predict still gives no seed
+without the hedge key. A failed draw is an error and makes no key. It is
+never replaced by zeros, because a transaction seed is key material
+(`shekyl_crypto_pq::rng`). The wallet frames that intent and builds those
+outputs from one recipient list (`shekyl_tx_builder::outputs::BuiltSpend::hedged`).
+
+A staking persona's spends are hedged the same way under a key of its own.
+The staking service holds the persona's custody block and not the master
+seed, so the persona's hedge key comes from the block's 64-byte wide spend
+seed, never the reduced scalar, under its own label:
+
+```
+persona_hedge_key = HKDF-SHA-512(salt_for(network), custody spend seed (64 B))
+                      .expand("shekyl/persona-tx-seed-hedge-key-v1", 32)
+```
+
+The custody block is per slot, so two slots hold two keys, and a wallet that
+derives a persona and a service that loads its block hold the same one. The
+bond post, the emission claim and the drain each hedge on their own spend.
+The release does not: its key comes from the slot's release seed
+(`from_release_seed`), so any restore can rebuild the outputs the bond post
+registered. The node's coinbase template has no wallet key and
+draws its seed from the OS. Pinned vectors:
+`docs/test_vectors/TX_SEED_HEDGE_V1.json`, from the same oracle.
+
 The derivation flow is:
 
 1. **Sender** reads the recipient's ML-KEM-768 encapsulation key from the
@@ -497,7 +542,15 @@ fast wallet scanning.
 | `kem_root` | `shekyl/tx-seed-kem-root-v1` | 32 B | the IKM of the KEM seed derivation below |
 | output order stream | `shekyl/tx-output-order-v2` &#124;&#124; block\_le64 | 64 B per block | read as little-endian u32 words for the output shuffle |
 
-- KAT vectors: `docs/test_vectors/TX_SEED_V1.json`, `docs/test_vectors/TX_OUTPUT_ORDER_V2.json`
+**A wallet's and a persona's hedged seed (above):**
+
+| Value | Info string | Output | Notes |
+|-------|-------------|--------|-------|
+| hedge key | `shekyl/tx-seed-hedge-key-v1` | 32 B | salt `salt_for(network)`, IKM the master seed; held by the key owner |
+| persona hedge key | `shekyl/persona-tx-seed-hedge-key-v1` | 32 B | salt `salt_for(network)`, IKM the custody block's 64-byte wide spend seed; held with the persona's custody keys |
+| seed | `shekyl/tx-seed-hedge-v1` &#124;&#124; intent | 32 B | salt the hedge key, IKM 32 bytes from the OS |
+
+- KAT vectors: `docs/test_vectors/TX_SEED_V1.json`, `docs/test_vectors/TX_SEED_HEDGE_V1.json`, `docs/test_vectors/TX_OUTPUT_ORDER_V2.json`
 
 **KEM seed derivation (from `kem_root`):**
 

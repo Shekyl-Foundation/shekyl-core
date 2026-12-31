@@ -496,13 +496,11 @@ pub(crate) fn merge_scan_result(
     // respawn), so the wallet reports staking recovery as pending until
     // the next open re-derives and spawns over the updated record.
     state.slots_adopted_this_session.extend(newly_adopted);
-    // WI-RPC-3 retention reconciler (`docs/api/wallet_rpc.yaml`
-    // OUTBOUND PREREQUISITE pins 2–3 + PR-SJ-1 P3-1: after the merge
-    // and the post-passes, retire retention orphans the chain now
-    // references and run the send-journal reorg / confirm /
-    // evidence-bound-release edges, then end every send whose end date
-    // is final on this chain. Same step so I-2 and the journal's
-    // lifecycle states hold atomically with the scan merge
+    // PR-SJ-1 P3-1: after the merge and the post-passes, take the sends
+    // the chain now confirms out of the pending set and run the
+    // send-journal reorg / confirm / evidence-bound-release edges, then
+    // end every send whose end date is final on this chain. Same step so
+    // the journal's lifecycle states hold atomically with the scan merge
     // (see `WalletLedger::reconcile_after_scan_merge`).
     state.reconcile_after_scan_merge(reorg_fork_height);
     Ok(())

@@ -51,7 +51,7 @@ retired Shekyl fork of 0.5.0 did (GHSA-76g4-mq38-7mcv, GHSA-qm6h-6xvj-x26r); fip
 | cSHAKE256 | `sha3 0.10` | Every domain-separated derivation/preimage (mechanism 1 of §3; 60 domains) | RustCrypto audited lineage |
 | Keccak-256 | `sha3 0.10` (`shekyl_crypto_hash::keccak256`; single implementation, empty-input KAT pins byte-identity; C ABI export keeps the `shekyl_cn_fast_hash` name) | Consensus content identity (txid / block / leaf / fingerprint) — **identity, never separation** (`keccak=identity, cSHAKE=separation`) | Same |
 | SHA-512, Blake2b512 | `sha2` / `blake2 0.10` | HKDF backbone (mech 2); Blake2b DSTs incl. `DOMAIN_PQC_LEAF` (mech 4) | Same |
-| Bulletproof+ / FCMP++ curve stack | First-party (`shekyl-gbp`, `shekyl-gbp-circuit`, `shekyl-ec-gadgets`, `shekyl-ec-divisors`, `shekyl-fcmp-membership`, `shekyl-helioselene`); upstream changes listed by the upstream watch | Range proofs; membership + SAL | **The known non-PQ surface — see §4** |
+| Bulletproof+ / FCMP++ curve stack | First-party (`shekyl-gbp`, `shekyl-gbp-circuit`, `shekyl-ec-gadgets`, `shekyl-ec-divisors`, `shekyl-fcmp-membership`, `shekyl-helioselene`); upstream changes listed by the upstream watch | Range proofs; membership + SAL | Live proof soundness and amount binding depend on discrete log. See §4 for past-spend privacy and the V4 successor. |
 
 **RNG-source map (the F-8 audit, PR-SA-1).** Verdict at audit:
 **inconsistent-only** — no test-double RNG, dummy RNG, or deterministic seed
@@ -430,9 +430,18 @@ derived under `salt_for` (`account::SaltForKey`), and deletes the harness
 wallet's fixture derivation, whose salt and three infos were test-only
 rows.
 
+The serving socket's cutover (`SH-7`, `SERVE_TARGET_SOCKET.md` §4.4) adds
+one mechanism-1 customization, `shekyl/serve-socket-name-v1`: the first
+12 bytes of the persona's onion key framed under the network's name (a
+`NameDomain`, `NI-R15`) name the persona's serving socket
+(`shekyl-p-serve`, `ServeSocketName::derive`). It is a file name on the persona's own
+computer, never sent and never read as evidence of anything. Mechanism 1
+is 64, and the five mechanisms total 153 (158 with the two
+micro-buckets).
+
 | Mechanism | Entry point | Count | Frozen-inherited |
 |---|---|---|---|
-| 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 63 | 0 |
+| 1 — cSHAKE256 customization | `cshake256_*`, `CShake256Core::new` | 64 | 0 |
 | 2 — HKDF salt + info | `Hkdf::new(Some(salt))`, `.expand(info)` | 7 salts + 53 infos | 0 |
 | 3 — FROST transcript label | `RecommendedTranscript::new`, `.domain_separate`, `Curve::CONTEXT/ID` | 8 | 7 |
 | 4 — Blake2b DST | first `Blake2b512::update`; `sal_dst` tags | 8 | 0 |
@@ -443,7 +452,7 @@ rows.
 Distinctness identity is per-mechanism; mechanism 2 is keyed by `(salt, info)`, since
 one info under two salts is two derivations, not a collision.
 
-**Frozen vs. live.** 15 of the 152 are **frozen-inherited** (mech-3: the FROST
+**Frozen vs. live.** 15 of the 153 are **frozen-inherited** (mech-3: the FROST
 ciphersuite id/context, the SAL-multisig transcript root and four of `shekyl-frost`'s own labels; mech-5: the FCMP++
 generator and Bulletproof(+) DSTs). Frozen strings are byte-identical to the
 un-vendored upstream, are pinned by derived-output KATs, and are **rule-93
@@ -513,39 +522,39 @@ at test/gate time (visibility stays a real boundary), it does not import the con
 
 ## § 4 — Known non-PQ surfaces: the curve-based ZK risk register — FILED (SA-6)
 
-§5 has cited this section since it was written; SA-6 makes the reference
-true. This is the **recorded, accepted** quantum exposure — the one the
-mission hierarchy's "hybrid PQC from genesis" deliberately does *not* cover,
-because no production-ready lattice ZK stack existed to cover it with:
+The live spend proof and amount commitments depend on elliptic-curve discrete log.
+[PL-D2 §§4.3–4.5](design/FCMP_SPEND_LINKABILITY.md) distinguishes soundness at
+verification from what a recording of the proof discloses.
 
-| Surface | Construction | What a CRQC gets | What it does NOT get |
+| Surface | Construction | Consequence of a discrete-log break | Property retained |
 |---|---|---|---|
-| Range proofs | Bulletproof+ (Pedersen commitments, discrete log) | **Binding/soundness**: forge a proof over an unbalanced commitment — inflation risk. An *online* attack against the live chain | **Hiding**: Pedersen commitments are perfectly hiding — recorded amounts stay private *retroactively*, even against a future CRQC |
-| Membership + spend-auth linkage | FCMP++ (curve trees + SAL, discrete log) | **Soundness** (online): forge membership for a leaf not in the tree. **Retroactive linkability is the harvest-now axis**: any recorded artifact whose *unlinkability* rests on computational DL hardness (the SAL linking-tag layer) is exposed to a future CRQC replaying the chain — unlike amounts, this is not information-theoretically protected | Theft on the proof alone — the per-input **hybrid PQC auth (§2 surface A) co-signs every spend**, so spend forgery additionally requires breaking ML-DSA-65. And the *view/scanning* layer does not fall with DL: per-output key derivation is hybrid-KEM (X25519 ‖ ML-KEM-768) from genesis, and the encapsulation's randomness is no function of anything a discrete logarithm reveals (the transaction seed, below) |
+| Range and balance | Bulletproof+ and Pedersen commitments | Loss of binding and soundness permits hidden inflation in new transactions. | Pedersen hiding still protects previously recorded amounts. |
+| Membership and spend authorization | FCMP++ curve tree and SAL | As PL-D2 §4.5 records, “The membership argument and the leaf's `H(pqc_pk)` equality are enforced by a discrete-log argument. Against an adversary who breaks EC discrete log they are forgeable; the ML-DSA layer then authorises whichever key the forger presents.” | The separate hash record in `0x07` remains binding for a future transparent claim. The hybrid KEM still protects scanning (§3). |
 
-Posture, stated precisely — two different "V4"s must not be conflated:
+**Past spends.** The spend verifier takes the key image and the point derived
+from the revealed hybrid public key as public inputs (`InputVerification` in
+`rust/shekyl-fcmp-proofs/src/lib.rs`). Membership hides which leaf was
+opened. SAL uses a rerandomized input and the two-component output key of
+[FCMP++ §20](FCMP_PLUS_PLUS.md). The [FCMP++ statement, Forward Secrecy](https://github.com/kayabaNerve/fcmp-plus-plus-paper/blob/develop/fcmp%2B%2B.tex)
+covers the linking tag for this output form. A later discrete-log break alone
+does not identify the source output from a recorded proof and tag. This
+concerns an observer of the chain. A party already holding an output’s KEM
+secret has additional information, as OKC-Q1 records below.
 
-- **Signatures:** hybrid from genesis; the V4 **lattice-only** step (the
-  mission's third evaluation horizon) retires the *classical halves* of the
-  hybrid signatures. It is a signature-layer transition.
-- **The ZK/anonymity layer:** FCMP++ is the chosen primitive **from genesis
-  by decision, with no planned lattice replacement** — the V4-A..D
-  "lattice-based ring signature survey" is **retired**
-  (`POST_QUANTUM_CRYPTOGRAPHY.md` §V4 Roadmap). This register is therefore
-  the standing record of an *accepted* exposure, not a bridge to a
-  scheduled fix: proof soundness (inflation/forgery) is an online-CRQC
-  risk mitigated by the hybrid co-signature on spends, and the
-  retroactive-linkability axis above is the recorded residual the
-  hybrid-KEM view layer and perfectly-hiding amounts deliberately narrow
-  but do not close.
+**Posture.** V3 verifies the hybrid signature outside the membership proof.
+The signature authenticates the key presented. The proof supplies its binding
+to the coin. [PL-D4](design/FCMP_SPEND_LINKABILITY.md) and the
+[V4 roadmap](UPGRADE_POLICY.md) plan a post-quantum membership successor.
+The older ring-signature survey is retired. V4 also addresses the classical
+halves of signatures. CMV-Q2 opens a study of an earlier proof transition.
 
-**Reopen (rule 21):** two triggers, either suffices — (a) a
-production-credible post-quantum membership/range proof stack becomes
-available (re-opens the retired survey with a concrete candidate; the
-decision is the upgrade lane's, this inventory only records it); (b) a
-CRQC-credibility reassessment moves the harvest-now horizon inside the
-chain's expected privacy lifetime, which would make the retroactive
-linkability row above the binding constraint rather than a residual.
+**Reopen (rule 21).** The upgrade lane revisits the live proof when (a) a
+production-credible post-quantum membership/range stack becomes available,
+(b) a change in the expected timing of a cryptographically relevant quantum
+computer brings live-spend forgery or inflation within the chain’s operating
+lifetime, or (c) evidence of a classical discrete-log advance calls the curve
+choice into question. Rick invoked (c) for pre-genesis review under
+[CMV-Q1](design/CURVE_MARGIN_ROUND.md) on 2026-12-30.
 
 **The per-output key is not the recipient's alone (found 2026-12-23;
 [`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md); `OKC-Q1`
@@ -560,8 +569,7 @@ secrets, and the builder of a block template, which draws the coinbase's
 transaction key and so holds the shared secrets of the miners it pays
 (`OKC-F2`). Two consequences:
 
-- **The hybrid co-signature guards a spend against a forger who holds
-  no shared secret.** It does not tell the recipient from the creator.
+- **While discrete-log soundness holds**, the proof binds the spend to its output’s hybrid key, and the co-signature requires that key. It does not tell the recipient from the creator.
   In v3 the spend key does that, through the FCMP++ proof. A rule that
   lets the per-output key decide by itself, the `PL-D5` claim or a
   lattice-only spend, gives every holder of `combined_ss` the output
@@ -645,8 +653,7 @@ specifically; an ML-DSA weakening degrades the persona surfaces to their
 Ed25519 half exactly as it does every other hybrid in the tree, and the uniform
 V4 re-key is the existing answer. The standing PQ risk on this path remains the
 one already recorded in §4 — curve-based FCMP++/Bulletproof+ ZK soundness — which
-is a *quantum threat to the proof system*, a different axis from signature
-backstop and not re-litigated here. If a future surface authorizes a persona
+depends on discrete-log hardness against both classical and quantum adversaries. §4 records the three review triggers. If a future surface authorizes a persona
 action with an ML-DSA-only signature (no Ed25519 co-signature and no
 hybrid-committed leaf), **that** is the reopen: it must be recorded here before
 it ships.

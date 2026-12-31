@@ -39,6 +39,27 @@ has no ML-KEM.
 Other oracles import `tx_scalar` and `kem_root` from here, so the split is
 written once.
 
+It also writes and checks `docs/test_vectors/TX_SEED_HEDGE_V1.json`, the
+hedge on a wallet's seed (`tx_seed_hedge.rs`):
+
+    hedge_key = HKDF-SHA-512(salt = salt_for(network), ikm = master_seed)
+                  .expand("shekyl/tx-seed-hedge-key-v1", 32)
+    output_i  = frame("shekyl/tx-spend-intent-output-v1", network_id,
+                      [payee_i, u64_le(amount_i)])
+    intent    = frame("shekyl/tx-spend-intent-v1", network_id,
+                      [key_image_1 ‖ … ‖ key_image_k, output_1 ‖ … ‖ output_m,
+                       u64_le(fee)])
+    seed      = HKDF-SHA-512(salt = hedge_key, ikm = fresh)
+                  .expand("shekyl/tx-seed-hedge-v1" ‖ intent, 32)
+
+A persona's hedge key comes from its custody seeds' wide spend seed, the
+`archival_out("spend_wide", ...)` of `address_derivation_v3_oracle.py`:
+
+    persona_hedge_key = HKDF-SHA-512(salt = salt_for(network), ikm = spend_wide)
+                          .expand("shekyl/persona-tx-seed-hedge-key-v1", 32)
+
+`frame` is `stdlib_cshake.py`'s, anchored there.
+
 Modes: with no flag it checks the pinned file (exit 0, 1 on a mismatch, 2
 when the file is missing or pins no vector, rule 47). With `--write` it
 writes the file. Run with `python3 -I`; stdlib only.
@@ -63,11 +84,18 @@ ad = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(ad)
 
 VECTORS = ad.ROOT / "docs/test_vectors/TX_SEED_V1.json"
+HEDGE_VECTORS = ad.ROOT / "docs/test_vectors/TX_SEED_HEDGE_V1.json"
 KEM_VECTORS = ad.ROOT / "docs/test_vectors/KEM_DERIVE_V1_KAT.json"
 
 LABEL_TX_SEED_KEY = b"shekyl/tx-seed-key-v1"
 LABEL_TX_SEED_KEM_ROOT = b"shekyl/tx-seed-kem-root-v1"
 SALT_KEM_DERIVE = b"shekyl-output-kem-v1"
+LABEL_TX_SEED_HEDGE_KEY = b"shekyl/tx-seed-hedge-key-v1"
+LABEL_TX_SEED_HEDGE = b"shekyl/tx-seed-hedge-v1"
+LABEL_PERSONA_TX_SEED_HEDGE_KEY = b"shekyl/persona-tx-seed-hedge-key-v1"
+SPEND_INTENT = b"shekyl/tx-spend-intent-v1"
+SPEND_INTENT_OUTPUT = b"shekyl/tx-spend-intent-output-v1"
+MASTER_SEED_LEN = 64
 NO_SALT = b""
 WIDE_LEN = 64
 SEED_LEN = 32
@@ -148,6 +176,102 @@ def vectors() -> dict:
     }
 
 
+def spend_intent(net_id: bytes, key_images: list[bytes], outputs: list[tuple[bytes, int]], fee: int) -> bytes:
+    """A spend's intent: the key images, each output's frame, the fee."""
+    framed_outputs = b"".join(
+        ad.cs.frame(SPEND_INTENT_OUTPUT, net_id, [payee, amount.to_bytes(8, "little")])
+        for payee, amount in outputs
+    )
+    return ad.cs.frame(SPEND_INTENT, net_id, [b"".join(key_images), framed_outputs, fee.to_bytes(8, "little")])
+
+
+def hedged_seed(hedge_key: bytes, fresh: bytes, intent: bytes) -> bytes:
+    return ad.hkdf512(hedge_key, fresh, LABEL_TX_SEED_HEDGE + intent, SEED_LEN)
+
+
+# The hedge fixture: a master seed per case and network, the spend it
+# builds and the OS's draw. Two cases share a draw and differ in one key
+# image, the repeated-draw case the hedge exists for; one pays a payee the
+# size of an address's KEM key; one spends a single input at fee zero.
+HEDGE_CASES = [
+    ("regtest", pattern(MASTER_SEED_LEN, 1, 1), [pattern(32, 3, 5), pattern(32, 4, 7)],
+     [(pattern(40, 9, 1), 5), (pattern(40, 10, 3), 6)], 9, bytes(SEED_LEN)),
+    ("regtest", pattern(MASTER_SEED_LEN, 1, 1), [pattern(32, 3, 5), pattern(32, 5, 7)],
+     [(pattern(40, 9, 1), 5), (pattern(40, 10, 3), 6)], 9, bytes(SEED_LEN)),
+    ("testnet", pattern(MASTER_SEED_LEN, 200, 3), [pattern(32, 0, 1)],
+     [(pattern(1289, 7, 5), 2**64 - 1), (pattern(33, 0, 0), 1)], 0, bytes([0xFF]) * SEED_LEN),
+    ("mainnet", pattern(MASTER_SEED_LEN, 77, 11), [pattern(32, i, 3) for i in range(4)],
+     [(pattern(1289, 1, 1), 1000), (pattern(1289, 2, 1), 2000), (pattern(1289, 3, 1), 3000)],
+     123456, bytes(range(SEED_LEN))),
+]
+
+
+# Persona hedge keys: one master seed at two slots on one network (two
+# keys), and one slot on another network.
+PERSONA_CASES = [
+    ("regtest", pattern(MASTER_SEED_LEN, 1, 1), 0),
+    ("regtest", pattern(MASTER_SEED_LEN, 1, 1), 1),
+    ("mainnet", pattern(MASTER_SEED_LEN, 77, 11), 4294967295),
+]
+
+
+def persona_vectors() -> list:
+    out = []
+    for network, master, slot in PERSONA_CASES:
+        spend_wide = ad.archival_out("spend_wide", master, network, slot)
+        key = ad.hkdf512(ad.salt_for(network), spend_wide, LABEL_PERSONA_TX_SEED_HEDGE_KEY, 32)
+        out.append(
+            {
+                "network": network,
+                "master_seed_hex": master.hex(),
+                "p_slot": slot,
+                "spend_wide_hex": spend_wide.hex(),
+                "hedge_key_hex": key.hex(),
+            }
+        )
+    if out[0]["hedge_key_hex"] == out[1]["hedge_key_hex"]:
+        raise SystemExit("FAIL: two slots give one persona hedge key")
+    return out
+
+
+def hedge_vectors() -> dict:
+    out = []
+    for network, master, images, outputs, fee, fresh in HEDGE_CASES:
+        key = ad.hkdf512(ad.salt_for(network), master, LABEL_TX_SEED_HEDGE_KEY, 32)
+        net_id = ad.cs.network_id(network)
+        intent = spend_intent(net_id, images, outputs, fee)
+        out.append(
+            {
+                "network": network,
+                "master_seed_hex": master.hex(),
+                "hedge_key_hex": key.hex(),
+                "network_id_hex": net_id.hex(),
+                "key_images_hex": [image.hex() for image in images],
+                "outputs": [{"payee_hex": payee.hex(), "amount": amount} for payee, amount in outputs],
+                "fee": fee,
+                "intent_hex": intent.hex(),
+                "fresh_hex": fresh.hex(),
+                "seed_hex": hedged_seed(key, fresh, intent).hex(),
+            }
+        )
+    # The repeated draw (rule 47: the file must be able to tell).
+    if out[0]["fresh_hex"] != out[1]["fresh_hex"] or out[0]["seed_hex"] == out[1]["seed_hex"]:
+        raise SystemExit("FAIL: the repeated-draw cases do not show two seeds from one draw")
+    return {
+        "description": (
+            "The hedge on a wallet's transaction seed: the hedge key from a master seed, "
+            "a spend's intent, and the seed the hedge gives from the OS's draw. The first "
+            "two vectors share a draw and differ in one key image. Written by "
+            "scripts/kat/tx_seed_oracle.py; checked by shekyl-crypto-pq's tx_seed_hedge.rs "
+            "(the_hedge_matches_the_oracle). persona_vectors are a persona's hedge key from "
+            "its custody seeds' wide spend seed, checked by archival_p_halves_tests.rs "
+            "(a_persona_hedge_key_matches_the_oracle)."
+        ),
+        "vectors": out,
+        "persona_vectors": persona_vectors(),
+    }
+
+
 def check_kem_vectors() -> int:
     """The seed-to-KEM-seed steps of KEM_DERIVE_V1_KAT.json. Returns the
     number of vectors held, or exits: 2 when the file is missing or pins no
@@ -184,10 +308,14 @@ def main() -> int:
     parser.add_argument("--write", action="store_true", help="write the vectors file")
     args = parser.parse_args()
     ad.self_test()
+    ad.cs.anchor()
     computed = vectors()
+    hedged = hedge_vectors()
     if args.write:
         VECTORS.write_text(json.dumps(computed, indent=2) + "\n", encoding="utf-8")
+        HEDGE_VECTORS.write_text(json.dumps(hedged, indent=2) + "\n", encoding="utf-8")
         print(f"wrote {VECTORS.relative_to(ad.ROOT)}: {len(computed['vectors'])} vectors")
+        print(f"wrote {HEDGE_VECTORS.relative_to(ad.ROOT)}: {len(hedged['vectors'])} vectors")
         return 0
     if not VECTORS.exists():
         print(f"FAIL: {VECTORS.relative_to(ad.ROOT)} is missing", file=sys.stderr)
@@ -199,9 +327,20 @@ def main() -> int:
     if pinned != computed:
         print("FAIL: the pinned vectors differ from the oracle's", file=sys.stderr)
         return 1
+    if not HEDGE_VECTORS.exists():
+        print(f"FAIL: {HEDGE_VECTORS.relative_to(ad.ROOT)} is missing", file=sys.stderr)
+        return 2
+    pinned_hedge = json.loads(HEDGE_VECTORS.read_text(encoding="utf-8"))
+    if not pinned_hedge.get("vectors"):
+        print("FAIL: the hedge vectors file pins no vector", file=sys.stderr)
+        return 2
+    if pinned_hedge != hedged:
+        print("FAIL: the pinned hedge vectors differ from the oracle's", file=sys.stderr)
+        return 1
     held = check_kem_vectors()
     print(
         f"OK: {len(computed['vectors'])} transaction seed vectors; "
+        f"{len(hedged['vectors'])} hedge vectors; "
         f"{held} KEM derivation vectors' seed-to-KEM-seed steps"
     )
     return 0

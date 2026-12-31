@@ -37,7 +37,7 @@ use crate::rules::tx::TxClass;
 use crate::rules::{Rule, TxContext};
 use crate::verdict::{InvalidBlock, Locus, Verdict};
 use crate::view::{ChainView, Tip};
-use crate::{EpochFloor, Pricing, Settling};
+use crate::{Claimable, EpochFloor, Settling};
 
 // ---- CEN-J13, J14, J16, J18: the bond post against its record ----------
 // ---- (slice 8 rows 4 and 5) ---------------------------------------------
@@ -420,7 +420,7 @@ fn holding_admissible<'id, V: ChainView<'id>>(
             .r_market(
                 shard,
                 settled,
-                EpochFloor::<Pricing>::under(connecting, schedule),
+                EpochFloor::<Claimable>::under(connecting, schedule),
             )
             .map_err(ViewRead::View)?
         else {

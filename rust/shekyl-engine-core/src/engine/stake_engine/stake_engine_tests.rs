@@ -1515,7 +1515,6 @@ mod emission_claim_assembly {
                 tree_ctx: tree_ctx.clone(),
                 // Priced at the lowest rate, on the claim's own weight.
                 estimates: DifferentialShape::estimates(),
-                tx_key: shekyl_crypto_pq::TxKey::random().expect("the OS draws a key"),
             })
             .await
             .expect("emission-claim assembly completes end-to-end");
@@ -1753,11 +1752,13 @@ mod emission_claim_assembly {
 
         // The handler's claim, under the pinned key.
         let reply = handle
-            .assemble_emission_claim(AssembleEmissionClaim {
-                p_slot: PSlot::from_raw(0),
-                operands: shape.operands(),
-                tree_ctx: shape.tree_ctx.clone(),
-                estimates: DifferentialShape::estimates(),
+            .assemble_keyed_emission_claim(AssembleEmissionClaimKeyed {
+                claim: AssembleEmissionClaim {
+                    p_slot: PSlot::from_raw(0),
+                    operands: shape.operands(),
+                    tree_ctx: shape.tree_ctx.clone(),
+                    estimates: DifferentialShape::estimates(),
+                },
                 tx_key: shekyl_crypto_pq::TxKey::seeded(TX_KEY),
             })
             .await
@@ -1856,6 +1857,59 @@ mod emission_claim_assembly {
         .expect("the driver's claims leg verifies against the paired source");
         full.validate()
             .expect("the driver's claim passes shekyl-wire context-free validation");
+    }
+
+    /// The key images a claim's transaction spends, in its order.
+    fn spent_key_images(tx: &Transaction) -> Vec<[u8; 32]> {
+        tx.prefix
+            .inputs
+            .iter()
+            .filter_map(|input| match input {
+                Input::ToKey { key_image, .. } => Some(*key_image),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A claim's one transaction key: the message the claim orchestrator
+    /// sends, its key made in the actor.
+    fn differential_claim(shape: &DifferentialShape) -> AssembleEmissionClaim {
+        AssembleEmissionClaim {
+            p_slot: PSlot::from_raw(0),
+            operands: shape.operands(),
+            tree_ctx: shape.tree_ctx.clone(),
+            estimates: DifferentialShape::estimates(),
+        }
+    }
+
+    /// The production path draws a fresh key each time: one claim assembled
+    /// twice spends the same key images and differs outside the legs a
+    /// prover randomizes, which only a second key explains (the output
+    /// keys, KEM ciphertexts and everything else derived from it). Each
+    /// assembly passed the handler's own self-check to be returned.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_claim_assembled_twice_draws_two_keys() {
+        let handle = spawn_over(&[0], &[], None);
+        let shape = DifferentialShape::build();
+        let first = handle
+            .assemble_emission_claim(differential_claim(&shape))
+            .await
+            .expect("the first assembly completes");
+        let second = handle
+            .assemble_emission_claim(differential_claim(&shape))
+            .await
+            .expect("the second assembly completes");
+
+        let (a, b) = (
+            normalized(first.bound_tx.bytes()),
+            normalized(second.bound_tx.bytes()),
+        );
+        assert_eq!(
+            spent_key_images(&a.tx),
+            spent_key_images(&b.tx),
+            "one spend"
+        );
+        assert_ne!(a.tx, b.tx, "two keys");
     }
 }
 

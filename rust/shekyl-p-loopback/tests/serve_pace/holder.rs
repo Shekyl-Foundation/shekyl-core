@@ -52,8 +52,8 @@ use shekyl_onion_key::OnionKeypair;
 use shekyl_p_host::{
     DaemonTipCache, FirstInProcess, OnionIdentity, OnionReading, PersonaLine, PersonaLines,
     PersonaServing, PersonaServingHost, PersonaTor, PinReport, PinSource, Predecessor,
-    PriorityFailures, ReportedSet, ServeCounters, ServeSetPinner, StoreFacts, StoreIdentity,
-    TorPosture,
+    PriorityFailures, ReportedSet, ServeCounters, ServeSetPinner, ServeSocketPlace, StoreFacts,
+    StoreIdentity, TorPosture,
 };
 use shekyl_p_serve::{HeldShardSource, TestReceiptKeySigner};
 use shekyl_p_store::{BodyStore, StoreKey};
@@ -270,6 +270,10 @@ async fn hold(tor_binary: PathBuf, dir: PathBuf) {
             key,
             tip: Arc::clone(&tip),
             bodies: Arc::new(bodies) as Arc<dyn HeldShardSource>,
+            // Only the socket's name reads it; the probe serves no chain.
+            network_name: shekyl_network::Network::Regtest.name_id(),
+            // Where a serving wallet run as a person binds.
+            socket_place: ServeSocketPlace::Session,
         },
         pinner,
         &PriorityFailures::new(),
@@ -278,7 +282,7 @@ async fn hold(tor_binary: PathBuf, dir: PathBuf) {
     .await
     .unwrap_or_else(|failed| panic!("the host did not start: {:?}", failed.error));
     let onion = host.service_id().hostname();
-    say(&format!("started; serving on {}", host.serve_addr()));
+    say(&format!("started; serving on {:?}", host.serve_target()));
 
     // Rule 47: the run's subject is an onion a requester can reach. A host
     // whose Tor never came up still returns from `start`, so "ready" waits

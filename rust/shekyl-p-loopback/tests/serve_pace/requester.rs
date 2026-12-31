@@ -47,6 +47,10 @@
 //! ```
 //!
 //! The relay's times count from the client's connect to it.
+//!
+//! With `SERVE_PACE_TIMELINE=<a directory>`, each fetch's relay also
+//! writes `timeline-<label>-<index>.tsv` there: the response's arrival,
+//! read by read ([`crate::relay`]).
 
 use std::io::Write as _;
 use std::net::SocketAddr;
@@ -156,6 +160,7 @@ async fn request() {
     let label = env("SERVE_PACE_LABEL");
     let out_path = env("SERVE_PACE_OUT");
     let timeouts = timeouts_from_env();
+    let timeline = std::env::var_os("SERVE_PACE_TIMELINE").map(std::path::PathBuf::from);
     assert!(count > 0 && parallel > 0, "count and parallel are positive");
 
     let target = Arc::new(FetchTarget {
@@ -175,12 +180,13 @@ async fn request() {
 
     let workers: Vec<_> = (0..parallel)
         .map(|_| {
-            let (target, expected, out, next, label) = (
+            let (target, expected, out, next, label, timeline) = (
                 Arc::clone(&target),
                 Arc::clone(&expected),
                 Arc::clone(&out),
                 Arc::clone(&next),
                 label.clone(),
+                timeline.clone(),
             );
             tokio::spawn(async move {
                 loop {
@@ -192,7 +198,10 @@ async fn request() {
                         *n += 1;
                         *n - 1
                     };
-                    let run = relay::open_relay(socks, pace).await;
+                    let path = timeline
+                        .as_ref()
+                        .map(|dir| dir.join(format!("timeline-{label}-{index}.tsv")));
+                    let run = relay::open_relay(socks, pace, path).await;
                     let client = PFetchClient::with_timeouts(run.addr(), timeouts);
                     let header = RequestHeader::fresh(anchor, BlockHash::from_bytes(ANCHOR_HASH))
                         .expect("the OS random source");

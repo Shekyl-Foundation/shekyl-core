@@ -188,21 +188,22 @@ genesis allocation:
 | Founder 3 | 20,000 SKL | Equal share |
 | Founder 4 | 20,000 SKL | Equal share |
 | Founder 5 | 20,000 SKL | Equal share |
-| Six Foundation seed nodes | 60 SKL each, 360 in all | Archival bonds (below) |
-| **Total** | **100,360 SKL** | **0.002337% of total supply** |
+| Six Foundation seed nodes | 120 SKL each, 720 in all | Archival bonds (below) |
+| **Total** | **100,720 SKL** | **0.002345% of total supply** |
 
 All five founder allocations are identical. There is no tiered or
 preferential distribution among founders.
 
 For context: the total genesis allocation represents less than 2.4 thousandths
 of one percent of the 2^32 whole SKL supply ceiling. The remaining
-99.997663% of all SKL that will ever exist must be earned through
+99.997655% of all SKL that will ever exist must be earned through
 proof-of-work mining under the Four-Component emission model described in
 `DESIGN_CONCEPTS.md`.
 
-The Shekyl Foundation's only allocation at genesis is 60 SKL for each
-of its six seed nodes, 360 SKL in all, and it exists to fund their
-archival bonds. A daemon discards a shard's transaction bodies two epochs
+The Shekyl Foundation receives 720 SKL at genesis, 120 SKL for each of
+its six seed nodes. Each seed can post a 100 SKL archival bond and cover
+the funding send, post, release and collect fees plus funding cover.
+A daemon discards a shard's transaction bodies two epochs
 after the shard closes, so the chain's earliest history survives only if a
 CompleteTree archival server holds it from the start. A bond needs funds
 that no seed node could mine in time, so genesis pays them, and each seed
@@ -211,7 +212,7 @@ reserved or earmarked for the Foundation.
 
 **Genesis shape and reproducibility.** Genesis pays one output to each
 recipient in its network's recipients file: on mainnet, stagenet and
-testnet the five 20,000 SKL founder outputs and the six 60 SKL seed-node
+testnet the five 20,000 SKL founder outputs and the six 120 SKL seed-node
 outputs; on regtest five published test wallets. The genesis coinbase is
 built by the Rust `geblock` tool (`rust/shekyl-genesis-tool`) from the
 committed recipients files `config/genesis_recipients.{mainnet,testnet,stagenet,regtest}.json`,

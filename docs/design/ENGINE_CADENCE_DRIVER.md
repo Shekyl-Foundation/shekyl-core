@@ -849,7 +849,7 @@ only: it did not sweep, and the forfeit row stays unreported until one does.
 **The reader** (OA-1; Rick's brief 2026-11-28). `wallet_alarm` returns
 every row and the acknowledgment queue; `wallet_alarm_acknowledge
 {incident}` clears a waiting fault by the incident the board showed
-(`wallet_rpc.yaml` 0.66.0; names ruled in `INPUT_GRAMMAR.md` Part M,
+(`wallet_rpc.yaml` 0.68.0; names ruled in `INPUT_GRAMMAR.md` Part M,
 Rick, 2026-12-29).
 The read is pull-only and side-effect free, with one fixed shape, so its
 timing is the caller's and never the board's: the covert-channel rule the

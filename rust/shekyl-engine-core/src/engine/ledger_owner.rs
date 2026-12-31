@@ -240,10 +240,9 @@ pub(crate) type Answer<T> = Result<T, Infallible>;
 ///
 /// It holds no handle to any other owner, the key owner's included, so it
 /// waits on none, and an owner that waits on it closes no cycle
-/// (`OWNERSHIP_ROUND.md` `OW-R4`). One owner waits on it in a handler: the
-/// key owner's transaction-key operation reads the send's stored key
-/// ([`LedgerHandle::stored_tx_key`]), an interim edge the crypto lane's
-/// derivation round removes.
+/// (`OWNERSHIP_ROUND.md` `OW-R4`). No owner waits on it inside a handler:
+/// the keys of the wallet's sends are in the key owner's own file (Rick,
+/// 2026-12-29), and every other owner asks it on the caller's task.
 pub(crate) struct LedgerActor {
     pub(super) state: LedgerState,
     pub(super) store: Box<dyn LedgerStore>,
@@ -366,7 +365,6 @@ impl LedgerActor {
 
 #[path = "ledger_messages.rs"]
 mod messages;
-pub(crate) use messages::SendRow;
 
 /// The owner's test hooks.
 #[cfg(any(test, feature = "test-helpers"))]

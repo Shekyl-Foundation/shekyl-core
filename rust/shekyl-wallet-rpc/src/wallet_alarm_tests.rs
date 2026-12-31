@@ -72,6 +72,7 @@ fn a_fresh_board_reads_every_row_unreported_on_the_wire() {
         "serve-persona",
         "serve-start",
         "serve-awake",
+        "serve-socket",
     ]
     .into_iter()
     .map(|condition| {
@@ -129,6 +130,9 @@ async fn every_producers_condition_reaches_the_reply() {
         },
     );
     shekyl_operator_alarm::serving_awake::slept(&alarms);
+    // The starter's report of a start that could not make its socket.
+    shekyl_operator_alarm::serve_socket::StartReport::new(Arc::clone(&alarms))
+        .refused(shekyl_operator_alarm::ServeSocketFault::HeldElsewhere);
 
     // The serving task's three.
     serve_set::apply(
@@ -182,6 +186,7 @@ async fn every_producers_condition_reaches_the_reply() {
         ("serve-persona", "serve-persona-ambiguous"),
         ("serve-start", "serve-held"),
         ("serve-awake", "serve-slept"),
+        ("serve-socket", "serve-socket-refused"),
     ] {
         let at = row(&reply, condition);
         assert_eq!(at["arming"], json!({"armed": null}), "{condition}: {reply}");
@@ -211,6 +216,11 @@ async fn every_producers_condition_reaches_the_reply() {
     assert_eq!(
         row(&reply, "serve-awake")["fault"]["problem"],
         json!({"serve-slept": {"epoch": null}}),
+    );
+    // The cause alone: no path, socket name or directory.
+    assert_eq!(
+        row(&reply, "serve-socket")["fault"]["problem"],
+        json!({"serve-socket-refused": {"cause": {"held-elsewhere": null}}}),
     );
     // Vanguard integrity is unknown while tor is degraded: disarmed, and
     // its fault is `null` because nothing is known, not because it is fine.
@@ -297,6 +307,34 @@ fn the_reply_names_no_onion_and_no_clock() {
         assert!(
             !text.contains(banned),
             "the reply carries `{banned}`: {text}"
+        );
+    }
+}
+
+/// Each reason a start could not make its socket is its own cause key, and
+/// the payload is that key alone (Rick, 2026-12-28). Red edit: map
+/// `PathTaken` to `unusable` in `alarm_view`.
+#[test]
+fn each_serve_socket_cause_is_its_own_key() {
+    use shekyl_operator_alarm::ServeSocketFault as F;
+
+    for (cause, key) in [
+        (F::SessionMissing, "session-missing"),
+        (F::PathLong, "path-long"),
+        (F::PathByte, "path-byte"),
+        (F::Exposed, "exposed"),
+        (F::HeldElsewhere, "held-elsewhere"),
+        (F::PathTaken, "path-taken"),
+        (F::Unusable, "unusable"),
+        (F::Internal, "internal"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(super::alarm_view(
+                shekyl_operator_alarm::OperatorAlarm::ServeSocketRefused { cause }
+            ))
+            .expect("serializes"),
+            json!({"serve-socket-refused": {"cause": {key: null}}}),
+            "{cause:?}"
         );
     }
 }

@@ -13,8 +13,8 @@ ships and verification cannot be reached until the v2 address exists;
 (2) the 192f UX gate (dated, owned — `RELEASE_CHECKLIST.md`) before the
 freeze. **Update 2026-08-13 — both SIGNED (release owner,
 `RELEASE_CHECKLIST.md`):** the freeze-window sign-off is recorded (the
-48-byte SLH-DSA-192s public-key field is the committed frozen wire
-field, as ratified) and the 192f UX gate closed by ruling — 192s
+48-byte SLH-DSA-192s public-key field was signed on that date.
+[CMV-Q4](CURVE_MARGIN_ROUND.md) reopened layout finality on 2026-12-30) and the 192f UX gate closed by ruling — 192s
 stands; no UX test was run, and the gate reopens only if pre-freeze UX
 testing is actually run and finds the latency intolerable. The lane's
 remaining work is implementation only (v2 layout + vectors, then

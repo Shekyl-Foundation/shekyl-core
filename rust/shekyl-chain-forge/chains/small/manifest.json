@@ -19,7 +19,7 @@
   "tip_height": 1505,
   "transactions": 293,
   "corpus_sha256": "4ece26e4459f00ed6150e392d942ab2c978a3deeac682842e4416551f5790422",
-  "trace_sha256": "6df8f5bad77635fc479ddd71e5b4c4776f5d594e16873268f4949c79493fb78a",
+  "trace_sha256": "2956997860178bf0520b03f465e53a1eba73530e2384d9976cf84902c829ba7c",
   "events": [
     {
       "name": "first-spend-2in",

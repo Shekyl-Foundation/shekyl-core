@@ -1,0 +1,5 @@
+# Unshaped fetch times (total_ms / 1000), each holder's 12, sorted.
+# holder	median_s	min_s	max_s	each
+today (dev, TCP loopback, 65,536)	12.17	7.23	35.23	7.23 7.85 7.88 8.13 9.88 11.87 12.46 17.70 18.25 28.79 29.47 35.23
+production (cutover, Unix socket, 16,384)	7.69	6.75	37.73	6.75 6.87 7.03 7.15 7.55 7.66 7.71 8.48 9.53 11.73 14.41 37.73
+socket holder (cutover, 16,384)	23.78	6.81	143.67	6.81 7.06 8.22 8.26 8.69 11.70 35.87 112.68 122.89 135.24 138.46 143.67

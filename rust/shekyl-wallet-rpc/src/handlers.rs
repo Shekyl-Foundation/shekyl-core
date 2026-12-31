@@ -178,7 +178,10 @@ mod tests {
             std::env::temp_dir(),
             Network::Stagenet,
             shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
-            crate::server::TorFile::discover(),
+            crate::server::ServingOptions::new(
+                crate::server::TorFile::discover(),
+                crate::server::ServeSocketPlace::Session,
+            ),
         ))
     }
 

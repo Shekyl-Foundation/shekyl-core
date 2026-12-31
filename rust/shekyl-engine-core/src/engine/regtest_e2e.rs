@@ -6219,9 +6219,13 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     // A post goes out only while its persona's onion is up, and the onion
     // comes up at the due (`SINGLE_STAKE_ENTRY.md` SV-Q4): the cadence's
     // serving leg starts it, on the pinned Tor, as in the wallet server.
-    let tor_file = crate::TorFile::from_option(Some(RegtestDaemon::live_tor_binary()))
-        .expect("the pinned Tor is a file");
-    let cadence = super::Engine::start_cadence(&arc, &tor_file).await;
+    // The socket goes where a wallet run as a person puts it.
+    let options = crate::ServingOptions::new(
+        crate::TorFile::from_option(Some(RegtestDaemon::live_tor_binary()))
+            .expect("the pinned Tor is a file"),
+        crate::ServeSocketPlace::Session,
+    );
+    let cadence = super::Engine::start_cadence(&arc, &options).await;
 
     // Mine toward the due block a few blocks at a time, letting the wallet
     // catch up and the driver tick between batches, until the driver has
@@ -6395,7 +6399,7 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
         &daemon,
         &mut partner,
         &arc,
-        &tor_file,
+        &options,
         p_slot,
     )
     .await;
@@ -7179,9 +7183,11 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // Tor, from the bond on: its endpoint is the bond record's.
     // The binary reaches serving as the wallet server's does: the host's
     // `tor-file` option, resolved once, handed to the start.
-    let tor_file =
-        crate::TorFile::from_option(Some(tor.clone())).expect("the pinned Tor is a file");
-    let serving = super::Engine::start_serving_if_staker(fixture.arc.clone(), &tor_file)
+    let options = crate::ServingOptions::new(
+        crate::TorFile::from_option(Some(tor.clone())).expect("the pinned Tor is a file"),
+        crate::ServeSocketPlace::Session,
+    );
+    let serving = super::Engine::start_serving_if_staker(fixture.arc.clone(), &options)
         .await
         .unwrap_or_else(|e| daemon.panic_with_log("start_serving_if_staker", format!("{e:?}")))
         .expect("a staker with a confirmed bond starts a serving host");
@@ -7327,7 +7333,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
         if let Some(row) = src
             .epochs
             .iter()
-            .find(|e| e.settlement_epoch == target_epoch && e.has_budget_row)
+            .find(|e| e.epoch().to_raw() == target_epoch)
         {
             break row.clone();
         }
@@ -7343,10 +7349,10 @@ async fn e2e_emission_claim_accepted_and_applied() {
     eprintln!(
         "epoch {target_epoch} closed at {}: budget {} atomic, sigma-work {} milli, \
          {} credit pair(s); total_burned {}",
-        epoch_row.close_block_height,
-        epoch_row.budget_atomic,
-        epoch_row.sigma_work_milli,
-        epoch_row.credit_pairs.len(),
+        epoch_row.close_height().to_raw(),
+        epoch_row.budget().to_raw(),
+        epoch_row.sigma_work().to_raw(),
+        epoch_row.shards().len(),
         total_burned_at_close.to_raw(),
     );
     // What the persona's serving earned: each bundle for a block of
@@ -7384,20 +7390,16 @@ async fn e2e_emission_claim_accepted_and_applied() {
         )
     });
     assert!(
-        !epoch_row.credit_pairs.is_empty(),
+        !epoch_row.shards().is_empty(),
         "the served pair must surface in the closed epoch's credit pairs"
     );
     assert!(
-        epoch_row.sigma_work_milli > 0,
+        epoch_row.sigma_work().to_raw() > 0,
         "the closed epoch must carry the served work (membership from join+1)"
     );
     assert!(
-        epoch_row.budget_atomic > 0,
+        epoch_row.budget().to_raw() > 0,
         "the closed epoch must have accrued a positive budget"
-    );
-    assert!(
-        epoch_row.claimant_bond_idx.is_some(),
-        "the fixture's bond must be a claimant in the closed epoch"
     );
     // `total_burned` is logged above and not pinned. At this epoch length
     // the close is past the supply where `burn_pct` stays 0, and the
@@ -7409,14 +7411,12 @@ async fn e2e_emission_claim_accepted_and_applied() {
     let src_now = fetch_emission_claim_source(&daemon.rpc, &p_id_bytes)
         .await
         .expect("claim-source fetch");
-    let join_epoch_row = src_now
-        .epochs
-        .iter()
-        .find(|e| e.settlement_epoch == join_epoch && e.has_budget_row)
-        .expect("the join epoch must have closed with a budget row");
-    assert_eq!(
-        join_epoch_row.sigma_work_milli, 0,
-        "the join epoch must close zero-work (onset stagger: no membership in the join epoch)"
+    assert!(
+        src_now
+            .epochs
+            .iter()
+            .all(|e| e.epoch().to_raw() != join_epoch),
+        "the join epoch has no member view"
     );
 
     // (A3) Build and dispatch the claim through the production CB-3 path.
@@ -7526,7 +7526,8 @@ async fn e2e_emission_claim_accepted_and_applied() {
         "the claim never spends a coin sent to the persona's address (condition 3)"
     );
     assert_eq!(
-        receipt.claim.total_reward, epoch_row.budget_atomic,
+        receipt.claim.total_reward,
+        epoch_row.budget().to_raw(),
         "single-claimant reward must equal the epoch's accrued budget byte-exactly \
          (conservation, both inflow halves)"
     );
@@ -7541,10 +7542,10 @@ async fn e2e_emission_claim_accepted_and_applied() {
         "the first pass ({first_pass_height}) must precede the claim reference (~{reference_est})"
     );
     assert!(
-        epoch_row.close_block_height < reference_est && reference_est < settle_height,
+        epoch_row.close_height().to_raw() < reference_est && reference_est < settle_height,
         "the claim reference (~{reference_est}) must lie after the close ({}) and before \
          the settlement pass ({settle_height})",
-        epoch_row.close_block_height
+        epoch_row.close_height().to_raw()
     );
 
     // Applied: mine the claim in, then past the scan horizon; the daemon's
@@ -7554,9 +7555,9 @@ async fn e2e_emission_claim_accepted_and_applied() {
     mine_until_pool_drains(&daemon, "accepted emission claim", 1).await;
     let claim_mined_by_height = daemon.height().await;
     assert!(
-        epoch_row.close_block_height < claim_mined_by_height,
+        epoch_row.close_height().to_raw() < claim_mined_by_height,
         "claim mined ({claim_mined_by_height}) after the close ({})",
-        epoch_row.close_block_height
+        epoch_row.close_height().to_raw()
     );
     let src = fetch_emission_claim_source(&daemon.rpc, &p_id_bytes)
         .await
@@ -7601,7 +7602,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
          EmissionReward output(s) of {expected_reward} atomic re-discovered by the \
          production P-scan (first pass {first_pass_height} < close {} < ref ~{reference_est} < \
          settlement pass {settle_height} < claim ≤ {claim_mined_by_height})",
-        epoch_row.close_block_height,
+        epoch_row.close_height().to_raw(),
     );
     // Capture HERE, with the claim connected and the reward re-discovered.
     // The walk tests the network. The pops that test one daemon (the
@@ -9359,6 +9360,11 @@ mod tip_gate;
 #[cfg(unix)]
 #[path = "regtest_e2e_sv_walk.rs"]
 mod sv_walk;
+
+// The walk's second Tor, which the persona's live test reads through too.
+#[cfg(unix)]
+#[path = "regtest_e2e_outside_tor.rs"]
+pub(crate) mod outside_tor;
 
 #[path = "regtest_e2e_tor.rs"]
 mod tor;

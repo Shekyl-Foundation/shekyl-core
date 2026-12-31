@@ -109,7 +109,10 @@ fn an_upload_before_the_add_onion_reply_is_read() {
         .await
         .unwrap_or_else(|_| panic!("the launch"));
         drive.control = Some(up);
-        drive.forward = Some(std::net::SocketAddr::from(([127, 0, 0, 1], 18_022)));
+        drive.forward = Some(crate::Forward::Loopback(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            18_022,
+        ))));
         // The route is up before the onion is asked for.
         drive.route = Some(crate::RouteMark::new(1));
         assert_eq!(drive.send_add(1), Ok(None), "the add is sent off the loop");

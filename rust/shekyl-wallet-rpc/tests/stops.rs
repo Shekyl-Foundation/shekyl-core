@@ -86,7 +86,10 @@ fn run_child_if_asked() -> bool {
         daemon: shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
         auth: AuthConfig::Disabled,
         kdf: shekyl_crypto_pq::wallet_envelope::KdfParams::default(),
-        tor_file: shekyl_wallet_rpc::server::TorFile::discover(),
+        serving: shekyl_wallet_rpc::server::ServingOptions::new(
+            shekyl_wallet_rpc::server::TorFile::discover(),
+            shekyl_wallet_rpc::server::ServeSocketPlace::Session,
+        ),
     };
     if mode == BEFORE_THE_ARM {
         send("TERM", std::process::id());

@@ -55,7 +55,6 @@
 //! `BAT5_MODE`: `phase`, `load`, `cold`, `abandon`, `sustain`, `idle`,
 //! `ttfb`.
 
-use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -65,16 +64,15 @@ use shekyl_archival_retention::pass_delivery_digest;
 use shekyl_curve_tree::serving_route::encode_request_header;
 use shekyl_curve_tree::{leaves_per_segment, BlockHeight};
 use shekyl_p_serve::{
-    PServeEndpoint, PassKey, PassSigner, ProviderError, ShardBody, ShardProvider,
-    StoreShardProvider, TestReceiptKeySigner, MAX_INFLIGHT, RECEIPT_ENVELOPE_LEN,
-    REQUEST_HEADER_NAME,
+    test_support::{self, TestEndpoint},
+    PassKey, PassSigner, ProviderError, ServeTarget, ShardBody, ShardProvider, StoreShardProvider,
+    TestReceiptKeySigner, MAX_INFLIGHT, RECEIPT_ENVELOPE_LEN, REQUEST_HEADER_NAME,
 };
 use shekyl_p_store::{BodyStore, StoreKey};
 use shekyl_runtime::{runtime_with_thread_hooks, Pool, RuntimeBudget, ThreadHooks, ThreadName};
 use shekyl_thread_priority::lower_current_thread;
 use shekyl_types::ShardId;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 use tokio::runtime::{Builder, Runtime};
 
 const OWN_HEIGHT: u64 = 20_000;
@@ -182,8 +180,8 @@ fn request_head(shard_id: u64, nonce: [u8; 32]) -> Vec<u8> {
 /// serving threads at nice 19 beside a syncing daemon. The endpoint does
 /// not count a cut response as served; the block counts it on its row and
 /// goes on, for the same reason it does not retry a refusal.
-async fn fetch(addr: SocketAddr, shard_id: u64, nonce: [u8; 32]) -> Fetch {
-    let mut s = TcpStream::connect(addr).await.expect("connect");
+async fn fetch(target: ServeTarget, shard_id: u64, nonce: [u8; 32]) -> Fetch {
+    let mut s = test_support::connect(&target).await.expect("connect");
     s.write_all(&request_head(shard_id, nonce))
         .await
         .expect("write request");
@@ -275,8 +273,8 @@ fn check_whole(shard_id: u64, out: &[u8]) {
 /// byte: accept, parse, gate, open, pre-flight, and rendering the head.
 /// It also holds the loopback round trip and the executor's scheduling,
 /// which is why it is a bound and not the step's own cost.
-async fn time_to_first_byte(addr: SocketAddr, shard_id: u64, nonce: [u8; 32]) -> u64 {
-    let mut s = TcpStream::connect(addr).await.expect("connect");
+async fn time_to_first_byte(target: ServeTarget, shard_id: u64, nonce: [u8; 32]) -> u64 {
+    let mut s = test_support::connect(&target).await.expect("connect");
     // The clock starts before the request is written, so the interval the
     // endpoint may already be working in — from the kernel taking the last
     // request byte to this task's return from the write — is inside the
@@ -299,8 +297,8 @@ async fn time_to_first_byte(addr: SocketAddr, shard_id: u64, nonce: [u8; 32]) ->
 }
 
 /// Send a valid head, read the status line and nothing more, close.
-async fn abandon(addr: SocketAddr, shard_id: u64, nonce: [u8; 32]) {
-    let mut s = TcpStream::connect(addr).await.expect("connect");
+async fn abandon(target: ServeTarget, shard_id: u64, nonce: [u8; 32]) {
+    let mut s = test_support::connect(&target).await.expect("connect");
     s.write_all(&request_head(shard_id, nonce))
         .await
         .expect("write request");
@@ -422,7 +420,7 @@ fn endpoint_runtime() -> EndpointRuntime {
 /// The endpoint's side: its runtime, the endpoint, and the lateness task.
 struct Served {
     runtime: EndpointRuntime,
-    endpoint: PServeEndpoint,
+    endpoint: TestEndpoint,
     signer: Arc<TestReceiptKeySigner>,
     provider: Arc<Shards>,
     lateness: Arc<Mutex<Vec<u64>>>,
@@ -473,12 +471,10 @@ impl Served {
         let signer = Arc::new(TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(
             OWN_HEIGHT,
         )));
-        let endpoint = runtime
-            .block_on(PServeEndpoint::bind(
-                Arc::clone(&provider) as Arc<dyn ShardProvider>,
-                Arc::clone(&signer) as Arc<dyn PassSigner>,
-            ))
-            .expect("bind");
+        let endpoint = runtime.block_on(test_support::bind(
+            Arc::clone(&provider) as Arc<dyn ShardProvider>,
+            Arc::clone(&signer) as Arc<dyn PassSigner>,
+        ));
 
         let lateness = Arc::new(Mutex::new(Vec::new()));
         let sampling = Arc::new(AtomicBool::new(false));
@@ -513,8 +509,8 @@ impl Served {
         }
     }
 
-    fn addr(&self) -> SocketAddr {
-        self.endpoint.addr()
+    fn target(&self) -> ServeTarget {
+        self.endpoint.target().clone()
     }
 
     fn sample(&self, on: bool) {
@@ -569,12 +565,12 @@ fn timed_block(served: &Served, clients: &Runtime, block: Block<'_>) {
         n,
         warm_up,
     } = block;
-    let addr = served.addr();
+    let target = served.target();
     let (size, _) = size_of(shard_id);
     clients.block_on(async {
         for i in 0..warm_up {
             // One in flight: a refusal here is a serve fault, not the cap.
-            fetch(addr, shard_id, nonce(0x11, i))
+            fetch(target.clone(), shard_id, nonce(0x11, i))
                 .await
                 .served_or_fault("a warm-up fetch");
         }
@@ -592,9 +588,10 @@ fn timed_block(served: &Served, clients: &Runtime, block: Block<'_>) {
             let mut joins = Vec::new();
             for b in 0..batch {
                 let nonce = nonce(0x5a, k + b);
+                let target = target.clone();
                 joins.push(tokio::spawn(async move {
                     let s = Instant::now();
-                    let got = fetch(addr, shard_id, nonce).await;
+                    let got = fetch(target.clone(), shard_id, nonce).await;
                     (s.elapsed().as_micros(), got)
                 }));
             }
@@ -669,7 +666,7 @@ fn ba_t5_floor_probe() {
     let label = env("BAT5_LABEL").unwrap_or_default();
     let served = Served::start();
     let clients = requesters();
-    let addr = served.addr();
+    let target = served.target();
 
     match mode.as_str() {
         // One in flight at three sizes, and the phases alone.
@@ -715,7 +712,7 @@ fn ba_t5_floor_probe() {
         "cold" => {
             let t = Instant::now();
             let got = clients
-                .block_on(fetch(addr, 0, nonce(0x44, 0)))
+                .block_on(fetch(target.clone(), 0, nonce(0x44, 0)))
                 .served_or_fault("the cold fetch");
             println!(
                 "OBS\t{label}\tcold\tfull-store\t1\t{}\t{got}",
@@ -741,7 +738,7 @@ fn ba_t5_floor_probe() {
                 let (cpu0, w0) = (cpu_micros(), loopback_bytes());
                 clients.block_on(async {
                     for i in 0..n {
-                        abandon(addr, shard_id, nonce(0xa5, i)).await;
+                        abandon(target.clone(), shard_id, nonce(0xa5, i)).await;
                         // Let the endpoint notice the close before the next.
                         tokio::time::sleep(Duration::from_millis(30)).await;
                     }
@@ -773,7 +770,7 @@ fn ba_t5_floor_probe() {
                 }
                 let t = Instant::now();
                 let got = clients
-                    .block_on(fetch(addr, 0, nonce(0x77, i)))
+                    .block_on(fetch(target.clone(), 0, nonce(0x77, i)))
                     .served_or_fault("a sustain fetch");
                 println!(
                     "OBS\t{label}\tsustain\tfull-store\t1\t{}\t{got}",
@@ -808,12 +805,12 @@ fn ba_t5_floor_probe() {
             let n = env_usize("BAT5_N", 300);
             for i in 0..5 {
                 clients
-                    .block_on(fetch(addr, 0, nonce(0x11, i)))
+                    .block_on(fetch(target.clone(), 0, nonce(0x11, i)))
                     .served_or_fault("a warm-up fetch");
             }
             let mut samples = Vec::with_capacity(n);
             for i in 0..n {
-                let us = clients.block_on(time_to_first_byte(addr, 0, nonce(0x66, i)));
+                let us = clients.block_on(time_to_first_byte(target.clone(), 0, nonce(0x66, i)));
                 println!("OBS\t{label}\tttfb\tfull-store\t1\t{us}\t{}", size_of(0).1);
                 samples.push(us);
             }

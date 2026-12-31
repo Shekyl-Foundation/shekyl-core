@@ -3,17 +3,25 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! [`PersonaServingHost`]: the loopback serving loop and the onion that
-//! publishes it, composed into one object with one lifetime.
+//! [`PersonaServingHost`]: the serving loop and the onion that publishes it,
+//! composed into one object with one lifetime.
 
 use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
+use shekyl_network::NameId;
+#[cfg(unix)]
+use shekyl_owner_socket::OwnerSocketRefusal;
 use shekyl_p_serve::{
-    HeldShardSource, PServeEndpoint, PassSigner, ServeCounterReader, StoreShardProvider,
+    BindRefused, HeldShardSource, PServeEndpoint, PassSigner, ServeCounterReader, ServeTarget,
+    StoreShardProvider,
 };
+#[cfg(unix)]
+use shekyl_tor_control_client::control::PortLinePathError;
 use shekyl_tor_control_client::control::ServiceId;
+
+pub use crate::socket_place::{ServeSocketFault, ServeSocketPlace};
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_supervisor::{InstanceEnd, OnionPorts};
 use shekyl_types::PSlot;
@@ -82,6 +90,14 @@ pub struct PersonaServing {
     /// The source hands back plaintext copies, so the host holds no store
     /// key (`WSS-Q13`); in the wallet it is the body-store actor.
     pub bodies: Arc<dyn HeldShardSource>,
+    /// The name of the network this persona serves on. The onion's public
+    /// key is framed under it into the serving socket's name
+    /// (`SERVE_TARGET_SOCKET.md` `SH-7`): the name, not the genesis-derived
+    /// id, so one persona on two chains of one network meets itself at one
+    /// path.
+    pub network_name: NameId,
+    /// Which directory the serving socket is bound in (`SH-6`).
+    pub socket_place: ServeSocketPlace,
 }
 
 impl fmt::Debug for PersonaServing {
@@ -94,6 +110,7 @@ impl fmt::Debug for PersonaServing {
             .field("key", &"<dyn PassKey>")
             .field("tip", &self.tip)
             .field("bodies", &"<dyn HeldShardSource>")
+            .field("socket_place", &self.socket_place)
             .finish_non_exhaustive()
     }
 }
@@ -231,26 +248,35 @@ impl ServeCounters {
 }
 
 /// Why a serving host could not start.
+///
+/// A persona whose socket cannot be made does not start: there is no TCP
+/// attempt after a failed socket and no second directory tried
+/// (`SERVE_TARGET_SOCKET.md` `SH-9`). Each socket failure keeps the type of
+/// the layer that found it (§4.6).
 #[derive(Debug)]
 pub enum HostError {
-    /// The loopback listener could not be bound.
+    /// The serving runtime could not be built, or the listener not created
+    /// or handed to it.
     Bind {
-        /// The bind error, verbatim.
+        /// The error, verbatim.
         detail: String,
     },
+    /// The account has no session directory and the host was given no
+    /// directory for its socket ([`ServeSocketPlace::Session`]).
+    #[cfg(unix)]
+    NoSessionDirectory,
+    /// The socket's path does not fit the onion's port line: too long for
+    /// the platform's socket address, or a byte the line cannot carry.
+    #[cfg(unix)]
+    PortLine(PortLinePathError),
+    /// The socket could not be bound: its directory is not this account's
+    /// alone, a live socket answers at its path, something else is there,
+    /// or the bind itself failed (`SH-8`).
+    #[cfg(unix)]
+    Socket(OwnerSocketRefusal),
     /// The serve-set could not be pinned, so nothing is served. See
     /// [`PinError`] — the two arms differ in remedy (retry vs rebuild).
     Pin(PinError),
-    /// The bound endpoint's address was refused as an `ADD_ONION` target.
-    ///
-    /// Unreachable in practice — [`PServeEndpoint::bind`] binds
-    /// `127.0.0.1:0` and nothing else — and kept as a typed refusal rather
-    /// than an `expect` precisely because it guards a **privacy** invariant
-    /// (hard invariant 4, `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1: only the owner
-    /// can reach the serve target, which for a TCP target means loopback). If the two ever
-    /// disagree, the persona must fail to start, not start with its shard
-    /// server on a routable interface.
-    NonLoopbackTarget,
     /// The persona's Tor instance ended at its start, before any Tor was
     /// launched: its directory was not claimed, the timing engine refused
     /// it, or the operating system's random source refused what its probe
@@ -265,7 +291,26 @@ impl HostError {
     pub fn tor_fault(&self) -> Option<crate::InstanceFault> {
         match self {
             Self::Tor(end) => Some(crate::InstanceFault::of(end)),
-            Self::Pin(_) | Self::Bind { .. } | Self::NonLoopbackTarget => None,
+            Self::Pin(_) | Self::Bind { .. } => None,
+            #[cfg(unix)]
+            Self::NoSessionDirectory | Self::PortLine(_) | Self::Socket(_) => None,
+        }
+    }
+
+    /// Why the serving socket was not made, which is what the operator's
+    /// board says of a refused start (`serve-socket-refused`); `None` for
+    /// every other error, and always on Windows, which serves over TCP
+    /// loopback.
+    #[must_use]
+    pub fn socket_fault(&self) -> Option<ServeSocketFault> {
+        match self {
+            Self::Pin(_) | Self::Bind { .. } | Self::Tor(_) => None,
+            #[cfg(unix)]
+            Self::NoSessionDirectory => Some(ServeSocketFault::SessionMissing),
+            #[cfg(unix)]
+            Self::PortLine(error) => Some(ServeSocketFault::of_port_line(error)),
+            #[cfg(unix)]
+            Self::Socket(refusal) => Some(ServeSocketFault::of_refusal(refusal)),
         }
     }
 }
@@ -297,10 +342,20 @@ impl std::fmt::Display for HostError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Bind { detail } => write!(f, "serving endpoint bind failed: {detail}"),
+            #[cfg(unix)]
+            Self::NoSessionDirectory => f.write_str(
+                "this account has no session directory to put the serving socket in: \
+                 give the wallet a directory for its socket (rpc-socket-file)",
+            ),
+            #[cfg(unix)]
+            Self::PortLine(e) => write!(f, "the serving socket's path cannot be published: {e}"),
+            #[cfg(unix)]
+            Self::Socket(refusal) => write!(
+                f,
+                "the serving socket was not bound: {}",
+                shekyl_p_serve::SocketRefusalWords(refusal)
+            ),
             Self::Pin(e) => write!(f, "serving host did not start: {e}"),
-            Self::NonLoopbackTarget => {
-                f.write_str("serving endpoint address was refused as a non-loopback onion target")
-            }
             Self::Tor(end) => write!(f, "the persona's Tor did not start: {end:?}"),
         }
     }
@@ -310,12 +365,16 @@ impl std::error::Error for HostError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Pin(e) => Some(e),
-            Self::Bind { .. } | Self::NonLoopbackTarget | Self::Tor(_) => None,
+            #[cfg(unix)]
+            Self::PortLine(e) => Some(e),
+            #[cfg(unix)]
+            Self::NoSessionDirectory | Self::Socket(_) => None,
+            Self::Bind { .. } | Self::Tor(_) => None,
         }
     }
 }
 
-/// The loopback endpoint and the runtime it is bound on.
+/// The endpoint and the runtime it is bound on.
 ///
 /// The pool is the last field, so Drop closes the endpoint and then
 /// [`ServingPool`]'s drop stops the runtime without waiting. That stop
@@ -331,8 +390,8 @@ struct BoundServe {
 }
 
 impl BoundServe {
-    fn addr(&self) -> std::net::SocketAddr {
-        self.endpoint.addr()
+    fn target(&self) -> &ServeTarget {
+        self.endpoint.target()
     }
 
     fn counters(&self) -> &ServeCounterReader {
@@ -346,7 +405,7 @@ impl BoundServe {
     }
 }
 
-/// A bonded persona's serving host: the loopback shard server, the onion
+/// A bonded persona's serving host: the owner-only shard server, the onion
 /// that makes it reachable, and the pins that keep its shards alive.
 ///
 /// # What the composition adds over its two halves
@@ -356,11 +415,11 @@ impl BoundServe {
 ///
 /// - **The endpoint is bound exactly once, and the host owns it for its
 ///   whole life.** The Tor instance publishes the onion at *every* launch
-///   of its Tor, to the address it was given once at its start: the same
-///   loopback target every time. A rebind (`:0` picks a fresh ephemeral
-///   port) under an unchanged target would leave the onion mapped to a dead
-///   port: the persona would look healthy, publish at its advertised
-///   address, and answer nothing. There is no rebind method here, and the
+///   of its Tor, to the target it was given once at its start: the same
+///   socket every time. A rebind under an unchanged target (on Windows,
+///   `:0` picks a fresh ephemeral port) would leave the onion mapped to a
+///   dead listener: the persona would look healthy, publish at its
+///   advertised address, and answer nothing. There is no rebind method here, and the
 ///   endpoint outlives every tor incarnation because it is not owned by
 ///   one. Same failure class as a vanguards rotation on restart — silent,
 ///   and paid for an epoch later at the slash.
@@ -459,7 +518,7 @@ pub struct PersonaServingHost<P: ServeSetPinner> {
 }
 
 impl<P: ServeSetPinner> PersonaServingHost<P> {
-    /// Bind the loopback serving endpoint, point an onion at it, and start
+    /// Bind the serving endpoint, point an onion at it, and start
     /// the persona's Tor instance.
     ///
     /// **Order matters and is fixed here.** The pins are taken first. The
@@ -481,10 +540,11 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
     /// # Errors
     ///
     /// [`HostError::Pin`] if the serve-set could not be pinned,
-    /// [`HostError::Bind`] if the serving runtime or the loopback listener
-    /// cannot be created, [`HostError::NonLoopbackTarget`] if the bound
-    /// address is not loopback, and [`HostError::Tor`] if the instance
-    /// ended at its start. Each comes with the predecessor.
+    /// [`HostError::Bind`] if the serving runtime or the listener cannot be
+    /// created; on a Unix system `HostError::NoSessionDirectory`,
+    /// `HostError::PortLine` and `HostError::Socket` if the socket cannot
+    /// be made (`SERVE_TARGET_SOCKET.md` §4.6); and [`HostError::Tor`] if
+    /// the instance ended at its start. Each comes with the predecessor.
     ///
     /// # The serving runtime
     ///
@@ -518,6 +578,11 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
         pinner: P,
         priority_failures: &PriorityFailures,
     ) -> Result<Self, HostError> {
+        // Where the endpoint binds is decided first: every way the socket's
+        // place can fail is a refusal before anything is pinned or bound
+        // (`SERVE_TARGET_SOCKET.md` §4.6).
+        let planned = crate::socket_place::plan(&serving)?;
+        let place = planned.place().clone();
         // The pins are taken here, from the pinner this host keeps. Nothing
         // is handed in already-pinned, so there is no way to start a host
         // whose pins came from somewhere its refreshes cannot reach.
@@ -545,31 +610,27 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
         })?;
         let endpoint = pool
             .handle()
-            .spawn(PServeEndpoint::bind_with_probes(
-                Arc::new(provider),
-                signer,
-                probes,
-            ))
+            .spawn(async move {
+                PServeEndpoint::bind_with_probes(&place, Arc::new(provider), signer, probes).await
+            })
             .await
             .map_err(|join| HostError::Bind {
                 detail: join.to_string(),
             })?
-            .map_err(|e| HostError::Bind {
-                detail: e.to_string(),
-            })?;
-        // Hard invariant 4 (`ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1): the onion's
-        // TCP target is loopback. Checked here,
-        // on the address that was bound, and not left to the instance.
-        if !endpoint.addr().ip().is_loopback() {
-            return Err(HostError::NonLoopbackTarget);
-        }
+            .map_err(HostError::from)?;
+        // Hard invariant 4 (`ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1): only
+        // the owner can reach the serve target. The bind is the target's
+        // only constructor: on a Unix system a socket in a directory this
+        // account alone can enter, on Windows a loopback port. Nothing here
+        // can name another.
+        let forward = planned.forward(endpoint.target());
         let service_id = serving.identity.service_id().clone();
         let ports = OnionPorts {
             virtual_port: serving.virtual_port,
             max_streams: serving.max_streams,
         };
         let tor = prepared
-            .start(tor, serving.identity, serving.slot, ports, endpoint.addr())
+            .start(tor, serving.identity, serving.slot, ports, forward)
             .map_err(HostError::Tor)?;
 
         Ok(Self {
@@ -735,14 +796,15 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
         pinned.staleness(&self.pinner, bound).await
     }
 
-    /// The bound loopback address the onion targets.
+    /// Where the endpoint the onion targets listens: the socket's path on a
+    /// Unix system, the loopback address on Windows.
     ///
     /// Stable for the host's whole life — that is the invariant, not an
     /// implementation note (see the type doc). Exposed so a test, or the W₂
-    /// rig, can dial the serving loop directly without the onion leg.
+    /// rig, can reach the serving loop directly without the onion leg.
     #[must_use]
-    pub fn serve_addr(&self) -> std::net::SocketAddr {
-        self.bound.addr()
+    pub fn serve_target(&self) -> &ServeTarget {
+        self.bound.target()
     }
 
     /// The endpoint's aggregate counters.
@@ -772,7 +834,7 @@ impl<P: ServeSetPinner> PersonaServingHost<P> {
     ///
     /// **That order is the point.** The instance is told to stop and its
     /// run is awaited; when the run has returned, the Tor has exited or
-    /// been killed, so no circuit can reach the loopback port. Only then
+    /// been killed, so no circuit can reach the endpoint. Only then
     /// are the endpoint and its runtime stopped. Dropping the listener
     /// first would leave a live onion mapping at a closed port for the
     /// length of the teardown, which is a worse failure than being
@@ -804,6 +866,18 @@ impl<P: ServeSetPinner> std::fmt::Debug for PersonaServingHost<P> {
         // The serving address is the persona's identity on the wire; it is
         // chain-public, but there is nothing here worth printing by default.
         f.debug_struct("PersonaServingHost").finish_non_exhaustive()
+    }
+}
+
+impl From<BindRefused> for HostError {
+    fn from(refused: BindRefused) -> Self {
+        match refused {
+            #[cfg(unix)]
+            BindRefused::Socket(refusal) => Self::Socket(refusal),
+            BindRefused::Io(error) => Self::Bind {
+                detail: error.to_string(),
+            },
+        }
     }
 }
 

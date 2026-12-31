@@ -137,7 +137,8 @@ fn complete_means_every_per_block_row_and_nothing_less() {
     // construction (F2, F8, F19, slice 4) and the rows the store and its
     // writer hold (K1a, K2, K3, K8, slice 9; B3, the 2026-10-15 re-class;
     // K5, K5b, K6, K7, the switch, DRS-E5 a5; M2, M8, K9, the pool, PR-b;
-    // A1, A4, the ingest router, DRS-X PR 2) can never be in a per-block
+    // A1, A4, the ingest router, DRS-X PR 2; L18, the shard closes,
+    // CVP-D4) can never be in a per-block
     // coverage, nor can the rows retired by ruling (J1–J3, J7–J10;
     // `SO-D12g`), which nothing runs. The census denominator itself moves
     // for none of them.
@@ -154,8 +155,8 @@ fn complete_means_every_per_block_row_and_nothing_less() {
         "slice 4: F2, F8, F19, F21; slice 5: H2, H8, H12, H13, H23; slice 6: I2, I3; slice 7: G3, G4, G5; DRS-E4: L8, L9; the 2026-10-15 re-class: A3, A6, A7, L11, L12, L16 hold by construction"
     );
     assert_eq!(
-        held_by_store, 14,
-        "DRS-E5 slice 9: K1a, K2, K3, K8, and the 2026-10-15 re-class's B3, are held by the store; K5, K5b, K6, K7 by its writer's switch; M2, M8, K9 by the pool (PR-b); A1, A4 by the ingest router (DRS-X PR 2)"
+        held_by_store, 15,
+        "DRS-E5 slice 9: K1a, K2, K3, K8, and the 2026-10-15 re-class's B3, are held by the store; K5, K5b, K6, K7 by its writer's switch; M2, M8, K9 by the pool (PR-b); A1, A4 by the ingest router (DRS-X PR 2); L18 by the store (CVP-D4)"
     );
     assert_eq!(
         retired, 7,
@@ -176,6 +177,7 @@ fn complete_means_every_per_block_row_and_nothing_less() {
         CenRow::K3,
         CenRow::K4,
         CenRow::K8,
+        CenRow::L18,
         CenRow::D5,
         CenRow::J1,
         CenRow::J10,

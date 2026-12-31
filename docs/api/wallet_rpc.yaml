@@ -261,12 +261,9 @@
 #       protocol. The INBOUND proof genuinely avoids the tx key (view-side
 #       per-output secrets only). A naked-key export method adds a second,
 #       weaker surface for a disclosure the proof already carries in
-#       bound form. Storage side: the wallet schema retains per-tx
-#       secrets (shekyl-engine-state TxMetaBlock.tx_keys), and the
-#       send path persists them at dispatch — that retention writer
-#       landed in this same WI-RPC-3 tranche as an in-scope
-#       prerequisite of the OUTBOUND proof, not a deferral (see
-#       GetTxProofParams). Reopen when: an
+#       bound form. Storage side: the wallet keeps per-tx secrets in
+#       its own .txkeys file, written by its key actor at dispatch
+#       (Rick, 2026-12-29; see GetTxProofParams). Reopen when: an
 #       external verifier/tool emerges that structurally cannot consume a
 #       DLEQ proof string and requires the raw scalar (named consumer,
 #       threat-model review); the re-evaluation shape is a fresh contract
@@ -1104,6 +1101,18 @@ info:
   # another reason. A client that matched -29100 for a bad address adds
   # the eight arms. api_version stays 1.
   #
+  # 0.64.0 (follows 0.63.0): operator_alarm gains the condition
+  # serve-socket and its alarm serve-socket-refused {cause}: the persona's
+  # host did not start because it could not make the socket its onion
+  # serves from (SERVE_TARGET_SOCKET.md §4.6). cause is one key with a null
+  # value: session-missing, path-long, path-byte, exposed, held-elsewhere,
+  # path-taken, unusable or internal (cause keywords ruled by Rick,
+  # 2026-12-28). The payload is the cause alone: no path, socket name or
+  # directory, since the name is derived from the onion. The row is the
+  # starter's: a refused start raises it, and only a later start that makes
+  # its socket clears it, or the wallet opened again; the host's task
+  # ending does not. Windows serves over loopback TCP and never raises it.
+  # api_version stays 1.
   # 0.65.0 (follows 0.64.0): a release pays the stake's exit keys
   # (STAKING_SERVICE.md §7), so collect_unstaked drains those to this
   # wallet's own address: the drain the wallet runs by itself at each
@@ -1121,7 +1130,23 @@ info:
   # data.cause keeps one word, pending; raced is retired. api_version
   # stays 1.
   #
-  # 0.66.0 (follows 0.65.0): the alarm board's methods are the wallet's
+  # 0.67.0 (follows 0.65.0; 0.66.0 is unused): the keys of the
+  # transactions a wallet sends
+  # are in its own file, <name>.wallet.txkeys, written only by its key
+  # actor (INPUT_GRAMMAR.md IG-Q141 to IG-Q143, ruled 2026-12-29).
+  # get_tx_proof (outbound) gains -29307 PROOF_TX_KEYS_UNAVAILABLE,
+  # data.cause one of missing, damaged, unrecorded: the key the proof
+  # needs cannot be read. -29301 stays for a transaction this wallet did
+  # not send, once its .txkeys file opens. get_wallet_info gains tx_keys, {state,
+  # unprovable_count}. -29023's data.file gains tx-keys. -29002
+  # WALLET_FILE_EXISTS carries data.file, the file in the way; at create,
+  # a leftover .txkeys that is not the new wallet's is tx-keys. A send
+  # whose key cannot be written ends before anything leaves: the disk's
+  # refusals are the save codes, and every other cause is -29143
+  # TX_KEY_UNSTORED (data.cause damaged, torn, undrawn or capped;
+  # INPUT_GRAMMAR.md IG-Q144). api_version stays 1.
+  #
+  # 0.68.0 (follows 0.67.0): the alarm board's methods are the wallet's
   # (INPUT_GRAMMAR.md Part M, IG-Q115; Rick, 2026-12-29: a name's subject
   # is something the project runs, never the person). operator_alarm is
   # wallet_alarm and operator_alarm_acknowledge is
@@ -1134,7 +1159,7 @@ info:
   # old name is accepted: a client that calls the old names calls the new
   # ones with this version. The notes above name the methods as they were
   # at their version. api_version stays 1.
-  version: 0.66.0
+  version: 0.68.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1507,6 +1532,7 @@ components:
         - -29140   # ADDRESS_LATER_VERSION
         - -29141   # ADDRESS_FOREIGN
         - -29142   # ADDRESS_UPPERCASE
+        - -29143   # TX_KEY_UNSTORED
         # -29200 REFRESH_IN_PROGRESS is RETIRED (never reuse): it refused
         # a refresh or rescan while another scan ran. The sync leg is the
         # wallet's only scanner and a refresh is a request to it, so there
@@ -1548,6 +1574,7 @@ components:
         - -29304   # PROOF_TX_UNCONFIRMED
         - -29305   # PROOF_DAEMON_SYNCING
         - -29306   # PROOF_DAMAGED
+        - -29307   # PROOF_TX_KEYS_UNAVAILABLE
         - -29400   # UNKNOWN_TRANSFER_ID
         # -29500 STAKE_NOT_READY is RETIRED (never reuse): it refused a stake
         # whose persona was not yet funded, and stake_in's funding of an
@@ -1635,7 +1662,17 @@ components:
 
           -29000 WALLET_ALREADY_OPEN      lifecycle: a wallet is open; close first
           -29001 WALLET_CLOSED            lifecycle: no wallet open
-          -29002 WALLET_FILE_EXISTS       create: refusing to overwrite
+          -29002 WALLET_FILE_EXISTS       create, restore: refusing to
+                                          overwrite. data: {"file": "..."},
+                                          the file in the way: wallet,
+                                          keys, or tx-keys, a .txkeys file
+                                          under the new wallet's name that
+                                          is not that wallet's (another
+                                          seed's, no store, or a version
+                                          this build does not read). The
+                                          wallet never deletes or renames
+                                          it: move it away, or choose
+                                          another name
           -29003 WALLET_FILE_MISSING      open: no such wallet file
           -29004 INVALID_PASSWORD         open/change_password: MAC failure
           -29005 (RETIRED — never reuse)  was CAPABILITY_FORBIDS. full is
@@ -1783,14 +1820,14 @@ components:
                                           of wallet (the wallet file), keys,
                                           curve-tree, persona-store,
                                           persona-scan, pending, outcomes,
-                                          multisig: the file beside the
+                                          multisig, tx-keys: the file beside the
                                           wallet file with that role (the
                                           message names it by its suffix). Make it a plain file only
                                           the wallet's account can read and
                                           write, then open again. A file
                                           that other accounts can merely
                                           read is not refused: every open
-                                          makes it mode 0600. Unix only
+                                          makes it mode 0600. Unix only.
 
           -29100 INVALID_RECIPIENT        build: the request cannot be paid
                                           for a reason other than how an
@@ -2081,6 +2118,21 @@ components:
                                           wallet sent nothing — move the
                                           wallet to a local drive and
                                           submit again, or discard
+          -29143 TX_KEY_UNSTORED          submit: the send's key was not
+                                          stored, so nothing was sent.
+                                          data: {"cause": "..."}, one of
+                                          damaged (the .txkeys file did not
+                                          open, or is no longer the file
+                                          this wallet opened: make it a
+                                          file this wallet can read, then
+                                          open the wallet again), torn
+                                          (a write could not be undone:
+                                          open the wallet again), undrawn
+                                          (the system drew no random value:
+                                          try the send again) or capped
+                                          (the file holds as many records
+                                          as it may). A disk error at the
+                                          write is a save code, not this
           -29135 ADDRESS_EARLIER_VERSION  build/proofs/verify_message: the
                                           address was written by an earlier
                                           Shekyl version (it decodes whole
@@ -2306,10 +2358,11 @@ components:
                                           is result {"valid": false}, not an
                                           error
           -29301 PROOF_TX_SECRET_UNAVAILABLE
-                                          get_tx_proof (outbound): the
-                                          wallet holds no per-tx secret for
-                                          this txid (not sent by this
-                                          wallet, or sent by another copy)
+                                          get_tx_proof (outbound): this
+                                          wallet did not send the tx: its
+                                          .txkeys file opens and neither it
+                                          nor the send record knows the tx
+                                          (or another copy sent it)
           -29302 PROOF_OUTPUTS_EMPTY
                                           get_tx_proof (inbound): no owned
                                           outputs in this tx (the scan path
@@ -2353,6 +2406,25 @@ components:
                                           again from its source. Distinct
                                           from -29300, a string that was
                                           never a proof
+          -29307 PROOF_TX_KEYS_UNAVAILABLE
+                                          get_tx_proof (outbound): the key
+                                          the proof needs cannot be read.
+                                          With the .txkeys file missing or
+                                          damaged the wallet cannot tell
+                                          whether it sent the tx, and
+                                          answers this, not -29301; with
+                                          the file open and no record,
+                                          unrecorded when its send record
+                                          holds the tx, else -29301.
+                                          data: {"cause":
+                                          "..."}, one of missing (no
+                                          .txkeys file), damaged (the file
+                                          does not open, or the send's
+                                          record fails its authentication)
+                                          or unrecorded (the file opens and
+                                          holds no record of this send).
+                                          Restore the .txkeys file from a
+                                          backup made after the send
           -29400 UNKNOWN_TRANSFER_ID      get_transfer_by_id: a well-formed
                                           id naming no row (a malformed id
                                           is -32602, not this)
@@ -3419,10 +3491,12 @@ components:
       type: object
       required: [tx_hash, verdict, verdict_saved]
       description: >
-        Also tx_resend's result. The send was saved before its bytes left
-        (A19): its record — the signed bytes, the retained tx secret, the
-        inputs its lock holds — is on disk before the daemon sees it, and a
-        save that fails, or whose durability is not confirmed, sends nothing
+        Also tx_resend's result. The send's key is stored in the wallet's
+        .txkeys file, and its record — the signed bytes and the inputs its
+        lock holds — is on disk, before the daemon sees it (A19). A key
+        that cannot be stored sends nothing (-29143, or a save code when
+        the disk refused the write). A save of the record that fails, or
+        whose durability is not confirmed, sends nothing
         (-29120, -29128..-29134, one code per cause). What the daemon's verdict
         changed is saved before this reply; verdict_saved says whether that
         second save succeeded.
@@ -3728,7 +3802,7 @@ components:
              serve-set-integrity, serve-disk-headroom, serve-health,
              chain-progress, epoch-claim, claim-forfeiture,
              pending-funds-integrity, serve-persona, serve-start,
-             serve-awake]
+             serve-awake, serve-socket]
       description: >
         transport-liveness: the persona's Tor is up and staying up (the
         principal runs no Tor; its traffic goes through its daemon).
@@ -3745,7 +3819,9 @@ components:
         staking funds were spent only by their own records.
         serve-start: a start of the persona's host is not waiting for the
         daemon to follow the chain. serve-awake: the machine has not slept
-        while a persona owed reads.
+        while a persona owed reads. serve-socket: the last start of the
+        persona's host made the socket its onion serves from; unreported
+        until a start has been tried in this open.
         serve-persona: the wallet's record names at most one persona to
         serve (SINGLE_STAKE_ENTRY.md SV-Q4); read once at open, unreported
         in a wallet that does not stake.
@@ -3832,7 +3908,21 @@ components:
         serve-slept {epoch}: the machine slept while a persona owed reads;
         reads during the sleep and just after it are missed. epoch is the
         settlement epoch of the first reading after the wake, null until
-        that reading; the alarm clears once that epoch has settled. serve-capacity-full {count}:
+        that reading; the alarm clears once that epoch has settled.
+        serve-socket-refused {cause}: the persona's host did not start
+        because it could not make the socket its onion serves from, and
+        the onion stays down until a later start makes it. cause is one key
+        with a null value: session-missing (the account has no session
+        directory and none was named), path-long (the socket's path is
+        longer than this system's socket address holds), path-byte (the
+        path has a byte a Tor port line cannot carry), exposed (other
+        accounts can enter the socket's directory), held-elsewhere
+        (another program on this computer serves at the socket's path),
+        path-taken (something the wallet does not remove is at the path),
+        unusable (the directory cannot be used, or the socket could not be
+        made in it), internal (a fault in the wallet). A key this build
+        does not know is a cause to render as unknown. The object carries
+        no path, socket name or directory. serve-capacity-full {count}:
         connections turned away at the host's in-flight cap in the last
         window; a check that arrives
         then is turned away too. onion-unreachable {cause, age}: the
@@ -4256,6 +4346,7 @@ components:
         - wallet_height
         - balance
         - restore_height
+        - tx_keys
       description: >
         One-round-trip wallet summary for CLI `engine_info` (WI-RPC-4).
         Composes `get_balance` / height / address / staking_info; no new
@@ -4291,6 +4382,33 @@ components:
           $ref: "#/components/schemas/GetBalanceResult"
         staking:
           $ref: "#/components/schemas/StakingInfoResult"
+        tx_keys:
+          $ref: "#/components/schemas/TxKeysInfo"
+
+    TxKeysInfo:
+      type: object
+      required: [state, unprovable_count]
+      additionalProperties: false
+      description: >
+        The store of the keys of the transactions the wallet sent, its
+        .txkeys file beside the wallet (INPUT_GRAMMAR.md IG-Q143). The
+        GUI's proofs screen shows it; no alarm.
+      properties:
+        state:
+          type: string
+          enum: [present, missing, damaged]
+          description: >
+            present: the file opens, or the wallet has sent nothing and
+            has none yet. missing: the wallet has sent and has no file.
+            damaged: the file is there and does not open; the wallet
+            sends nothing until it does.
+        unprovable_count:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            How many of the wallet's own sends have no key it can read:
+            the payments it cannot prove.
 
     # ── Refresh / rescan ─────────────────────────────────────────────
     RefreshParams:
@@ -5388,72 +5506,29 @@ components:
         output is always provable); any other address selects outbound
         (the wallet proves it PAID that address, disclosing the per-tx
         secret inside the sealed proof — see the section's DISCLOSURE
-        SEMANTICS block — -29301 when this wallet holds no retained
-        secret for the tx, i.e. it did not send it). The ownership
+        SEMANTICS block — -29301 when this wallet did not send the tx,
+        -29307 when it did and cannot read the tx's key). The ownership
         comparison is between DECODED addresses (canonical forms), never
         raw strings — Bech32m admits an all-uppercase encoding of the
         same address, and a string compare would silently misroute
         inbound to outbound and fail -29301 on correct-looking input.
         Capability: neither direction is capability-gated (full is the
         only capability). inbound needs only view material; outbound
-        needs the retained tx secret, not spend material, and a wallet
-        that did not send the tx answers -29301 naturally.
-        outbound PREREQUISITE (in-scope for WI-RPC-3, its own commit
-        ordered before the proof wrapper): the send path must persist
-        the per-tx secret into TxMetaBlock.tx_keys — the schema exists
-        but has no production writer as of 2026-07-24; without that
-        retention commit every outbound request truthfully answers
-        -29301. The retention write's lifecycle pins: (1) WRITE at
-        DISPATCH, not at build and not at the accept verdict
-        (review-hardened 2026-07-24 from the original submit-accepted
-        form): the record — secret plus its pending-record reference —
-        is persisted atomically immediately before the bytes can leave
-        for the daemon, because the verdict is an observation about
-        network exposure, not its start; a crash or dropped connection
-        between dispatch and verdict must not orphan the secret of a
-        tx the network may still mine. A built-then-discarded tx still
-        leaves no secret residue (keeps the engine-state I-2
-        no-orphans invariant), and the definite refusal verdicts
-        (terminal / retryable — provably unrelayed under
-        single-egress) retire the record in their finalizers so a
-        daemon-refused build leaves none either; (2) DEATH follows I-2
-        with the reference set CLOSED BY THE SPEND-QUADRUPLE — spent
-        transfer rows record their
-        spending_tx_hash (TransferDetails grows the field; written at
-        spend detection, where the scanner holds the containing tx —
-        KeyImageObserved grows the hash alongside block_height), and
-        I-2's live set becomes: transfer-creating tx hashes + spent
-        rows' spending hashes + scanned-pool entries + pending records.
-        Without the quadruple, an exact-spend send (no change output)
-        orphans its secret the moment post-confirmation cleanup drops
-        the transient references — a steady-state hole, not a rescan
-        corner; with it, the send stays referenced by the spent rows it
-        consumed for as long as the wallet retains its history. Death
-        is RECONCILIATION-ONLY (review-hardened 2026-07-24): a reorg
-        rewind re-pends entries it unreferences instead of collecting
-        them — the references died with the orphaned blocks, not the
-        tx, and re-confirmation on the new chain is the common
-        outcome, which a deleted secret could never serve; and the
-        watchdog's confirmed-absent release clears F14 locks only,
-        never the retention record, because its trigger is a local
-        relay verdict (fee policy / unmapped reject cause at the
-        wallet's own daemon), not a proof of network-wide absence. A
-        tx that never re-confirms therefore leaves a bounded
-        safe-direction residue (a retained secret with no proof to
-        serve) — the deliberate trade under the indefinite-retention
-        policy below; reopen a supersession-driven collector (keyed on
-        persisted input linkage) only if pending-record growth is
-        observed in practice; (3) RESCAN-SURVIVING, coherently — tx_keys is
-        send-derived state that cannot be rebuilt from chain data, so
-        it survives rescan; rescan's spend re-detection rebuilds the
-        spending-hash references from chain data, so I-2 holds through
-        rescan by construction rather than by carve-out. The quadruple
-        also feeds the TransferDirection::Outgoing projection (typed
-        as reserved for exactly this datum) and outbound-proof
-        enumeration. Retention policy (deliberate): per-tx secrets are
-        retained indefinitely with the outbound proof as their sole
-        consumer — the raw-export surface stays rejected (see
-        get_tx_key in the header registry).
+        needs the send's tx key, not spend material.
+        Where the key is (Rick, 2026-12-29): in the wallet's own
+        .txkeys file, written only by its key actor, one sealed record
+        and one sync per send. The record is durable before the send's
+        record, and that before the bytes leave: a key that cannot be
+        written ends the send with nothing sent. The file never drops a
+        record, so a send that was refused, abandoned or reorged keeps
+        its key. Its seal key derives from the seed and the network, so
+        a wallet restored from its seed proves its old sends from its
+        old file, with no send record. The proof opens the send's key in
+        the key actor, checks it makes the tx's public key, and drops it.
+        Retention policy (deliberate): per-tx secrets are retained
+        indefinitely with the outbound proof as their sole consumer —
+        the raw-export surface stays rejected (see get_tx_key in the
+        header registry).
         Requires an open wallet; outbound additionally fetches the tx
         body from the daemon to enumerate outputs.
       properties:

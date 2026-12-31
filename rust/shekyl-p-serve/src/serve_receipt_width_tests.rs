@@ -19,7 +19,7 @@ use shekyl_types::BlockHeight;
 
 use super::{
     filler, good_get_shard_0, is_refusal_trailer, request_raw, serve_one_in_memory,
-    FixtureProvider, InMemoryServe, PServeEndpoint, ANCHOR_HASH, IN_GATE_ANCHOR, NONCE, OWN_HEIGHT,
+    FixtureProvider, InMemoryServe, ANCHOR_HASH, IN_GATE_ANCHOR, NONCE, OWN_HEIGHT,
     REFUSAL_TRAILER_BYTE,
 };
 use crate::countersign::{
@@ -58,13 +58,12 @@ async fn an_endpoint_bound_with_a_receipt_signer_closes_with_a_receipt() {
     let signer = Arc::new(TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(
         OWN_HEIGHT,
     )));
-    let endpoint = PServeEndpoint::bind(
+    let endpoint = crate::test_support::bind(
         FixtureProvider::new([(0, payload.clone())]),
         Arc::clone(&signer) as Arc<dyn PassSigner>,
     )
-    .await
-    .expect("bind");
-    let response = request_raw(endpoint.addr(), &good_get_shard_0()).await;
+    .await;
+    let response = request_raw(endpoint.target(), &good_get_shard_0()).await;
 
     // The content length counts the body and a receipt-width envelope, and
     // the response is exactly that long behind its head.
@@ -129,10 +128,9 @@ impl PassSigner for ReceiptRefusesLate {
 async fn the_refusal_trailer_is_the_signers_width() {
     let payload = filler(9 * 128, 0x40);
     let signer: Arc<dyn PassSigner> = Arc::new(ReceiptRefusesLate);
-    let endpoint = PServeEndpoint::bind(FixtureProvider::new([(0, payload.clone())]), signer)
-        .await
-        .expect("bind");
-    let response = request_raw(endpoint.addr(), &good_get_shard_0()).await;
+    let endpoint =
+        crate::test_support::bind(FixtureProvider::new([(0, payload.clone())]), signer).await;
+    let response = request_raw(endpoint.target(), &good_get_shard_0()).await;
 
     let body_start = head_end(&response);
     assert_eq!(content_length_of(&response), payload.len() + RECEIPT_LEN);

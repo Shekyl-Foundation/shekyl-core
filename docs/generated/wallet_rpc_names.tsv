@@ -73,6 +73,7 @@ get_wallet_info	field	wallet	daemon_height
 get_wallet_info	field	wallet	restore_height
 get_wallet_info	field	wallet	balance
 get_wallet_info	field	wallet	staking
+get_wallet_info	field	wallet	tx_keys
 get_wallet_info	field	balance	balance
 get_wallet_info	field	balance	spendable
 get_wallet_info	field	balance	syncing
@@ -104,6 +105,8 @@ get_wallet_info	field	stake	reason
 get_wallet_info	field	stake	outcome
 get_wallet_info	field	stake	at_height
 get_wallet_info	field	stake	funds
+get_wallet_info	field	tx keys	state
+get_wallet_info	field	tx keys	unprovable_count
 get_wallet_info	keyword		full
 get_wallet_info	keyword		mainnet
 get_wallet_info	keyword		testnet
@@ -134,6 +137,9 @@ get_wallet_info	keyword		returned
 get_wallet_info	keyword		none-held
 get_wallet_info	keyword		market
 get_wallet_info	keyword		support-complete-tree
+get_wallet_info	keyword		present
+get_wallet_info	keyword		missing
+get_wallet_info	keyword		damaged
 get_transfers	method		get_transfers
 get_transfers	parameter	tx	direction
 get_transfers	parameter	tx	state
@@ -521,6 +527,7 @@ wallet_alarm	keyword		pending-funds-integrity
 wallet_alarm	keyword		serve-persona
 wallet_alarm	keyword		serve-start
 wallet_alarm	keyword		serve-awake
+wallet_alarm	keyword		serve-socket
 wallet_alarm	keyword		armed
 wallet_alarm	keyword		disarmed
 wallet_alarm	keyword		transport-unready
@@ -555,6 +562,7 @@ wallet_alarm	keyword		onion-unreachable
 wallet_alarm	keyword		serve-persona-ambiguous
 wallet_alarm	keyword		serve-held
 wallet_alarm	keyword		serve-slept
+wallet_alarm	keyword		serve-socket-refused
 wallet_alarm	keyword		outbound-blocked
 wallet_alarm	keyword		directory-unreachable
 wallet_alarm	keyword		clock-skew
@@ -577,6 +585,10 @@ wallet_alarm	keyword		degraded
 wallet_alarm	keyword		behind
 wallet_alarm	keyword		peerless
 wallet_alarm	keyword		unread
+wallet_alarm	keyword		session-missing
+wallet_alarm	keyword		path-long
+wallet_alarm	keyword		path-byte
+wallet_alarm	keyword		path-taken
 wallet_alarm_acknowledge	method		wallet_alarm_acknowledge
 wallet_alarm_acknowledge	parameter	wallet alarm	incident
 wallet_alarm_acknowledge	field	wallet alarm	acknowledged
@@ -710,6 +722,7 @@ error	keyword		persona-store
 error	keyword		persona-scan
 error	keyword		outcomes
 error	keyword		multisig
+error	keyword		tx-keys
 error	keyword		daemon
 error	keyword		primitive
 error	keyword		handle-mismatch
@@ -751,6 +764,11 @@ error	keyword		flush
 error	keyword		volume-query
 error	keyword		measured
 error	keyword		record-ended
+error	keyword		damaged
+error	keyword		unrecorded
+error	keyword		torn
+error	keyword		undrawn
+error	keyword		capped
 error	code		PARSE_ERROR
 error	code		INVALID_REQUEST
 error	code		METHOD_UNKNOWN
@@ -821,6 +839,7 @@ error	code		ADDRESS_DISPLAY_ONLY
 error	code		ADDRESS_LATER_VERSION
 error	code		ADDRESS_FOREIGN
 error	code		ADDRESS_UPPERCASE
+error	code		TX_KEY_UNSTORED
 error	code		DAEMON_UNREACHABLE
 error	code		RESCAN_BLOCKED
 error	code		RESCAN_INCOMPLETE
@@ -858,6 +877,7 @@ error	code		PROOF_TX_UNKNOWN
 error	code		PROOF_TX_UNCONFIRMED
 error	code		PROOF_DAEMON_SYNCING
 error	code		PROOF_DAMAGED
+error	code		PROOF_TX_KEYS_UNAVAILABLE
 error	code		UNKNOWN_TRANSFER_ID
 error	code		STAKE_IN_FLIGHT
 error	code		STAKE_RECORD_MOVED

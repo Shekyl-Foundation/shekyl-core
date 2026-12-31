@@ -420,7 +420,10 @@ mod tests {
             dir.path().to_path_buf(),
             Network::Testnet,
             shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Testnet).daemon(),
-            crate::server::TorFile::discover(),
+            crate::server::ServingOptions::new(
+                crate::server::TorFile::discover(),
+                crate::server::ServeSocketPlace::Session,
+            ),
         ));
 
         let err = get_reserve_proof(&serde_json::json!({ "amount": "0" }), AtTip::new(&tenants))
