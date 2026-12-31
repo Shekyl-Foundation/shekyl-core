@@ -1,0 +1,1 @@
+- Each Foundation seed receives 120 SKL at genesis on testnet, stagenet and provisional mainnet to cover its 100 SKL complete-tree bond, fees and funding cover. The three networks have new genesis hashes and network IDs. Regtest keeps its genesis.
