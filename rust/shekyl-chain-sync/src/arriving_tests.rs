@@ -70,9 +70,11 @@ fn a_synced_node_told_of_its_next_block_is_arriving() {
 fn a_run_proving_above_the_next_block_is_behind() {
     let mut node = Node::synced();
     let full = HEADERS_PER_PROOF_JOB;
-    let pows = node.headers(full + 1);
+    let pows = node.headers(2 * full);
     let (job, items) = one(node.serve(1, pows.clone(), false));
-    let (_second, _) = one(jobs(&node.proven(job, &items)));
+    assert_eq!(items.len(), full);
+    let (_second, items) = one(jobs(&node.proven(job, &items)));
+    assert_eq!(items.len(), full, "the second job is being proved");
     node.connect(&pows[..full - 1]);
     assert!(
         matches!(node.sync.state(), SyncState::Behind { .. }),
