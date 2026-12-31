@@ -27,6 +27,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: RPC lane; [RPC channel](design/RPC_CHANNEL.md) §7.1
   - Target: pre-genesis (trigger: before the alpha.14 cut)
 
+- **The wallet's daemon identity check refuses a daemon on another settlement schedule (Rick, 2026-12-31).** On regtest a wallet server takes its settlement schedule from its own `dev-settlement-epoch-blocks` and `dev-archival-reorg-depth` rows (SL-D15, #2165), and nothing compares them with its daemon's. A wallet server whose rows differ from its daemon's works out every epoch, quote and claim window on a schedule the chain does not run, and says nothing. The identity check (`VC-4`, `DaemonEngine::verify_identity`) refuses such a daemon, and its refusal names the settlement schedule. *Falsifier:* a regtest wallet server started with `--dev-settlement-epoch-blocks 300` against a daemon on 400 opens a wallet and answers `stake_quote`.
+  - Owner: RPC lane; [market stake entry](design/MARKET_STAKE_ENTRY.md) §3.15
+  - Target: pre-genesis
+
 - **Correct the comment on `Owner::drain` in the next sync-owner PR (Rick, 2026-12-29).** It says "Only the loop publishes" and gives a refused offer and its room sample as the line a publish between them would get wrong. The warnings wake also publishes the view, from the input loop, between loops; and a refusal for room holds the arrival, so the stall line published between the two reads the same as the one published after both. `SESSION_OWNER_ROUND.md` §9 was corrected in #2145; the comment carries the same sentence and example. *Falsifier:* `rg -n 'Only the loop publishes' rust/shekyl-chain-sync-runtime/src/owner.rs` still matching after the next PR that changes `owner.rs`.
   - Owner: DRS chain lane; [`SESSION_OWNER_ROUND.md`](design/SESSION_OWNER_ROUND.md) §9
   - Target: pre-genesis
