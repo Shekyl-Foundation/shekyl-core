@@ -691,10 +691,11 @@ ingest deciding forks.**
        it).
      - The state is judged as of the connect. A synced node that fetches
        the next block is `Arriving` until it connects, and it relays it.
-       A block that connects with its own child already proven above it
-       reads `Arriving` as of the connect and is not relayed, as it was
-       not when that state read `Behind` (the 2026-12-31 ruling named the
-       readers below and not this one).
+       A block that connects with verified headers heavier than it
+       already proven is not relayed, as when that state read `Behind`:
+       it reads `Arriving` now, or `Following` while the fill runs, so the
+       relay reads the work and not the state's name (the 2026-12-31
+       ruling named the readers below and not this one).
    - `Refused`: the body matched its header (step 6), so the refusal is
      about the block the header commits to. Mark that header and its
      subtree in `T` invalid and close the session that served the body.

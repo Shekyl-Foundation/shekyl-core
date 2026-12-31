@@ -569,12 +569,16 @@ where
             height: Some(height),
             work,
         };
-        // `Arriving` keeps dev's answer from before the state existed,
-        // when the same node read `Behind`: a block that connects with its
-        // child already proven is not relayed. The ruling of 2026-12-31
-        // named the pool, the sends, the refill, the miner and the wire,
-        // and not this.
+        // A block that connects with verified headers heavier than it
+        // already proven is not relayed, as before the one-block line
+        // (Rick 2026-12-31) existed: that line made such a block
+        // `Arriving`, or `Following` while the fill is short of its
+        // checkpoint, where it was `Behind`. The ruling named the pool,
+        // the sends, the refill, the miner and the wire, and not this, so
+        // the relay reads the work itself and not the state's name.
+        let wanting = self.star.work > work;
         !beneath
+            && !wanting
             && match self.state_at(with_it) {
                 SyncState::Synced | SyncState::Following { .. } => true,
                 SyncState::NoView | SyncState::Behind { .. } | SyncState::Arriving => false,
@@ -628,8 +632,8 @@ where
 
     /// Whether sync is stalled (CS-5 F5): the node wants `H*` (it is
     /// `Behind`, `Arriving`, or `Following` below a heavier `H*`), and
-    /// nothing is moving toward it. No header or body request is in flight, no
-    /// proof is running, and the entry holds and awaits nothing. Planning
+    /// nothing is moving toward it. No header or body request is in flight,
+    /// no 2009 for a block's missing transactions, no proof is running, and the entry holds and awaits nothing. Planning
     /// ran at the end of the last event and issued nothing, so no
     /// session's claim or frontier covers what is wanted.
     ///
@@ -658,6 +662,10 @@ where
             && self.header_request.is_none()
             && self.held.is_empty()
             && self.outstanding.is_empty()
+            // A 2009 out for a block's missing transactions moves toward
+            // `H*` as a span does. A fill with none out, waiting on its
+            // reach, moves nothing and stays a stall.
+            && self.fills.values().all(|fill| fill.out.is_empty())
             && self.peers.values().all(|peer| {
                 peer.follow_up.is_none()
                     && peer.spans.is_empty()

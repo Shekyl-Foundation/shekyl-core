@@ -135,6 +135,63 @@ fn a_node_behind_relays_nothing() {
     });
 }
 
+/// **Following does not relay a block whose child is already proven.**
+/// The backward fill is short of its checkpoint, and two verified blocks
+/// are above the tip. The first connects: the node, with it, is on the
+/// best chain but for the second, which reads `Following` while the fill
+/// runs (and `Arriving` after it). Nothing is relayed, as before the
+/// one-block line (Rick 2026-12-31). The second connects and is relayed.
+///
+/// Red edit: drop the work test from `relays`, judging the state's name
+/// alone.
+#[test]
+fn a_block_whose_child_is_proven_is_not_relayed_while_the_fill_runs() {
+    with_two_headers(|sync, view, (first_raw, first), (second_raw, second)| {
+        drive(
+            sync,
+            view,
+            Event::Fill {
+                frontier: BlockHeight::from_raw(5),
+            },
+        );
+        let out = drive(sync, view, Event::Room { seats: 1 });
+        let (who, asked) = request_for(&out).expect("the first body is wanted");
+        assert_eq!(asked, vec![*first.as_bytes()]);
+        let out = answer(sync, view, who, first_raw);
+        let tag = offer_tag(&out);
+        let out = drive(
+            sync,
+            view,
+            Event::Entry {
+                tag,
+                outcome: Outcome::Connected {
+                    height: BlockHeight::from_raw(8),
+                },
+            },
+        );
+        assert!(
+            relays(&out).is_empty(),
+            "a block whose child is proven relayed: {out:?}"
+        );
+        let out = drive(sync, view, Event::Room { seats: 1 });
+        let (who, asked) = request_for(&out).expect("the second body is wanted");
+        assert_eq!(asked, vec![*second.as_bytes()]);
+        let out = answer(sync, view, who, second_raw);
+        let tag = offer_tag(&out);
+        let out = drive(
+            sync,
+            view,
+            Event::Entry {
+                tag,
+                outcome: Outcome::Connected {
+                    height: BlockHeight::from_raw(9),
+                },
+            },
+        );
+        assert_eq!(relays(&out), vec![(second, Some(who))], "{out:?}");
+    });
+}
+
 /// A tip no session supplied, such as a block this node mined, relays
 /// from the tip event to every established session (CS-5 F1). The first
 /// tip observed is the chain the node opened on, and a second observation

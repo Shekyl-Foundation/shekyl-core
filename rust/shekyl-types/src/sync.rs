@@ -7,6 +7,11 @@
 //! published state with its payloads taken off, the word the relay and
 //! the pool read (CS-Q2 step 8; the one-block "behind", Rick 2026-12-31).
 //!
+//! The word lives here and its derivation in chain sync
+//! (`SyncState::position`), by rule 118: chain sync owns the state, and
+//! its readers, the relay and the pool, depend on neither chain sync nor
+//! each other.
+//!
 //! It is a word and not a decision. No boolean is derived from it here:
 //! each reader names what it does at every position, in an exhaustive
 //! `match` of its own, so a position added later is a compile error at
