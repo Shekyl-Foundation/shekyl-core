@@ -302,6 +302,7 @@ outside and the floor device now run `unpaced`, the other two `paced`.
 The guard sets were read just before (23:58Z) and after (00:05Z).
 
 **Read 2026-12-31, during the run, before any figure of its texture:**
+
 - Since the swap every measuring node holds 4 Tor sessions out and 4 in,
   and 15 peers in all; through the first 24 hours it held 7, 7 and 21.
   Its outbound Tor sessions are the four load hosts', the onion addresses
@@ -390,6 +391,27 @@ from 2026-12-31 08:33:00Z to 08:46:40Z, its last "Tor is carrying this
 node's traffic" line after the loss. The other three hosts' windows stand
 as written above. The results are still given both ways.
 
+**Corrected 2026-12-31, before any figure of the run's texture was read:
+what exhausted that host's pin.** "Spent", above, was wrong: no quota
+was used up. At `0a6d688641` (`StemMap::route_local_origin`) the local
+origin's pin is a frozen list of address-hiding sessions, drawn at its
+first route of the epoch: a first session and, as alternates, the other
+such sessions live then, one fewer than the stem slots. The list never
+grows. The pin is exhausted when none of its sessions is still up, and
+stays so until the epoch's re-draw. This host's send due at 08:35:46Z,
+held while no session hid its address, left at 08:37:29Z, as the first
+such session came back ("one outbound connection hides this node's
+address", 08:37:29Z), and before the second (08:37:34Z). So its pin held
+one session, and no session that came up later could join it. Its send
+due at 08:38:56Z left at 08:38:59Z on the same session. That session's
+last line is at 08:41:13Z, a request with no reply, and at 08:41:47Z the
+node logged that it holds its own transactions. The sends due at
+08:41:46Z and 08:45:41Z were held as exhausted while two or more
+sessions hid its address (no change of that count is logged between
+08:37:34Z and the hold's end), and both left at 08:46:52Z. So the pin's
+one session dropped. The node logs a session's close at no level it
+runs, so the drop's own time is not read.
+
 **Set 2026-12-31, before any figure of the run's texture was read: how
 the two rulings are computed** (`shekyl-dev` `da460663`). A send is due
 at its `t_due` in the send loop's log. `watcher.py --leave-out-due FROM
@@ -400,9 +422,27 @@ each host, with that host's window, to its own output. `halves.py` reads
 the hosts' reduced tables (`whose.tsv`, `what.tsv`, `block_cost.tsv`): a
 host's rows of the build it ran first are the first half's, the other
 build's the second half's. In a half, a build's figure is the mean of
-its two hosts' figures, the difference is paced less unpaced, and the
-average is the mean of the two halves' differences. Every host's own
-figures are reported as well.
+its hosts' figures, the difference is paced less unpaced, and the
+average is the mean of the two halves' differences. The floor device's
+tables are not given to it (ruled below). Every host's own figures are
+reported as well.
+
+**Ruled 2026-12-31, before any figure of the run's texture was read
+(Rick): the floor device is not pooled.** The registration puts the
+floor device on its own line, and `halves.py` would have averaged it with
+the host reachable from outside. The main figures are `halves.py` on the
+other three hosts. So each half compares one host with two: in the first
+half the host reachable from outside is `paced` alone, in the second
+`unpaced` alone. Its own difference from the other two enters each
+half's difference with opposite signs, and cancels only in the average.
+The floor device's `paced` and `unpaced` figures are given on a line of
+their own, from its own tables, with paced less unpaced. It ran one build
+in each half, `paced` with 7 Tor sessions out, 7 in and 21 peers, then
+`unpaced` with 4, 4 and 15, so its difference carries the change in peers
+as well as the build. What had been read by then: no texture or catch
+figure. From the size tap, one host's sessions around the Tor loss
+(above) and one host's count of messages of more than one cell sent over
+Tor in the first half, by size.
 
 **Read 2026-12-31, during the run (Rick): the eight "stalled" lines
 against the blocks.** All eight are on the host reachable from outside,
