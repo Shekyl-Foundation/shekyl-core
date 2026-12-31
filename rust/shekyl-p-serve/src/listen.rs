@@ -16,7 +16,7 @@
 //!
 //! On Windows the loopback port is reachable by every local process, so a
 //! connection is served only when its other end belongs to the Tor the
-//! host launched (`SH-14`, [`shekyl_win_sec::ServedTor`]): the check runs
+//! host launched (`SH-14`, `shekyl_win_sec::ServedTor`): the check runs
 //! in the connection's own task, before anything is read or written, and a
 //! connection that fails it is closed.
 //!
