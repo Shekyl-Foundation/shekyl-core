@@ -15,15 +15,18 @@ The subject, read with no toolchain:
     host's, as one set;
   * each binary's source: the `[[bin]]` of that name in a tracked
     `rust/*/Cargo.toml`, or a package of that name with `src/main.rs`;
-  * its `main`: the first statement of `fn main`'s body, comments and
-    attributes skipped.
+  * its `main`: the first statement of every top-level `fn main`'s body
+    (a file may hold one per `#[cfg]`), comments skipped.
 
 A first statement passes when it calls `shekyl_process::start` (`if let
 Err(..) = shekyl_process::start(..)`, `match shekyl_process::start(..)`, or
-the call alone). A `main` that only hands its arguments on passes when
-every statement before the hand-off binds `std::env::args_os()`, the
-hand-off calls `<crate>::main(` for a workspace library, and that library's
-`pub fn main` passes as above. One hand-off is followed, no more.
+the call alone) and carries no `cfg` attribute, which would remove it on
+some platform. A `main` that only hands its arguments on passes when every
+statement before the hand-off binds `std::env::args_os()` (collected at
+most), the hand-off statement is `<crate>::main(<a bound name>)` and
+nothing else (alone, inside `std::process::exit(..)`, returned or bound),
+no `cfg` sits on any of them, and every `pub fn main` of that workspace
+library passes as above. One hand-off is followed, no more.
 
 Rule 47: the matrix must name at least one binary, and each must resolve
 to one source. `--selftest` plants each passing and failing shape.
@@ -44,10 +47,20 @@ START = re.compile(
     r"shekyl_process::start\s*\("
 )
 ARGS_BINDING = re.compile(
-    r"^let\s+(?:mut\s+)?\w+\s*(?::[^=]+)?=\s*std::env::args_os\(\)[^;]*;$", re.S
+    r"^let\s+(?:mut\s+)?(\w+)\s*(?::[^=]+)?=\s*std::env::args_os\(\)"
+    r"(?:\s*\.\s*collect(?:::<[^>]*>)?\(\))?\s*;$",
+    re.S,
 )
-HAND_OFF = re.compile(r"\b([a-z][a-z0-9_]*)::main\s*\(")
-MAIN = re.compile(r"^(?:pub\s+)?(?:async\s+)?fn\s+main\s*\(", re.M)
+# The hand-off is the whole statement: `<crate>::main(<args>)`, alone, as
+# `std::process::exit(..)`'s argument, returned, or bound by `let`. Its one
+# argument is a name a binding before it took from `args_os()`, so nothing
+# runs before the library's main does.
+HAND_OFF = re.compile(
+    r"^(?P<exit>std::process::exit\s*\(\s*)?(?:return\s+|let\s+(?:mut\s+)?\w+\s*(?::[^=]+)?=\s*)?"
+    r"(?P<crate>[a-z][a-z0-9_]*)::main\s*\(\s*&?\s*(?P<arg>\w+)\s*\)"
+    r"(?P<close>\s*\))?\s*;?$"
+)
+CFG = re.compile(r"#!?\[\s*cfg(?:_attr)?\b")
 
 
 def matrix_binaries(root: Path) -> list[str]:
@@ -110,30 +123,37 @@ def strip_comments(text: str) -> str:
     return re.sub(r"//[^\n]*", "", text)
 
 
-def body_of_main(source: str, public: bool) -> str | None:
+def bodies_of_main(source: str, public: bool) -> list[str | None]:
+    """The body of every top-level `fn main` in `source`, in order.
+
+    A file may hold more than one, each under its own `#[cfg]`; every one
+    is a `main` some platform builds, so every one is checked. An entry is
+    None when its body cannot be read.
+    """
     pattern = re.compile(
         r"^pub\s+fn\s+main\s*\(" if public else r"^(?:async\s+)?fn\s+main\s*\(", re.M
     )
-    match = pattern.search(source)
-    if match is None:
-        return None
-    text = strip_comments(source[match.start():])
-    open_at = text.find("{")
-    if open_at < 0:
-        return None
-    depth = 0
-    for index in range(open_at, len(text)):
-        if text[index] == "{":
-            depth += 1
-        elif text[index] == "}":
-            depth -= 1
-            if depth == 0:
-                return text[open_at + 1 : index]
-    return None
+    text = strip_comments(source)
+    found: list[str | None] = []
+    for match in pattern.finditer(text):
+        open_at = text.find("{", match.end())
+        body = None
+        if open_at >= 0:
+            depth = 0
+            for index in range(open_at, len(text)):
+                if text[index] == "{":
+                    depth += 1
+                elif text[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        body = text[open_at + 1 : index]
+                        break
+        found.append(body)
+    return found
 
 
-def statements(body: str) -> list[str]:
-    """Top-level statements, attributes dropped, in order."""
+def statements(body: str) -> list[tuple[str, str]]:
+    """Top-level statements in order, each as (its attributes, its text)."""
     out: list[str] = []
     depth = 0
     current = ""
@@ -152,16 +172,21 @@ def statements(body: str) -> list[str]:
     if current.strip():
         out.append(current.strip())
     cleaned = []
+    pending = ""
     for statement in out:
-        statement = re.sub(r"^(#!?\[[^\]]*\]\s*)+", "", statement).strip()
-        if statement:
-            cleaned.append(statement)
+        attrs = re.match(r"^(?:#!?\[[^\]]*\]\s*)*", statement).group(0)
+        text = statement[len(attrs):].strip()
+        pending += attrs
+        if text:
+            cleaned.append((pending, text))
+            pending = ""
     return cleaned
 
 
 def first_is_start(body: str) -> bool:
+    """The first statement calls start, and no `cfg` can remove it."""
     found = statements(body)
-    return bool(found) and START.match(found[0]) is not None
+    return bool(found) and START.match(found[0][1]) is not None and not CFG.search(found[0][0])
 
 
 def check_binary(name: str, sources: list[Path], libs: dict[str, Path], root: Path) -> str | None:
@@ -178,31 +203,49 @@ def check_binary(name: str, sources: list[Path], libs: dict[str, Path], root: Pa
     source = sources[0]
     if not source.is_file():
         return f"{name}: {rel(source)} does not exist"
-    body = body_of_main(source.read_text(), public=False)
-    if body is None:
+    bodies = bodies_of_main(source.read_text(), public=False)
+    if not bodies:
         return f"{name}: no `fn main` in {rel(source)}"
+    for body in bodies:
+        if body is None:
+            return f"{name}: a `fn main` in {rel(source)} has no body this gate can read"
+        error = check_main(name, rel(source), body, libs, rel)
+        if error:
+            return error
+    return None
+
+
+def check_main(name: str, where: str, body: str, libs: dict[str, Path], rel) -> str | None:
+    """None when this `main` starts first, directly or by one hand-off."""
     if first_is_start(body):
         return None
-    found = statements(body)
-    for index, statement in enumerate(found):
-        hand_off = HAND_OFF.search(statement)
-        if hand_off is None:
-            if ARGS_BINDING.match(statement):
-                continue
+    bound: set[str] = set()
+    for attrs, statement in statements(body):
+        if CFG.search(attrs):
             break
-        crate = hand_off.group(1)
-        if any(not ARGS_BINDING.match(s) for s in found[:index]):
+        binding = ARGS_BINDING.match(statement)
+        if binding:
+            bound.add(binding.group(1))
+            continue
+        hand_off = HAND_OFF.match(statement)
+        if hand_off is None or hand_off.group("arg") not in bound:
             break
+        if bool(hand_off.group("exit")) != bool(hand_off.group("close")):
+            break
+        crate = hand_off.group("crate")
         lib = libs.get(crate)
         if lib is None:
-            return f"{name}: {rel(source)}'s main hands off to {crate}::main, which is not a workspace library"
-        lib_body = body_of_main(lib.read_text(), public=True)
-        if lib_body is None:
+            return f"{name}: {where}'s main hands off to {crate}::main, which is not a workspace library"
+        lib_bodies = bodies_of_main(lib.read_text(), public=True)
+        if not lib_bodies:
             return f"{name}: {crate} has no `pub fn main` in {rel(lib)}"
-        if first_is_start(lib_body):
+        if all(b is not None and first_is_start(b) for b in lib_bodies):
             return None
-        return f"{name}: {crate}::main ({rel(lib)})'s first statement is not shekyl_process::start"
-    return f"{name}: the first statement of main in {rel(source)} is not shekyl_process::start"
+        return f"{name}: a {crate}::main ({rel(lib)})'s first statement is not shekyl_process::start"
+    return (
+        f"{name}: the first statement of a main in {where} is not shekyl_process::start "
+        "(or a cfg can remove it)"
+    )
 
 
 def check(root: Path) -> list[str]:
@@ -252,6 +295,21 @@ def selftest() -> int:
         "fn main() {\n    let config = load();\n"
         "    if let Err(e) = shekyl_process::start(PROGRAM) {\n        return;\n    }\n}\n"
     )
+    cfg_start = (
+        "fn main() {\n    #[cfg(unix)]\n"
+        "    if let Err(e) = shekyl_process::start(PROGRAM) {\n        return;\n    }\n}\n"
+    )
+    start = "    if let Err(e) = shekyl_process::start(PROGRAM) {\n        return;\n    }\n"
+    two_mains_good = f"#[cfg(unix)]\nfn main() {{\n{start}}}\n#[cfg(windows)]\nfn main() {{\n{start}}}\n"
+    second_main_late = f"#[cfg(unix)]\nfn main() {{\n{start}}}\n#[cfg(windows)]\nfn main() {{\n    run();\n{start}}}\n"
+    hand_off_work = (
+        "fn main() {\n    let args: Vec<_> = std::env::args_os().collect();\n"
+        "    std::process::exit(daemon_lib::main(&prepare(args)));\n}\n"
+    )
+    hand_off_in_string = (
+        "fn main() {\n    let args: Vec<_> = std::env::args_os().collect();\n"
+        "    let s = format!(\"daemon_lib::main(args)\"); daemon_lib::main(&args);\n}\n"
+    )
     matrix = '[[host]]\nbinaries = ["one", "two"]\n[[host]]\nbinaries = ["two"]\n'
     one = '[package]\nname = "one"\n[[bin]]\nname = "one"\npath = "src/main.rs"\n'
     two = '[package]\nname = "two"\n'
@@ -260,6 +318,11 @@ def selftest() -> int:
         ("both shapes pass", {"rust/one/src/main.rs": good_direct, "rust/two/src/main.rs": good_hand_off, "rust/daemon-lib/src/lib.rs": lib_good}, True),
         ("start as a later statement fails", {"rust/one/src/main.rs": late, "rust/two/src/main.rs": good_hand_off, "rust/daemon-lib/src/lib.rs": lib_good}, False),
         ("a library main that starts late fails", {"rust/one/src/main.rs": good_direct, "rust/two/src/main.rs": good_hand_off, "rust/daemon-lib/src/lib.rs": lib_late}, False),
+        ("two cfg mains that both start pass", {"rust/one/src/main.rs": two_mains_good, "rust/two/src/main.rs": good_hand_off, "rust/daemon-lib/src/lib.rs": lib_good}, True),
+        ("a cfg on the start statement fails", {"rust/one/src/main.rs": cfg_start, "rust/two/src/main.rs": good_hand_off, "rust/daemon-lib/src/lib.rs": lib_good}, False),
+        ("a second main that starts late fails", {"rust/one/src/main.rs": second_main_late, "rust/two/src/main.rs": good_hand_off, "rust/daemon-lib/src/lib.rs": lib_good}, False),
+        ("a hand-off that runs work first fails", {"rust/one/src/main.rs": good_direct, "rust/two/src/main.rs": hand_off_work, "rust/daemon-lib/src/lib.rs": lib_good}, False),
+        ("a hand-off named in a string fails", {"rust/one/src/main.rs": good_direct, "rust/two/src/main.rs": hand_off_in_string, "rust/daemon-lib/src/lib.rs": lib_good}, False),
         ("a matrix binary with no source fails", {"rust/one/src/main.rs": good_direct, "rust/daemon-lib/src/lib.rs": lib_good}, False),
     ]
     failures = 0
