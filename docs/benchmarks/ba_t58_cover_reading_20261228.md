@@ -383,6 +383,13 @@ from 08:41:47Z to 08:46:40Z because its origin's pin was spent until the
 epoch ended, and logged "Tor is carrying" a second time at 08:46:40Z;
 whether that hold is in the window is asked of Rick.
 
+**Ruled 2026-12-31, before any figure of the run's texture was read
+(Rick): the second hold is part of the outage.** For the host that held
+its send again (Tor back first at 08:37:29Z), the left-out window runs
+from 2026-12-31 08:33:00Z to 08:46:40Z, its last "Tor is carrying this
+node's traffic" line after the loss. The other three hosts' windows stand
+as written above. The results are still given both ways.
+
 **Set 2026-12-31, before any figure of the run's texture was read: how
 the two rulings are computed** (`shekyl-dev` `da460663`). A send is due
 at its `t_due` in the send loop's log. `watcher.py --leave-out-due FROM
