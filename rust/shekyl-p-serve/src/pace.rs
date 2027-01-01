@@ -201,3 +201,7 @@ pub(super) async fn write_bounded<S: AsyncWrite + Unpin>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "pace_tests.rs"]
+mod tests;
