@@ -55,9 +55,9 @@
 //!    under load is sent to look at Tor
 //!    (`TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 9).
 //!
-//! `served`, `not_held`, `stall_cuts` and `whole_response_cuts` are on the
-//! same reading and are not causes. The cut totals count requesters. A tick
-//! whose only movement is those two clears the row.
+//! `served`, `not_held`, `pause_cuts`, `slow_cuts` and `whole_response_cuts`
+//! are on the same reading and are not causes. The cut totals count
+//! requesters. A tick whose only movement is those three clears the row.
 
 use shekyl_p_host::ServeCounters;
 
@@ -136,7 +136,7 @@ pub fn apply(alarms: &OperatorAlarms, observation: ServeHealthObservation) {
                 });
             } else {
                 // The remaining totals are not causes: `served`, `not_held`,
-                // `stall_cuts`, `whole_response_cuts`.
+                // `pause_cuts`, `slow_cuts`, `whole_response_cuts`.
                 alarms.clear(AlarmCondition::ServeHealth);
             }
         }
@@ -161,7 +161,8 @@ mod tests {
             sign_failures: sign,
             late_sign_failures: late,
             accept_errors: 0,
-            stall_cuts: 0,
+            pause_cuts: 0,
+            slow_cuts: 0,
             whole_response_cuts: 0,
         }
     }
@@ -295,7 +296,8 @@ mod tests {
     fn requester_cuts_are_not_a_cause() {
         let alarms = OperatorAlarms::new();
         let mut cuts_only = window(0, 0, 0);
-        cuts_only.stall_cuts = 4;
+        cuts_only.pause_cuts = 4;
+        cuts_only.slow_cuts = 3;
         cuts_only.whole_response_cuts = 2;
         apply(&alarms, ServeHealthObservation::Tick(cuts_only));
         let s = state(&alarms);
@@ -303,7 +305,8 @@ mod tests {
         assert!(s.live().is_none(), "a tick of only requester cuts clears");
 
         let mut with_key = window(2, 1, 0);
-        with_key.stall_cuts = 4;
+        with_key.pause_cuts = 4;
+        with_key.slow_cuts = 3;
         with_key.whole_response_cuts = 2;
         apply(&alarms, ServeHealthObservation::Tick(with_key));
         assert_eq!(

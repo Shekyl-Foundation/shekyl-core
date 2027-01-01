@@ -200,6 +200,54 @@ pub enum Action {
         /// Blocks popped; at most the schedule's reorg cap.
         depth: u64,
     },
+    /// A competing branch of `blocks` blocks built on the tip and popped
+    /// again: the main chain goes on from the tip, and a later
+    /// [`Action::OfferFork`] writes the branch. Its blocks list nothing;
+    /// their template counter is past the main chain's, so the branch's
+    /// first block is not the main chain's at that height.
+    ForkAtTip {
+        /// The branch's blocks, one to the schedule's reorg cap.
+        blocks: u64,
+    },
+    /// Personas `first..first + count`, each paid by a kept coinbase's
+    /// spend the one output its complete-tree join will spend, one block
+    /// each: the slash wave's fundings (CF-E38).
+    FundTrees {
+        /// The first persona's slot.
+        first: u32,
+        /// How many.
+        count: u32,
+    },
+    /// Personas `first..first + count` join as complete trees, one block
+    /// each, every join inside one epoch, from the first height all their
+    /// fundings are spendable: a wave whose trees are drawn from the same
+    /// epoch (CF-E38).
+    JoinTrees {
+        /// The first persona's slot.
+        first: u32,
+        /// How many.
+        count: u32,
+    },
+    /// Keep serving, personas `first..first + count` withholding every
+    /// support draw, through the slash pass that demotes them. A tree's
+    /// support draws are its own schedule's, so how many trees are drawn
+    /// moves none of its observations: every tree is demoted by the same
+    /// pass, whose block is the step's event (CF-E38). Any other split is
+    /// refused, with each pass's count. Names one more block itself,
+    /// [`SLASH_WAVE_EVE`]: the previous epoch's deadline.
+    SlashWave {
+        /// The first persona's slot.
+        first: u32,
+        /// How many.
+        count: u32,
+    },
+    /// The branch the last [`Action::ForkAtTip`] built, written as `offer`
+    /// records and offered to the forging's own node, which holds each
+    /// block. The main chain is longer than the branch, so the fork choice
+    /// keeps the main chain, and the branch's root is inside the reorg cap,
+    /// so a node holds it (CF-E37). The step's event is the main tip with
+    /// the branch held, at the branch's last offer's record.
+    OfferFork,
     /// Persona `persona` joins as a complete tree, its join spending the
     /// output its fund step paid (S5 for its bond slot). It holds no shard,
     /// so it adds no pair to the drawable set.
@@ -460,6 +508,13 @@ pub enum PlanFault {
     /// A step that names an event of the measured blocks' form.
     #[error("plan: the event {0:?} has the form a max-bundle step names its blocks with (max-bundle-<k>, max-bundle-<k>-eve)")]
     MaxBundleEventName(String),
+    /// A step that names the event a slash-wave step names itself.
+    #[error("plan: the event {SLASH_WAVE_EVE:?} is the one a slash-wave step names itself")]
+    SlashWaveEveName,
+    /// A second slash-wave step: each names [`SLASH_WAVE_EVE`], and a
+    /// chain names an event once.
+    #[error("plan: more than one slash-wave step")]
+    SecondSlashWave,
     /// A plan with nothing to do.
     #[error("plan: no steps")]
     Empty,
@@ -498,8 +553,19 @@ impl Plan {
                 (_, Some(name)) if is_max_bundle_event(name) => {
                     return Err(PlanFault::MaxBundleEventName(name.clone()))
                 }
+                (_, Some(name)) if name == SLASH_WAVE_EVE => {
+                    return Err(PlanFault::SlashWaveEveName)
+                }
                 _ => {}
             }
+        }
+        let waves = plan
+            .steps
+            .iter()
+            .filter(|step| matches!(step.action, Action::SlashWave { .. }))
+            .count();
+        if waves > 1 {
+            return Err(PlanFault::SecondSlashWave);
         }
         let mut events = std::collections::BTreeSet::new();
         for name in plan.steps.iter().filter_map(|step| step.event.as_ref()) {
@@ -541,6 +607,12 @@ pub fn close_shard(name: &str) -> Option<u64> {
     let shard = k.parse::<u64>().ok()?;
     (k == shard.to_string()).then_some(shard)
 }
+
+/// The event a slash-wave step records beside its own (CF-E38): the
+/// previous epoch's deadline block, the store an epoch of ordinary connects
+/// and then the pass that slashes the wave connect onto. The slash-scan
+/// bench resumes there.
+pub const SLASH_WAVE_EVE: &str = "slash-wave-eve";
 
 /// The event a max-bundle step records for its `k`-th measured block,
 /// counted from 1.
@@ -786,5 +858,21 @@ start_spread_ms = 50
         ] {
             assert!(!is_max_bundle_event(not), "{not}");
         }
+    }
+
+    /// A slash-wave step names its eve; no plan step takes that name, and
+    /// a plan has one wave, so the name is the manifest's once.
+    #[test]
+    fn a_slash_wave_names_its_eve_and_a_plan_has_one() {
+        assert!(matches!(
+            Plan::parse(&PLAN.replace("first-join", SLASH_WAVE_EVE)),
+            Err(PlanFault::SlashWaveEveName)
+        ));
+        let wave = "\n[[step]]\ndo = \"slash-wave\"\nfirst = 2\ncount = 4\n";
+        assert!(Plan::parse(&format!("{PLAN}{wave}")).is_ok());
+        assert!(matches!(
+            Plan::parse(&format!("{PLAN}{wave}{wave}")),
+            Err(PlanFault::SecondSlashWave)
+        ));
     }
 }

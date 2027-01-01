@@ -98,11 +98,11 @@ use crate::engine::bond_assembly::{PBoundBytes, ReadSeal};
 // `pscan/pending_store.rs`; the driver is one of its writers.
 pub(crate) use super::pending_store::{PendingPostStore, PendingSealStore};
 // Selection (pure, gates 1 and 2): `pscan/dispatch_select.rs`.
-use super::dispatch_select::select_dispatch_candidate;
+use super::dispatch_select::{choose_send, OnionHolds, OnionUp};
 // The plan half of the tick (BD-Q3): the signing seam, what to sign, the
 // endings decided from the scan's evidence.
 use super::plan_tick::{
-    funding_fates_resending, plan_pass, report_plan_endings, sign_due, PlanPass,
+    funding_fates_resending, plan_pass, report_plan_endings, sign_due, DueSign, PlanPass,
 };
 pub(crate) use super::plan_tick::{BondPlanSigner, TickOutcome};
 
@@ -281,6 +281,8 @@ pub(crate) struct DispatchDriver<S, T, G> {
     /// Funding sends offered to the daemon again this session (SV-Q2's W2
     /// resubmit): once each, so a refused send is not re-offered every tick.
     resent_this_session: BTreeSet<TxHash>,
+    /// The posts held for their onion, logged once per hold.
+    onion_held: OnionHolds,
     /// GF-7 timeline seam (hooks-spec §3/§4 discipline): production injects
     /// [`NoOpObserver`](shekyl_standoff::gf7::NoOpObserver); only the sim
     /// wires a recording observer.
@@ -311,6 +313,7 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchDriver<
             config,
             alarmed_reservations: BTreeSet::new(),
             resent_this_session: BTreeSet::new(),
+            onion_held: OnionHolds::default(),
             #[cfg(feature = "gf7-hooks")]
             observer: Box::new(shekyl_standoff::gf7::NoOpObserver),
             #[cfg(all(test, feature = "gf7-hooks"))]
@@ -578,7 +581,7 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
         };
 
         // -- Phase 3: sign a due stake (outside the pending lock) -------------
-        if let Some(target) = plan.plans.sign {
+        if let DueSign::Sign(target) = plan.plans.due {
             sign_due(&self.store, &self.signer, target, tip, at, cancel).await?;
         }
 
@@ -607,23 +610,27 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
                     && seeder.as_mut().is_some_and(|s| s.seed(block, tip));
                 #[cfg(not(all(test, feature = "gf7-hooks")))]
                 let seeded = false;
-                let candidate = (coverage == Coverage::Covered)
-                    .then(|| {
-                        select_dispatch_candidate(block.posts(), tip, &held, |slot| {
-                            // Production: the onion is up. The measurement's
-                            // own slots are the seeder's answer, not a hole
-                            // in this gate.
-                            #[cfg(all(test, feature = "gf7-hooks"))]
-                            {
-                                post_may_leave_measured(signer, seeder.as_deref(), slot)
-                            }
-                            #[cfg(not(all(test, feature = "gf7-hooks")))]
-                            post_may_leave(signer, slot)
-                        })
-                    })
-                    .flatten()
-                    .map(|p| (p.p_slot, p.persona));
-                let marked = candidate.map(|(p_slot, persona)| {
+                // One reading of the lane, then one partition. The
+                // measurement's own slots are the seeder's answer, not a
+                // hole in this gate. An uncovered seal neither marks nor
+                // revises the hold.
+                let (picked, onion_watch) = if coverage == Coverage::Covered {
+                    let asked = |slot| {
+                        #[cfg(all(test, feature = "gf7-hooks"))]
+                        {
+                            post_may_leave_measured(signer, seeder.as_deref(), slot)
+                        }
+                        #[cfg(not(all(test, feature = "gf7-hooks")))]
+                        post_may_leave(signer, slot)
+                    };
+                    let up = OnionUp::read(block.posts(), asked);
+                    let choice = choose_send(block.posts(), tip, &held, &up);
+                    let picked = choice.candidate.map(|post| (post.p_slot, post.persona));
+                    (picked, Some(choice.onion))
+                } else {
+                    (None, None)
+                };
+                let marked = picked.map(|(p_slot, persona)| {
                     let attempts = block
                         .mark_offered(RecordKind::Post, &persona, tip)
                         .expect("the selected post is live in this block");
@@ -636,10 +643,14 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
                         seal: PBoundBytes::read_from(&record),
                     }
                 });
-                (marked.is_some() || seeded, marked)
+                (marked.is_some() || seeded, (marked, onion_watch))
             })
             .await
             .map_err(|e| DispatchError::Store(Box::new(e)))?;
+        let (marked, onion_watch) = marked;
+        if let Some(watch) = onion_watch {
+            self.onion_held.note(watch);
+        }
 
         // -- Phase 5: the single send; an owed drain only on a tick with no post
         let Some(MarkedPost {

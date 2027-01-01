@@ -1130,27 +1130,31 @@ wire_names!(struct StakingInfoDetailResult flat { staking, detail });
 /// (`REQUESTER_PROGRESS.md` §3.6, invariant 5).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StakingDetail {
-    /// The serving endpoint's two cut totals for the host that is up, or
+    /// The serving endpoint's three cut totals for the host that is up, or
     /// `null` when no host is up. Required: "no host" is an answer (rule
     /// 43). Zero is a reading.
     pub serving_cuts: Nullable<ServingCutsView>,
 }
 wire_names!(["stake"] struct StakingDetail { serving_cuts });
 
-/// The serving endpoint's two cut totals since its host started. Aggregate
-/// and monotone; a connection is counted in one of them only. They name no
+/// The serving endpoint's three cut totals since its host started.
+/// Aggregate and monotone; a connection is counted in one of them only. They name no
 /// peer, shard or time, and they raise no alarm: a requester that stops
 /// reading moves them as surely as a slow circuit.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ServingCutsView {
-    /// Connections ended because the requester made no progress for 30
-    /// seconds.
-    pub stall: u64,
+    /// Connections ended because the holder's socket accepted none of the
+    /// response for the pause limit.
+    pub pause: u64,
+    /// Connections ended because, after the start allowance, the bytes the
+    /// holder's socket accepted fell behind the pace that finishes the
+    /// response in time.
+    pub slow: u64,
     /// Connections ended because the response was not finished within 600
     /// seconds.
     pub overrun: u64,
 }
-wire_names!(["stake serving cuts"] struct ServingCutsView { stall, overrun });
+wire_names!(["stake serving cuts"] struct ServingCutsView { pause, slow, overrun });
 
 /// One `staking_info.in_flight` entry (WR-Q1). `kind` and `state` are open
 /// strings: a reader renders an unknown value as-is (the `posture`

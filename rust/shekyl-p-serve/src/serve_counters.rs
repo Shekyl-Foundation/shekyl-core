@@ -5,10 +5,10 @@
 
 //! Session totals for one persona's loopback serve.
 //!
-//! Nine aggregate monotone counters, and no per-request structure: served,
+//! Ten aggregate monotone counters, and no per-request structure: served,
 //! refused, not held, lookup failures, sign failures, late sign failures,
-//! accept errors, stall cuts and whole-response cuts. Two handles share one
-//! set of slots.
+//! accept errors, pause cuts, slow cuts and whole-response cuts. Two handles
+//! share one set of slots.
 //!
 //! [`ServeCounterReader`] is the public read side. The endpoint stores one
 //! and [`PServeEndpoint::counters`](crate::PServeEndpoint::counters) hands
@@ -20,7 +20,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// The nine slots. Private so the only way to move a total is a writer
+/// The ten slots. Private so the only way to move a total is a writer
 /// method, and the only way to read one is a reader method.
 #[derive(Clone, Debug)]
 struct Slots {
@@ -31,7 +31,8 @@ struct Slots {
     sign_failures: Arc<AtomicU64>,
     late_sign_failures: Arc<AtomicU64>,
     accept_errors: Arc<AtomicU64>,
-    stall_cuts: Arc<AtomicU64>,
+    pause_cuts: Arc<AtomicU64>,
+    slow_cuts: Arc<AtomicU64>,
     whole_response_cuts: Arc<AtomicU64>,
 }
 
@@ -45,7 +46,8 @@ impl Slots {
             sign_failures: Arc::new(AtomicU64::new(0)),
             late_sign_failures: Arc::new(AtomicU64::new(0)),
             accept_errors: Arc::new(AtomicU64::new(0)),
-            stall_cuts: Arc::new(AtomicU64::new(0)),
+            pause_cuts: Arc::new(AtomicU64::new(0)),
+            slow_cuts: Arc::new(AtomicU64::new(0)),
             whole_response_cuts: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -55,7 +57,7 @@ fn bump(counter: &AtomicU64) {
     counter.fetch_add(1, Ordering::Relaxed);
 }
 
-/// The read side of an endpoint's nine session totals, detached from the
+/// The read side of an endpoint's ten session totals, detached from the
 /// endpoint.
 ///
 /// The accept loop and every connection task increment these; this handle
@@ -188,28 +190,41 @@ impl ServeCounterReader {
         self.slots.accept_errors.load(Ordering::Relaxed)
     }
 
-    /// Connections ended by the write-stall rule: one write found no room
-    /// for the endpoint's `WRITE_STALL_TIMEOUT`, and the connection was
-    /// closed.
+    /// Connections ended by the pause limit: the socket accepted none of
+    /// the response for [`PAUSE_LIMIT`](crate::PAUSE_LIMIT), and the
+    /// connection was closed (`SERVE_TARGET_SOCKET.md` §5.5, `SH-15`).
     ///
-    /// It counts requesters this persona cut because the kernel reported
-    /// no room. What that report does to an honest slow reader on Windows
-    /// TCP loopback is `SERVE_TARGET_SOCKET.md` §4.2. A response cut by the
-    /// whole-response bound is [`Self::whole_response_cut_count`] and not
-    /// this. Aggregate and monotone like the rest (invariant 5): it names
-    /// no peer, no shard and no time.
+    /// It reads bytes the socket accepted, which run ahead of what the
+    /// requester has read by the socket's buffer and, through Tor, by the
+    /// host's Tor and its circuit. A response the pace line ends first is
+    /// [`Self::slow_cut_count`]. Aggregate and monotone like the rest
+    /// (invariant 5): it names no peer, no shard and no time.
     #[must_use]
-    pub fn stall_cut_count(&self) -> u64 {
-        self.slots.stall_cuts.load(Ordering::Relaxed)
+    pub fn pause_cut_count(&self) -> u64 {
+        self.slots.pause_cuts.load(Ordering::Relaxed)
+    }
+
+    /// Connections ended by the pace line: after the start allowance, the
+    /// response fell behind a line that reaches the whole shard when the
+    /// whole-response bound does (`SERVE_TARGET_SOCKET.md` §5.5, `SH-15`).
+    ///
+    /// A response the pause limit ends first is [`Self::pause_cut_count`],
+    /// and one still running when the whole-response bound elapses is
+    /// [`Self::whole_response_cut_count`]: the line never cuts at that
+    /// bound or after it. Aggregate and monotone like the rest
+    /// (invariant 5): it names no peer, no shard and no time.
+    #[must_use]
+    pub fn slow_cut_count(&self) -> u64 {
+        self.slots.slow_cuts.load(Ordering::Relaxed)
     }
 
     /// Connections ended by the whole-response bound: the response write
     /// was still running when the endpoint's `WRITE_TIMEOUT` elapsed, and
-    /// no single write had waited the stall bound.
+    /// neither the pause limit nor the pace line had ended it.
     ///
     /// The bound covers the whole write, store reads included. A connection
-    /// it ends counts here alone, never in [`Self::stall_cut_count`], and
-    /// one the stall rule ends never counts here. Aggregate and monotone
+    /// it ends counts here alone, never in [`Self::pause_cut_count`] or
+    /// [`Self::slow_cut_count`], and one those end never counts here. Aggregate and monotone
     /// like the rest (invariant 5): it names no peer, no shard and no time.
     #[must_use]
     pub fn whole_response_cut_count(&self) -> u64 {
@@ -256,8 +271,12 @@ impl ServeCounterWriter {
         bump(&self.slots.accept_errors);
     }
 
-    pub(crate) fn record_stall_cut(&self) {
-        bump(&self.slots.stall_cuts);
+    pub(crate) fn record_pause_cut(&self) {
+        bump(&self.slots.pause_cuts);
+    }
+
+    pub(crate) fn record_slow_cut(&self) {
+        bump(&self.slots.slow_cuts);
     }
 
     pub(crate) fn record_whole_response_cut(&self) {

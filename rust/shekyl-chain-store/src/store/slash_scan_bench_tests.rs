@@ -3,8 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! DRS-E4 commit 5 (B9): **the slash witness and the slash-scan bench** —
-//! one chain, two tests. The chain is the only path in the tree to the
+//! DRS-E4 commit 5 (B9): **the slash witness**. Its chain is the only
+//! per-PR path in the tree to the
 //! writer's 9b arm (`write_slashes`), because a slash is expensive by
 //! design: the predicate is `M` misses inside the last `N` observations,
 //! one observation per `(P, shard, epoch)` settled 2-of-3, so no deadline
@@ -41,12 +41,7 @@
 //! One join per block is the rate the chain sustains, not a choice: a
 //! join spends the lowest matured coinbase, and once the coinbases the
 //! forged fill leaves unspent are taken, one coinbase matures per block. With the joins
-//! inside epoch 0, the personas a chain admits are [`max_personas`] — the
-//! bench's default. *Records-was:* until CEN-J27 the joins were fixture
-//! bodies over a 1-byte height, four per block from height 10 and
-//! sixty-four by default; the sixty-four already overran epoch 0 once the
-//! first spending height became the harness's, which the ignored bench did
-//! not report.
+//! inside epoch 0, the personas a chain admits are [`max_personas`].
 //!
 //! **`slash_writes_land_at_the_m_epoch_deadline`** is the witness: four
 //! personas, `(M + 2)·SEB` connects, in the unit lane of every run. Until the
@@ -54,7 +49,15 @@
 //! 5) it was a fixed ten thousand blocks that the schedule lever did not
 //! shorten — 11 200 connects for the same slash, nine times the eleven
 //! epochs the predicate needs, and out of the unit lane — so the 9b arm
-//! had only the ignored bench for a witness.
+//! had only an ignored bench for a witness.
+//!
+//! **Why the misses here are planted.** The slash-scan bench (`BA-I27`)
+//! that shared this chain now runs on Chain L's slash wave (`CF-E38`,
+//! `shekyl-chain-ingest` `slash_wave_bench_tests.rs`): complete trees that
+//! withhold real draws, the misses the chain issued. This witness keeps
+//! its planted draws because it is the only per-PR test of the slash
+//! writer and of the `0x04` pin (Rick, 2026-12-28), and a chain whose
+//! misses are issued is Chain L's length, which no per-PR lane replays.
 //!
 //! The witness also **pins the `0x04` archival snapshot at the slashing
 //! tip** (`ARW-Q18`, ruled 2026-10-02): the three slash families' bytes
@@ -87,31 +90,9 @@
 //! ([`whole_log_from`]), and the snapshot pin spells the rows at the
 //! slashing height, above the floor, so the family the pin holds is the
 //! whole of what the floor keeps. The two accidental passes this file has
-//! carried — the ignored bench's sixty-four joins overrunning epoch 0, and
+//! carried — the former bench's sixty-four joins overrunning epoch 0, and
 //! a from-`0` read sound only because the chain was short — are the reason
 //! both lengths are derived and the read is not a literal.
-//!
-//! **`slash_scan_bench`** (`#[ignore]`) is the measurement §3.1 owes for
-//! "the scan runs once per epoch on the floor": [`max_personas`] personas
-//! by default, and it prints
-//!
-//! - the judge and connect times of an ordinary connect (the mean over the
-//!   empty blocks between the first deadline and the second — after the
-//!   shard closed, before anything settles),
-//! - the judge and connect times of every deadline connect, the slashing
-//!   one marked,
-//! - the ratio of the slashing connect's judge to the ordinary judge.
-//!
-//! What ARW-Q1 reads is the **ratio** — the slashing judge against the
-//! ordinary one — because both sides run the same code on the same machine
-//! and the floor device (rule 176) scales both; §3.1 records the figures
-//! with the machine they were taken on. ARW-Q1 reopens if a run on the
-//! floor device shows the slashing connect dominating the ordinary one,
-//! which is also how the §3.1 reading is falsified. It stays ignored for
-//! its persona count and its `--release` reading, not its length.
-//!
-//! Run: `SHEKYL_SLASH_BENCH_PERSONAS=23 cargo test -p shekyl-chain-store
-//! --release slash_scan_bench -- --ignored --nocapture`.
 
 //! Settlement's own wiring — an empty index, the window on a real chain,
 //! a drifted digest, a popped deadline, a second write — lives in
@@ -119,14 +100,11 @@
 //! `settlement_window_slashable`, not by a chain of thirty epochs.
 //!
 // A whole-file test module: the parent gates it with `#[cfg(test)]`, and
-// this self-declaration is what the debug-macro lint keys on — the bench
-// prints its figures, which is its job, not a debug leftover.
+// this self-declaration is what the debug-macro lint keys on.
 #![cfg(test)]
 
-use std::time::{Duration, Instant};
-
 use shekyl_archival_retention::settlement_select::issued_draw_term;
-use shekyl_archival_retention::{ARCHIVAL_TREE_BOND_ATOMIC, FAILURE_WINDOW_M, FAILURE_WINDOW_N};
+use shekyl_archival_retention::{ARCHIVAL_TREE_BOND_ATOMIC, FAILURE_WINDOW_M};
 use shekyl_chain_rules::{CappedEpoch, Corrupt, RuleSet, SettlementCheck, SlashLogFloor};
 use shekyl_crypto_hash::keccak256;
 use shekyl_harness_spender::Persona;
@@ -154,7 +132,7 @@ const RETENTION: u64 = 50;
 /// work; the same fixed target the prune readers use, so a run judges this
 /// prefix once. The fixture longhash is zeros and passes any fixed target.
 const RULES: RuleSet = RuleSet::GENESIS.with_levers(FORGED_DIFFICULTY, pair(SEB, RETENTION));
-/// The rule set and undo retention a bench chain is built under.
+/// The rule set and undo retention a chain here is built under.
 #[derive(Clone, Copy)]
 struct Under {
     rules: RuleSet,
@@ -163,12 +141,12 @@ struct Under {
 
 impl Under {
     /// [`RULES`] with [`RETENTION`]: every chain here unless a test says.
-    const BENCH: Self = Self {
+    const DEFAULT: Self = Self {
         rules: RULES,
         retention: RETENTION,
     };
 
-    /// The bench pair with a 90-block reorg cap and retention: a shard is
+    /// The [`RULES`] pair with a 90-block reorg cap and retention: a shard is
     /// final 90 blocks after it closes, so shard 0, closing in the second
     /// half of the join epoch, is final only after the next epoch opens. A
     /// test that needs an epoch whose members exist while its archive is
@@ -256,24 +234,15 @@ fn assert_the_witness_is_past_the_window() {
 }
 
 /// The personas a chain admits with every join inside the join epoch: one
-/// join per block from the block after shard 0's close. The bench's
-/// default, and its ceiling.
+/// join per block from the block after shard 0's close.
 fn max_personas() -> u64 {
     (join_epoch() + 1) * SEB - u64::try_from(prefix()).expect("small")
 }
 
-/// Blocks per `store.write`: the bench measures the judge and the connect,
-/// not redb's commit.
+/// Blocks per `store.write`.
 const PER_BATCH: u64 = 50;
 
-fn personas() -> u64 {
-    std::env::var("SHEKYL_SLASH_BENCH_PERSONAS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or_else(max_personas)
-}
-
-/// The `i`-th bench persona is the persona at slot `i` ([`persona`]
+/// The `i`-th persona is the persona at slot `i` ([`persona`]
 /// derives the keys and the id), the one [`Grown::join`] posts the bond
 /// for.
 fn slot(i: u64) -> u32 {
@@ -317,7 +286,7 @@ fn whole_log_from(floor: SlashLogFloor) -> BlockHeight {
     })
 }
 
-/// The `personas` bench personas' ids **in bond-table order** — the order
+/// The `personas` personas' ids **in bond-table order** — the order
 /// the deadline scan walks them, so the order the slash log's `seq` and
 /// the snapshot's rows are in. Ids are recomputes over derived keys
 /// (CEN-J11), so slot order and id order are unrelated; *records-was:*
@@ -414,23 +383,8 @@ fn issue(store: &ChainStore, epoch: u64, personas: u64, plan: Plan) {
     super::store_tests::plant_issued_draws(store, epoch, &draws, folded(digest, epoch, &draws));
 }
 
-#[derive(Clone, Copy, Default)]
-struct Timing {
-    judge: Duration,
-    connect: Duration,
-}
-
-fn mean(timings: &[Timing]) -> Timing {
-    let n = u32::try_from(timings.len()).expect("fits");
-    Timing {
-        judge: timings.iter().map(|t| t.judge).sum::<Duration>() / n,
-        connect: timings.iter().map(|t| t.connect).sum::<Duration>() / n,
-    }
-}
-
-/// A chain built to the epoch-`M` slashing deadline, with every connect
-/// timed. Both tests build one; the witness asserts over it, the bench
-/// asserts and then reads the timings.
+/// A chain built to the epoch-`M` slashing deadline. The witness asserts
+/// over it.
 struct SlashedChain {
     store: ChainStore,
     /// The store's directory, removed when this drops (after the store).
@@ -442,12 +396,6 @@ struct SlashedChain {
     prefix_burned: AtomicUnits,
     /// `last_block(M + SLASH_GRACE_EPOCHS)`: the connect that slashes.
     slashing_height: u64,
-    /// The join epoch's deadline: the first deadline connect after the
-    /// joins.
-    first_deadline: u64,
-    /// The height whose listed bodies carried the running archival total
-    /// past `W` — where shard 0 closed, read off the chain as it was built.
-    shard_closed: u64,
     /// The chain as built, for a test that connects one more block by hand.
     grown: Grown,
     /// The rule set the chain was built and is connected under: [`RULES`],
@@ -455,8 +403,6 @@ struct SlashedChain {
     rules: RuleSet,
     /// The undo retention its store was opened with.
     retention: u64,
-    timings: Vec<Timing>,
-    built: Duration,
 }
 
 impl SlashedChain {
@@ -495,7 +441,7 @@ impl SlashedChain {
     /// `plan` once the epoch's blocks are connected — an epoch ahead of the
     /// deadline connect that settles it.
     fn build_with(label: &str, personas: u64, through: u64, plan: Plan) -> Self {
-        Self::build_under(label, personas, through, plan, Under::BENCH)
+        Self::build_under(label, personas, through, plan, Under::DEFAULT)
     }
 
     /// [`Self::build_with`] under `under`'s rule set and retention: a test
@@ -526,8 +472,7 @@ impl SlashedChain {
             rules.reorg_cap(),
         )
         .expect("cap ≤ retention < epoch");
-        // The forged prefix closes shard 0 (`forged_fill`); it is loaded,
-        // not timed, and its slots in `timings` are zero.
+        // The forged prefix closes shard 0 (`forged_fill`).
         let (store, mut grown) = forged_fill::store_with_prefix(&path, rules, horizons, prefix());
         assert_eq!(grown.identity(), IDENTITY);
         let shard_closed = u64::try_from(prefix()).expect("small") - 1;
@@ -550,8 +495,6 @@ impl SlashedChain {
             .expect("read");
         drop(store);
         let store = ChainStore::with_horizons(&path, ApplyPolicy::Full, horizons).expect("reopen");
-        let mut timings: Vec<Timing> = vec![Timing::default(); prefix()];
-        let wall = Instant::now();
         let mut h = u64::try_from(prefix()).expect("small");
         while h < total {
             // Batches end on multiples of `PER_BATCH`, so an epoch ends on
@@ -562,18 +505,8 @@ impl SlashedChain {
                 for height in h..end {
                     assert_eq!(grown.height().to_raw(), height);
                     let txs = grown.realise(&listing(height, personas));
-                    let started = Instant::now();
-                    // `record` rides inside the judge interval. It is the
-                    // wallet-tree insert, microseconds beside the proof
-                    // `realise` already spent outside this timer.
                     let judged = grown.judge_listing(&view, &rules, &txs)?;
-                    let judge = started.elapsed();
-                    let started = Instant::now();
                     batch.connect(judged, rules)?;
-                    timings.push(Timing {
-                        judge,
-                        connect: started.elapsed(),
-                    });
                 }
                 Ok(())
             });
@@ -589,14 +522,10 @@ impl SlashedChain {
             personas,
             m,
             slashing_height,
-            first_deadline: schedule.slash_deadline_height(shifted(0)),
             prefix_burned,
-            shard_closed,
             grown,
             rules,
             retention,
-            timings,
-            built: wall.elapsed(),
         }
     }
 
@@ -902,7 +831,7 @@ fn body_sections(body: &[u8]) -> Vec<std::ops::Range<usize>> {
 /// A chain replayed from blocks it did not build knows which coinbases
 /// those blocks spent (#1381). The forged prefix is replayed that way
 /// (`forged_fill`); a replay that learned only the spends it built would
-/// offer the forged fill's spent coinbases again, so the bench's joins
+/// offer the forged fill's spent coinbases again, so the chain's joins
 /// past the coinbases the fill leaves unspent would spend one the chain
 /// had spent, and CEN-I7 would refuse the block. The chain here is built in
 /// the test: three blocks that each spend a coinbase, connected by a
@@ -962,51 +891,6 @@ fn slash_writes_land_at_the_m_epoch_deadline() {
     chain.assert_nothing_slashed_before_m();
     chain.assert_slashed();
     chain.assert_snapshot_pins_the_slash_families();
-}
-
-#[test]
-#[ignore = "B9: the §3.1 measurement; run with --release --ignored --nocapture"]
-fn slash_scan_bench() {
-    let chain = SlashedChain::build("slash-scan-bench", personas());
-    chain.assert_slashed();
-
-    // ---- the figures. The ordinary connects are the empty blocks between
-    // the first deadline and the second: the shard has closed, nothing
-    // settles, and no block in the range lists a body.
-    let m = chain.m;
-    let schedule = RULES.settlement_schedule();
-    let ordinary_from = usize::try_from(chain.first_deadline + 1).expect("fits");
-    let ordinary_to = usize::try_from(schedule.slash_deadline_height(shifted(1))).expect("fits");
-    let ordinary = mean(&chain.timings[ordinary_from..ordinary_to]);
-    eprintln!(
-        "slash_scan_bench: {} personas, {} blocks built in {:?} (M = {m}, N = {FAILURE_WINDOW_N}); shard 0 closed at {}",
-        chain.personas,
-        chain.slashing_height + 1,
-        chain.built,
-        chain.shard_closed
-    );
-    eprintln!(
-        "  ordinary connect (mean of heights {}..{}): judge {:?}, connect {:?}",
-        ordinary_from, ordinary_to, ordinary.judge, ordinary.connect
-    );
-    for e in shifted(0)..=m {
-        let height = schedule.slash_deadline_height(e);
-        let t = chain.timings[usize::try_from(height).expect("fits")];
-        let mark = if height == chain.slashing_height {
-            "  <- slashes"
-        } else {
-            ""
-        };
-        eprintln!(
-            "  deadline connect for epoch {e:>2} at height {height}: judge {:?}, connect {:?}{mark}",
-            t.judge, t.connect
-        );
-    }
-    let slashing = chain.timings[usize::try_from(chain.slashing_height).expect("fits")];
-    eprintln!(
-        "  slashing judge / ordinary judge = {:.2}",
-        slashing.judge.as_secs_f64() / ordinary.judge.as_secs_f64().max(f64::EPSILON)
-    );
 }
 
 #[path = "settlement_slash_tests.rs"]

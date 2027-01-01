@@ -96,9 +96,9 @@ shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
 # JSON with hex fields.
 serde_json = "1"
 hex = "0.4"
-# `test-util`: the write-stall tests pause time. A drain is spaced across
-# the stall bound, and a late poll finds the socket writable after the
-# bound has already run out.
+# `test-util`: the pause-limit and pace-line tests pause time. A requester
+# is read across the pause limit and the pace line, and a late poll finds
+# the socket writable after a deadline has already passed.
 tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "test-util"] }
 # `BA-T3`: the serve-one-response drift gate (`benches/serve_response_iai.rs`),
 # hardware-independent instruction counts gated per PR by `ci/benchmarks`.
