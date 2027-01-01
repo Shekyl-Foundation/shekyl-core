@@ -8,7 +8,7 @@
 //!
 //! The stake engine holds a [`Host`] and turns each message into one call.
 //! A user's ask gets an [`AskId`] here and is answered here, once. A save's
-//! write runs in a task ([`write`]) over the pending file's
+//! write runs in a task ([`write()`]) over the pending file's
 //! [`PendingSealStore`], and its [`SaveReport`] comes back as one more call.
 //! The save's cause is held only while that call runs: an ask whose save
 //! did not hold is answered with it, as a staking call is answered by its

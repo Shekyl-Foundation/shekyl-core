@@ -31,7 +31,8 @@ use super::actor::StakeEngine;
 use super::bond::{AssembleBond, AssembledBondPost};
 #[cfg(test)]
 use super::claim::AssembleEmissionClaimKeyed;
-use super::claim::{AssembleEmissionClaim, AssembledEmissionClaim};
+#[cfg(test)]
+use super::claim::AssembledEmissionClaim;
 use super::open_stake::{
     CancelStake, ConfirmStake, OpenStakeError, PauseGather, RequestStake, ResumeStake, ScanSwept,
     StakeProgress, StopPersona, WithdrawPlan,
@@ -445,20 +446,8 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Assemble the full, broadcast-ready emission-claim transaction
-    /// ([`AssembleEmissionClaim`]) — the emission sibling of the bond
-    /// assembly path. Return-bytes-only: broadcast timing is the cadence
-    /// driver's epoch-claim leg (through the `claim_dispatch` seam),
-    /// outside this builder.
-    pub(crate) async fn assemble_emission_claim(
-        &self,
-        msg: AssembleEmissionClaim,
-    ) -> Result<AssembledEmissionClaim, StakeEngineError> {
-        self.actor.ask(msg).await.map_err(collapse_send_error)
-    }
-
-    /// [`Self::assemble_emission_claim`] built under the test's key
-    /// ([`AssembleEmissionClaimKeyed`]).
+    /// An emission claim ([`AssembleEmissionClaim`]) built under the test's
+    /// key ([`AssembleEmissionClaimKeyed`]).
     #[cfg(test)]
     pub(crate) async fn assemble_keyed_emission_claim(
         &self,
@@ -635,7 +624,7 @@ impl StakeEngineHandle {
 /// live transient. **Reversion clause:** if a caller sends without waiting or
 /// an ask-timeout arrives, that arm becomes reachable and must split into its own
 /// *retryable* `StakeEngineError` variant rather than collapse here.
-fn collapse_send_error<M>(err: SendError<M, StakeEngineError>) -> StakeEngineError {
+pub(crate) fn collapse_send_error<M>(err: SendError<M, StakeEngineError>) -> StakeEngineError {
     match err {
         SendError::HandlerError(e) => e,
         SendError::ActorNotRunning(_)

@@ -374,7 +374,7 @@ mod end_to_end {
                 &syncing,
                 PSlot::from_raw(0),
                 ClaimAssemblyContext {
-                    stake: &stake,
+                    stake: &stake.actor,
                     tree: &tree,
                     pruning_landed: &pruned,
                     funding_records: &funding_records,
@@ -409,7 +409,7 @@ mod end_to_end {
                 &ClaimSourceDaemon::synced(Arc::new(source_json(&source))),
                 PSlot::from_raw(0),
                 ClaimAssemblyContext {
-                    stake: &stake,
+                    stake: &stake.actor,
                     tree: &tree,
                     pruning_landed: &pruned,
                     funding_records: &[],
@@ -445,7 +445,7 @@ mod end_to_end {
             &rpc,
             PSlot::from_raw(0),
             ClaimAssemblyContext {
-                stake: &stake,
+                stake: &stake.actor,
                 tree: &tree,
                 pruning_landed: &pruned,
                 funding_records: &funding_records,

@@ -40,7 +40,7 @@
 //!    paths against ONE reference snapshot, zipped into the witness
 //!    ([`ClaimInputs::with_paths`](super::backing_set::ClaimInputs::with_paths),
 //!    the sole `ClaimOperands` mint).
-//! 6. **Hand off** ([`StakeEngineHandle::assemble_emission_claim`]) — signing
+//! 6. **Hand off** ([`AssembleEmissionClaim`] to the stake actor) — signing
 //!    stays inside the actor (CB-2); the reply is returned to the caller
 //!    unbroadcast (CB-3: dispatch is the `claim_dispatch` seam, driven by
 //!    the cadence epoch-claim leg — not this builder).
@@ -88,9 +88,7 @@ use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::p_lane_fee::{p_lane_estimates, PLaneLeg, PLaneShape};
 use super::prpc::WalletChainReader;
 use super::signing_assembly::{membership_path_from, tree_context_from};
-use super::stake_engine::{
-    AssembleEmissionClaim, AssembledEmissionClaim, StakeEngineError, StakeEngineHandle,
-};
+use super::stake_engine::{AssembleEmissionClaim, AssembledEmissionClaim, StakeEngineError};
 use super::traits::FeeEstimates;
 use super::tx_fee_model::InputCount;
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
@@ -167,7 +165,7 @@ pub(crate) enum ClaimOrchestrationError {
 /// set). Bundled so the pipeline's signature names the flow's inputs once.
 pub(crate) struct ClaimAssemblyContext<'a> {
     /// The stake actor — assembly and signing stay inside it (CB-2).
-    pub stake: &'a StakeEngineHandle,
+    pub stake: &'a kameo::actor::ActorRef<super::stake_engine::StakeEngine>,
     /// The curve-tree actor — reference root and membership paths.
     pub tree: &'a CurveTreeHandle,
     /// SP-R0 sequencing witness, threaded to the designation (see module
@@ -516,13 +514,14 @@ async fn build_claim(
     // 6. Hand the sealed operands to the actor (CB-2: derivation, proving,
     //    and signing stay inside it) and return the reply unbroadcast.
     ctx.stake
-        .assemble_emission_claim(AssembleEmissionClaim {
+        .ask(AssembleEmissionClaim {
             p_slot,
             operands,
             tree_ctx,
             estimates,
         })
         .await
+        .map_err(super::stake_engine::collapse_send_error)
         .map_err(|e| -> ClaimOrchestrationError {
             if matches!(
                 &e,

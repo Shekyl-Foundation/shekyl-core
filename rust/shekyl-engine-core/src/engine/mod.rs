@@ -308,6 +308,8 @@ pub mod message_signing;
 pub mod network;
 pub mod output_selector;
 pub(crate) mod owner_home;
+// A claim round, as the stake lifecycle's owner runs it.
+mod owner_claim;
 pub(crate) mod ownership;
 pub(crate) mod prover_owner;
 // The `P` lane's fees: one tier's rate on a transaction's own weight and each
@@ -349,12 +351,6 @@ mod selector_replay;
 pub(crate) mod sign_bridge;
 pub mod signer;
 pub(crate) mod signing_assembly;
-#[cfg(test)]
-#[expect(
-    dead_code,
-    unused_imports,
-    reason = "the stake engine hosts the owner in a later commit of this change"
-)]
 mod stake_lifecycle;
 pub mod sync;
 // The archival staking actor (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2): owns the

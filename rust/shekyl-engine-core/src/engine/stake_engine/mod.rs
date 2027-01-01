@@ -128,7 +128,7 @@ pub(crate) use bond::AssembledBondPost;
 #[cfg(test)]
 pub(crate) use claim::AssembleEmissionClaimKeyed;
 pub(crate) use claim::{AssembleEmissionClaim, AssembledEmissionClaim};
-pub(crate) use handle::StakeEngineHandle;
+pub(crate) use handle::{collapse_send_error, StakeEngineHandle};
 pub(crate) use helpers::{
     construct_hedged_vouts, prepare_funding_inputs, split_across_minimum_outputs, ConstructedVouts,
     UniformSpend,
@@ -144,25 +144,19 @@ pub use open_stake::{GatherWait, OpenStakeError};
 #[cfg(all(feature = "test-helpers", not(test)))]
 pub(crate) use helpers::derive_funding_key_image;
 
-// These two have no *code* consumer outside this module: they are the paths
-// five engine doc comments link to (`lib.rs`, `engine/mod.rs`, `lifecycle.rs`,
-// `pscan/start.rs`, `bond_assembly.rs`), and `unused_imports` does not count
-// intra-doc links. `expect` rather than `allow` so the exemption retires
-// itself: the day either name gains a real caller the attribute becomes an
-// unfulfilled expectation and fails the build until someone deletes it.
-// The `cfg_attr` is load-bearing: the in-tree suite reaches this module with
-// `use super::*`, and a glob import marks every re-export used, so `cfg(test)`
-// compilations can never report either name. Stating the exemption for
+// The claim orchestrator asks the stake actor for its claim.
+pub(crate) use actor::StakeEngine;
+
+// `derive_p_source_secrets_bundle` has no *code* consumer outside this
+// module: it is a path engine doc comments link to, and `unused_imports`
+// does not count intra-doc links. `expect` rather than `allow` so the
+// exemption retires itself: the day it gains a real caller the attribute
+// becomes an unfulfilled expectation and fails the build until someone
+// deletes it. The `cfg_attr` is load-bearing: the in-tree suite reaches this
+// module with `use super::*`, and a glob import marks every re-export used,
+// so `cfg(test)` compilations can never report it. Stating the exemption for
 // `not(test)` only keeps it exactly as wide as the target that can actually
 // observe it.
-#[cfg_attr(
-    not(test),
-    expect(
-        unused_imports,
-        reason = "rustdoc intra-doc link target; no code consumer outside this module"
-    )
-)]
-pub(crate) use actor::StakeEngine;
 #[cfg_attr(
     not(test),
     expect(

@@ -380,7 +380,7 @@ where
             claim_rpc,
             p_slot,
             ClaimAssemblyContext {
-                stake: &stake,
+                stake: &stake.actor,
                 tree: &curve_tree,
                 pruning_landed,
                 funding_records,

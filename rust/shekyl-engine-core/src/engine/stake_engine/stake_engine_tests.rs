@@ -1508,16 +1508,18 @@ mod emission_claim_assembly {
         } = &shape;
         let (tree_root, depth) = (tree_ctx.tree_root, tree_ctx.tree_depth);
 
-        let reply = handle
-            .assemble_emission_claim(AssembleEmissionClaim {
+        let reply = assemble_claim(
+            &handle,
+            AssembleEmissionClaim {
                 p_slot: PSlot::from_raw(0),
                 operands: shape.operands(),
                 tree_ctx: tree_ctx.clone(),
                 // Priced at the lowest rate, on the claim's own weight.
                 estimates: DifferentialShape::estimates(),
-            })
-            .await
-            .expect("emission-claim assembly completes end-to-end");
+            },
+        )
+        .await
+        .expect("emission-claim assembly completes end-to-end");
 
         assert!(reply.total_reward > 0, "fixture epochs carry a real reward");
         assert_eq!(reply.claimed_epochs, vec![4, 5]);
@@ -1700,7 +1702,7 @@ mod emission_claim_assembly {
                 tree_ctx: shape.tree_ctx.clone(),
                 estimates: DifferentialShape::estimates(),
             };
-            async move { handle.assemble_emission_claim(message).await }
+            async move { assemble_claim(&handle, message).await }
         });
         // The claim's backing proof waits behind the first hold.
         queued(1).await;
@@ -1958,12 +1960,10 @@ mod emission_claim_assembly {
     async fn one_claim_assembled_twice_draws_two_keys() {
         let handle = spawn_over(&[0], &[], None);
         let shape = DifferentialShape::build();
-        let first = handle
-            .assemble_emission_claim(differential_claim(&shape))
+        let first = assemble_claim(&handle, differential_claim(&shape))
             .await
             .expect("the first assembly completes");
-        let second = handle
-            .assemble_emission_claim(differential_claim(&shape))
+        let second = assemble_claim(&handle, differential_claim(&shape))
             .await
             .expect("the second assembly completes");
 
@@ -2822,4 +2822,17 @@ mod bond_post_weight {
         );
         drop(release);
     }
+}
+
+/// Ask the stake actor for an emission claim, as the claim's round does
+/// (`claim_orchestrator::build_claim`).
+async fn assemble_claim(
+    handle: &StakeEngineHandle,
+    claim: AssembleEmissionClaim,
+) -> Result<AssembledEmissionClaim, StakeEngineError> {
+    handle
+        .actor
+        .ask(claim)
+        .await
+        .map_err(super::collapse_send_error)
 }
