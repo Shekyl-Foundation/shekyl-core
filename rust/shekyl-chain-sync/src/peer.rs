@@ -954,6 +954,11 @@ pub(crate) struct Peer<K> {
     pub direction: crate::Direction,
     pub claim: Option<PeerClaim>,
     /// The highest block this peer has named.
+    ///
+    /// [`Self::raise_frontier`] moves it forward, and an equal height
+    /// replaces the hash. A header run that joins `T` records its own
+    /// proven tip instead: that tip is the run's served prefix, not a
+    /// height to compare with an announce.
     pub frontier: Option<(BlockHeight, BlockHash)>,
     /// Whether this session may be drawn to extend `H*`.
     pub draw: HeaderDraw,
@@ -993,6 +998,18 @@ pub(crate) struct Peer<K> {
 }
 
 impl<K> Peer<K> {
+    /// Move the served frontier to `(height, hash)` when `height` is at
+    /// least the one recorded. An equal height replaces the hash: the
+    /// peer named this block, and a body fetch covers it.
+    pub(crate) fn raise_frontier(&mut self, height: BlockHeight, hash: BlockHash) {
+        let higher = self
+            .frontier
+            .is_none_or(|(have, _)| height.to_raw() >= have.to_raw());
+        if higher {
+            self.frontier = Some((height, hash));
+        }
+    }
+
     pub(crate) fn open(
         transit: Duration,
         direction: crate::Direction,
