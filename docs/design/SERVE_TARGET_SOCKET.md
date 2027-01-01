@@ -30,6 +30,9 @@ pause of a whole fetch was 81.57 s. On those figures Rick ruled
 `SH-15` on 2026-12-28: `P` = `A` = 120 s, the fetch client's own bound
 is `P`, and `P` is an Assumption whose probe is the alpha.14 testnet's
 cut counters (§5.5). The cutover is built first, then `SH-15` (§10).
+The cutover and `SH-14` are merged. `SH-15` is built (2027-01-01, §5.5
+"As built"); its acceptance run, with the rule live, is still to run
+(§10 item 5).
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -131,8 +134,8 @@ its proposals:
 | `SH-8` — PROPOSED | A stale socket is replaced; a live one refuses the start; nothing else in the directory is touched | §4.5 |
 | `SH-9` — PROPOSED | No fallback. A start carries the refusal its layer already has: no runtime directory, `PortLinePath`'s constructor, or `OwnerSocketRefusal`. Tor's reply stays a publish error | §4.6 |
 | `SH-10` — PROPOSED | The host publishes through the Tor it launched: the driver's `Forward`, sent on that incarnation's asker | §4.7 |
-| `SH-11` — PROPOSED; its buffer RULED (`SH-Q4`) | The stall rule is unchanged; `SEND_BUFFER_BYTES` is the effective buffer; the assertion and the tests are restated | §5 |
-| `SH-15` — RULED (Rick, 2026-12-28) | The holder cuts a requester that is not progressing: the response stays ahead of a line that reaches the whole shard at 600 s after a 120 s start allowance (the pace), and no bytes accepted for `P` = 120 s ends the connection (the pause), which replaces the 30 s stall bound; the fetch client's bound is `P` | §5.5 |
+| `SH-11` — PROPOSED; its buffer RULED (`SH-Q4`) | The stall rule is unchanged (until `SH-15` replaced it); `SEND_BUFFER_BYTES` is the effective buffer; the assertion and the tests are restated | §5 |
+| `SH-15` — RULED (Rick, 2026-12-28) | The holder cuts a requester that is not progressing: the response stays ahead of a line that reaches the whole shard at 600 s after a 120 s start allowance (the pace), and no bytes accepted for `P` = 120 s ends the connection (the pause), which replaces the 30 s stall bound; the fetch client's bound is `P`. Built 2027-01-01 | §5.5 |
 | `SH-12` — RULED (`SH-Q1`(a)) and recorded | The hard invariants are one numbered list in `ARCHIVAL_CHALLENGE_MECHANISM.md` §9.6.1 | §6 |
 | `SH-13` — PROPOSED; its crate RULED (`SH-Q5`, amended 2026-12-25) | The socket helpers move to a new small crate for the owner-only socket; the pipe's helpers stay in `shekyl-win-sec` | §4.8 |
 | `SH-14` — RULED (`SH-Q2`); verified on Windows, closed (Rick, 2026-12-25) | On Windows the host accepts a connection only when its other end belongs to the Tor the host launched, and closes any other before reading | §4.2 |
@@ -395,8 +398,10 @@ Rick.
    one is ruled and built.
 6. **Windows serving is not held** (Rick, 2026-12-24, on the review of
    requester progress; it amends this item's "held until requester
-   progress is built"). It serves over TCP with the 30 s stall rule
-   unchanged until requester progress is built. That round does not
+   progress is built"). It serves over TCP with the same write rule as
+   Unix, the 30 s stall rule until `SH-15` replaced it with the pause
+   limit and pace line (§5.5), until requester progress is built. That
+   round does not
    gate alpha.14, and no Windows limit goes in alpha.14's release notes
    (Rick, 2026-12-26, `REQUESTER_PROGRESS.md` `RQP-Q3`).
 
@@ -426,7 +431,8 @@ and the floor BA-T62 states (`REQUESTER_PROGRESS.md` §6 and §8 item 1).
   holds the record's lock across its table read, so one admission
   finishes before the next begins and the accept loop waits for that
   one read. A connection that fails the check is closed with nothing
-  read and nothing written, is not counted, and does not take a slot.
+  read and nothing written, is not counted, and does not take a slot
+  (refused connections stay uncounted: Rick, 2027-01-01).
   A lookup that fails is counted as an accept error, which raises the
   listener's alarm. The send buffer is installed on the accept loop
   after admission, before the connection's task serves.
@@ -477,9 +483,10 @@ What the results fix:
   target**, on any system. Only a connection arriving at the endpoint
   is. The persona's reachability check (§4.1) is that evidence at run
   time, and the pre-flight's FreeBSD item is a fetch, not a reply.
-- **Over TCP loopback a Windows serving host cuts a requester reading
+- **Over TCP loopback a Windows serving host cut a requester reading
   at 5,000 bytes a second** (213.8 s without room against the 30 s stall
-  bound). The frame's item 7 asks for a test on each system that such a
+  bound, the rule `SH-15` replaced; §5.5 gives the cut times under its
+  rule). The frame's item 7 asks for a test on each system that such a
   reader is never cut; over TCP loopback against a peer that sets
   nothing, as Tor sets nothing, that test cannot pass on Windows (§5.4).
   Requester progress is what lets the test be written there; until
@@ -726,15 +733,15 @@ that uses them today does. The endpoint binds once at start.
 
 ## 5. The stall rule over the Unix socket — `SH-11`, PROPOSED
 
-### 5.1 The rule is unchanged
+### 5.1 The rule is unchanged by the socket
 
-`WRITE_STALL_TIMEOUT` stays 30 s. `WRITE_TIMEOUT` stays 600 s. `SH-15`
-replaces the 30 s bound (§5.5, RULED 2026-12-28); until it is built,
-this one stands. The
+The Unix socket changed no write rule. `WRITE_TIMEOUT` stays 600 s.
+`SH-15` replaced the 30 s `WRITE_STALL_TIMEOUT` with the pause limit
+and the pace line (§5.5, built 2027-01-01). The
 slowest pace this buffer is sized for stays 5,000 bytes a second, a
 whole shard in 600 s (§5.2). That pace was measured against a lab peer
-reading the socket directly. What the stall rule serves through Tor is
-the floor in `REQUESTER_PROGRESS.md` §8 item 1.
+reading the socket directly. What the rule serves through Tor is the
+floor in `REQUESTER_PROGRESS.md` §8 item 1, and §5.5's cut times.
 
 ### 5.2 The send buffer, and the assertion — RULED (`SH-Q4`, amended 2026-12-27)
 
@@ -774,7 +781,8 @@ listener calls `install_listener_send_buffer`, which passes
 today multiplies by `SEND_BUFFER_KERNEL_SCALE` (131,072 on Linux,
 against 150,000). The cutover's assertion is on the effective size:
 `SEND_BUFFER_BYTES ≤ pace × WRITE_STALL_TIMEOUT`, 16,384 against
-150,000. The assertion's message and the "slowest pace this
+150,000; `SH-15` made it `pace × PAUSE_LIMIT`, 16,384 against 600,000.
+The assertion's message and the "slowest pace this
 buffer is sized for" wording follow the selected size (§10 item 3). A
 test reads `SO_SNDBUF` back after binding and fails above
 `SEND_BUFFER_BYTES`.
@@ -833,12 +841,16 @@ applies where the target is a Unix socket and is deleted there.
 ### 5.4 The tests
 
 - **The slowest-pace test, on each system.** Today's test
-  (`a_requester_at_the_slowest_pace_is_seen_to_read_inside_the_stall_bound`)
-  keeps its shape: no clock, a requester that takes one stall bound's
-  bytes at a time through the whole body, and the endpoint seen to read
+  (`a_requester_at_the_slowest_pace_is_seen_to_read_inside_the_pause_limit`,
+  named for the stall bound until `SH-15`) keeps its shape: no clock, a
+  requester that takes one bound's bytes at a time through the whole body, and the endpoint seen to read
   after each. On Unix it connects through the Unix socket and sets
   nothing on the requester's end, because there is nothing there to set.
-  Its red edit is dropping the per-connection send buffer.
+  Its red edit was dropping the per-connection send buffer. Under
+  `SH-15`'s pause limit that edit passes: the slowest pace reads
+  600,000 bytes in the limit, and the kernel's own buffer reports room
+  well inside that (run 2027-01-01). The buffer's size is held by its
+  assertion and by the test that reads it back from an accepted socket.
 - **Where each runs.** Linux runs it in CI. On Windows the target is
   TCP loopback, and a requester that sets nothing on its end, as the
   Unix test's does and as Tor does, is cut there, so the Windows form
@@ -870,13 +882,45 @@ applies where the target is a Unix socket and is deleted there.
   each request's fresh nonce.
 - **The start failures.** One test for each row of §4.6's table.
 
-### 5.5 `SH-15` — RULED (Rick, 2026-12-28): the holder cuts a requester that is not progressing
+### 5.5 `SH-15` — RULED (Rick, 2026-12-28), built 2027-01-01: the holder cuts a requester that is not progressing
 
 Rick proposed this rule on 2026-12-27, on `BA-T64`'s result, and ruled
 it on 2026-12-28, on `BA-T65`'s figures: `P` = 120 s, `A` = 120 s, and
 the fetch client's `body_stall` = `P`. The 30 s
 stall bound reads the kernel's report of room, and through Tor that
 report follows the holder's Tor and its circuit, not only the requester.
+
+**As built** (2027-01-01, `shekyl-p-serve`'s `serve.rs`):
+
+- `PAUSE_LIMIT` is `P` and `START_ALLOWANCE` is `A`; `WRITE_STALL_TIMEOUT`
+  and `StallBound` are deleted. Two compile-time assertions hold
+  `A` ≥ `P` and `A` < `WRITE_TIMEOUT`.
+- Each write of the response waits until the earlier of its start plus
+  `P` and the instant the line reaches the bytes accepted so far. A
+  write that is still waiting then ends the connection: a **slow** cut
+  when the line came first, a **pause** cut otherwise, a tie included.
+  The line is counted from the response's first write, over every byte
+  of the response, and never cuts at or after 600 s, where the
+  whole-response bound ends it.
+- The endpoint counts the two apart (`pause_cut_count`,
+  `slow_cut_count`), and the staking read's `serving_cuts` carries
+  `pause`, `slow` and `overrun`; the `stall` key is gone with no alias
+  (`wallet_rpc.yaml` 0.70.0). Neither raises an alarm.
+- The fetch client's `Timeouts::DEFAULT.body_stall` is 120 s, and
+  `shekyl-p-fetch`'s `against_serve.rs` holds it equal to
+  `PAUSE_LIMIT`. The chain forge's loopback producer keeps its own 30 s
+  gap: it reads a loopback rig, not a holder.
+- The send buffer's assertion is `SEND_BUFFER_BYTES ≤ 5,000 ×
+  PAUSE_LIMIT`, 16,384 against 600,000.
+- The tests (`serve_pace_tests.rs`, on a paused clock): a requester
+  that stops reading is cut at `P`; one reading 3,000 bytes a second is
+  cut where the line reaches it; a pause of 119 s inside the allowance,
+  and two such pauses with bytes between them, are served whole; and a
+  requester reading exactly 5,000 bytes a second, the line's edge, is
+  ended by the whole-response bound. Read in one-second bursts, that
+  same requester is cut slow at about 597 s: at 5,000 bytes a second it
+  sits on the line, and which bound ends it depends on where the line
+  falls between its reads. Either way it never finishes.
 
 **What the stall bound does today** (Rick, 2026-12-27):
 
@@ -908,7 +952,9 @@ accepted for the response, counted from the response's first write:
    line's pace, is cut at `t = A × S / (S − r × (600 − A))`.
    **RULED: `A` = `P` = 120 s.** A fetch at 3,000 bytes a second is
    then cut at 230.8 s and one at 4,000 at 333.3 s; one at 5,000 reaches
-   the line at 600 s, where the whole-response rule ends it.
+   the line at 600 s, where the whole-response rule ends it. These are
+   the ideal times, with no lead; "The lead" below gives the measured
+   ones.
 2. **Pause.** No bytes accepted for `P` seconds ends the connection.
    `P` replaces the 30 s stall bound. It is derived, not picked: the
    longest pause of an honest fetch that finished, plus a stated
@@ -946,13 +992,13 @@ longer.
 | --- | --- | --- |
 | Its circuit torn down | until its Tor closes the stream | the same |
 | Stops reading, circuit up | the time to fill the socket, then 30 s | `P` (120 s) at most, less when the line reaches its accepted bytes first |
-| Reads below the line's pace, never 30 s without room | 600 s (`BA-T64` at 5,000) | cut when it falls behind the line: at 230.8 s for 3,000 bytes a second, 333.3 s for 4,000 |
+| Reads below the line's pace, never 30 s without room | 600 s (`BA-T64` at 5,000) | cut when it falls behind the line: with no lead at 230.8 s for 3,000 bytes a second and 333.3 s for 4,000; through Tor at 5,000 bytes a second of link on the Unix socket at 16,384, 366.4 to 463.4 s (replayed, "The lead"); on Windows over TCP the lead carries it past the line (below) |
 | Reads just above 5,000 bytes a second | 600 s | 600 s |
 
 **What follows from it.**
 
-- **The fetch client's own bound.** The client gives up on a holder
-  that sends nothing for 30 s (`Timeouts::body_stall`, which mirrors
+- **The fetch client's own bound.** The client gave up on a holder
+  that sent nothing for 30 s (`Timeouts::body_stall`, which mirrored
   `WRITE_STALL_TIMEOUT`). If `P` is longer, that bound has to move with
   it, or the client cuts the pauses the holder now allows. `BA-T65`
   ran its requesters with that bound raised to the whole body's, so
@@ -962,38 +1008,59 @@ longer.
   figure: Tor buffers a circuit, and two fetches waited 24 to 25 s at
   the client while the holder's socket never waited 6 s. **RULED (Rick,
   2026-12-28): the client's `body_stall` is `P`,** above every client
-  gap measured, and one test ties the two, where today "mirrors" is a
-  comment (§10 item 5).
+  gap measured, and one test ties the two, where "mirrors" was a
+  comment (§10 item 5). Built.
 - **A longer bound than 30 s.** §9 rejects a longer stall bound,
   because it fits a timer to one system's window policy and lengthens
   what a silent connection costs. `P` is not fitted to a window policy:
   it comes from pauses measured through Tor on the transport the
   cutover serves over. At 120 s, a silent connection
-  costs up to 120 s where it costs 30 s today, unless the line ends it
+  costs up to 120 s where it cost 30 s, unless the line ends it
   first.
 - **Requester progress.** `REQUESTER_PROGRESS.md` would have the
   requester acknowledge what it reads, and its stall rule (`RQP-4`)
   reads acknowledgements where this rule reads accepted bytes. This
   rule needs no change on the wire and does not wait for that round.
-- **Windows.** Both parts read bytes accepted. On Windows over TCP the
-  bytes accepted run ahead of what the requester has read. `BA-T66`
-  measured how far, through Tor at 5,000 bytes a second: 315,153 to
-  347,025 bytes at 16,384 and up to 502,964 at 65,536 were written and
-  not delivered when the client's 600 s bound ended each fetch, about
-  65 to 105 s of that link. So on Windows the pace line reads a
-  requester as further along than it is, by about that much, and the
-  16,384 holder counted every one of those fetches whole.
+- **The lead, on both transports.** Both parts read bytes accepted,
+  and on both transports the bytes accepted run ahead of what the
+  requester has read: the holder's Tor reads ahead of its circuit, and
+  over TCP the kernel accepts far past the size asked. `SH-15` was
+  replayed over every write of `BA-T64` and `BA-T66`
+  ([`serve_pace_sh15_replay_20270101.md`](../benchmarks/serve_pace_sh15_replay_20270101.md)).
+  A link's rate includes Tor's cells: at 5,000 bytes a second of link,
+  `BA-T64`'s requesters read 3,685 to 4,382 bytes a second of response.
+  - **Unix socket, 16,384.** When the 600 s bound ended `BA-T64`'s
+    fetches at 5,000, 107,332 to 182,636 bytes had been accepted and
+    not read. Replayed, `SH-15` cuts all eleven slow at 366.4 to
+    463.4 s (median 426.7 s), where the 30 s rule held each slot to
+    600 s; at 32,768, ten at 376.9 to 471.3 s. At 7,000 every fetch the
+    30 s rule left whole is whole, at 458.2 to 491.4 s.
+  - **Windows over TCP, 16,384.** 315,153 to 347,025 bytes were written
+    and not delivered when the client's 600 s bound ended each
+    `BA-T66` fetch at 5,000, and up to 502,964 at 65,536: about 65 to
+    105 s of that link. With that lead the holder's bytes accepted reach
+    the whole response before the line does: replayed, all twelve at
+    16,384 are whole at the holder at 573.4 to 586.3 s, and no requester
+    finished. At 65,536, ten are whole at the holder and two are cut
+    slow, at 539.4 and 560.4 s. At 7,000 and unshaped every fetch is
+    whole.
+  - So on Windows the pace line reads a requester as further along than
+    it is, and a requester at 5,000 bytes a second of link keeps its
+    slot and is counted served without finishing; on the Unix socket
+    the same requester is cut slow about three minutes earlier than the
+    30 s rule let it run. No replayed connection met a pause cut.
 
 **What a holder's count of whole responses reaches** (Rick,
 2026-12-28: confirm that no credit or record a holder earns reads it).
-Read from the code at `dev` `0bca891232`. The count is
+Read from the code at `dev` `0bca891232`, and again at `fe1c2ba735`
+for `SH-15`. The count is
 `ServeCounterReader::served_count`, moved by `record_served` once the
 receipt envelope is written: bytes accepted, which on Windows are not
 bytes delivered (the bullet above). It is held in memory for the
 session and is not persisted. Outside tests and benches its one reader
 is the serving task's health probe, through `ServeCounters::read`,
 where `serve_health::apply` names it as not a cause and raises nothing
-on it. The wire's `serving_cuts` carries the two cut totals and not
+on it. The wire's `serving_cuts` carries the three cut totals and not
 this count. No credit reads it. A holder's credit for an epoch is its
 settlement rows whose outcome is Served (`Transition::gather`, in
 `shekyl-chain-rules`' `archival/close.rs`), and a row counts the
@@ -1007,8 +1074,9 @@ never finished files no pass. The daemon's `served_count` in
 count. One plan reads the holder's count: `ARCHIVAL_BOND_SIZING.md`'s
 prediction for the alpha.14 market test, which estimates organic
 fetches from its increase. It is a measurement, not a credit or a
-record, and on Windows the count includes responses no requester
-finished.
+record, and it includes responses no requester finished: on Windows
+by the lead above, and on the Unix socket by the smaller lead of the
+holder's Tor.
 
 ---
 
@@ -1264,7 +1332,9 @@ All ruled by Rick on 2026-12-23, on the pull request.
    and closes any other before reading, on the conditions of §4.2. It
    gates alpha.14. Built (§4.2, "`SH-14`, as built").
 5. `SH-15`, in its own pull request after `SH-14`'s (Rick,
-   2026-12-28), on these conditions. It gates alpha.14.
+   2026-12-28), on these conditions. It gates alpha.14. Built (§5.5,
+   "As built"); its acceptance run is still to run, and its arms and
+   bar are still to be set.
    - it has its own acceptance run, with the rule live (Rick,
      2026-12-28);
    - one test ties the fetch client's `body_stall` to the holder's `P`;
