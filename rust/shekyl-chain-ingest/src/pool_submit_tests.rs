@@ -245,7 +245,8 @@ async fn closed_shards_lane(
             .max()
             .expect("two shards closed"),
         2,
-    );
+    )
+    .expect("the join window fits in an epoch");
     mine_to(&mut scenario, &mut mined, connecting).await;
     let floor = scenario.connecting_relay_floor().await;
     (scenario, mined, shards, connecting, floor, rules)
