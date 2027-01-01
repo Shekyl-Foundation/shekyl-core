@@ -1961,3 +1961,447 @@ clearnet apart (is the pace worth what it costs; can it be done better),
 with what the clearnet reading says about the stem carrier. Keeping or
 removing the pace and the carrier is Rick's ruling: the record
 recommends, and no code changes.
+
+**Read 2027-01-01: the results of (a) to (d).** The reading as registered
+and amended above. What was added after any figure of it was read is
+marked **not registered**.
+
+**The runs.** `clearnet_read.py` ran on each measuring host, nice 10,
+reading only that host's kept data. It wrote reduced tables naming a link
+by a local index, and those tables are all that left the host. Each
+host's tables are in `<role>/clearnet/`. The halves are in
+`halves/three_hosts_clearnet.tsv` and `halves/floor_alone_clearnet.tsv`,
+written by `shekyl-dev` `scripts/texture/clearnet_halves.py`.
+
+- **15:42Z** (`shekyl-dev` `7fe2a168`) and **15:57Z**
+  (`6817cf11`): stopped after the joins were read, before any figure of
+  (a) to (d). Two definitions were fixed in the reducer then:
+  - The first run took nearly every broadcast as disagreeing. It had
+    checked the sender's own batch, which does not carry what the sender
+    sent, and it had checked a peer id's first batch in its run, which
+    has no earlier batch to count from. The sender's batch is now neither
+    a leaving nor checked, and a first batch is unknown, not disagreeing
+    (`6817cf11`).
+  - The second run left long sessions unmatched (0.3 to 0.7 million cells
+    a host), and 30 % of arrivals had no burst. The node log runs past
+    the capture, so the tap is now read only between the capture's first
+    and last packet (`d915f190`).
+- **16:07Z** (`d915f190`): the figures below. The sessions in the steps
+  are the matcher's own: `outside` 11,654, `inside-1` 2,944, `inside-2`
+  2,954, the floor device 2,959.
+  - `inside-1`'s count includes its run 0, whose 3 sessions run into the
+    steps.
+  - The floor device's run 0, one session of 3 cells before the
+    capture, is outside them.
+  - Matched cells agree with the matcher's to within 3 a host (the
+    clip).
+- **16:28Z** (`5901ddad`) and **16:36Z** (`bc3610e3`), on the three
+  x86 hosts. Every figure of the 16:07Z run was written again byte for
+  byte, with two additions:
+  - each picker's own best (amendment 1 asks for all three pickers; the
+    16:07Z run gave only the best over the three);
+  - counts of how much of each broadcast the truth covers (**not
+    registered**).
+
+  On the floor device the 16:28Z run was stopped at 16:34Z. Another
+  lane had claimed the device quiet in the same minute, so the floor
+  device's tables are the 16:07Z run's: they have no per-picker rows and
+  no coverage counts.
+
+The reducer's tests and their red edits, each run red, are listed in
+`test_clearnet_read.py` and `test_clearnet_halves.py`.
+
+**Joins, per host** (load steps only; the `start` rows hold no arrival).
+
+| | `outside` | `inside-1` | `inside-2` | floor |
+|---|---:|---:|---:|---:|
+| sessions matched / ambiguous / unmatched | 11,621 / 1 / 32 | 2,842 / 5 / 97 | 2,847 / 2 / 105 | 2,861 / 3 / 95 |
+| arrivals that left as a stem / a broadcast | 1,715 / 3,261 | 1,909 / 3,100 | 1,862 / 3,146 | 1,871 / 3,153 |
+| admitted arrivals not joined to a received message | 1,350 | 1,346 | 1,372 | 1,412 |
+| stems not joined to a sent message | 14 | 37 | 22 | 41 |
+| arrivals on Tor / on a clearnet link / on no link | 2,915 / 2,057 / 4 | 3,294 / 1,715 / 0 | 3,355 / 1,653 / 0 | 3,377 / 1,647 / 0 |
+| arrivals with no burst (gap 0.1 s) | 11 | 11 | 13 | 22 |
+| batches agreeing with the queue | 94.2 % | 92.2 % | 93.2 % | 92.6 % |
+| broadcasts with a disagreeing batch | 1,955 | 2,307 | 2,334 | 2,370 |
+| the same, batches within 30 s of the queue only | 1,948 | 2,299 | 2,327 | not counted |
+| first batches within 30 s of the queue on a mapped peer id | 85.2 % of 56,167 | 96.4 % of 52,980 | 96.4 % of 54,358 | not counted |
+| arrivals from an unpaced measuring node / on a shared address | 0 / 2,057 | 636 / 0 | 352 / 0 | 458 / 0 |
+
+- **Not joined.** About a fifth of the admitted arrivals on every host
+  (1,346 to 1,412) found no received `tx_relay` message within 2 s
+  before to 10 ms after the line. About a quarter of the arrivals of
+  known transactions found none either (14,187 to 14,776). Why has not
+  been read. Both are out of (b).
+- **Broadcast truth.** Per batch, 92 to 94 % agree. A broadcast has
+  about 17 first batches within 30 s, so 60 to 75 % of broadcasts have at
+  least one that disagrees. Bounding the check to 30 s changes that by
+  under ten a host. The `_agreeing` rows therefore hold a quarter (the
+  inside hosts and the floor device) to two fifths (`outside`) of the
+  broadcasts.
+  - The registered truth takes every peer id's first batch after the
+    queue line, however late. That is why every broadcast has a left-out
+    peer (**not registered**, counts only). Within 30 s, where a
+    candidate can be read, 96 % of first batches on the inside hosts are
+    on mapped peer ids, and 85 % on `outside`, whose peers churn most
+    (11,621 sessions).
+  - A sent burst on a left-out peer's link that carries the transaction
+    counts as not holding it. So the broadcast rows' hits and chance are
+    lower limits, and most so on `outside`.
+- **`outside`'s clearnet arrivals** are all from the shared address,
+  which the inside hosts and the load hosts share. So they are not split
+  by the sender's build.
+
+**(a) Type.** On a clearnet link the pace hides no type.
+
+- **AUC.** In every host, build and load step, a transaction is told
+  from a block announcement, a one-cell block message and sync at an AUC
+  distance of 0.497 to 0.5, sent and received, at the watcher's best gap.
+  That is complete separation: the sizes do not overlap, and the pace does
+  not change a size. Received block data replies are 0.24 to 0.41 from
+  transactions. Pool refills are thin (1 to 3 rows).
+- **Catch.** At about one false alarm an hour, the learned size score
+  catches 98 to 100 in 100 transactions on the inside hosts, in both
+  builds and halves. It drops only on the two hosts paced in the first
+  half:
+  - `outside` caught 47 to 96 sent and 65 to 99 received by step. In its
+    unpaced half it catches 99.5 to 99.9 sent and 84 to 100 received.
+  - The floor device caught 90 in `high`, sent and received, and 99 to
+    100 elsewhere.
+
+  The inside hosts, paced in the second half, show no drop. So the drop
+  is the pace in the first half, or the first half itself. Both hosts
+  held more then: `outside` had 7,380 clearnet sessions against 4,274,
+  and the floor device 21 peers against 15. This reading cannot tell
+  which. Either way the catch stays above 47 in 100 in every cell.
+- **Unseen size bins.** Leaving out the held bursts whose size bin
+  training never saw moves a catch by at most 2 in 100; those bursts
+  are at most 42 a row.
+
+The transaction catch in 100, size score, at the best gap. Cycles are
+the lowest and highest host held cycle; n is the transaction bursts. The
+false alarms an hour are those the held cycles gave:
+
+Sent:
+
+| step | half | paced (cycles) | n | unpaced (cycles) | n | paced less unpaced | floor (n) | false alarms an hour, paced | false alarms an hour, unpaced | false alarms an hour, floor |
+|---|---|---|---:|---|---:|---:|---|---:|---:|---:|
+| low | 1 | 95.8 (89.8 to 100.0) | 1,166 | 98.5 (96.2 to 100.0) | 2,842 | -2.7 | paced: 98.8 (1,557) | 1.33 | 1.68 | 1.08 |
+| low | 2 | 99.8 (99.4 to 100.0) | 3,106 | 99.5 (98.4 to 100.0) | 1,489 | 0.3; mean of halves -1.2 | unpaced: 99.9 (1,412) | 1.38 | 1.25 | 1.84 |
+| typical | 1 | 76.2 (56.9 to 98.6) | 862 | 100.0 (100.0 to 100.0) | 4,016 | -23.8 | paced: 99.9 (2,066) | 2.33 | 1.29 | 1.00 |
+| typical | 2 | 99.8 (99.6 to 100.0) | 3,994 | 99.8 (99.5 to 100.0) | 2,120 | 0.0; mean of halves -11.9 | unpaced: 99.8 (2,034) | 1.29 | 1.24 | 1.00 |
+| high | 1 | 47.4 (40.1 to 61.6) | 2,461 | 99.9 (99.8 to 100.0) | 8,858 | -52.5 | paced: 90.3 (2,885) | 0.67 | 0.96 | 1.67 |
+| high | 2 | 99.2 (97.1 to 100.0) | 4,298 | 99.9 (99.7 to 100.0) | 2,829 | -0.7; mean of halves -26.6 | unpaced: 99.5 (3,051) | 1.21 | 1.01 | 1.01 |
+
+Received:
+
+| step | half | paced (cycles) | n | unpaced (cycles) | n | paced less unpaced | floor (n) | false alarms an hour, paced | false alarms an hour, unpaced | false alarms an hour, floor |
+|---|---|---|---:|---|---:|---:|---|---:|---:|---:|
+| low | 1 | 98.7 (97.2 to 100.0) | 1,210 | 99.0 (97.1 to 100.0) | 2,569 | -0.4 | paced: 98.8 (1,323) | 0.75 | 1.00 | 1.00 |
+| low | 2 | 99.7 (98.8 to 100.0) | 2,482 | 99.3 (98.5 to 100.0) | 1,380 | 0.4; mean of halves 0.0 | unpaced: 99.4 (1,262) | 1.00 | 1.76 | 1.00 |
+| typical | 1 | 76.5 (69.7 to 99.7) | 1,390 | 99.9 (99.8 to 100.0) | 3,291 | -23.5 | paced: 100.0 (1,386) | 2.09 | 1.00 | 1.26 |
+| typical | 2 | 99.6 (98.8 to 100.0) | 3,646 | 99.8 (99.6 to 100.0) | 1,129 | -0.2; mean of halves -11.8 | unpaced: 99.8 (1,836) | 1.04 | 1.33 | 1.00 |
+| high | 1 | 64.9 (61.4 to 72.9) | 2,038 | 98.5 (82.5 to 100.0) | 3,489 | -33.6 | paced: 90.6 (1,024) | 1.33 | 1.47 | 1.33 |
+| high | 2 | 99.8 (99.4 to 100.0) | 5,125 | 83.8 (67.8 to 98.9) | 973 | 16.0; mean of halves -8.8 | unpaced: 99.9 (2,500) | 1.00 | 1.21 | 1.01 |
+
+`combined` (size with duration and peak rate), sent, then received:
+
+| step | half | paced (cycles) | n | unpaced (cycles) | n | paced less unpaced | floor (n) | false alarms an hour, paced | false alarms an hour, unpaced | false alarms an hour, floor |
+|---|---|---|---:|---|---:|---:|---|---:|---:|---:|
+| low | 1 | 89.9 (76.7 to 100.0) | 1,265 | 99.9 (99.6 to 100.0) | 2,842 | -10.0 | paced: 100.0 (1,557) | 1.83 | 1.92 | 1.00 |
+| low | 2 | 100.0 (100.0 to 100.0) | 3,072 | 100.0 (100.0 to 100.0) | 1,489 | 0.0; mean of halves -5.0 | unpaced: 100.0 (1,412) | 1.08 | 2.83 | 2.00 |
+| typical | 1 | 79.5 (67.4 to 89.6) | 1,130 | 100.0 (100.0 to 100.0) | 4,016 | -20.5 | paced: 99.9 (2,029) | 2.50 | 1.17 | 1.00 |
+| typical | 2 | 99.5 (94.3 to 100.0) | 3,822 | 100.0 (100.0 to 100.0) | 2,120 | -0.5; mean of halves -10.5 | unpaced: 100.0 (2,034) | 1.42 | 2.33 | 2.00 |
+| high | 1 | 61.7 (53.1 to 63.6) | 2,528 | 100.0 (99.9 to 100.0) | 8,858 | -38.3 | paced: 98.3 (2,005) | 2.83 | 1.42 | 1.33 |
+| high | 2 | 99.5 (97.9 to 100.0) | 3,757 | 100.0 (100.0 to 100.0) | 2,829 | -0.5; mean of halves -19.4 | unpaced: 100.0 (3,051) | 1.17 | 2.17 | 0.50 |
+
+| step | half | paced (cycles) | n | unpaced (cycles) | n | paced less unpaced | floor (n) | false alarms an hour, paced | false alarms an hour, unpaced | false alarms an hour, floor |
+|---|---|---|---:|---|---:|---:|---|---:|---:|---:|
+| low | 1 | 96.8 (94.0 to 100.0) | 954 | 100.0 (100.0 to 100.0) | 2,569 | -3.2 | paced: 100.0 (1,323) | 1.17 | 0.92 | 1.00 |
+| low | 2 | 100.0 (100.0 to 100.0) | 2,482 | 100.0 (100.0 to 100.0) | 1,270 | 0.0; mean of halves -1.6 | unpaced: 100.0 (1,262) | 0.83 | 1.33 | 0.83 |
+| typical | 1 | 69.1 (50.7 to 100.0) | 871 | 100.0 (100.0 to 100.0) | 3,291 | -30.9 | paced: 100.0 (1,003) | 1.67 | 1.08 | 1.17 |
+| typical | 2 | 100.0 (100.0 to 100.0) | 3,646 | 99.6 (99.2 to 100.0) | 1,129 | 0.4; mean of halves -15.2 | unpaced: 100.0 (1,836) | 1.17 | 1.33 | 0.83 |
+| high | 1 | 63.6 (51.8 to 82.8) | 2,937 | 94.0 (75.2 to 100.0) | 3,238 | -30.4 | paced: 87.0 (2,284) | 1.67 | 1.50 | 1.83 |
+| high | 2 | 100.0 (100.0 to 100.0) | 3,421 | 76.7 (52.2 to 98.6) | 973 | 23.3; mean of halves -3.5 | unpaced: 100.0 (1,355) | 1.83 | 1.33 | 0.83 |
+
+**(b) Relay.** The best over gap, W and the three pickers, chosen on the
+other cycles by hits above chance, with each row's hit rate and chance.
+The three-host mean is given per build in each half; the floor device is
+given alone. How to read the tables:
+
+- "Cycles" is the lowest and highest held-cycle figure of the hosts in
+  the mean. A mean can fall outside it when a host's cycles were each
+  under 20 arrivals.
+- "n" is the arrivals, every host's, thin or not.
+- "[1 of 2 hosts]" marks a mean that rests on one host.
+- `leave any`: a candidate on any link.
+
+In nearly every row the watcher's best was `time_and_size` at W = 30 s
+and a gap of 0.1 to 1 s (the `chosen` column of `relay_best.tsv`).
+
+Stems that arrived on clearnet (they leave mostly on Tor):
+
+| step | half | paced: hit, chance, above (cycles) | n | unpaced: hit, chance, above (cycles) | n | paced less unpaced | floor: hit, chance, above (n) |
+|---|---|---|---:|---|---:|---:|---|
+| low | 1 | thin | 0 | thin | 0 | – | paced: thin (0) |
+| low | 2 | thin | 0 | thin | 2 | – | unpaced: thin (0) |
+| typical | 1 | thin | 0 | thin | 9 | – | paced: thin (0) |
+| typical | 2 | thin | 19 | thin | 7 | – | unpaced: thin (15) |
+| high | 1 | 0.860, 0.056, 0.805 (0.798 to 0.817) | 86 | 0.911, 0.048, 0.864 (0.861 to 0.861) [1 of 2 hosts] | 80 | -0.059 | paced: 0.938, 0.062, 0.875 (48) |
+| high | 2 | 0.828, 0.048, 0.781 (0.658 to 0.884) | 230 | 0.938, 0.058, 0.880 (0.812 to 0.932) | 97 | -0.100; mean of halves -0.080 | unpaced: 0.906, 0.046, 0.860 (96) |
+
+Stems that arrived on Tor:
+
+| step | half | paced: hit, chance, above (cycles) | n | unpaced: hit, chance, above (cycles) | n | paced less unpaced | floor: hit, chance, above (n) |
+|---|---|---|---:|---|---:|---:|---|
+| low | 1 | 0.290, 0.032, 0.258 (0.221 to 0.322) | 138 | 0.141, 0.009, 0.132 (0.021 to 0.252) | 257 | 0.126 | paced: 0.512, 0.032, 0.480 (84) |
+| low | 2 | 0.338, 0.028, 0.310 (0.229 to 0.408) | 163 | 0.113, 0.008, 0.105 (0.086 to 0.106) | 62 | 0.205; mean of halves 0.166 | unpaced: 0.308, 0.024, 0.284 (78) |
+| typical | 1 | 0.332, 0.026, 0.306 (0.262 to 0.360) | 211 | 0.189, 0.015, 0.173 (0.120 to 0.247) | 572 | 0.132 | paced: 0.458, 0.031, 0.427 (347) |
+| typical | 2 | 0.448, 0.036, 0.412 (0.291 to 0.482) | 304 | 0.033, 0.005, 0.028 (-0.014 to 0.088) | 92 | 0.384; mean of halves 0.258 | unpaced: 0.221, 0.017, 0.204 (122) |
+| high | 1 | 0.362, 0.026, 0.337 (0.279 to 0.416) | 428 | 0.209, 0.011, 0.198 (0.133 to 0.236) | 859 | 0.139 | paced: 0.417, 0.028, 0.389 (427) |
+| high | 2 | 0.404, 0.033, 0.371 (0.271 to 0.448) | 816 | 0.086, 0.008, 0.079 (0.042 to 0.112) | 359 | 0.292; mean of halves 0.216 | unpaced: 0.297, 0.023, 0.274 (387) |
+
+Broadcasts that arrived on clearnet, over every arrival, then without
+the arrivals whose batch disagrees:
+
+| step | half | paced: hit, chance, above (cycles) | n | unpaced: hit, chance, above (cycles) | n | paced less unpaced | floor: hit, chance, above (n) |
+|---|---|---|---:|---|---:|---:|---|
+| low | 1 | 0.867, 0.206, 0.661 (0.638 to 0.719) | 113 | 0.873, 0.377, 0.496 (0.434 to 0.608) | 207 | 0.165 | paced: 0.924, 0.373, 0.551 (79) |
+| low | 2 | 0.843, 0.355, 0.488 (0.375 to 0.556) | 265 | 0.942, 0.447, 0.494 (0.441 to 0.530) | 154 | -0.007; mean of halves 0.079 | unpaced: 0.870, 0.364, 0.505 (138) |
+| typical | 1 | 0.784, 0.332, 0.452 (0.378 to 0.539) | 194 | 0.914, 0.343, 0.571 (0.502 to 0.612) | 332 | -0.119 | paced: 0.906, 0.385, 0.521 (96) |
+| typical | 2 | 0.853, 0.367, 0.486 (0.429 to 0.561) | 456 | 0.866, 0.381, 0.485 (0.425 to 0.517) | 292 | 0.001; mean of halves -0.059 | unpaced: 0.929, 0.364, 0.564 (239) |
+| high | 1 | 0.835, 0.325, 0.510 (0.313 to 0.568) | 400 | 0.943, 0.328, 0.615 (0.537 to 0.654) | 601 | -0.105 | paced: 0.881, 0.315, 0.566 (303) |
+| high | 2 | 0.904, 0.346, 0.557 (0.527 to 0.593) | 674 | 0.870, 0.299, 0.572 (0.550 to 0.587) | 409 | -0.015; mean of halves -0.060 | unpaced: 0.921, 0.333, 0.588 (380) |
+
+| step | half | paced: hit, chance, above (cycles) | n | unpaced: hit, chance, above (cycles) | n | paced less unpaced | floor: hit, chance, above (n) |
+|---|---|---|---:|---|---:|---:|---|
+| low | 1 | 0.940, 0.219, 0.721 (0.706 to 0.706) | 50 | thin | 15 | – | paced: thin (0) |
+| low | 2 | 0.909, 0.370, 0.539 [1 of 2 hosts] | 52 | 0.780, 0.401, 0.379 | 41 | 0.159 | unpaced: 0.944, 0.398, 0.546 (36) |
+| typical | 1 | 0.857, 0.381, 0.476 (0.447 to 0.528) | 77 | 0.895, 0.364, 0.531 [1 of 2 hosts] | 54 | -0.055 | paced: thin (0) |
+| typical | 2 | 0.889, 0.371, 0.519 (0.429 to 0.584) | 126 | 0.737, 0.312, 0.425 (0.336 to 0.512) | 118 | 0.094; mean of halves 0.019 | unpaced: 0.909, 0.369, 0.540 (55) |
+| high | 1 | 0.912, 0.348, 0.564 (0.545 to 0.583) | 136 | 0.932, 0.324, 0.607 (0.605 to 0.658) | 161 | -0.043 | paced: 0.877, 0.343, 0.533 (73) |
+| high | 2 | 0.869, 0.356, 0.512 (0.434 to 0.572) | 198 | 0.943, 0.379, 0.563 (0.539 to 0.605) | 174 | -0.051; mean of halves -0.047 | unpaced: 0.915, 0.347, 0.567 (117) |
+
+Broadcasts that arrived on Tor, the same two ways:
+
+| step | half | paced: hit, chance, above (cycles) | n | unpaced: hit, chance, above (cycles) | n | paced less unpaced | floor: hit, chance, above (n) |
+|---|---|---|---:|---|---:|---:|---|
+| low | 1 | 0.496, 0.210, 0.286 (0.102 to 0.382) | 131 | 0.776, 0.236, 0.540 (0.451 to 0.628) | 290 | -0.254 | paced: 0.811, 0.281, 0.529 (190) |
+| low | 2 | 0.814, 0.314, 0.500 (0.364 to 0.575) | 248 | 0.647, 0.223, 0.424 (0.342 to 0.525) | 102 | 0.076; mean of halves -0.089 | unpaced: 0.771, 0.271, 0.500 (118) |
+| typical | 1 | 0.545, 0.188, 0.358 (0.297 to 0.478) | 220 | 0.794, 0.249, 0.545 (0.505 to 0.641) | 406 | -0.187 | paced: 0.849, 0.284, 0.565 (252) |
+| typical | 2 | 0.864, 0.308, 0.556 (0.497 to 0.599) | 386 | 0.715, 0.276, 0.439 (0.391 to 0.466) | 165 | 0.117; mean of halves -0.035 | unpaced: 0.846, 0.291, 0.555 (188) |
+| high | 1 | 0.667, 0.212, 0.455 (0.332 to 0.496) | 430 | 0.867, 0.303, 0.564 (0.514 to 0.583) | 1,067 | -0.109 | paced: 0.831, 0.242, 0.589 (563) |
+| high | 2 | 0.832, 0.290, 0.542 (0.490 to 0.662) | 625 | 0.731, 0.267, 0.464 (0.419 to 0.498) | 305 | 0.078; mean of halves -0.015 | unpaced: 0.854, 0.244, 0.609 (287) |
+
+| step | half | paced: hit, chance, above (cycles) | n | unpaced: hit, chance, above (cycles) | n | paced less unpaced | floor: hit, chance, above (n) |
+|---|---|---|---:|---|---:|---:|---|
+| low | 1 | 0.500, 0.207, 0.293 (0.281 to 0.340) | 60 | 0.842, 0.212, 0.630 [1 of 2 hosts] | 54 | -0.337 | paced: 0.829, 0.271, 0.559 (41) |
+| low | 2 | thin | 31 | 0.650, 0.278, 0.372 | 40 | – | unpaced: 0.722, 0.288, 0.434 (36) |
+| typical | 1 | 0.472, 0.149, 0.324 (0.272 to 0.347) | 108 | 0.796, 0.293, 0.503 (0.520 to 0.520) | 88 | -0.180 | paced: 0.891, 0.299, 0.592 (64) |
+| typical | 2 | 0.745, 0.287, 0.459 (0.458 to 0.458) | 98 | 0.620, 0.233, 0.387 (0.410 to 0.410) | 50 | 0.071; mean of halves -0.054 | unpaced: 0.820, 0.319, 0.501 (50) |
+| high | 1 | 0.641, 0.259, 0.382 (0.278 to 0.446) | 184 | 0.793, 0.273, 0.519 (0.403 to 0.611) | 258 | -0.137 | paced: 0.921, 0.261, 0.661 (127) |
+| high | 2 | 0.878, 0.292, 0.586 (0.550 to 0.671) | 191 | 0.673, 0.248, 0.424 (0.373 to 0.483) | 110 | 0.161; mean of halves 0.012 | unpaced: 0.841, 0.273, 0.568 (82) |
+
+Broadcasts that arrived on clearnet from a measuring node unpaced at the
+time (amendment 3). The stems from one are under 20 in every cell but
+one: `inside-1`, first half, `high`, 45 arrivals, 0.835 above chance
+against that host's 0.864 over every arrival. "Paced" and "unpaced"
+here are the receiving node's build:
+
+| step | half | paced: hit, chance, above (cycles) | n | unpaced: hit, chance, above (cycles) | n | paced less unpaced | floor: hit, chance, above (n) |
+|---|---|---|---:|---|---:|---:|---|
+| low | 1 | thin | 0 | thin | 5 | – | paced: thin (0) |
+| low | 2 | 0.933, 0.369, 0.563 | 91 | thin | 0 | – | unpaced: thin (0) |
+| typical | 1 | thin | 0 | 0.865, 0.353, 0.512 [1 of 2 hosts] | 55 | – | paced: 0.947, 0.400, 0.548 (38) |
+| typical | 2 | 0.906, 0.387, 0.519 (0.488 to 0.597) | 150 | thin | 0 | – | unpaced: 1.000, 0.370, 0.630 (51) |
+| high | 1 | thin | 0 | 0.953, 0.331, 0.622 (0.597 to 0.650) | 155 | – | paced: 0.832, 0.306, 0.526 (184) |
+| high | 2 | 0.928, 0.368, 0.559 (0.432 to 0.619) | 284 | thin | 0 | – | unpaced: 0.985, 0.373, 0.612 (67) |
+
+**Each picker, step `high`** (the three hosts; the floor device's run
+has no per-picker rows). `time_and_size` with and without the arrivals
+whose pick rests on an unseen bin reads the same: at the settings chosen,
+no pick rested on one.
+
+| group | picker | half 1 paced | half 1 unpaced | half 2 paced | half 2 unpaced | paced less unpaced, mean of halves | floor, half 1 paced | floor, half 2 unpaced |
+|---|---|---|---|---|---|---:|---|---|
+| `stem_from_clearnet` | size | 0.289 (0.477, 0.188) | 0.557 (0.633, 0.076) | 0.552 (0.648, 0.097) | 0.633 (0.753, 0.119) | -0.175 | – | – |
+| `stem_from_clearnet` | time | 0.610 (0.826, 0.215) | 0.726 (0.962, 0.236) | 0.595 (0.842, 0.247) | 0.523 (0.897, 0.373) | -0.022 | – | – |
+| `stem_from_clearnet` | time_and_size | 0.805 (0.860, 0.056) | 0.864 (0.911, 0.048) | 0.781 (0.828, 0.048) | 0.880 (0.938, 0.058) | -0.080 | – | – |
+| `stem_from_clearnet` | time_and_size_without_unseen | 0.805 (0.860, 0.056) | 0.864 (0.911, 0.048) | 0.781 (0.828, 0.048) | 0.880 (0.938, 0.058) | -0.080 | – | – |
+| `stem_from_tor` | size | 0.112 (0.138, 0.026) | 0.065 (0.075, 0.010) | 0.159 (0.190, 0.031) | 0.057 (0.067, 0.010) | 0.075 | – | – |
+| `stem_from_tor` | time | 0.105 (0.150, 0.045) | 0.093 (0.135, 0.042) | 0.170 (0.283, 0.113) | 0.056 (0.078, 0.022) | 0.063 | – | – |
+| `stem_from_tor` | time_and_size | 0.337 (0.362, 0.026) | 0.198 (0.209, 0.011) | 0.371 (0.404, 0.033) | 0.079 (0.086, 0.008) | 0.216 | – | – |
+| `stem_from_tor` | time_and_size_without_unseen | 0.337 (0.362, 0.026) | 0.198 (0.209, 0.011) | 0.371 (0.404, 0.033) | 0.079 (0.086, 0.008) | 0.216 | – | – |
+| `broadcast_from_clearnet` | size | 0.439 (0.723, 0.283) | 0.573 (0.902, 0.329) | 0.512 (0.869, 0.357) | 0.516 (0.814, 0.299) | -0.069 | – | – |
+| `broadcast_from_clearnet` | time | 0.299 (0.795, 0.496) | 0.405 (0.923, 0.518) | 0.315 (0.884, 0.569) | 0.336 (0.863, 0.527) | -0.064 | – | – |
+| `broadcast_from_clearnet` | time_and_size | 0.510 (0.835, 0.325) | 0.615 (0.943, 0.328) | 0.557 (0.904, 0.346) | 0.572 (0.870, 0.299) | -0.060 | – | – |
+| `broadcast_from_clearnet` | time_and_size_without_unseen | 0.510 (0.835, 0.325) | 0.615 (0.943, 0.328) | 0.557 (0.904, 0.346) | 0.572 (0.870, 0.299) | -0.060 | – | – |
+| `broadcast_from_tor` | size | 0.266 (0.557, 0.290) | 0.320 (0.669, 0.348) | 0.357 (0.676, 0.318) | 0.225 (0.461, 0.235) | 0.039 | – | – |
+| `broadcast_from_tor` | time | 0.305 (0.724, 0.419) | 0.423 (0.906, 0.483) | 0.351 (0.834, 0.482) | 0.315 (0.834, 0.519) | -0.040 | – | – |
+| `broadcast_from_tor` | time_and_size | 0.455 (0.667, 0.212) | 0.564 (0.867, 0.303) | 0.542 (0.832, 0.290) | 0.464 (0.731, 0.267) | -0.015 | – | – |
+| `broadcast_from_tor` | time_and_size_without_unseen | 0.455 (0.667, 0.212) | 0.564 (0.867, 0.303) | 0.542 (0.832, 0.290) | 0.464 (0.731, 0.267) | -0.015 | – | – |
+
+**False picks.** For arrivals whose transactions were all known, a pick
+is nearly always made: at W = 30 s some sent burst always starts. So a
+watcher that picks for every arrival also names a relay for every known
+arrival. The rate is about the arrivals of known transactions in an hour,
+the same for both builds:
+
+At W = 30 s, gap 0.1 s, step `high`:
+
+| arrived on | picker | half 1 paced | half 1 unpaced | half 2 paced | half 2 unpaced | floor, half 1 | floor, half 2 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| clearnet | size | 696 | 633 | 529 | 526 | 630 | 511 |
+| clearnet | time | 685 | 616 | 511 | 519 | 621 | 497 |
+| clearnet | time_and_size | 696 | 633 | 529 | 526 | 630 | 511 |
+| tor | size | 1477 | 1421 | 604 | 606 | 1419 | 620 |
+| tor | time | 1405 | 1344 | 569 | 573 | 1368 | 592 |
+| tor | time_and_size | 1477 | 1421 | 604 | 606 | 1419 | 620 |
+
+At W = 1 s:
+
+| arrived on | picker | half 1 paced | half 1 unpaced | half 2 paced | half 2 unpaced | floor, half 1 | floor, half 2 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| clearnet | size | 602 | 606 | 440 | 480 | 520 | 456 |
+| clearnet | time | 353 | 391 | 249 | 304 | 319 | 286 |
+| clearnet | time_and_size | 602 | 606 | 440 | 480 | 520 | 456 |
+| tor | size | 1051 | 1182 | 421 | 432 | 980 | 484 |
+| tor | time | 599 | 681 | 238 | 264 | 585 | 294 |
+| tor | time_and_size | 1051 | 1182 | 421 | 432 | 980 | 484 |
+
+What (b) shows:
+
+- **Stems from clearnet** are linked to where they leave at 0.78 to 0.88
+  above chance, against a chance of about 0.05, in both builds. That is
+  four in five. The pace lowers it by 0.06 (first half) and 0.10 (second
+  half), the same sign with the hosts swapped.
+- **Stems from Tor** are linked more with the pace, in every step and
+  both halves: by 0.13 to 0.14 in the first half and 0.21 to 0.38 in the
+  second, where `outside` was the unpaced host. The floor device reads
+  0.39 to 0.48 paced and 0.20 to 0.28 unpaced.
+  - The gap is not in candidates or chance. At W = 30 s at most one
+    arrival a cell lacks a candidate, in either build. Chance is 0.026
+    to 0.036 paced against 0.005 to 0.015 unpaced, and the hit rate is
+    0.29 to 0.45 against 0.03 to 0.21.
+  - **A limit** (**not registered**): on Tor the truth is a guard-link
+    burst overlapping the leaving message's cells, widened by 1 s. A
+    paced message of the lightest transaction's size takes about 0.6 s to leave,
+    against milliseconds unpaced, so more guard bursts overlap it. This
+    reading cannot separate a wider label from a better link.
+- **Broadcasts** from clearnet or Tor show no difference of one sign:
+  the mean of the halves is −0.09 to +0.08 by step. From Tor, `outside`
+  reads lowest in both builds, so the sign follows that host's half.
+
+**(c) Stem links.** Only the inside hosts and the floor device relayed
+stems on clearnet. `outside` sent none there, so no half has a
+within-half comparison of builds, and the rows are given per build.
+
+- **The stem link.** Every load step is under 20 ten-minute spans, so
+  each host's steps are pooled by build (amendment 5):
+
+  | half, build | hosts | spans | hit rate | chance | above chance |
+  |---|---|---:|---:|---:|---:|
+  | 1, unpaced | `inside-1`, `inside-2` | 88 | 0.031 | 0.060 | −0.029 |
+  | 2, paced | `inside-1`, `inside-2` | 123 | 0.126 | 0.059 | 0.067 (−0.059 to 0.141) |
+  | 1, paced | floor | 57 | 0.000 | 0.059 | −0.059 |
+  | 2, unpaced | floor | 67 | 0.164 | 0.059 | 0.105 |
+
+  The top-ranked clearnet link is the stem link at about chance in each
+  build.
+- **Stem against broadcast bursts**, at every gap, host, build and step
+  that reached 20 stem bursts (90 rows a feature):
+  - AUC distance: size 0 to 0.15, duration 0 to 0.20, peak rate 0 to
+    0.16, and time since the nearest earlier arrival 0 to 0.33;
+  - stem bursts caught at about one false alarm an hour: 0 to 5 in 100
+    (0.2 to 4.7 false alarms an hour realised).
+
+  A watcher of clearnet does not tell a relayed stem's burst from a
+  broadcast's, with the carrier off in both builds.
+
+**(d) Busyness.** The best estimate (chosen on the other cycles) of
+the transactions the node relayed, as the median error as a share of
+the truth:
+
+- over ten minutes, 0.11 to 0.26 in both builds; paced is lower in five
+  of six rows, by 0.02 to 0.05;
+- over one minute, 0.24 to 0.35;
+- in the busiest minute of each cycle, 0.28 to 0.54, and paced is lower
+  in all six rows.
+
+As registered, the pace sends the same bytes, and it does not hide how
+busy the node is.
+
+Ten minutes, median error as a share of the truth:
+
+| step | half | paced (cycles) | n | unpaced (cycles) | n | paced less unpaced | floor (n) |
+|---|---|---|---:|---|---:|---:|---|
+| low | 1 | 0.128 (0.121 to 0.169) | 36 | 0.166 (0.122 to 0.203) | 72 | -0.038 | paced: 0.139 (36) |
+| low | 2 | 0.150 (0.081 to 0.198) | 72 | 0.172 (0.081 to 0.211) | 36 | -0.022; mean of halves -0.030 | unpaced: 0.151 (36) |
+| typical | 1 | 0.217 (0.174 to 0.281) | 36 | 0.152 (0.113 to 0.276) | 72 | 0.065 | paced: 0.176 (36) |
+| typical | 2 | 0.112 (0.052 to 0.241) | 72 | 0.130 (0.129 to 0.140) | 36 | -0.018; mean of halves 0.023 | unpaced: 0.184 (36) |
+| high | 1 | 0.213 (0.182 to 0.360) | 36 | 0.257 (0.173 to 0.647) | 72 | -0.045 | paced: 0.143 (36) |
+| high | 2 | 0.157 (0.112 to 0.313) | 72 | 0.204 (0.164 to 0.236) | 36 | -0.047; mean of halves -0.046 | unpaced: 0.141 (36) |
+
+The busiest minute of each cycle, error as a share of the truth:
+
+| step | half | paced (cycles) | n | unpaced (cycles) | n | paced less unpaced | floor (n) |
+|---|---|---|---:|---|---:|---:|---|
+| low | 1 | 0.388 | 360 | 0.438 | 720 | -0.050 | paced: 0.445 (360) |
+| low | 2 | 0.473 | 720 | 0.476 | 360 | -0.003; mean of halves -0.026 | unpaced: 0.673 (360) |
+| typical | 1 | 0.479 | 360 | 0.544 | 720 | -0.064 | paced: 0.598 (360) |
+| typical | 2 | 0.284 | 720 | 0.355 | 360 | -0.071; mean of halves -0.068 | unpaced: 0.244 (360) |
+| high | 1 | 0.341 | 360 | 0.459 | 720 | -0.118 | paced: 0.404 (360) |
+| high | 2 | 0.468 | 720 | 0.470 | 360 | -0.002; mean of halves -0.060 | unpaced: 0.514 (360) |
+
+**The two questions, per connector** (the record recommends; keeping or
+removing the pace and the carrier is Rick's ruling, and no code changes
+here).
+
+*Tor.*
+
+1. **Is the pace worth what it costs?**
+   - **No.** On Tor it hides no own send: Part 1 reads the paced build
+     catching the same or more, 0.5 to 1.4 in 100 more on `size` in
+     every step and half, with more innocent bursts flagged too.
+   - The clearnet reading adds that a stem relayed on Tor is linked
+     **more** with the pace (0.13 to 0.38 above chance more), with the
+     limit above.
+   - The cost: 63 ms at each hop for a two-cell announcement, about
+     485 ms for a full one (`COVER_BY_SHAPE.md`), and 0.7 to 3.9 s for
+     the replies the measuring nodes sent.
+   - The record recommends removing the pace on Tor.
+2. **Can it be done better?** No cheap, clear gain shows.
+
+*Clearnet.*
+
+1. **Is the pace worth what it costs?**
+   - **No.** On clearnet the watcher reads a transaction by its size at
+     98 to 100 in 100 in both builds. The drops, on the two hosts paced
+     in the first half, leave it at 47 in 100 or more. It reads how busy the node is as well with the pace
+     as without.
+   - It links a stem that arrived on clearnet at 0.78 to 0.88 above
+     chance in both builds. The pace takes 0.06 to 0.10 off that, which
+     still leaves four in five linked.
+   - The cost is the same as on Tor.
+   - The record recommends removing the pace on clearnet.
+2. **Can it be done better?** No cheap, clear gain shows. What gives a
+   transaction away on clearnet is its size and when it leaves, and a
+   pace that changes neither cannot close that.
+
+**The stem carrier.** `COVER_BY_SHAPE.md` keeps the carrier until a
+reading of encrypted clearnet with it off: if shaped traffic passes
+without it, the carrier and its lane code are removed whole.
+
+- With the carrier off in both builds, the watcher does not find the
+  clearnet stem link. The ranking is at chance, and a relayed stem's
+  burst is not told from a broadcast's (above).
+- What the watcher does read on clearnet, the transaction by size and
+  the relay by time and size, does not depend on which link is the stem.
+- On this reading, the carrier's test is passed without it, and the
+  record recommends removing it.
+- **Limits**, each stated above:
+  - relayed stems only (own stems on clearnet, a node with Tor off, are
+    not read);
+  - (c) is pooled and rests on 57 to 123 spans a row, with no
+    within-half comparison;
+  - every peer ran the paced build, so removing the pace on every node
+    could expose more than this reading shows.

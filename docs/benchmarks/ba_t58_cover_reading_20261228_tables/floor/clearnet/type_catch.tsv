@@ -1,0 +1,561 @@
+build	step	way	score	gap_s	size_bins	tx_bursts	caught	cycle_lo	cycle_hi	false_alarms_per_hour	negatives	mixed_no_tx_passing_per_hour	mixed_with_tx	mixed_with_tx_caught	unseen_left_out	held_hours
+paced	high	sent	size	0.1	with	4672	0.457727	0.443215	0.470448	1.16667	5635	0	270	0.190741	0	6
+paced	high	sent	size	0.3	with	4577	0.564999	0.4821	0.656039	1.33333	5485	0.333333	341	0.335777	0	6
+paced	high	sent	size	1	with	4242	0.743753	0.505202	0.999421	1.66667	5050	2.66667	572	0.702797	0	6
+paced	high	sent	size	3	with	3298	0.851122	0.732323	0.999249	1.41168	4090	2.50955	1157	0.803804	0	6
+paced	high	sent	size	10	with	1076	0.844797	0.678571	0.997516	1.30355	2099	1.19207	1960	0.678122	0	6
+paced	high	sent	size	best	with	2885	0.902946	0.732323	0.999421	1.66667	3761	2.83333	1186	0.722597	0	6
+paced	high	sent	size	upper	with	3298	0.851122	0.732323	0.999249	1.41168	4090	2.50955	1157	0.803804	0	6
+paced	high	sent	size	0.1	without	4670	0.457923	0.443473	0.470448	1.16667	5629	0	269	0.19145	37	6
+paced	high	sent	size	0.3	without	4575	0.565246	0.482388	0.656039	1.33333	5478	0.333333	339	0.337758	43	6
+paced	high	sent	size	1	without	4240	0.744104	0.50553	1	1.66667	5041	2.66667	570	0.705263	162	6
+paced	high	sent	size	3	without	3295	0.851897	0.733249	1	1.41162	4085	2.50222	1135	0.819383	429	6
+paced	high	sent	size	10	without	1074	0.846369	0.678571	1	1.30333	2094	1.17723	1765	0.752975	454	6
+paced	high	sent	size	best	without	2882	0.903886	0.733249	1	1.66667	3755	2.83333	1111	0.771377	328	6
+paced	high	sent	size	upper	without	3295	0.851897	0.733249	1	1.41162	4085	2.50222	1135	0.819383	429	6
+paced	high	sent	combined	0.1	with	4672	0.29345	0.0629171	0.421083	0.666667	5635	0.333333	270	0.207407	0	6
+paced	high	sent	combined	0.3	with	4577	0.492681	0.0357488	0.642601	1.16667	5485	0.833333	341	0.366569	0	6
+paced	high	sent	combined	1	with	4242	0.614333	0.0429887	0.997105	1.66667	5050	2.33333	572	0.56993	0	6
+paced	high	sent	combined	3	with	3298	0.781079	0.372475	1	1.5	4090	7.16667	1157	0.766638	0	6
+paced	high	sent	combined	10	with	1076	0.968401	0.948052	1	1.33333	2099	15	1960	0.846429	0	6
+paced	high	sent	combined	best	with	2005	0.983042	0.948052	1	1.33333	2796	7	1684	0.821259	0	6
+paced	high	sent	combined	upper	with	1076	0.968401	0.948052	1	1.33333	2099	15	1960	0.846429	0	6
+paced	high	sent	combined	0.1	without	4670	0.293576	0.0629171	0.421329	0.666667	5629	0.333333	269	0.208178	37	6
+paced	high	sent	combined	0.3	without	4575	0.492896	0.0357488	0.642985	1.16667	5478	0.833333	339	0.368732	43	6
+paced	high	sent	combined	1	without	4240	0.614623	0.0429887	0.997683	1.66667	5041	2.33333	570	0.57193	162	6
+paced	high	sent	combined	3	without	3295	0.781487	0.372946	1	1.5	4085	2.83333	1135	0.777093	429	6
+paced	high	sent	combined	10	without	1074	0.969274	0.948052	1	1.16667	2094	4.83333	1765	0.87762	454	6
+paced	high	sent	combined	best	without	2003	0.983525	0.948052	1	1.33333	2791	2.66667	1572	0.862595	427	6
+paced	high	sent	combined	upper	without	1074	0.969274	0.948052	1	1.16667	2094	4.83333	1765	0.87762	454	6
+paced	idle	sent	size	0.1	with	952	0.770798	0.547765	1	1.16819	5684	1.5456	25	0.584	0	5.56417
+paced	idle	sent	size	0.3	with	932	0.830472	0.683453	1	0.808746	5546	1.75228	45	0.716667	0	5.56417
+paced	idle	sent	size	1	with	884	0.964948	0.962341	1	0.978795	5197	4.18601	91	0.879161	0	5.56417
+paced	idle	sent	size	3	with	751	0.962755	0.963001	1	0.882081	4603	4.45149	215	0.879191	0	5.56417
+paced	idle	sent	size	10	with	380	0.957958	0.945536	1	0.883661	3099	3.65304	527	0.778319	0	5.56417
+paced	idle	sent	size	best	with	884	0.964948	0.962341	1	0.978795	5197	4.18601	91	0.879161	0	5.56417
+paced	idle	sent	size	upper	with	884	0.964948	0.962341	1	0.978795	5197	4.18601	91	0.879161	0	5.56417
+paced	idle	sent	size	0.1	without	925	0.793297	0.555609	1	1.16819	5680	1.5456	20	0.73	225	5.56417
+paced	idle	sent	size	0.3	without	905	0.855249	0.693431	1	0.808746	5543	1.75228	40	0.80625	520	5.56417
+paced	idle	sent	size	1	without	858	0.994174	0.987409	1	0.978618	5194	4.14007	81	0.987658	588	5.56417
+paced	idle	sent	size	3	without	723	1	1	1	0.881524	4600	4.33549	189	1	664	5.56417
+paced	idle	sent	size	10	without	364	1	1	1	0.882833	3096	3.47245	410	1	776	5.56417
+paced	idle	sent	size	best	without	858	0.994174	0.987409	1	0.978618	5194	4.14007	81	0.987658	588	5.56417
+paced	idle	sent	size	upper	without	723	1	1	1	0.881524	4600	4.33549	189	1	664	5.56417
+paced	idle	sent	combined	0.1	with	952	0.526261	0	1	1.07833	5684	1.25805	25	0.32	0	5.56417
+paced	idle	sent	combined	0.3	with	932	0.52897	0	1	0.718886	5546	2.69582	45	0.444444	0	5.56417
+paced	idle	sent	combined	1	with	884	1	1	1	0.898607	5197	86.0866	91	1	0	5.56417
+paced	idle	sent	combined	3	with	751	1	1	1	0.539164	4603	131.376	215	1	0	5.56417
+paced	idle	sent	combined	10	with	380	1	1	1	0.539164	3099	149.888	527	1	0	5.56417
+paced	idle	sent	combined	best	with	884	1	1	1	0.898607	5197	86.0866	91	1	0	5.56417
+paced	idle	sent	combined	upper	with	884	1	1	1	0.898607	5197	86.0866	91	1	0	5.56417
+paced	idle	sent	combined	0.1	without	925	0.541622	0	1	1.07833	5680	0.898607	20	0.4	225	5.56417
+paced	idle	sent	combined	0.3	without	905	0.542541	0	1	0.718886	5543	2.69582	40	0.5	520	5.56417
+paced	idle	sent	combined	1	without	858	1	1	1	0.539164	5194	9.16579	81	1	588	5.56417
+paced	idle	sent	combined	3	without	723	1	1	1	0	4600	22.2855	189	1	664	5.56417
+paced	idle	sent	combined	10	without	364	1	1	1	0	3096	35.2254	410	1	776	5.56417
+paced	idle	sent	combined	best	without	858	1	1	1	0.539164	5194	9.16579	81	1	588	5.56417
+paced	idle	sent	combined	upper	without	858	1	1	1	0.539164	5194	9.16579	81	1	588	5.56417
+paced	low	sent	size	0.1	with	1659	0.807535	0.629508	0.936364	0.833333	6024	1.46667	76	0.678947	0	6
+paced	low	sent	size	0.3	with	1638	0.90293	0.834697	0.970588	1	5839	1.66667	97	0.78866	0	6
+paced	low	sent	size	1	with	1557	0.987804	0.967484	1	1.08231	5436	3.37894	173	0.953783	0	6
+paced	low	sent	size	3	with	1298	0.986915	0.965339	1	0.914361	4689	3.58497	412	0.934529	0	6
+paced	low	sent	size	10	with	622	0.983946	0.953339	1	1.08505	3098	2.32947	947	0.67735	0	6
+paced	low	sent	size	best	with	1557	0.987804	0.967484	1	1.08231	5436	3.37894	173	0.953783	0	6
+paced	low	sent	size	upper	with	1557	0.987804	0.967484	1	1.08231	5436	3.37894	173	0.953783	0	6
+paced	low	sent	size	0.1	without	1650	0.811939	0.629508	0.936364	0.833333	6020	1.46667	75	0.688	132	6
+paced	low	sent	size	0.3	without	1629	0.907919	0.847176	0.970588	1	5835	1.66667	96	0.796875	145	6
+paced	low	sent	size	1	without	1549	0.992903	0.980913	1	1.08203	5433	3.33848	166	0.993979	544	6
+paced	low	sent	size	3	without	1290	0.99303	0.981346	1	0.913882	4686	3.51929	388	0.992275	564	6
+paced	low	sent	size	10	without	615	0.995129	0.985528	1	1.08416	3095	2.22442	839	0.764355	542	6
+paced	low	sent	size	best	without	1549	0.992903	0.980913	1	1.08203	5433	3.33848	166	0.993979	544	6
+paced	low	sent	size	upper	without	615	0.995129	0.985528	1	1.08416	3095	2.22442	839	0.764355	542	6
+paced	low	sent	combined	0.1	with	1659	0.572634	0.0266393	0.914654	0.833333	6024	0.666667	76	0.434211	0	6
+paced	low	sent	combined	0.3	with	1638	0.862637	0.829044	0.914894	0.833333	5839	1.66667	97	0.773196	0	6
+paced	low	sent	combined	1	with	1557	1	1	1	1	5436	92.6667	173	1	0	6
+paced	low	sent	combined	3	with	1298	1	1	1	1.16667	4689	99.8333	412	1	0	6
+paced	low	sent	combined	10	with	622	1	1	1	0.833333	3098	80.6667	947	1	0	6
+paced	low	sent	combined	best	with	1557	1	1	1	1	5436	92.6667	173	1	0	6
+paced	low	sent	combined	upper	with	1557	1	1	1	1	5436	92.6667	173	1	0	6
+paced	low	sent	combined	0.1	without	1650	0.575758	0.0266393	0.928105	0.833333	6020	0.666667	75	0.44	132	6
+paced	low	sent	combined	0.3	without	1629	0.867403	0.829044	0.928571	0.833333	5835	1.66667	96	0.78125	145	6
+paced	low	sent	combined	1	without	1549	1	1	1	0.666667	5433	10.5	166	1	544	6
+paced	low	sent	combined	3	without	1290	1	1	1	1	4686	19	388	1	564	6
+paced	low	sent	combined	10	without	615	1	1	1	0.333333	3095	14.8333	839	1	542	6
+paced	low	sent	combined	best	without	1549	1	1	1	0.666667	5433	10.5	166	1	544	6
+paced	low	sent	combined	upper	without	1549	1	1	1	0.666667	5433	10.5	166	1	544	6
+paced	start	sent	size	0.1	with	133	0.902256	0.902256	0.902256	0	475	0	9		0	0.5
+paced	start	sent	size	0.3	with	131	0.946565	0.946565	0.946565	0	468	0	11		0	0.5
+paced	start	sent	size	1	with	125	1	1	1	0.0834319	441	2.00851	17		0	0.5
+paced	start	sent	size	3	with	106	1	1	1	0.443488	402	2.04633	36	1	0	0.5
+paced	start	sent	size	10	with	50	1	1	1	0.596744	258	2.10871	82	1	0	0.5
+paced	start	sent	size	best	with	125	1	1	1	0.0834319	441	2.00851	17		0	0.5
+paced	start	sent	size	upper	with	125	1	1	1	0.0834319	441	2.00851	17		0	0.5
+paced	start	sent	size	0.1	without	133	0.902256	0.902256	0.902256	0	474	0	9		1	0.5
+paced	start	sent	size	0.3	without	131	0.946565	0.946565	0.946565	0	467	0	11		1	0.5
+paced	start	sent	size	1	without	125	1	1	1	0.0832427	440	2.00851	17		1	0.5
+paced	start	sent	size	3	without	106	1	1	1	0.440179	399	2.01434	36	1	32	0.5
+paced	start	sent	size	10	without	50	1	1	1	0.594431	257	2.04626	82	1	28	0.5
+paced	start	sent	size	best	without	125	1	1	1	0.0832427	440	2.00851	17		1	0.5
+paced	start	sent	size	upper	without	125	1	1	1	0.0832427	440	2.00851	17		1	0.5
+paced	start	sent	combined	0.1	with	133	0.0075188	0.0075188	0.0075188	0	475	2	9		0	0.5
+paced	start	sent	combined	0.3	with	131	0.900763	0.900763	0.900763	0	468	2	11		0	0.5
+paced	start	sent	combined	1	with	125	1	1	1	0	441	6	17		0	0.5
+paced	start	sent	combined	3	with	106	1	1	1	10	402	68	36	1	0	0.5
+paced	start	sent	combined	10	with	50	1	1	1	2	258	82	82	1	0	0.5
+paced	start	sent	combined	best	with	106	1	1	1	10	402	68	36	1	0	0.5
+paced	start	sent	combined	upper	with	125	1	1	1	0	441	6	17		0	0.5
+paced	start	sent	combined	0.1	without	133	0.0075188	0.0075188	0.0075188	0	474	2	9		1	0.5
+paced	start	sent	combined	0.3	without	131	0.900763	0.900763	0.900763	0	467	2	11		1	0.5
+paced	start	sent	combined	1	without	125	1	1	1	0	440	6	17		1	0.5
+paced	start	sent	combined	3	without	106	1	1	1	4	399	12	36	1	32	0.5
+paced	start	sent	combined	10	without	50	1	1	1	0	257	28	82	1	28	0.5
+paced	start	sent	combined	best	without	106	1	1	1	4	399	12	36	1	32	0.5
+paced	start	sent	combined	upper	without	125	1	1	1	0	440	6	17		1	0.5
+paced	typical	sent	size	0.1	with	2096	0.665076	0.452459	0.896947	1	6057	0.5	108	0.5	0	6
+paced	typical	sent	size	0.3	with	2066	0.999032	0.997097	1	1	5893	2.66667	136	0.992647	0	6
+paced	typical	sent	size	1	with	1930	0.998964	0.996852	1	0.999827	5481	3.24323	245	0.995921	0	6
+paced	typical	sent	size	3	with	1605	0.999378	0.99814	1	0.998039	4760	3.45906	494	0.995955	0	6
+paced	typical	sent	size	10	with	621	0.988751	0.967204	1	1.00089	2955	3.58382	1088	0.940381	0	6
+paced	typical	sent	size	best	with	2066	0.999032	0.997097	1	1	5893	2.66667	136	0.992647	0	6
+paced	typical	sent	size	upper	with	1605	0.999378	0.99814	1	0.998039	4760	3.45906	494	0.995955	0	6
+paced	typical	sent	size	0.1	without	2094	0.665712	0.452459	0.896947	1	6054	0.5	107	0.504673	458	6
+paced	typical	sent	size	0.3	without	2064	1	1	1	1	5890	2.66667	135	1	496	6
+paced	typical	sent	size	1	without	1928	1	1	1	0.99937	5478	3.17351	244	1	572	6
+paced	typical	sent	size	3	without	1604	1	1	1	0.997465	4757	3.34943	492	1	634	6
+paced	typical	sent	size	10	without	614	1	1	1	0.999886	2952	3.43513	1023	1	514	6
+paced	typical	sent	size	best	without	2064	1	1	1	1	5890	2.66667	135	1	496	6
+paced	typical	sent	size	upper	without	2064	1	1	1	1	5890	2.66667	135	1	496	6
+paced	typical	sent	combined	0.1	with	2096	0.412691	0.155738	0.629771	0.833333	6057	0.333333	108	0.425926	0	6
+paced	typical	sent	combined	0.3	with	2066	0.999032	0.997097	1	1.33333	5893	4.83333	136	0.992647	0	6
+paced	typical	sent	combined	1	with	1930	1	1	1	0.833333	5481	80.3333	245	1	0	6
+paced	typical	sent	combined	3	with	1605	1	1	1	0.666667	4760	120	494	1	0	6
+paced	typical	sent	combined	10	with	621	1	1	1	0.833333	2955	91.3333	1088	1	0	6
+paced	typical	sent	combined	best	with	2029	0.999014	0.997097	1	1	5772	12.6667	168	1	0	6
+paced	typical	sent	combined	upper	with	1930	1	1	1	0.833333	5481	80.3333	245	1	0	6
+paced	typical	sent	combined	0.1	without	2094	0.413085	0.155738	0.629771	0.833333	6054	0.333333	107	0.429907	458	6
+paced	typical	sent	combined	0.3	without	2064	1	1	1	1	5890	2.83333	135	1	496	6
+paced	typical	sent	combined	1	without	1928	1	1	1	0.333333	5478	7.83333	244	1	572	6
+paced	typical	sent	combined	3	without	1604	1	1	1	0.166667	4757	15.3333	492	1	634	6
+paced	typical	sent	combined	10	without	614	1	1	1	0.333333	2952	28.1667	1023	1	514	6
+paced	typical	sent	combined	best	without	2027	1	1	1	0.666667	5769	5	167	1	509	6
+paced	typical	sent	combined	upper	without	2064	1	1	1	1	5890	2.83333	135	1	496	6
+unpaced	high	sent	size	0.1	with	4053	0.321901	0.188482	0.487642	0.961111	6085	0	26	0.192308	0	6
+unpaced	high	sent	size	0.3	with	3988	0.322869	0.189767	0.48778	0.961111	5934	0	81	0.135802	0	6
+unpaced	high	sent	size	1	with	3744	0.409255	0.236042	0.681175	1.125	5464	0	283	0.155477	0	6
+unpaced	high	sent	size	3	with	3051	0.995089	0.992022	0.996513	1.00588	4438	5.12553	780	0.924435	0	6
+unpaced	high	sent	size	10	with	1116	0.996425	0.99346	0.997642	1.00399	2429	3.57741	1634	0.848601	0	6
+unpaced	high	sent	size	best	with	3051	0.995089	0.992022	0.996513	1.00588	4438	5.12553	780	0.924435	0	6
+unpaced	high	sent	size	upper	with	1116	0.996425	0.99346	0.997642	1.00399	2429	3.57741	1634	0.848601	0	6
+unpaced	high	sent	size	0.1	without	4045	0.322538	0.188482	0.491582	0.961111	6082	0	26	0.192308	87	6
+unpaced	high	sent	size	0.3	without	3980	0.323518	0.189767	0.491786	0.961111	5932	0	81	0.135802	98	6
+unpaced	high	sent	size	1	without	3738	0.409912	0.236042	0.685652	1.125	5462	0	283	0.155477	114	6
+unpaced	high	sent	size	3	without	3036	1	1	1	1.00588	4438	5.0898	721	1	262	6
+unpaced	high	sent	size	10	without	1112	1	1	1	1.00272	2426	3.46652	1386	1	522	6
+unpaced	high	sent	size	best	without	3036	1	1	1	1.00588	4438	5.0898	721	1	262	6
+unpaced	high	sent	size	upper	without	3036	1	1	1	1.00588	4438	5.0898	721	1	262	6
+unpaced	high	sent	combined	0.1	with	4053	0.482852	0.337917	0.706152	1	6085	0	26	0.307692	0	6
+unpaced	high	sent	combined	0.3	with	3988	0.603059	0.38391	0.766113	1.16667	5934	0	81	0.160494	0	6
+unpaced	high	sent	combined	1	with	3744	0.617788	0.443262	0.803534	1	5464	0	283	0.0530035	0	6
+unpaced	high	sent	combined	3	with	3051	1	1	1	0.5	4438	68.8333	780	1	0	6
+unpaced	high	sent	combined	10	with	1116	1	1	1	1	2429	97	1634	1	0	6
+unpaced	high	sent	combined	best	with	3051	1	1	1	0.5	4438	68.8333	780	1	0	6
+unpaced	high	sent	combined	upper	with	3051	1	1	1	0.5	4438	68.8333	780	1	0	6
+unpaced	high	sent	combined	0.1	without	4045	0.483807	0.337917	0.706152	1	6082	0	26	0.307692	87	6
+unpaced	high	sent	combined	0.3	without	3980	0.604271	0.387064	0.766113	1.16667	5932	0	81	0.160494	98	6
+unpaced	high	sent	combined	1	without	3738	0.61878	0.443262	0.803534	1	5462	0	283	0.0530035	114	6
+unpaced	high	sent	combined	3	without	3036	1	1	1	0.5	4438	41.8333	721	1	262	6
+unpaced	high	sent	combined	10	without	1112	1	1	1	0.5	2426	52.5	1386	1	522	6
+unpaced	high	sent	combined	best	without	3036	1	1	1	0.5	4438	41.8333	721	1	262	6
+unpaced	high	sent	combined	upper	without	3036	1	1	1	0.5	4438	41.8333	721	1	262	6
+unpaced	idle	sent	size	0.1	with	908	0.293257	0.201543	0.533693	1.25781	5525	0	7		0	5.43417
+unpaced	idle	sent	size	0.3	with	894	0.324463	0.238003	0.532404	1.10747	5350	0	21	0	0	5.43417
+unpaced	idle	sent	size	1	with	857	0.582847	0.43454	1	1.60314	5046	0.566527	56	0.303571	0	5.43417
+unpaced	idle	sent	size	3	with	724	0.98758	0.979522	1	0.987146	4505	0.667459	183	0.0664513	0	5.43417
+unpaced	idle	sent	size	10	with	359	0.980531	0.972831	1	0.906895	3108	0.757649	495	0.112514	0	5.43417
+unpaced	idle	sent	size	best	with	757	0.988121	0.979522	1	1.95672	4639	1.19596	153	0.170637	0	5.43417
+unpaced	idle	sent	size	upper	with	724	0.98758	0.979522	1	0.987146	4505	0.667459	183	0.0664513	0	5.43417
+unpaced	idle	sent	size	0.1	without	900	0.295864	0.201543	0.533693	1.25781	5518	0	7		425	5.43417
+unpaced	idle	sent	size	0.3	without	887	0.327024	0.238003	0.532404	1.10747	5342	0	20	0	234	5.43417
+unpaced	idle	sent	size	1	without	848	0.589033	0.436975	1	1.60314	5039	0.552558	55	0.309091	556	5.43417
+unpaced	idle	sent	size	3	without	717	0.997214	0.993617	1	0.987018	4504	0.555926	12		812	5.43417
+unpaced	idle	sent	size	10	without	352	1	1	1	0.906335	3106	0.707604	55	1	621	5.43417
+unpaced	idle	sent	size	best	without	750	0.997336	0.993617	1	1.95659	4638	1.10715	26	1	744	5.43417
+unpaced	idle	sent	size	upper	without	352	1	1	1	0.906335	3106	0.707604	55	1	621	5.43417
+unpaced	idle	sent	combined	0.1	with	908	0.414097	0.283912	0.79717	1.10413	5525	0	7		0	5.43417
+unpaced	idle	sent	combined	0.3	with	894	0.383669	0	0.892683	1.28815	5350	0	21	0.047619	0	5.43417
+unpaced	idle	sent	combined	1	with	857	0.333722	0	1	1.28815	5046	13.4335	56	0.303571	0	5.43417
+unpaced	idle	sent	combined	3	with	724	1	1	1	0.736083	4505	103.788	183	1	0	5.43417
+unpaced	idle	sent	combined	10	with	359	1	1	1	0.920104	3108	86.8578	495	1	0	5.43417
+unpaced	idle	sent	combined	best	with	724	1	1	1	0.736083	4505	103.788	183	1	0	5.43417
+unpaced	idle	sent	combined	upper	with	724	1	1	1	0.736083	4505	103.788	183	1	0	5.43417
+unpaced	idle	sent	combined	0.1	without	900	0.417778	0.291262	0.79717	1.10413	5518	0	7		425	5.43417
+unpaced	idle	sent	combined	0.3	without	887	0.386697	0	0.892683	1.28815	5342	0	20	0.05	234	5.43417
+unpaced	idle	sent	combined	1	without	848	0.337264	0	1	1.28815	5039	0.552063	55	0.309091	556	5.43417
+unpaced	idle	sent	combined	3	without	717	1	1	1	0.736083	4504	1.65619	12		812	5.43417
+unpaced	idle	sent	combined	10	without	352	1	1	1	0.552063	3106	57.9666	55	1	621	5.43417
+unpaced	idle	sent	combined	best	without	717	1	1	1	0.736083	4504	1.65619	12		812	5.43417
+unpaced	idle	sent	combined	upper	without	717	1	1	1	0.736083	4504	1.65619	12		812	5.43417
+unpaced	low	sent	size	0.1	with	1669	0.77839	0.601739	0.85159	1.13333	6121	0	16		0	6
+unpaced	low	sent	size	0.3	with	1634	0.765687	0.598664	0.84991	1.02222	5930	0.277778	48	0.0277778	0	6
+unpaced	low	sent	size	1	with	1550	0.962903	0.910134	1	1.49636	5528	1.85159	129	0.406981	0	6
+unpaced	low	sent	size	3	with	1331	0.998499	0.997179	1	1.00005	4852	3.97557	325	0.704982	0	6
+unpaced	low	sent	size	10	with	622	0.958276	0.919502	0.995247	1.00104	3221	3.21228	893	0.700447	0	6
+unpaced	low	sent	size	best	with	1412	0.998585	0.997179	1	1.83538	5072	3.11664	253	0.628917	0	6
+unpaced	low	sent	size	upper	with	1331	0.998499	0.997179	1	1.00005	4852	3.97557	325	0.704982	0	6
+unpaced	low	sent	size	0.1	without	1650	0.787354	0.601739	0.863152	1.13333	6121	0	10		480	6
+unpaced	low	sent	size	0.3	without	1632	0.766626	0.598664	0.852995	1.02222	5930	0.277778	31	0.0430108	529	6
+unpaced	low	sent	size	1	without	1547	0.964771	0.913628	1	1.49636	5528	1.83396	90	0.583333	645	6
+unpaced	low	sent	size	3	without	1329	1	1	1	0.999636	4850	3.91165	229	1	411	6
+unpaced	low	sent	size	10	without	596	1	1	1	1.00044	3219	3.08338	625	1	713	6
+unpaced	low	sent	size	best	without	1410	1	1	1	1.83517	5071	3.07731	159	1	398	6
+unpaced	low	sent	size	upper	without	1329	1	1	1	0.999636	4850	3.91165	229	1	411	6
+unpaced	low	sent	combined	0.1	with	1669	0.612343	0.15	0.853357	1	6121	0.166667	16		0	6
+unpaced	low	sent	combined	0.3	with	1634	0.551408	0.0690423	0.746835	0.833333	5930	0	48	0	0	6
+unpaced	low	sent	combined	1	with	1550	0.960645	0.912046	1	1.5	5528	28.1667	129	0.348837	0	6
+unpaced	low	sent	combined	3	with	1331	1	1	1	0.833333	4852	84.3333	325	1	0	6
+unpaced	low	sent	combined	10	with	622	1	1	1	1.66667	3221	97.3333	893	1	0	6
+unpaced	low	sent	combined	best	with	1412	1	1	1	2	5072	82	253	1	0	6
+unpaced	low	sent	combined	upper	with	1331	1	1	1	0.833333	4852	84.3333	325	1	0	6
+unpaced	low	sent	combined	0.1	without	1650	0.619394	0.15	0.856383	1	6121	0.166667	10		480	6
+unpaced	low	sent	combined	0.3	without	1632	0.552083	0.0690423	0.749546	0.833333	5930	0	31	0	529	6
+unpaced	low	sent	combined	1	without	1547	0.962508	0.915547	1	1.5	5528	1.66667	90	0.477778	645	6
+unpaced	low	sent	combined	3	without	1329	1	1	1	0.666667	4850	40	229	1	411	6
+unpaced	low	sent	combined	10	without	596	1	1	1	1.33333	3219	27.8333	625	1	713	6
+unpaced	low	sent	combined	best	without	1410	1	1	1	1.83333	5071	39.1667	159	1	398	6
+unpaced	low	sent	combined	upper	without	1329	1	1	1	0.666667	4850	40	229	1	411	6
+unpaced	start	sent	size	0.1	with	52	0.704928	0.704928	0.704928	2.875	485	0	2		0	0.5
+unpaced	start	sent	size	0.3	with	50	0.751333	0.751333	0.751333	3.06667	481	0	4		0	0.5
+unpaced	start	sent	size	1	with	47	0.978723	0.978723	0.978723	6	470	0	7		0	0.5
+unpaced	start	sent	size	3	with	40	1	1	1	4.84764	414	2.10698	14		0	0.5
+unpaced	start	sent	size	10	with	18				1.2051	304	6.24578	36	1	0	0.5
+unpaced	start	sent	size	best	with	40	1	1	1	4.84764	414	2.10698	14		0	0.5
+unpaced	start	sent	size	upper	with	40	1	1	1	4.84764	414	2.10698	14		0	0.5
+unpaced	start	sent	size	0.1	without	52	0.704928	0.704928	0.704928	2.875	485	0	2		5	0.5
+unpaced	start	sent	size	0.3	without	50	0.751333	0.751333	0.751333	3.06667	481	0	4		6	0.5
+unpaced	start	sent	size	1	without	47	0.978723	0.978723	0.978723	6	470	0	7		5	0.5
+unpaced	start	sent	size	3	without	40	1	1	1	4.84764	414	2.07201	14		17	0.5
+unpaced	start	sent	size	10	without	18				1.2051	304	6.2101	36	1	9	0.5
+unpaced	start	sent	size	best	without	40	1	1	1	4.84764	414	2.07201	14		17	0.5
+unpaced	start	sent	size	upper	without	40	1	1	1	4.84764	414	2.07201	14		17	0.5
+unpaced	start	sent	combined	0.1	with	52	0.653846	0.653846	0.653846	0	485	0	2		0	0.5
+unpaced	start	sent	combined	0.3	with	50	0.86	0.86	0.86	2	481	0	4		0	0.5
+unpaced	start	sent	combined	1	with	47	0.851064	0.851064	0.851064	2	470	0	7		0	0.5
+unpaced	start	sent	combined	3	with	40	1	1	1	6	414	92	14		0	0.5
+unpaced	start	sent	combined	10	with	18				4	304	98	36	1	0	0.5
+unpaced	start	sent	combined	best	with	40	1	1	1	6	414	92	14		0	0.5
+unpaced	start	sent	combined	upper	with	40	1	1	1	6	414	92	14		0	0.5
+unpaced	start	sent	combined	0.1	without	52	0.653846	0.653846	0.653846	0	485	0	2		5	0.5
+unpaced	start	sent	combined	0.3	without	50	0.86	0.86	0.86	2	481	0	4		6	0.5
+unpaced	start	sent	combined	1	without	47	0.851064	0.851064	0.851064	2	470	0	7		5	0.5
+unpaced	start	sent	combined	3	without	40	1	1	1	6	414	58	14		17	0.5
+unpaced	start	sent	combined	10	without	18				4	304	80	36	1	9	0.5
+unpaced	start	sent	combined	best	without	40	1	1	1	6	414	58	14		17	0.5
+unpaced	start	sent	combined	upper	without	40	1	1	1	6	414	58	14		17	0.5
+unpaced	typical	sent	size	0.1	with	2629	0.685812	0.550602	0.850133	1.41667	6009	0.333333	21	0.166667	0	6
+unpaced	typical	sent	size	0.3	with	2584	0.778251	0.674419	0.895522	1.66667	5851	0.666667	61	0.278689	0	6
+unpaced	typical	sent	size	1	with	2441	0.821958	0.787538	0.891429	1.33333	5440	1	192	0.330208	0	6
+unpaced	typical	sent	size	3	with	2034	0.997544	0.992121	1	1.00163	4679	4.9425	532	0.994367	0	6
+unpaced	typical	sent	size	10	with	938	0.994681	0.981988	1	1.00272	2846	3.7058	1265	0.952669	0	6
+unpaced	typical	sent	size	best	with	2034	0.997544	0.992121	1	1.00163	4679	4.9425	532	0.994367	0	6
+unpaced	typical	sent	size	upper	with	2034	0.997544	0.992121	1	1.00163	4679	4.9425	532	0.994367	0	6
+unpaced	typical	sent	size	0.1	without	2626	0.686596	0.5526	0.850133	1.41667	6006	0.333333	21	0.166667	62	6
+unpaced	typical	sent	size	0.3	without	2581	0.779155	0.674419	0.895522	1.66667	5848	0.666667	61	0.278689	76	6
+unpaced	typical	sent	size	1	without	2436	0.823645	0.787538	0.891429	1.33333	5435	1	192	0.330208	264	6
+unpaced	typical	sent	size	3	without	2029	1	1	1	1.00099	4675	4.89071	529	1	321	6
+unpaced	typical	sent	size	10	without	933	1	1	1	1.00101	2841	3.61714	1205	1	323	6
+unpaced	typical	sent	size	best	without	2029	1	1	1	1.00099	4675	4.89071	529	1	321	6
+unpaced	typical	sent	size	upper	without	2029	1	1	1	1.00099	4675	4.89071	529	1	321	6
+unpaced	typical	sent	combined	0.1	with	2629	0.707493	0.609569	0.792771	1	6009	0.166667	21	0.190476	0	6
+unpaced	typical	sent	combined	0.3	with	2584	0.729489	0.61531	0.808589	1.16667	5851	0	61	0.147541	0	6
+unpaced	typical	sent	combined	1	with	2441	0.722245	0.6762	0.804286	1.16667	5440	0	192	0.0364583	0	6
+unpaced	typical	sent	combined	3	with	2034	1	1	1	2	4679	89.3333	532	1	0	6
+unpaced	typical	sent	combined	10	with	938	1	1	1	1.66667	2846	84.5	1265	1	0	6
+unpaced	typical	sent	combined	best	with	2034	1	1	1	2	4679	89.3333	532	1	0	6
+unpaced	typical	sent	combined	upper	with	2034	1	1	1	2	4679	89.3333	532	1	0	6
+unpaced	typical	sent	combined	0.1	without	2626	0.708302	0.609569	0.795647	1	6006	0.166667	21	0.190476	62	6
+unpaced	typical	sent	combined	0.3	without	2581	0.730337	0.61531	0.811576	1.16667	5848	0	61	0.147541	76	6
+unpaced	typical	sent	combined	1	without	2436	0.723727	0.6762	0.804286	1.16667	5435	0	192	0.0364583	264	6
+unpaced	typical	sent	combined	3	without	2029	1	1	1	1.33333	4675	38.1667	529	1	321	6
+unpaced	typical	sent	combined	10	without	933	1	1	1	0.833333	2841	42.3333	1205	1	323	6
+unpaced	typical	sent	combined	best	without	2029	1	1	1	1.33333	4675	38.1667	529	1	321	6
+unpaced	typical	sent	combined	upper	without	2029	1	1	1	1.33333	4675	38.1667	529	1	321	6
+paced	high	received	size	0.1	with	3994	0.312356	0.20867	0.467048	1.08333	6494	0.0416667	164	0.151829	0	6
+paced	high	received	size	0.3	with	3931	0.375498	0.290234	0.500832	1.0625	6312	0.291667	216	0.245177	0	6
+paced	high	received	size	1	with	3687	0.390426	0.317346	0.532164	1	5747	0.25	421	0.260095	0	6
+paced	high	received	size	3	with	2925	0.769231	0.740666	0.807018	1.16667	4309	5.83333	976	0.611168	0	6
+paced	high	received	size	10	with	1024	0.905599	0.85049	0.982857	1.33333	2322	6.5	1801	0.748288	0	6
+paced	high	received	size	best	with	1024	0.905599	0.85049	0.982857	1.33333	2322	6.5	1801	0.748288	0	6
+paced	high	received	size	upper	with	1024	0.905599	0.85049	0.982857	1.33333	2322	6.5	1801	0.748288	0	6
+paced	high	received	size	0.1	without	3989	0.312748	0.20867	0.467557	1.08333	6491	0.0416667	164	0.151829	53	6
+paced	high	received	size	0.3	without	3927	0.375881	0.290234	0.500832	1.0625	6309	0.291667	216	0.245177	63	6
+paced	high	received	size	1	without	3682	0.390956	0.317346	0.532164	1	5744	0.25	421	0.260095	88	6
+paced	high	received	size	3	without	2924	0.769494	0.740666	0.807018	1.16667	4306	5.83333	974	0.612423	163	6
+paced	high	received	size	10	without	1016	0.91273	0.85258	1	1.33333	2319	6.5	1718	0.784439	228	6
+paced	high	received	size	best	without	1016	0.91273	0.85258	1	1.33333	2319	6.5	1718	0.784439	228	6
+paced	high	received	size	upper	without	1016	0.91273	0.85258	1	1.33333	2319	6.5	1718	0.784439	228	6
+paced	high	received	combined	0.1	with	3994	0.36029	0.303207	0.537037	0.333333	6494	0	164	0.121951	0	6
+paced	high	received	combined	0.3	with	3931	0.3536	0.296099	0.54384	0.333333	6312	0	216	0.115741	0	6
+paced	high	received	combined	1	with	3687	0.329536	0.106894	0.566082	0.333333	5747	0	421	0.144893	0	6
+paced	high	received	combined	3	with	2925	0.830085	0.799193	0.856725	1.16667	4309	7.66667	976	0.635246	0	6
+paced	high	received	combined	10	with	1024	0.852539	0.732843	1	1.66667	2322	24.3333	1801	0.659634	0	6
+paced	high	received	combined	best	with	2284	0.869527	0.84	1	1.83333	3589	27.6667	1258	0.790143	0	6
+paced	high	received	combined	upper	with	1024	0.852539	0.732843	1	1.66667	2322	24.3333	1801	0.659634	0	6
+paced	high	received	combined	0.1	without	3989	0.360742	0.303916	0.537623	0.333333	6491	0	164	0.121951	53	6
+paced	high	received	combined	0.3	without	3927	0.35396	0.296801	0.54384	0.333333	6309	0	216	0.115741	63	6
+paced	high	received	combined	1	without	3682	0.329984	0.107234	0.566082	0.333333	5744	0	421	0.144893	88	6
+paced	high	received	combined	3	without	2924	0.830369	0.799193	0.856725	1.16667	4306	7.66667	974	0.63655	163	6
+paced	high	received	combined	10	without	1016	0.853346	0.734644	1	1.33333	2319	12.8333	1718	0.682771	228	6
+paced	high	received	combined	best	without	2277	0.869565	0.840673	1	1.5	3586	16.1667	1242	0.788245	204	6
+paced	high	received	combined	upper	without	1016	0.853346	0.734644	1	1.33333	2319	12.8333	1718	0.682771	228	6
+paced	idle	received	size	0.1	with	1052	0.259653	0.225225	0.36014	0.910861	6402	0.0490149	35	0.230519	0	5.56417
+paced	idle	received	size	0.3	with	1028	0.29615	0.246334	0.396	0.914945	6195	0.108922	57	0.222541	0	5.56417
+paced	idle	received	size	1	with	958	0.420915	0.385292	0.466102	0.91715	5704	0.166884	126	0.308768	0	5.56417
+paced	idle	received	size	3	with	805	0.981377	0.983114	1	0.868536	4638	4.21409	273	0.73277	0	5.56417
+paced	idle	received	size	10	with	395	0.987361	0.981395	1	0.882087	3046	2.94731	607	0.56577	0	5.56417
+paced	idle	received	size	best	with	805	0.981377	0.983114	1	0.868536	4638	4.21409	273	0.73277	0	5.56417
+paced	idle	received	size	upper	with	395	0.987361	0.981395	1	0.882087	3046	2.94731	607	0.56577	0	5.56417
+paced	idle	received	size	0.1	without	1038	0.263155	0.22779	0.36014	0.910861	6399	0.0490149	35	0.230519	58	5.56417
+paced	idle	received	size	0.3	without	1015	0.299943	0.248626	0.396	0.914945	6194	0.108922	56	0.226515	71	5.56417
+paced	idle	received	size	1	without	947	0.425804	0.38816	0.474138	0.91715	5703	0.166884	124	0.313748	107	5.56417
+paced	idle	received	size	3	without	790	1	1	1	0.868536	4638	4.18909	200	1	328	5.56417
+paced	idle	received	size	10	without	390	1	1	1	0.88154	3044	2.82535	343	1	705	5.56417
+paced	idle	received	size	best	without	790	1	1	1	0.868536	4638	4.18909	200	1	328	5.56417
+paced	idle	received	size	upper	without	790	1	1	1	0.868536	4638	4.18909	200	1	328	5.56417
+paced	idle	received	combined	0.1	with	1052	0.152091	0	0.283654	0.718886	6402	0	35	0	0	5.56417
+paced	idle	received	combined	0.3	with	1028	0.15856	0	0.295	0.718886	6195	0	57	0	0	5.56417
+paced	idle	received	combined	1	with	958	0.228601	0.200565	0.28022	0.359443	5704	0	126	0.031746	0	5.56417
+paced	idle	received	combined	3	with	805	1	1	1	0.898607	4638	137.307	273	1	0	5.56417
+paced	idle	received	combined	10	with	395	1	1	1	0.359443	3046	156.537	607	1	0	5.56417
+paced	idle	received	combined	best	with	805	1	1	1	0.898607	4638	137.307	273	1	0	5.56417
+paced	idle	received	combined	upper	with	805	1	1	1	0.898607	4638	137.307	273	1	0	5.56417
+paced	idle	received	combined	0.1	without	1038	0.154143	0	0.283654	0.718886	6399	0	35	0	58	5.56417
+paced	idle	received	combined	0.3	without	1015	0.160591	0	0.295	0.718886	6194	0	56	0	71	5.56417
+paced	idle	received	combined	1	without	947	0.231257	0.204023	0.28022	0.359443	5703	0	124	0.0322581	107	5.56417
+paced	idle	received	combined	3	without	790	1	1	1	0.898607	4638	94.174	200	1	328	5.56417
+paced	idle	received	combined	10	without	390	1	1	1	0	3044	78.5383	343	1	705	5.56417
+paced	idle	received	combined	best	without	790	1	1	1	0.898607	4638	94.174	200	1	328	5.56417
+paced	idle	received	combined	upper	without	790	1	1	1	0.898607	4638	94.174	200	1	328	5.56417
+paced	low	received	size	0.1	with	1721	0.646833	0.572177	0.750842	1.03333	6543	0.566667	68	0.467647	0	6
+paced	low	received	size	0.3	with	1690	0.646864	0.574667	0.748276	1.03333	6332	0.566667	95	0.427368	0	6
+paced	low	received	size	1	with	1586	0.748424	0.723776	0.772152	1	5760	0.333333	197	0.472081	0	6
+paced	low	received	size	3	with	1323	0.987918	0.968974	1	1.00008	4726	11.1217	433	0.944626	0	6
+paced	low	received	size	10	with	604	0.983472	0.972264	1	1.00123	3042	9.68592	1016	0.897795	0	6
+paced	low	received	size	best	with	1323	0.987918	0.968974	1	1.00008	4726	11.1217	433	0.944626	0	6
+paced	low	received	size	upper	with	1323	0.987918	0.968974	1	1.00008	4726	11.1217	433	0.944626	0	6
+paced	low	received	size	0.1	without	1720	0.647209	0.573115	0.750842	1.03333	6543	0.566667	68	0.467647	28	6
+paced	low	received	size	0.3	without	1688	0.64763	0.576589	0.748276	1.03333	6332	0.566667	95	0.427368	44	6
+paced	low	received	size	1	without	1584	0.749369	0.726316	0.772152	1	5760	0.333333	197	0.472081	91	6
+paced	low	received	size	3	without	1307	1	1	1	1.00008	4726	11.0243	409	1	585	6
+paced	low	received	size	10	without	594	1	1	1	1.00123	3042	9.55687	912	1	578	6
+paced	low	received	size	best	without	1307	1	1	1	1.00008	4726	11.0243	409	1	585	6
+paced	low	received	size	upper	without	1307	1	1	1	1.00008	4726	11.0243	409	1	585	6
+paced	low	received	combined	0.1	with	1721	0.337594	0.112403	0.744108	0.5	6543	0.166667	68	0.205882	0	6
+paced	low	received	combined	0.3	with	1690	0.338462	0.111765	0.748276	0.5	6332	0.166667	95	0.136842	0	6
+paced	low	received	combined	1	with	1586	0.749054	0.736014	0.767932	1	5760	0.5	197	0.314721	0	6
+paced	low	received	combined	3	with	1323	1	1	1	1	4726	121.5	433	1	0	6
+paced	low	received	combined	10	with	604	1	1	1	1	3042	109.667	1016	1	0	6
+paced	low	received	combined	best	with	1323	1	1	1	1	4726	121.5	433	1	0	6
+paced	low	received	combined	upper	with	1323	1	1	1	1	4726	121.5	433	1	0	6
+paced	low	received	combined	0.1	without	1720	0.337791	0.112403	0.744108	0.5	6543	0.166667	68	0.205882	28	6
+paced	low	received	combined	0.3	without	1688	0.338863	0.111765	0.748276	0.5	6332	0.166667	95	0.136842	44	6
+paced	low	received	combined	1	without	1584	0.75	0.738596	0.767932	1	5760	0.5	197	0.314721	91	6
+paced	low	received	combined	3	without	1307	1	1	1	1	4726	30.6667	409	1	585	6
+paced	low	received	combined	10	without	594	1	1	1	1	3042	32.3333	912	1	578	6
+paced	low	received	combined	best	without	1307	1	1	1	1	4726	30.6667	409	1	585	6
+paced	low	received	combined	upper	without	1307	1	1	1	1	4726	30.6667	409	1	585	6
+paced	start	received	size	0.1	with	174	0.596716	0.596716	0.596716	0	549	0	3		0	0.5
+paced	start	received	size	0.3	with	172	0.672918	0.672918	0.672918	0	537	0	5		0	0.5
+paced	start	received	size	1	with	165	0.89697	0.89697	0.89697	0	500	0.111111	11		0	0.5
+paced	start	received	size	3	with	144	1	1	1	0.0445097	409	8.00468	31	0.967744	0	0.5
+paced	start	received	size	10	with	74	1	1	1	0.53935	253	6.09167	85	0.988248	0	0.5
+paced	start	received	size	best	with	144	1	1	1	0.0445097	409	8.00468	31	0.967744	0	0.5
+paced	start	received	size	upper	with	144	1	1	1	0.0445097	409	8.00468	31	0.967744	0	0.5
+paced	start	received	size	0.1	without	174	0.596716	0.596716	0.596716	0	535	0	3		17	0.5
+paced	start	received	size	0.3	without	172	0.672918	0.672918	0.672918	0	524	0	5		17	0.5
+paced	start	received	size	1	without	165	0.89697	0.89697	0.89697	0	488	0.111111	11		22	0.5
+paced	start	received	size	3	without	144	1	1	1	0.0434215	399	8.00414	30	1	16	0.5
+paced	start	received	size	10	without	74	1	1	1	0.53935	253	6.07675	84	1	8	0.5
+paced	start	received	size	best	without	144	1	1	1	0.0434215	399	8.00414	30	1	16	0.5
+paced	start	received	size	upper	without	144	1	1	1	0.0434215	399	8.00414	30	1	16	0.5
+paced	start	received	combined	0.1	with	174	0	0	0	0	549	0	3		0	0.5
+paced	start	received	combined	0.3	with	172	0.732558	0.732558	0.732558	0	537	0	5		0	0.5
+paced	start	received	combined	1	with	165	0.224242	0.224242	0.224242	0	500	0	11		0	0.5
+paced	start	received	combined	3	with	144	0.993056	0.993056	0.993056	0	409	8	31	0.967742	0	0.5
+paced	start	received	combined	10	with	74	1	1	1	10	253	78	85	1	0	0.5
+paced	start	received	combined	best	with	74	1	1	1	10	253	78	85	1	0	0.5
+paced	start	received	combined	upper	with	74	1	1	1	10	253	78	85	1	0	0.5
+paced	start	received	combined	0.1	without	174	0	0	0	0	535	0	3		17	0.5
+paced	start	received	combined	0.3	without	172	0.732558	0.732558	0.732558	0	524	0	5		17	0.5
+paced	start	received	combined	1	without	165	0.224242	0.224242	0.224242	0	488	0	11		22	0.5
+paced	start	received	combined	3	without	144	0.993056	0.993056	0.993056	0	399	6	30	1	16	0.5
+paced	start	received	combined	10	without	74	1	1	1	10	253	64	84	1	8	0.5
+paced	start	received	combined	best	without	74	1	1	1	10	253	64	84	1	8	0.5
+paced	start	received	combined	upper	without	74	1	1	1	10	253	64	84	1	8	0.5
+paced	typical	received	size	0.1	with	2168	0.464545	0.367702	0.552914	1.02222	6679	0.333333	76	0.282018	0	6
+paced	typical	received	size	0.3	with	2120	0.465645	0.370607	0.55088	1.02222	6476	0.333333	119	0.292437	0	6
+paced	typical	received	size	1	with	1989	0.543137	0.478291	0.601657	0.966667	5912	0.233333	238	0.355042	0	6
+paced	typical	received	size	3	with	1639	0.99939	0.997947	1	1.08191	4727	15.5341	531	0.994352	0	6
+paced	typical	received	size	10	with	682	0.998535	0.99558	1	1.00106	2859	12.4932	1193	0.978233	0	6
+paced	typical	received	size	best	with	1386	1	1	1	1.25784	4120	14.7471	711	0.99719	0	6
+paced	typical	received	size	upper	with	1639	0.99939	0.997947	1	1.08191	4727	15.5341	531	0.994352	0	6
+paced	typical	received	size	0.1	without	2168	0.464545	0.367702	0.552914	1.02222	6675	0.333333	76	0.282018	30	6
+paced	typical	received	size	0.3	without	2120	0.465645	0.370607	0.55088	1.02222	6472	0.333333	119	0.292437	37	6
+paced	typical	received	size	1	without	1989	0.543137	0.478291	0.601657	0.966667	5908	0.233333	238	0.355042	70	6
+paced	typical	received	size	3	without	1639	0.99939	0.997947	1	1.08143	4722	15.5258	530	0.996226	334	6
+paced	typical	received	size	10	without	681	1	1	1	0.999658	2854	12.44	1167	1	288	6
+paced	typical	received	size	best	without	1386	1	1	1	1.25719	4115	14.7068	709	1	276	6
+paced	typical	received	size	upper	without	681	1	1	1	0.999658	2854	12.44	1167	1	288	6
+paced	typical	received	combined	0.1	with	2168	0.408672	0.0310559	0.620979	1.66667	6679	0.333333	76	0.157895	0	6
+paced	typical	received	combined	0.3	with	2120	0.409434	0.0335463	0.613409	1.33333	6476	0.333333	119	0.159664	0	6
+paced	typical	received	combined	1	with	1989	0.568125	0.516239	0.626506	0.833333	5912	0.166667	238	0.260504	0	6
+paced	typical	received	combined	3	with	1639	0.95058	0.907598	1	1.33333	4727	50.5	531	0.822976	0	6
+paced	typical	received	combined	10	with	682	1	1	1	1.16667	2859	76	1193	1	0	6
+paced	typical	received	combined	best	with	1003	1	1	1	1.16667	3474	84.1667	970	1	0	6
+paced	typical	received	combined	upper	with	682	1	1	1	1.16667	2859	76	1193	1	0	6
+paced	typical	received	combined	0.1	without	2168	0.408672	0.0310559	0.620979	1.66667	6675	0.333333	76	0.157895	30	6
+paced	typical	received	combined	0.3	without	2120	0.409434	0.0335463	0.613409	1.33333	6472	0.333333	119	0.159664	37	6
+paced	typical	received	combined	1	without	1989	0.568125	0.516239	0.626506	0.833333	5908	0.166667	238	0.260504	70	6
+paced	typical	received	combined	3	without	1639	0.95058	0.907598	1	0.833333	4722	40.3333	530	0.822642	334	6
+paced	typical	received	combined	10	without	681	1	1	1	0.666667	2854	49.5	1167	1	288	6
+paced	typical	received	combined	best	without	1002	1	1	1	0.666667	3469	56.5	948	1	291	6
+paced	typical	received	combined	upper	without	681	1	1	1	0.666667	2854	49.5	1167	1	288	6
+unpaced	high	received	size	0.1	with	3350	0.345692	0.222699	0.464567	1.33333	6607	0	190	0.0491228	0	6
+unpaced	high	received	size	0.3	with	3286	0.346297	0.223125	0.467123	1.33333	6434	0	244	0.0519126	0	6
+unpaced	high	received	size	1	with	3081	0.466488	0.332436	0.574163	1.46667	5881	0	404	0.163861	0	6
+unpaced	high	received	size	3	with	2500	0.998801	0.995644	1	1.00787	4440	20.57	803	0.995022	0	6
+unpaced	high	received	size	10	with	940	0.996816	0.993917	1	1.00207	2447	14.8975	1519	0.803644	0	6
+unpaced	high	received	size	best	with	2500	0.998801	0.995644	1	1.00787	4440	20.57	803	0.995022	0	6
+unpaced	high	received	size	upper	with	2500	0.998801	0.995644	1	1.00787	4440	20.57	803	0.995022	0	6
+unpaced	high	received	size	0.1	without	3344	0.346312	0.222699	0.467195	1.33333	6604	0	190	0.0491228	64	6
+unpaced	high	received	size	0.3	without	3281	0.346825	0.223125	0.469801	1.33333	6432	0	244	0.0519126	71	6
+unpaced	high	received	size	1	without	3077	0.467095	0.332436	0.574163	1.46667	5878	0	404	0.163861	99	6
+unpaced	high	received	size	3	without	2497	1	1	1	1.00753	4438	20.5456	800	0.998751	212	6
+unpaced	high	received	size	10	without	937	1	1	1	1.00039	2443	14.7805	1220	1	589	6
+unpaced	high	received	size	best	without	2497	1	1	1	1.00753	4438	20.5456	800	0.998751	212	6
+unpaced	high	received	size	upper	without	2497	1	1	1	1.00753	4438	20.5456	800	0.998751	212	6
+unpaced	high	received	combined	0.1	with	3350	0.288657	0.254105	0.338583	0.666667	6607	0	190	0.00526316	0	6
+unpaced	high	received	combined	0.3	with	3286	0.290018	0.253322	0.340935	0.666667	6434	0	244	0.00409836	0	6
+unpaced	high	received	combined	1	with	3081	0.262253	0	0.494737	1	5881	0	404	0.0544554	0	6
+unpaced	high	received	combined	3	with	2500	0.994	0.987854	1	1.16667	4440	48.6667	803	0.995019	0	6
+unpaced	high	received	combined	10	with	940	1	1	1	0.666667	2447	108.167	1519	1	0	6
+unpaced	high	received	combined	best	with	1355	1	1	1	0.833333	3122	97.5	1304	1	0	6
+unpaced	high	received	combined	upper	with	940	1	1	1	0.666667	2447	108.167	1519	1	0	6
+unpaced	high	received	combined	0.1	without	3344	0.289175	0.254325	0.340498	0.666667	6604	0	190	0.00526316	64	6
+unpaced	high	received	combined	0.3	without	3281	0.29046	0.253322	0.34289	0.666667	6432	0	244	0.00409836	71	6
+unpaced	high	received	combined	1	without	3077	0.262593	0	0.494737	1	5878	0	404	0.0544554	99	6
+unpaced	high	received	combined	3	without	2497	0.993993	0.987854	1	0.833333	4438	34.3333	800	0.99625	212	6
+unpaced	high	received	combined	10	without	937	1	1	1	0	2443	61	1220	1	589	6
+unpaced	high	received	combined	best	without	1350	1	1	1	0.333333	3119	59	1113	1	438	6
+unpaced	high	received	combined	upper	without	937	1	1	1	0	2443	61	1220	1	589	6
+unpaced	idle	received	size	0.1	with	1018	0.840864	0.691729	0.961702	1.02466	5879	0	41	0.00221729	0	5.43417
+unpaced	idle	received	size	0.3	with	1003	0.931406	0.919395	0.964912	1.06732	5754	0	55	0.00363636	0	5.43417
+unpaced	idle	received	size	1	with	952	0.93241	0.922249	0.963721	1.0004	5333	0.0122681	103	0.00541336	0	5.43417
+unpaced	idle	received	size	3	with	799	0.976246	0.969523	0.994482	0.907115	4480	13.0072	243	0.938337	0	5.43417
+unpaced	idle	received	size	10	with	398	0.969897	0.944143	0.989709	0.906958	3005	9.77782	585	0.897597	0	5.43417
+unpaced	idle	received	size	best	with	799	0.976246	0.969523	0.994482	0.907115	4480	13.0072	243	0.938337	0	5.43417
+unpaced	idle	received	size	upper	with	799	0.976246	0.969523	0.994482	0.907115	4480	13.0072	243	0.938337	0	5.43417
+unpaced	idle	received	size	0.1	without	993	0.862034	0.713178	0.965812	1.02466	5877	0	38	0.00239234	288	5.43417
+unpaced	idle	received	size	0.3	without	978	0.955215	0.948052	0.969163	1.06732	5752	0	52	0.00384615	330	5.43417
+unpaced	idle	received	size	1	without	929	0.955495	0.947174	0.968224	1.0004	5332	0.0122681	99	0.00563208	466	5.43417
+unpaced	idle	received	size	3	without	780	1	1	1	0.907115	4480	12.8819	228	1	654	5.43417
+unpaced	idle	received	size	10	without	386	1	1	1	0.906667	3004	9.6326	525	1	556	5.43417
+unpaced	idle	received	size	best	without	780	1	1	1	0.907115	4480	12.8819	228	1	654	5.43417
+unpaced	idle	received	size	upper	without	780	1	1	1	0.907115	4480	12.8819	228	1	654	5.43417
+unpaced	idle	received	combined	0.1	with	1018	0.568762	0	0.961702	0.736083	5879	0.368042	41	0.0243902	0	5.43417
+unpaced	idle	received	combined	0.3	with	1003	0.925224	0.917989	0.934211	1.28815	5754	1.65619	55	0.0363636	0	5.43417
+unpaced	idle	received	combined	1	with	952	0.933824	0.918768	0.962791	0.920104	5333	2.39227	103	0.15534	0	5.43417
+unpaced	idle	received	combined	3	with	799	1	1	1	0.552063	4480	126.974	243	1	0	5.43417
+unpaced	idle	received	combined	10	with	398	1	1	1	0.920104	3005	116.301	585	1	0	5.43417
+unpaced	idle	received	combined	best	with	799	1	1	1	0.552063	4480	126.974	243	1	0	5.43417
+unpaced	idle	received	combined	upper	with	799	1	1	1	0.552063	4480	126.974	243	1	0	5.43417
+unpaced	idle	received	combined	0.1	without	993	0.583082	0	0.965812	0.736083	5877	0.368042	38	0.0263158	288	5.43417
+unpaced	idle	received	combined	0.3	without	978	0.948875	0.938326	0.955844	0.920104	5752	0.552063	52	0.0384615	330	5.43417
+unpaced	idle	received	combined	1	without	929	0.956943	0.950725	0.96729	0.736083	5332	1.10413	99	0.161616	466	5.43417
+unpaced	idle	received	combined	3	without	780	1	1	1	0.552063	4480	12.8815	228	1	654	5.43417
+unpaced	idle	received	combined	10	without	386	1	1	1	0.736083	3004	34.964	525	1	556	5.43417
+unpaced	idle	received	combined	best	without	780	1	1	1	0.552063	4480	12.8815	228	1	654	5.43417
+unpaced	idle	received	combined	upper	without	780	1	1	1	0.552063	4480	12.8815	228	1	654	5.43417
+unpaced	low	received	size	0.1	with	1586	0.90662	0.878231	0.947712	1.58333	6507	1.4	49	0.14898	0	6
+unpaced	low	received	size	0.3	with	1567	0.906765	0.87911	0.948546	1.58333	6294	1.48333	68	0.151471	0	6
+unpaced	low	received	size	1	with	1476	0.919106	0.889982	0.957245	1.33333	5766	1.93333	156	0.116667	0	6
+unpaced	low	received	size	3	with	1262	0.993668	0.990688	1	1.00053	4844	11.4595	337	0.967395	0	6
+unpaced	low	received	size	10	with	563	0.994679	0.991004	1	1.00015	3164	6.69284	897	0.701671	0	6
+unpaced	low	received	size	best	with	1262	0.993668	0.990688	1	1.00053	4844	11.4595	337	0.967395	0	6
+unpaced	low	received	size	upper	with	563	0.994679	0.991004	1	1.00015	3164	6.69284	897	0.701671	0	6
+unpaced	low	received	size	0.1	without	1585	0.907192	0.878231	0.947712	1.58333	6495	1.4	48	0.152083	125	6
+unpaced	low	received	size	0.3	without	1566	0.907344	0.87911	0.948546	1.58333	6282	1.48333	67	0.153731	163	6
+unpaced	low	received	size	1	without	1475	0.919729	0.889982	0.957245	1.33333	5760	1.93333	155	0.117419	241	6
+unpaced	low	received	size	3	without	1254	1	1	1	1.00037	4843	11.4048	326	1	354	6
+unpaced	low	received	size	10	without	560	1	1	1	0.999602	3162	6.60532	629	1	602	6
+unpaced	low	received	size	best	without	1254	1	1	1	1.00037	4843	11.4048	326	1	354	6
+unpaced	low	received	size	upper	without	1254	1	1	1	1.00037	4843	11.4048	326	1	354	6
+unpaced	low	received	combined	0.1	with	1586	0.87831	0.855442	0.915033	1.16667	6507	0.666667	49	0.102041	0	6
+unpaced	low	received	combined	0.3	with	1567	0.876835	0.854452	0.914989	1.16667	6294	0.833333	68	0.117647	0	6
+unpaced	low	received	combined	1	with	1476	0.879404	0.865613	0.912114	0.833333	5766	1	156	0.0897436	0	6
+unpaced	low	received	combined	3	with	1262	1	1	1	0.833333	4844	131	337	1	0	6
+unpaced	low	received	combined	10	with	563	1	1	1	0.5	3164	127.5	897	1	0	6
+unpaced	low	received	combined	best	with	1262	1	1	1	0.833333	4844	131	337	1	0	6
+unpaced	low	received	combined	upper	with	1262	1	1	1	0.833333	4844	131	337	1	0	6
+unpaced	low	received	combined	0.1	without	1585	0.878864	0.855442	0.915033	1.16667	6495	0.666667	48	0.104167	125	6
+unpaced	low	received	combined	0.3	without	1566	0.877395	0.854452	0.914989	1.16667	6282	0.833333	67	0.119403	163	6
+unpaced	low	received	combined	1	without	1475	0.88	0.867031	0.912114	0.833333	5760	1	155	0.0903226	241	6
+unpaced	low	received	combined	3	without	1254	1	1	1	0.666667	4843	75.3333	326	1	354	6
+unpaced	low	received	combined	10	without	560	1	1	1	0.166667	3162	72.6667	629	1	602	6
+unpaced	low	received	combined	best	without	1254	1	1	1	0.666667	4843	75.3333	326	1	354	6
+unpaced	low	received	combined	upper	without	1254	1	1	1	0.666667	4843	75.3333	326	1	354	6
+unpaced	start	received	size	0.1	with	70	1	1	1	2	545	0	4		0	0.5
+unpaced	start	received	size	0.3	with	69	1	1	1	2	537	0	5		0	0.5
+unpaced	start	received	size	1	with	68	1	1	1	2	520	0	6		0	0.5
+unpaced	start	received	size	3	with	59	1	1	1	0.7784	421	10.0924	15		0	0.5
+unpaced	start	received	size	10	with	27	1	1	1	1.14366	296	10.2164	46	1	0	0.5
+unpaced	start	received	size	best	with	59	1	1	1	0.7784	421	10.0924	15		0	0.5
+unpaced	start	received	size	upper	with	70	1	1	1	2	545	0	4		0	0.5
+unpaced	start	received	size	0.1	without	70	1	1	1	2	545	0	4		5	0.5
+unpaced	start	received	size	0.3	without	69	1	1	1	2	537	0	5		5	0.5
+unpaced	start	received	size	1	without	68	1	1	1	2	520	0	6		6	0.5
+unpaced	start	received	size	3	without	59	1	1	1	0.7784	421	10.0573	15		19	0.5
+unpaced	start	received	size	10	without	27	1	1	1	1.14366	296	10.1932	46	1	6	0.5
+unpaced	start	received	size	best	without	59	1	1	1	0.7784	421	10.0573	15		19	0.5
+unpaced	start	received	size	upper	without	70	1	1	1	2	545	0	4		5	0.5
+unpaced	start	received	combined	0.1	with	70	0.842857	0.842857	0.842857	2	545	0	4		0	0.5
+unpaced	start	received	combined	0.3	with	69	0.84058	0.84058	0.84058	2	537	0	5		0	0.5
+unpaced	start	received	combined	1	with	68	0.970588	0.970588	0.970588	2	520	0	6		0	0.5
+unpaced	start	received	combined	3	with	59	1	1	1	8	421	100	15		0	0.5
+unpaced	start	received	combined	10	with	27	1	1	1	0	296	122	46	1	0	0.5
+unpaced	start	received	combined	best	with	59	1	1	1	8	421	100	15		0	0.5
+unpaced	start	received	combined	upper	with	59	1	1	1	8	421	100	15		0	0.5
+unpaced	start	received	combined	0.1	without	70	0.842857	0.842857	0.842857	2	545	0	4		5	0.5
+unpaced	start	received	combined	0.3	without	69	0.84058	0.84058	0.84058	2	537	0	5		5	0.5
+unpaced	start	received	combined	1	without	68	0.970588	0.970588	0.970588	2	520	0	6		6	0.5
+unpaced	start	received	combined	3	without	59	1	1	1	8	421	62	15		19	0.5
+unpaced	start	received	combined	10	without	27	1	1	1	0	296	110	46	1	6	0.5
+unpaced	start	received	combined	best	without	59	1	1	1	8	421	62	15		19	0.5
+unpaced	start	received	combined	upper	without	59	1	1	1	8	421	62	15		19	0.5
+unpaced	typical	received	size	0.1	with	2394	0.648705	0.58156	0.696382	1.04167	6484	0.333333	116	0.137931	0	6
+unpaced	typical	received	size	0.3	with	2347	0.64934	0.579365	0.699338	1.04167	6325	0.333333	156	0.129808	0	6
+unpaced	typical	received	size	1	with	2218	0.663661	0.60559	0.704735	1	5835	0.833333	266	0.165414	0	6
+unpaced	typical	received	size	3	with	1836	0.997823	0.99492	1	1.00238	4631	16.9192	583	1	0	6
+unpaced	typical	received	size	10	with	762	0.997381	0.993325	1	1.00098	2773	12.5389	1281	0.974294	0	6
+unpaced	typical	received	size	best	with	1836	0.997823	0.99492	1	1.00238	4631	16.9192	583	1	0	6
+unpaced	typical	received	size	upper	with	1836	0.997823	0.99492	1	1.00238	4631	16.9192	583	1	0	6
+unpaced	typical	received	size	0.1	without	2393	0.648976	0.582386	0.696382	1.04167	6484	0.333333	116	0.137931	28	6
+unpaced	typical	received	size	0.3	without	2346	0.649616	0.580202	0.699338	1.04167	6325	0.333333	156	0.129808	37	6
+unpaced	typical	received	size	1	without	2217	0.66396	0.606532	0.704735	1	5835	0.833333	266	0.165414	84	6
+unpaced	typical	received	size	3	without	1832	1	1	1	1.00222	4630	16.8739	583	1	304	6
+unpaced	typical	received	size	10	without	760	1	1	1	1.00098	2773	12.3333	1248	1	605	6
+unpaced	typical	received	size	best	without	1832	1	1	1	1.00222	4630	16.8739	583	1	304	6
+unpaced	typical	received	size	upper	without	1832	1	1	1	1.00222	4630	16.8739	583	1	304	6
+unpaced	typical	received	combined	0.1	with	2394	0.52381	0.452482	0.595628	0.666667	6484	0.166667	116	0.0172414	0	6
+unpaced	typical	received	combined	0.3	with	2347	0.532169	0.484848	0.595106	1	6325	0.166667	156	0.0320513	0	6
+unpaced	typical	received	combined	1	with	2218	0.587466	0.504178	0.641304	1.16667	5835	0.166667	266	0.109023	0	6
+unpaced	typical	received	combined	3	with	1836	1	1	1	0.833333	4631	116.333	583	1	0	6
+unpaced	typical	received	combined	10	with	762	1	1	1	0.333333	2773	107.333	1281	1	0	6
+unpaced	typical	received	combined	best	with	1836	1	1	1	0.833333	4631	116.333	583	1	0	6
+unpaced	typical	received	combined	upper	with	1836	1	1	1	0.833333	4631	116.333	583	1	0	6
+unpaced	typical	received	combined	0.1	without	2393	0.524028	0.453125	0.595628	0.666667	6484	0.166667	116	0.0172414	28	6
+unpaced	typical	received	combined	0.3	without	2346	0.532396	0.485549	0.595106	1	6325	0.166667	156	0.0320513	37	6
+unpaced	typical	received	combined	1	without	2217	0.587731	0.504178	0.642302	1.16667	5835	0.166667	266	0.109023	84	6
+unpaced	typical	received	combined	3	without	1832	1	1	1	0.666667	4630	66.5	583	1	304	6
+unpaced	typical	received	combined	10	without	760	1	1	1	0.333333	2773	12.3333	1248	1	605	6
+unpaced	typical	received	combined	best	without	1832	1	1	1	0.666667	4630	66.5	583	1	304	6
+unpaced	typical	received	combined	upper	without	1832	1	1	1	0.666667	4630	66.5	583	1	304	6

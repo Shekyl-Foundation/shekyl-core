@@ -1,0 +1,372 @@
+build	step	group	leave	gap_s	window_s	picker	arrivals	no_candidate	hits	hit_rate	chance	above_chance	cycle_lo	cycle_hi	unseen_picks
+paced	high	stem_from_clearnet	any	best	best	best	48	0	45	0.9375	0.0623899	0.87511	0.898846	0.898846	0
+paced	high	stem_from_clearnet	any	upper:0.3	30	time_and_size	48	0	45	0.9375	0.0623899	0.87511	0.898846	0.898846	0
+paced	high	stem_from_clearnet	clearnet	best	best	best	0	0							0
+paced	high	stem_from_clearnet	tor	best	best	best	41	0	40	0.97561	0.102506	0.873104			0
+paced	high	stem_from_clearnet	tor	upper:0.1	30	time_and_size	41	0	40	0.97561	0.102506	0.873104			0
+paced	high	stem_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+paced	high	stem_from_clearnet_unpaced_measuring	any	upper:0.3	30	time_and_size	22	0	21	0.954545	0.055699	0.898846	0.898846	0.898846	0
+paced	high	stem_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+paced	high	stem_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+paced	high	stem_from_tor	any	best	best	best	427	0	178	0.416862	0.028326	0.388536	0.378412	0.396361	0
+paced	high	stem_from_tor	any	upper:0.1	30	time_and_size	427	0	178	0.416862	0.028326	0.388536	0.378412	0.396361	0
+paced	high	stem_from_tor	clearnet	best	best	best	90	0	42	0.466667	0.040021	0.426646	0.40862	0.509721	0
+paced	high	stem_from_tor	clearnet	upper:1	30	time_and_size	88	0	48	0.545455	0.047492	0.497963	0.509721	0.568616	0
+paced	high	stem_from_tor	tor	best	best	best	335	0	153	0.456716	0.0554215	0.401295	0.370027	0.426297	0
+paced	high	stem_from_tor	tor	upper:0.1	30	time_and_size	335	0	153	0.456716	0.0554215	0.401295	0.370027	0.426297	0
+paced	high	broadcast_from_clearnet	any	best	best	best	303	0	267	0.881188	0.314696	0.566493	0.509014	0.587449	0
+paced	high	broadcast_from_clearnet	any	upper:3	30	time_and_size	303	0	270	0.891089	0.313024	0.578065	0.509014	0.603107	0
+paced	high	broadcast_from_clearnet	clearnet	best	best	best	303	0	274	0.90429	0.305762	0.598529	0.562162	0.617729	0
+paced	high	broadcast_from_clearnet	clearnet	upper:0.1	30	time_and_size	303	0	274	0.90429	0.305762	0.598529	0.562162	0.617729	0
+paced	high	broadcast_from_clearnet	tor	best	best	best	303	0	280	0.924092	0.403011	0.521082	0.486654	0.564297	0
+paced	high	broadcast_from_clearnet	tor	upper:0.3	30	time_and_size	303	0	280	0.924092	0.403011	0.521082	0.486654	0.564297	0
+paced	high	broadcast_from_clearnet_agreeing	any	best	best	best	73	0	64	0.876712	0.343262	0.53345	0.520637	0.624501	0
+paced	high	broadcast_from_clearnet_agreeing	any	upper:1	30	time_and_size	73	0	65	0.890411	0.326461	0.56395	0.580812	0.624501	0
+paced	high	broadcast_from_clearnet_agreeing	clearnet	best	best	best	73	0	65	0.890411	0.314959	0.575452	0.550889	0.655152	0
+paced	high	broadcast_from_clearnet_agreeing	clearnet	upper:0.1	30	time_and_size	73	0	65	0.890411	0.314959	0.575452	0.550889	0.655152	0
+paced	high	broadcast_from_clearnet_agreeing	tor	best	best	best	73	1	60	0.821918	0.377476	0.444442	0.391401	0.505462	0
+paced	high	broadcast_from_clearnet_agreeing	tor	upper:0.3	30	time_and_size	73	0	69	0.945205	0.432868	0.512338	0.505462	0.525358	0
+paced	high	broadcast_from_clearnet_unpaced_measuring	any	best	best	best	184	0	153	0.831522	0.305628	0.525894	0.446296	0.57746	0
+paced	high	broadcast_from_clearnet_unpaced_measuring	any	upper:3	30	time_and_size	184	0	157	0.853261	0.303195	0.550066	0.446296	0.57746	0
+paced	high	broadcast_from_clearnet_unpaced_measuring	clearnet	best	best	best	184	0	164	0.891304	0.29983	0.591474	0.550541	0.612514	0
+paced	high	broadcast_from_clearnet_unpaced_measuring	clearnet	upper:0.1	30	time_and_size	184	0	164	0.891304	0.29983	0.591474	0.550541	0.612514	0
+paced	high	broadcast_from_clearnet_unpaced_measuring	tor	best	best	best	184	0	166	0.902174	0.397183	0.504991	0.46538	0.558336	0
+paced	high	broadcast_from_clearnet_unpaced_measuring	tor	upper:0.3	30	time_and_size	184	0	166	0.902174	0.397183	0.504991	0.46538	0.558336	0
+paced	high	broadcast_from_tor	any	best	best	best	563	0	468	0.831261	0.242394	0.588867	0.53185	0.610271	0
+paced	high	broadcast_from_tor	any	upper:0.3	30	time_and_size	563	0	468	0.831261	0.242394	0.588867	0.53185	0.610271	0
+paced	high	broadcast_from_tor	clearnet	best	best	best	563	0	483	0.857904	0.251646	0.606258	0.541293	0.624889	0
+paced	high	broadcast_from_tor	clearnet	upper:0.1	30	time_and_size	563	0	483	0.857904	0.251646	0.606258	0.541293	0.624889	0
+paced	high	broadcast_from_tor	tor	best	best	best	563	2	500	0.888099	0.364595	0.523505	0.48542	0.533007	0
+paced	high	broadcast_from_tor	tor	upper:0.1	30	time_and_size	563	2	500	0.888099	0.364595	0.523505	0.48542	0.533007	0
+paced	high	broadcast_from_tor_agreeing	any	best	best	best	127	0	117	0.92126	0.260752	0.660508	0.575338	0.698337	0
+paced	high	broadcast_from_tor_agreeing	any	upper:0.3	30	time_and_size	127	0	117	0.92126	0.260752	0.660508	0.575338	0.698337	0
+paced	high	broadcast_from_tor_agreeing	clearnet	best	best	best	127	0	113	0.889764	0.234616	0.655148	0.608271	0.67852	0
+paced	high	broadcast_from_tor_agreeing	clearnet	upper:0.3	30	time_and_size	127	0	113	0.889764	0.234616	0.655148	0.608271	0.67852	0
+paced	high	broadcast_from_tor_agreeing	tor	best	best	best	127	0	108	0.850394	0.369911	0.480482	0.439353	0.511416	0
+paced	high	broadcast_from_tor_agreeing	tor	upper:0.1	30	time_and_size	127	0	114	0.897638	0.366023	0.531615	0.502959	0.571881	0
+paced	idle	stem_from_clearnet	any	best	best	best	0	0							0
+paced	idle	stem_from_clearnet	clearnet	best	best	best	0	0							0
+paced	idle	stem_from_clearnet	tor	best	best	best	0	0							0
+paced	idle	stem_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+paced	idle	stem_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+paced	idle	stem_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+paced	idle	stem_from_tor	any	best	best	best	90	0	29	0.322222	0.0280598	0.294162	0.229611	0.353623	0
+paced	idle	stem_from_tor	any	upper:0.1	30	time_and_size	90	0	33	0.366667	0.0347782	0.331888	0.314495	0.353623	0
+paced	idle	stem_from_tor	clearnet	best	best	best	0	0							0
+paced	idle	stem_from_tor	tor	best	best	best	78	0	38	0.487179	0.0606744	0.426505	0.342367	0.593587	0
+paced	idle	stem_from_tor	tor	upper:0.1	30	time_and_size	78	0	38	0.487179	0.0606744	0.426505	0.342367	0.593587	0
+paced	idle	broadcast_from_clearnet	any	best	best	best	55	0	49	0.890909	0.368086	0.522823	0.54034	0.54034	0
+paced	idle	broadcast_from_clearnet	any	upper:1	30	time_and_size	55	0	51	0.927273	0.363997	0.563276	0.589336	0.589336	0
+paced	idle	broadcast_from_clearnet	clearnet	best	best	best	55	0	48	0.872727	0.39021	0.482517	0.505196	0.505196	0
+paced	idle	broadcast_from_clearnet	clearnet	upper:0.1	30	size	55	0	50	0.909091	0.374845	0.534246	0.578999	0.578999	0
+paced	idle	broadcast_from_clearnet	tor	best	best	best	55	0	52	0.945455	0.335534	0.60992	0.646279	0.646279	0
+paced	idle	broadcast_from_clearnet	tor	upper:1	30	time_and_size	55	0	52	0.945455	0.335534	0.60992	0.646279	0.646279	0
+paced	idle	broadcast_from_clearnet_agreeing	any	best	best	best	0	0							0
+paced	idle	broadcast_from_clearnet_agreeing	clearnet	best	best	best	0	0							0
+paced	idle	broadcast_from_clearnet_agreeing	tor	best	best	best	0	0							0
+paced	idle	broadcast_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+paced	idle	broadcast_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+paced	idle	broadcast_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+paced	idle	broadcast_from_tor	any	best	best	best	88	0	77	0.875	0.25006	0.62494	0.549443	0.692355	0
+paced	idle	broadcast_from_tor	any	upper:1	30	time_and_size	88	0	77	0.875	0.25006	0.62494	0.549443	0.692355	0
+paced	idle	broadcast_from_tor	clearnet	best	best	best	88	0	78	0.886364	0.31823	0.568134	0.537441	0.609186	0
+paced	idle	broadcast_from_tor	clearnet	upper:0.1	30	time_and_size	88	0	78	0.886364	0.31823	0.568134	0.537441	0.609186	0
+paced	idle	broadcast_from_tor	tor	best	best	best	88	0	84	0.954545	0.448756	0.50579	0.476689	0.53236	0
+paced	idle	broadcast_from_tor	tor	upper:0.3	30	time_and_size	88	0	84	0.954545	0.435783	0.518763	0.507543	0.53236	0
+paced	idle	broadcast_from_tor_agreeing	any	best	best	best	0	0							0
+paced	idle	broadcast_from_tor_agreeing	clearnet	best	best	best	0	0							0
+paced	idle	broadcast_from_tor_agreeing	tor	best	best	best	0	0							0
+paced	low	stem_from_clearnet	any	best	best	best	0	0							0
+paced	low	stem_from_clearnet	any	upper:0.3	30	time_and_size	21	0	20	0.952381	0.0370273	0.915354			0
+paced	low	stem_from_clearnet	clearnet	best	best	best	0	0							0
+paced	low	stem_from_clearnet	tor	best	best	best	0	0							0
+paced	low	stem_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+paced	low	stem_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+paced	low	stem_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+paced	low	stem_from_tor	any	best	best	best	84	0	43	0.511905	0.0318363	0.480068	0.332855	0.582734	0
+paced	low	stem_from_tor	any	upper:0.1	30	time_and_size	84	0	43	0.511905	0.0318363	0.480068	0.332855	0.582734	0
+paced	low	stem_from_tor	clearnet	best	best	best	0	0							0
+paced	low	stem_from_tor	clearnet	upper:1	30	time_and_size	25	0	18	0.72	0.0712962	0.648704			0
+paced	low	stem_from_tor	tor	best	best	best	59	0	25	0.423729	0.054425	0.369304	0.455177	0.455177	0
+paced	low	stem_from_tor	tor	upper:0.3	30	time_and_size	59	0	30	0.508475	0.0616989	0.446776	0.455177	0.455177	0
+paced	low	broadcast_from_clearnet	any	best	best	best	79	0	73	0.924051	0.372786	0.551265	0.530917	0.555036	0
+paced	low	broadcast_from_clearnet	any	upper:1	30	time_and_size	79	0	73	0.924051	0.372786	0.551265	0.530917	0.555036	0
+paced	low	broadcast_from_clearnet	clearnet	best	best	best	79	0	70	0.886076	0.380906	0.50517	0.486715	0.530929	0
+paced	low	broadcast_from_clearnet	clearnet	upper:0.1	30	time_and_size	79	0	72	0.911392	0.380906	0.530487	0.530929	0.549215	0
+paced	low	broadcast_from_clearnet	tor	best	best	best	79	0	76	0.962025	0.352677	0.609348	0.561978	0.616874	0
+paced	low	broadcast_from_clearnet	tor	upper:1	30	time_and_size	79	0	76	0.962025	0.352677	0.609348	0.561978	0.616874	0
+paced	low	broadcast_from_clearnet_agreeing	any	best	best	best	0	0							0
+paced	low	broadcast_from_clearnet_agreeing	clearnet	best	best	best	0	0							0
+paced	low	broadcast_from_clearnet_agreeing	tor	best	best	best	0	0							0
+paced	low	broadcast_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+paced	low	broadcast_from_clearnet_unpaced_measuring	any	upper:3	30	size	27	0	24	0.888889	0.362978	0.525911			0
+paced	low	broadcast_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+paced	low	broadcast_from_clearnet_unpaced_measuring	clearnet	upper:1	30	size	27	0	24	0.888889	0.390821	0.498068			0
+paced	low	broadcast_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+paced	low	broadcast_from_clearnet_unpaced_measuring	tor	upper:1	30	time_and_size	27	0	27	1	0.376539	0.623461			0
+paced	low	broadcast_from_tor	any	best	best	best	190	0	154	0.810526	0.281068	0.529458	0.494027	0.552328	0
+paced	low	broadcast_from_tor	any	upper:0.3	30	time_and_size	190	0	167	0.878947	0.32743	0.551517	0.549738	0.552328	0
+paced	low	broadcast_from_tor	clearnet	best	best	best	190	0	148	0.778947	0.293853	0.485095	0.463653	0.500212	3
+paced	low	broadcast_from_tor	clearnet	upper:0.3	30	time_and_size	190	0	153	0.805263	0.290234	0.51503	0.496001	0.542648	4
+paced	low	broadcast_from_tor	tor	best	best	best	190	0	174	0.915789	0.410566	0.505223	0.471959	0.531944	0
+paced	low	broadcast_from_tor	tor	upper:0.3	30	time_and_size	190	0	174	0.915789	0.386724	0.529065	0.508918	0.551432	0
+paced	low	broadcast_from_tor_agreeing	any	best	best	best	41	0	34	0.829268	0.270728	0.558541			0
+paced	low	broadcast_from_tor_agreeing	any	upper:0.3	30	time_and_size	41	0	39	0.95122	0.333783	0.617436			0
+paced	low	broadcast_from_tor_agreeing	clearnet	best	best	best	41	0	38	0.926829	0.324103	0.602727			0
+paced	low	broadcast_from_tor_agreeing	clearnet	upper:0.1	30	time_and_size	41	0	38	0.926829	0.324103	0.602727			0
+paced	low	broadcast_from_tor_agreeing	tor	best	best	best	41	0	36	0.878049	0.41447	0.463578			0
+paced	low	broadcast_from_tor_agreeing	tor	upper:0.3	30	time_and_size	41	0	36	0.878049	0.379552	0.498497			0
+paced	start	stem_from_clearnet	any	best	best	best	0	0							0
+paced	start	stem_from_clearnet	clearnet	best	best	best	0	0							0
+paced	start	stem_from_clearnet	tor	best	best	best	0	0							0
+paced	start	stem_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+paced	start	stem_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+paced	start	stem_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+paced	start	stem_from_tor	any	best	best	best	0	0							0
+paced	start	stem_from_tor	clearnet	best	best	best	0	0							0
+paced	start	stem_from_tor	tor	best	best	best	0	0							0
+paced	start	broadcast_from_clearnet	any	best	best	best	0	0							0
+paced	start	broadcast_from_clearnet	clearnet	best	best	best	0	0							0
+paced	start	broadcast_from_clearnet	tor	best	best	best	0	0							0
+paced	start	broadcast_from_clearnet_agreeing	any	best	best	best	0	0							0
+paced	start	broadcast_from_clearnet_agreeing	clearnet	best	best	best	0	0							0
+paced	start	broadcast_from_clearnet_agreeing	tor	best	best	best	0	0							0
+paced	start	broadcast_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+paced	start	broadcast_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+paced	start	broadcast_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+paced	start	broadcast_from_tor	any	best	best	best	0	0							0
+paced	start	broadcast_from_tor	clearnet	best	best	best	0	0							0
+paced	start	broadcast_from_tor	tor	best	best	best	0	0							0
+paced	start	broadcast_from_tor_agreeing	any	best	best	best	0	0							0
+paced	start	broadcast_from_tor_agreeing	clearnet	best	best	best	0	0							0
+paced	start	broadcast_from_tor_agreeing	tor	best	best	best	0	0							0
+paced	typical	stem_from_clearnet	any	best	best	best	0	0							0
+paced	typical	stem_from_clearnet	clearnet	best	best	best	0	0							0
+paced	typical	stem_from_clearnet	tor	best	best	best	0	0							0
+paced	typical	stem_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+paced	typical	stem_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+paced	typical	stem_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+paced	typical	stem_from_tor	any	best	best	best	347	0	159	0.458213	0.0313314	0.426882	0.37937	0.448273	0
+paced	typical	stem_from_tor	any	upper:0.1	30	time_and_size	347	0	159	0.458213	0.0313314	0.426882	0.37937	0.448273	0
+paced	typical	stem_from_tor	clearnet	best	best	best	79	0	40	0.506329	0.0461648	0.460164	0.322412	0.538082	0
+paced	typical	stem_from_tor	clearnet	upper:0.3	30	time_and_size	79	0	40	0.506329	0.0461648	0.460164	0.322412	0.538082	0
+paced	typical	stem_from_tor	tor	best	best	best	268	0	137	0.511194	0.057001	0.454193	0.429639	0.473977	0
+paced	typical	stem_from_tor	tor	upper:0.1	30	time_and_size	268	0	137	0.511194	0.057001	0.454193	0.429639	0.473977	0
+paced	typical	broadcast_from_clearnet	any	best	best	best	96	0	87	0.90625	0.384901	0.521349	0.505281	0.536202	0
+paced	typical	broadcast_from_clearnet	any	upper:1	30	time_and_size	96	0	88	0.916667	0.366796	0.54987	0.536202	0.561161	0
+paced	typical	broadcast_from_clearnet	clearnet	best	best	best	96	0	83	0.864583	0.372252	0.492332	0.488204	0.523163	0
+paced	typical	broadcast_from_clearnet	clearnet	upper:0.1	30	size	96	0	87	0.90625	0.363011	0.543239	0.562207	0.564832	0
+paced	typical	broadcast_from_clearnet	tor	best	best	best	96	0	89	0.927083	0.369993	0.557091	0.538155	0.587954	0
+paced	typical	broadcast_from_clearnet	tor	upper:1	30	time_and_size	96	0	89	0.927083	0.369993	0.557091	0.538155	0.587954	0
+paced	typical	broadcast_from_clearnet_agreeing	any	best	best	best	0	0							0
+paced	typical	broadcast_from_clearnet_agreeing	clearnet	best	best	best	0	0							0
+paced	typical	broadcast_from_clearnet_agreeing	tor	best	best	best	0	0							0
+paced	typical	broadcast_from_clearnet_unpaced_measuring	any	best	best	best	38	0	36	0.947368	0.399848	0.54752			0
+paced	typical	broadcast_from_clearnet_unpaced_measuring	any	upper:0.3	30	time_and_size	38	0	37	0.973684	0.409275	0.564409			0
+paced	typical	broadcast_from_clearnet_unpaced_measuring	clearnet	best	best	best	38	0	31	0.815789	0.37204	0.443749			0
+paced	typical	broadcast_from_clearnet_unpaced_measuring	clearnet	upper:0.1	30	size	38	0	34	0.894737	0.37204	0.522697			0
+paced	typical	broadcast_from_clearnet_unpaced_measuring	tor	best	best	best	38	0	37	0.973684	0.41582	0.557864			0
+paced	typical	broadcast_from_clearnet_unpaced_measuring	tor	upper:1	30	time_and_size	38	0	37	0.973684	0.396477	0.577207			0
+paced	typical	broadcast_from_tor	any	best	best	best	252	0	214	0.849206	0.284375	0.564832	0.523439	0.591361	0
+paced	typical	broadcast_from_tor	any	upper:0.3	30	time_and_size	252	0	214	0.849206	0.284375	0.564832	0.523439	0.591361	0
+paced	typical	broadcast_from_tor	clearnet	best	best	best	252	0	205	0.813492	0.265861	0.547631	0.515958	0.577717	0
+paced	typical	broadcast_from_tor	clearnet	upper:0.3	30	time_and_size	252	0	205	0.813492	0.256899	0.556594	0.543171	0.577717	0
+paced	typical	broadcast_from_tor	tor	best	best	best	252	1	230	0.912698	0.40772	0.504979	0.456026	0.557107	0
+paced	typical	broadcast_from_tor	tor	upper:0.1	30	time_and_size	252	1	230	0.912698	0.40772	0.504979	0.456026	0.557107	0
+paced	typical	broadcast_from_tor_agreeing	any	best	best	best	64	0	57	0.890625	0.298691	0.591934	0.571724	0.608086	0
+paced	typical	broadcast_from_tor_agreeing	any	upper:0.1	30	time_and_size	64	0	60	0.9375	0.325601	0.611899	0.571724	0.661325	0
+paced	typical	broadcast_from_tor_agreeing	clearnet	best	best	best	64	0	58	0.90625	0.288751	0.617499	0.582678	0.658496	0
+paced	typical	broadcast_from_tor_agreeing	clearnet	upper:0.1	30	time_and_size	64	0	58	0.90625	0.288751	0.617499	0.582678	0.658496	0
+paced	typical	broadcast_from_tor_agreeing	tor	best	best	best	64	1	58	0.90625	0.358029	0.548221	0.539241	0.555202	0
+paced	typical	broadcast_from_tor_agreeing	tor	upper:0.1	30	time_and_size	64	1	58	0.90625	0.358029	0.548221	0.539241	0.555202	0
+unpaced	high	stem_from_clearnet	any	best	best	best	96	0	87	0.90625	0.0460784	0.860172	0.8201	0.852517	0
+unpaced	high	stem_from_clearnet	any	upper:0.3	30	time_and_size	96	0	87	0.90625	0.0460784	0.860172	0.8201	0.852517	0
+unpaced	high	stem_from_clearnet	clearnet	best	best	best	40	0	38	0.95	0.104346	0.845654			0
+unpaced	high	stem_from_clearnet	clearnet	upper:0.1	30	size	40	0	38	0.95	0.104346	0.845654			0
+unpaced	high	stem_from_clearnet	tor	best	best	best	56	0	53	0.946429	0.0833548	0.863074	0.823978	0.885579	0
+unpaced	high	stem_from_clearnet	tor	upper:0.3	30	time_and_size	56	0	53	0.946429	0.0833548	0.863074	0.823978	0.885579	0
+unpaced	high	stem_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+unpaced	high	stem_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+unpaced	high	stem_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+unpaced	high	stem_from_tor	any	best	best	best	387	0	115	0.297158	0.0231289	0.274029	0.255008	0.293142	0
+unpaced	high	stem_from_tor	any	upper:0.1	30	time_and_size	387	0	115	0.297158	0.0231289	0.274029	0.255008	0.293142	0
+unpaced	high	stem_from_tor	clearnet	best	best	best	141	0	73	0.51773	0.0557013	0.462029	0.443703	0.505605	0
+unpaced	high	stem_from_tor	clearnet	upper:1	30	time_and_size	141	0	74	0.524823	0.0559413	0.468881	0.460079	0.505605	0
+unpaced	high	stem_from_tor	tor	best	best	best	240	0	70	0.291667	0.03122	0.260447	0.232229	0.328974	0
+unpaced	high	stem_from_tor	tor	upper:0.3	30	time_and_size	240	0	70	0.291667	0.03122	0.260447	0.232229	0.328974	0
+unpaced	high	broadcast_from_clearnet	any	best	best	best	380	0	350	0.921053	0.332944	0.588109	0.568494	0.609011	0
+unpaced	high	broadcast_from_clearnet	any	upper:3	30	time_and_size	380	0	351	0.923684	0.331517	0.592167	0.577595	0.609011	0
+unpaced	high	broadcast_from_clearnet	clearnet	best	best	best	376	0	346	0.920213	0.326076	0.594136	0.57949	0.612696	0
+unpaced	high	broadcast_from_clearnet	clearnet	upper:0.1	30	time_and_size	376	0	346	0.920213	0.326076	0.594136	0.57949	0.612696	0
+unpaced	high	broadcast_from_clearnet	tor	best	best	best	376	0	374	0.994681	0.354934	0.639747	0.627324	0.662738	0
+unpaced	high	broadcast_from_clearnet	tor	upper:1	30	time_and_size	376	0	374	0.994681	0.354934	0.639747	0.627324	0.662738	0
+unpaced	high	broadcast_from_clearnet_agreeing	any	best	best	best	117	0	107	0.91453	0.347122	0.567408	0.559148	0.584409	0
+unpaced	high	broadcast_from_clearnet_agreeing	any	upper:3	30	time_and_size	117	0	108	0.923077	0.344557	0.57852	0.584409	0.586809	0
+unpaced	high	broadcast_from_clearnet_agreeing	clearnet	best	best	best	117	0	97	0.82906	0.338629	0.49043	0.471534	0.498302	0
+unpaced	high	broadcast_from_clearnet_agreeing	clearnet	upper:3	30	time_and_size	117	0	106	0.905983	0.353538	0.552445	0.534016	0.546967	0
+unpaced	high	broadcast_from_clearnet_agreeing	tor	best	best	best	115	0	115	1	0.369886	0.630114	0.61713	0.636823	0
+unpaced	high	broadcast_from_clearnet_agreeing	tor	upper:1	30	time_and_size	115	0	115	1	0.369886	0.630114	0.61713	0.636823	0
+unpaced	high	broadcast_from_clearnet_unpaced_measuring	any	best	best	best	67	0	66	0.985075	0.373438	0.611636	0.593452	0.625392	0
+unpaced	high	broadcast_from_clearnet_unpaced_measuring	any	upper:1	30	time_and_size	67	0	66	0.985075	0.360507	0.624567	0.593452	0.643445	0
+unpaced	high	broadcast_from_clearnet_unpaced_measuring	clearnet	best	best	best	67	0	66	0.985075	0.368109	0.616965	0.601538	0.622767	0
+unpaced	high	broadcast_from_clearnet_unpaced_measuring	clearnet	upper:0.1	30	time_and_size	67	0	66	0.985075	0.34709	0.637985	0.622767	0.653697	0
+unpaced	high	broadcast_from_clearnet_unpaced_measuring	tor	best	best	best	67	0	67	1	0.358488	0.641512	0.615005	0.644809	0
+unpaced	high	broadcast_from_clearnet_unpaced_measuring	tor	upper:1	30	time_and_size	67	0	67	1	0.358488	0.641512	0.615005	0.644809	0
+unpaced	high	broadcast_from_tor	any	best	best	best	287	0	245	0.853659	0.244327	0.609332	0.580332	0.653161	0
+unpaced	high	broadcast_from_tor	any	upper:1	30	time_and_size	287	0	245	0.853659	0.244327	0.609332	0.580332	0.653161	0
+unpaced	high	broadcast_from_tor	clearnet	best	best	best	288	0	265	0.920139	0.276851	0.643287	0.60198	0.663433	0
+unpaced	high	broadcast_from_tor	clearnet	upper:0.1	30	time_and_size	288	0	265	0.920139	0.276851	0.643287	0.60198	0.663433	0
+unpaced	high	broadcast_from_tor	tor	best	best	best	288	0	254	0.881944	0.314946	0.566998	0.530637	0.587369	0
+unpaced	high	broadcast_from_tor	tor	upper:0.3	30	time_and_size	288	0	254	0.881944	0.294719	0.587225	0.574217	0.603456	0
+unpaced	high	broadcast_from_tor_agreeing	any	best	best	best	82	0	69	0.841463	0.273179	0.568285	0.556387	0.594807	0
+unpaced	high	broadcast_from_tor_agreeing	any	upper:1	30	time_and_size	82	0	71	0.865854	0.265399	0.600455	0.556387	0.709501	0
+unpaced	high	broadcast_from_tor_agreeing	clearnet	best	best	best	83	0	77	0.927711	0.290174	0.637537	0.588101	0.683426	0
+unpaced	high	broadcast_from_tor_agreeing	clearnet	upper:0.3	30	time_and_size	83	0	78	0.939759	0.279452	0.660307	0.651097	0.683426	0
+unpaced	high	broadcast_from_tor_agreeing	tor	best	best	best	83	0	73	0.879518	0.300224	0.579294	0.496646	0.625443	0
+unpaced	high	broadcast_from_tor_agreeing	tor	upper:0.3	30	time_and_size	83	0	73	0.879518	0.300224	0.579294	0.496646	0.625443	0
+unpaced	idle	stem_from_clearnet	any	best	best	best	0	0							0
+unpaced	idle	stem_from_clearnet	clearnet	best	best	best	0	0							0
+unpaced	idle	stem_from_clearnet	tor	best	best	best	0	0							0
+unpaced	idle	stem_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+unpaced	idle	stem_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+unpaced	idle	stem_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+unpaced	idle	stem_from_tor	any	best	best	best	60	0	15	0.25	0.0213343	0.228666	0.123913	0.25904	0
+unpaced	idle	stem_from_tor	any	upper:1	30	time_and_size	60	0	15	0.25	0.0213343	0.228666	0.123913	0.25904	0
+unpaced	idle	stem_from_tor	clearnet	best	best	best	0	0							0
+unpaced	idle	stem_from_tor	clearnet	upper:0.3	30	time_and_size	22	0	10	0.454545	0.0566621	0.397883			0
+unpaced	idle	stem_from_tor	tor	best	best	best	38	0	8	0.210526	0.0331871	0.177339			0
+unpaced	idle	stem_from_tor	tor	upper:1	30	time_and_size	38	0	8	0.210526	0.0331871	0.177339			0
+unpaced	idle	broadcast_from_clearnet	any	best	best	best	81	0	73	0.901235	0.435694	0.46554	0.43516	0.477113	0
+unpaced	idle	broadcast_from_clearnet	any	upper:0.3	30	time_and_size	81	0	75	0.925926	0.420473	0.505453	0.475351	0.544273	0
+unpaced	idle	broadcast_from_clearnet	clearnet	best	best	best	81	0	74	0.91358	0.422928	0.490653	0.458722	0.511632	0
+unpaced	idle	broadcast_from_clearnet	clearnet	upper:3	30	time_and_size	81	0	74	0.91358	0.422928	0.490653	0.458722	0.511632	0
+unpaced	idle	broadcast_from_clearnet	tor	best	best	best	81	0	80	0.987654	0.371182	0.616472	0.601937	0.630196	0
+unpaced	idle	broadcast_from_clearnet	tor	upper:1	30	time_and_size	81	0	80	0.987654	0.371182	0.616472	0.601937	0.630196	0
+unpaced	idle	broadcast_from_clearnet_agreeing	any	best	best	best	0	0							0
+unpaced	idle	broadcast_from_clearnet_agreeing	any	upper:0.1	30	time_and_size	22	0	20	0.909091	0.46815	0.44094			0
+unpaced	idle	broadcast_from_clearnet_agreeing	clearnet	best	best	best	0	0							0
+unpaced	idle	broadcast_from_clearnet_agreeing	clearnet	upper:3	30	time_and_size	22	0	20	0.909091	0.460597	0.448494			0
+unpaced	idle	broadcast_from_clearnet_agreeing	tor	best	best	best	0	0							0
+unpaced	idle	broadcast_from_clearnet_agreeing	tor	upper:3	30	time_and_size	22	0	20	0.909091	0.326063	0.583028			0
+unpaced	idle	broadcast_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+unpaced	idle	broadcast_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+unpaced	idle	broadcast_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+unpaced	idle	broadcast_from_tor	any	best	best	best	55	0	48	0.872727	0.31759	0.555137	0.538278	0.5686	0
+unpaced	idle	broadcast_from_tor	any	upper:0.3	30	time_and_size	55	0	48	0.872727	0.31759	0.555137	0.538278	0.5686	0
+unpaced	idle	broadcast_from_tor	clearnet	best	best	best	55	0	41	0.745455	0.27373	0.471725	0.424086	0.465618	4
+unpaced	idle	broadcast_from_tor	clearnet	upper:1	30	time_and_size	54	0	43	0.796296	0.276736	0.51956	0.424086	0.424086	4
+unpaced	idle	broadcast_from_tor	tor	best	best	best	55	0	48	0.872727	0.326624	0.546103	0.535362	0.553368	0
+unpaced	idle	broadcast_from_tor	tor	upper:0.3	30	time_and_size	55	0	48	0.872727	0.326624	0.546103	0.535362	0.553368	0
+unpaced	idle	broadcast_from_tor_agreeing	any	best	best	best	0	0							0
+unpaced	idle	broadcast_from_tor_agreeing	clearnet	best	best	best	0	0							0
+unpaced	idle	broadcast_from_tor_agreeing	tor	best	best	best	0	0							0
+unpaced	low	stem_from_clearnet	any	best	best	best	0	0							0
+unpaced	low	stem_from_clearnet	clearnet	best	best	best	0	0							0
+unpaced	low	stem_from_clearnet	tor	best	best	best	0	0							0
+unpaced	low	stem_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+unpaced	low	stem_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+unpaced	low	stem_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+unpaced	low	stem_from_tor	any	best	best	best	78	0	24	0.307692	0.0241481	0.283544	0.288216	0.288216	0
+unpaced	low	stem_from_tor	any	upper:0.1	30	time_and_size	80	0	27	0.3375	0.0245948	0.312905	0.288216	0.288216	0
+unpaced	low	stem_from_tor	clearnet	best	best	best	40	0	21	0.525	0.0630291	0.461971			2
+unpaced	low	stem_from_tor	clearnet	upper:0.3	30	time_and_size	40	0	21	0.525	0.0630291	0.461971			2
+unpaced	low	stem_from_tor	tor	best	best	best	8	0							0
+unpaced	low	stem_from_tor	tor	upper:1	30	time_and_size	40	0	9	0.225	0.0279657	0.197034	0.217126	0.217126	0
+unpaced	low	broadcast_from_clearnet	any	best	best	best	138	0	120	0.869565	0.364237	0.505328	0.459614	0.56263	0
+unpaced	low	broadcast_from_clearnet	any	upper:3	30	time_and_size	138	0	125	0.905797	0.359332	0.546465	0.473003	0.621811	0
+unpaced	low	broadcast_from_clearnet	clearnet	best	best	best	138	0	117	0.847826	0.374251	0.473575	0.438398	0.507942	0
+unpaced	low	broadcast_from_clearnet	clearnet	upper:0.1	30	time_and_size	138	0	121	0.876812	0.364312	0.512499	0.465716	0.581767	0
+unpaced	low	broadcast_from_clearnet	tor	best	best	best	138	0	138	1	0.367994	0.632006	0.606908	0.665416	0
+unpaced	low	broadcast_from_clearnet	tor	upper:1	30	time_and_size	138	0	138	1	0.367994	0.632006	0.606908	0.665416	0
+unpaced	low	broadcast_from_clearnet_agreeing	any	best	best	best	36	0	34	0.944444	0.398458	0.545987			0
+unpaced	low	broadcast_from_clearnet_agreeing	any	upper:1	30	time_and_size	36	0	34	0.944444	0.37271	0.571735			0
+unpaced	low	broadcast_from_clearnet_agreeing	clearnet	best	best	best	36	0	30	0.833333	0.383445	0.449888			0
+unpaced	low	broadcast_from_clearnet_agreeing	clearnet	upper:1	30	time_and_size	36	0	34	0.944444	0.380984	0.56346			0
+unpaced	low	broadcast_from_clearnet_agreeing	tor	best	best	best	36	0	36	1	0.375066	0.624934			0
+unpaced	low	broadcast_from_clearnet_agreeing	tor	upper:1	30	time_and_size	36	0	36	1	0.375066	0.624934			0
+unpaced	low	broadcast_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+unpaced	low	broadcast_from_clearnet_unpaced_measuring	any	upper:3	30	size	23	0	23	1	0.383497	0.616503			0
+unpaced	low	broadcast_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+unpaced	low	broadcast_from_clearnet_unpaced_measuring	clearnet	upper:0.1	30	size	23	0	23	1	0.419548	0.580452			0
+unpaced	low	broadcast_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+unpaced	low	broadcast_from_clearnet_unpaced_measuring	tor	upper:1	30	time_and_size	23	0	23	1	0.358122	0.641878			0
+unpaced	low	broadcast_from_tor	any	best	best	best	118	0	91	0.771186	0.270767	0.500419	0.477508	0.530734	0
+unpaced	low	broadcast_from_tor	any	upper:3	30	time_and_size	115	0	85	0.73913	0.202825	0.536306	0.499737	0.584304	1
+unpaced	low	broadcast_from_tor	clearnet	best	best	best	115	0	81	0.704348	0.226328	0.478019	0.4381	0.546664	6
+unpaced	low	broadcast_from_tor	clearnet	upper:3	30	time_and_size	115	0	81	0.704348	0.226328	0.478019	0.4381	0.546664	6
+unpaced	low	broadcast_from_tor	tor	best	best	best	119	0	102	0.857143	0.314352	0.542791	0.536684	0.546848	0
+unpaced	low	broadcast_from_tor	tor	upper:1	30	time_and_size	119	0	102	0.857143	0.283586	0.573557	0.536684	0.661258	0
+unpaced	low	broadcast_from_tor_agreeing	any	best	best	best	36	0	26	0.722222	0.288476	0.433746			0
+unpaced	low	broadcast_from_tor_agreeing	any	upper:3	30	time_and_size	34	0	23	0.676471	0.19448	0.481991			1
+unpaced	low	broadcast_from_tor_agreeing	clearnet	best	best	best	35	0	22	0.628571	0.238987	0.389585			1
+unpaced	low	broadcast_from_tor_agreeing	clearnet	upper:3	30	time_and_size	34	0	22	0.647059	0.1979	0.449159			4
+unpaced	low	broadcast_from_tor_agreeing	tor	best	best	best	37	0	32	0.864865	0.37339	0.491475			0
+unpaced	low	broadcast_from_tor_agreeing	tor	upper:1	30	time_and_size	36	0	31	0.861111	0.297848	0.563263			0
+unpaced	start	stem_from_clearnet	any	best	best	best	0	0							0
+unpaced	start	stem_from_clearnet	clearnet	best	best	best	0	0							0
+unpaced	start	stem_from_clearnet	tor	best	best	best	0	0							0
+unpaced	start	stem_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+unpaced	start	stem_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+unpaced	start	stem_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+unpaced	start	stem_from_tor	any	best	best	best	0	0							0
+unpaced	start	stem_from_tor	clearnet	best	best	best	0	0							0
+unpaced	start	stem_from_tor	tor	best	best	best	0	0							0
+unpaced	start	broadcast_from_clearnet	any	best	best	best	0	0							0
+unpaced	start	broadcast_from_clearnet	clearnet	best	best	best	0	0							0
+unpaced	start	broadcast_from_clearnet	tor	best	best	best	0	0							0
+unpaced	start	broadcast_from_clearnet_agreeing	any	best	best	best	0	0							0
+unpaced	start	broadcast_from_clearnet_agreeing	clearnet	best	best	best	0	0							0
+unpaced	start	broadcast_from_clearnet_agreeing	tor	best	best	best	0	0							0
+unpaced	start	broadcast_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+unpaced	start	broadcast_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+unpaced	start	broadcast_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+unpaced	start	broadcast_from_tor	any	best	best	best	0	0							0
+unpaced	start	broadcast_from_tor	clearnet	best	best	best	0	0							0
+unpaced	start	broadcast_from_tor	tor	best	best	best	0	0							0
+unpaced	start	broadcast_from_tor_agreeing	any	best	best	best	0	0							0
+unpaced	start	broadcast_from_tor_agreeing	clearnet	best	best	best	0	0							0
+unpaced	start	broadcast_from_tor_agreeing	tor	best	best	best	0	0							0
+unpaced	typical	stem_from_clearnet	any	best	best	best	15	0							0
+unpaced	typical	stem_from_clearnet	any	upper:0.3	30	time_and_size	39	0	37	0.948718	0.0442402	0.904478	0.915229	0.915229	0
+unpaced	typical	stem_from_clearnet	clearnet	best	best	best	0	0							0
+unpaced	typical	stem_from_clearnet	tor	best	best	best	0	0							0
+unpaced	typical	stem_from_clearnet	tor	upper:0.3	30	time_and_size	21	0	19	0.904762	0.0794013	0.825361			0
+unpaced	typical	stem_from_clearnet_unpaced_measuring	any	best	best	best	0	0							0
+unpaced	typical	stem_from_clearnet_unpaced_measuring	clearnet	best	best	best	0	0							0
+unpaced	typical	stem_from_clearnet_unpaced_measuring	tor	best	best	best	0	0							0
+unpaced	typical	stem_from_tor	any	best	best	best	122	0	27	0.221311	0.0172223	0.204089	0.122518	0.272076	0
+unpaced	typical	stem_from_tor	any	upper:1	30	time_and_size	120	0	30	0.25	0.0214109	0.228589	0.122518	0.320901	0
+unpaced	typical	stem_from_tor	clearnet	best	best	best	47	0	18	0.382979	0.0421241	0.340855	0.337181	0.360355	2
+unpaced	typical	stem_from_tor	clearnet	upper:1	30	time_and_size	53	0	27	0.509434	0.0529306	0.456503	0.360355	0.542229	7
+unpaced	typical	stem_from_tor	tor	best	best	best	68	0	16	0.235294	0.0369805	0.198314	0.116517	0.240393	0
+unpaced	typical	stem_from_tor	tor	upper:0.3	30	time_and_size	68	0	16	0.235294	0.0369805	0.198314	0.116517	0.240393	0
+unpaced	typical	broadcast_from_clearnet	any	best	best	best	239	0	222	0.92887	0.364442	0.564428	0.55164	0.572869	0
+unpaced	typical	broadcast_from_clearnet	any	upper:1	30	size	239	0	228	0.953975	0.367896	0.586079	0.5649	0.596351	0
+unpaced	typical	broadcast_from_clearnet	clearnet	best	best	best	239	0	218	0.912134	0.365325	0.546809	0.522633	0.587715	0
+unpaced	typical	broadcast_from_clearnet	clearnet	upper:0.1	30	size	239	0	222	0.92887	0.357457	0.571413	0.543003	0.587715	0
+unpaced	typical	broadcast_from_clearnet	tor	best	best	best	239	0	223	0.933054	0.358107	0.574948	0.458607	0.626841	0
+unpaced	typical	broadcast_from_clearnet	tor	upper:1	30	time_and_size	239	0	238	0.995816	0.376942	0.618874	0.606474	0.626841	0
+unpaced	typical	broadcast_from_clearnet_agreeing	any	best	best	best	55	0	50	0.909091	0.368918	0.540173	0.524921	0.524921	0
+unpaced	typical	broadcast_from_clearnet_agreeing	any	upper:1	30	time_and_size	55	0	54	0.981818	0.37097	0.610848	0.624477	0.624477	0
+unpaced	typical	broadcast_from_clearnet_agreeing	clearnet	best	best	best	55	0	48	0.872727	0.378426	0.494301	0.467236	0.467236	0
+unpaced	typical	broadcast_from_clearnet_agreeing	clearnet	upper:0.1	30	size	55	0	52	0.945455	0.358544	0.58691	0.642874	0.642874	0
+unpaced	typical	broadcast_from_clearnet_agreeing	tor	best	best	best	55	0	51	0.927273	0.36174	0.565533	0.611905	0.611905	0
+unpaced	typical	broadcast_from_clearnet_agreeing	tor	upper:1	30	time_and_size	55	0	55	1	0.381267	0.618733	0.611905	0.611905	0
+unpaced	typical	broadcast_from_clearnet_unpaced_measuring	any	best	best	best	51	0	51	1	0.370368	0.629632	0.622215	0.622215	0
+unpaced	typical	broadcast_from_clearnet_unpaced_measuring	any	upper:3	30	size	51	0	51	1	0.370368	0.629632	0.622215	0.622215	0
+unpaced	typical	broadcast_from_clearnet_unpaced_measuring	clearnet	best	best	best	51	0	51	1	0.366479	0.633521	0.631004	0.631004	0
+unpaced	typical	broadcast_from_clearnet_unpaced_measuring	clearnet	upper:0.1	30	size	51	0	51	1	0.366479	0.633521	0.631004	0.631004	0
+unpaced	typical	broadcast_from_clearnet_unpaced_measuring	tor	best	best	best	51	0	48	0.941176	0.379516	0.561661	0.59002	0.59002	0
+unpaced	typical	broadcast_from_clearnet_unpaced_measuring	tor	upper:3	30	time_and_size	51	0	48	0.941176	0.338277	0.602899	0.621462	0.621462	0
+unpaced	typical	broadcast_from_tor	any	best	best	best	188	0	159	0.845745	0.291022	0.554722	0.498453	0.575935	0
+unpaced	typical	broadcast_from_tor	any	upper:0.3	30	time_and_size	188	0	165	0.87766	0.303716	0.573943	0.498453	0.628305	0
+unpaced	typical	broadcast_from_tor	clearnet	best	best	best	188	0	166	0.882979	0.301871	0.581107	0.530377	0.631709	0
+unpaced	typical	broadcast_from_tor	clearnet	upper:0.1	30	time_and_size	188	0	166	0.882979	0.301871	0.581107	0.530377	0.631709	0
+unpaced	typical	broadcast_from_tor	tor	best	best	best	188	0	168	0.893617	0.327041	0.566576	0.485156	0.598202	0
+unpaced	typical	broadcast_from_tor	tor	upper:0.3	30	time_and_size	188	0	168	0.893617	0.327041	0.566576	0.485156	0.598202	0
+unpaced	typical	broadcast_from_tor_agreeing	any	best	best	best	50	0	41	0.82	0.318972	0.501028	0.557617	0.557617	0
+unpaced	typical	broadcast_from_tor_agreeing	any	upper:1	30	time_and_size	50	0	44	0.88	0.29752	0.58248	0.557617	0.557617	0
+unpaced	typical	broadcast_from_tor_agreeing	clearnet	best	best	best	50	0	38	0.76	0.298455	0.461545	0.374785	0.374785	0
+unpaced	typical	broadcast_from_tor_agreeing	clearnet	upper:0.1	30	time_and_size	50	0	42	0.84	0.308985	0.531015	0.548462	0.548462	0
+unpaced	typical	broadcast_from_tor_agreeing	tor	best	best	best	50	0	43	0.86	0.331876	0.528124	0.580018	0.580018	0
+unpaced	typical	broadcast_from_tor_agreeing	tor	upper:1	30	time_and_size	50	0	45	0.9	0.327061	0.572939	0.580018	0.580018	0
