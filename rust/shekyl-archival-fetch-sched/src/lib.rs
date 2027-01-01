@@ -46,9 +46,9 @@ pub use read::{
     ReadFailure, SuppliedNonce,
 };
 pub use shekyl_p_fetch::{
-    DiscardTxs, ExpectedShard, FetchError, FetchTarget, Malformed, NextMove, PFetchClient,
-    RequestHeader, ServingEndpoint, Stall, Timeouts, TxSink, VerifiedShard, VerifiedTx,
-    MAX_INFLIGHT, RECEIPT_ENVELOPE_LEN,
+    DescriptorFetch, DescriptorFetched, Dial, DiscardTxs, ExpectedShard, FetchError, FetchTarget,
+    Malformed, NextMove, PFetchClient, RequestHeader, ServingEndpoint, Stall, Timeouts, TxSink,
+    VerifiedShard, VerifiedTx, DESCRIPTOR_FETCH_LIMIT, MAX_INFLIGHT, RECEIPT_ENVELOPE_LEN,
 };
 pub use shekyl_types::ShardView;
 pub use view::{ViewCaller, ViewDesk, ViewRefusal, VIEW_SLOTS};

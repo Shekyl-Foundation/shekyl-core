@@ -18,14 +18,25 @@
 //! - a **stall** redials the same `P` with the same header, up to
 //!   [`NeedBudget::stall_redials`] times across this need's attempts
 //!   against that `P` — nothing was decided, and a fresh nonce would mint
-//!   a pass record for an exchange that never happened;
+//!   a pass record for an exchange that never happened. Before the redial
+//!   this node's Tor fetches `P`'s descriptor again, where it can
+//!   ([`PFetchClient::fetch_descriptor`]), and the redial goes ahead
+//!   whatever that fetch did (`SF-D14`, Rick, 2027-01-01): a holder whose
+//!   Tor restarted is reached through its new introduction points, not the
+//!   old descriptor's;
 //! - **this node's own Tor down** ends the need at once, since it would
 //!   fail every holder alike: before any dial as [`ReadFailure::TorDown`],
 //!   no holder's attempt; after one, as the last attempt of
 //!   [`ReadFailure::Exhausted`];
 //! - a first **rejection** redials the same `P` once with a header built
-//!   from a freshly derived anchor; a second is a failed read;
+//!   from a freshly derived anchor, and no descriptor fetch, since `P`
+//!   answered; a second is a failed read;
 //! - a **miss** or a **failed read** draws the next holder.
+//!
+//! Every redial presents the read's username and a new password
+//! ([`Dial`]), so it takes a circuit of its own and closes none: a dial
+//! that waited on a dead holder's old introduction point leaves that
+//! circuit to Tor's own timeout.
 //!
 //! The draw is the urn's ([`crate::draw`]): uniform over the shard's
 //! holders, without replacement within this need, with no memory of any
@@ -39,8 +50,8 @@ use shekyl_archival_retention::{
     challenge_nonce, support_challenge_nonce, PassStream, CHALLENGE_READS, PASS_ANCHOR_DEPTH_BLOCKS,
 };
 use shekyl_p_fetch::{
-    ExpectedShard, FetchError, Fetched, NextMove, PFetchClient, RequestHeader, Stall, Timeouts,
-    TxSink, VerifiedShard,
+    Dial, ExpectedShard, FetchError, Fetched, NextMove, PFetchClient, RequestHeader, Stall,
+    Timeouts, TxSink, VerifiedShard, DESCRIPTOR_FETCH_LIMIT,
 };
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, PCanonicalId, ShardId};
 
@@ -95,13 +106,18 @@ impl NeedBudget {
     }
 
     /// The longest a need can fetch for: every holder it allows, every fetch
-    /// each may take, and each of those to its limit under `timeouts`.
+    /// each may take, and each of those to its limit under `timeouts`, with
+    /// the descriptor fetch before each stall redial to its limit
+    /// ([`DESCRIPTOR_FETCH_LIMIT`]).
     #[must_use]
     pub fn ceiling(self, timeouts: &Timeouts) -> Option<Duration> {
-        let fetches = u32::try_from(self.holders.get())
-            .ok()?
-            .checked_mul(self.fetches_per_holder())?;
-        timeouts.fetch_ceiling().checked_mul(fetches)
+        let holders = u32::try_from(self.holders.get()).ok()?;
+        let fetches = holders.checked_mul(self.fetches_per_holder())?;
+        let descriptor_fetches = holders.checked_mul(self.stall_redials)?;
+        timeouts
+            .fetch_ceiling()
+            .checked_mul(fetches)?
+            .checked_add(DESCRIPTOR_FETCH_LIMIT.checked_mul(descriptor_fetches)?)
     }
 }
 
@@ -502,10 +518,11 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
         let mut header = self.fresh_header(nonce)?;
         let mut retries = HolderRetries::new(budget);
         let mut errors = Vec::new();
+        let mut dial = Dial::FIRST;
         loop {
             let fetched = self
                 .client
-                .fetch_timed(&holder.target, &header, expected, Arc::clone(&sink))
+                .redial_timed(&holder.target, &header, dial, expected, Arc::clone(&sink))
                 .await;
             let own_tor_down = matches!(fetched.outcome, Err(FetchError::Stall(Stall::NoRoute(_))));
             if let (0, Err(error), true) = (*dials, &fetched.outcome, own_tor_down) {
@@ -531,7 +548,17 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                 return Ok(HolderOutcome::TorLost(errors));
             }
             match next {
-                Retry::SameHeader => {}
+                Retry::SameHeader => {
+                    // `SF-D14`: this node's Tor fetches `P`'s descriptor
+                    // again, and the redial goes ahead however it ended.
+                    let fetched = self.client.fetch_descriptor(&holder.target.endpoint).await;
+                    tracing::info!(
+                        shard = expected.shard_id().to_raw(),
+                        holder = %holder.id,
+                        descriptor = ?fetched,
+                        "shard fetch: fetched the holder's descriptor before a redial"
+                    );
+                }
                 Retry::FreshAnchor => {
                     // Fresh anchor, same nonce and stream: a 400 minted no
                     // record, and a challenge's nonce is bound to
@@ -543,6 +570,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                 }
                 Retry::Stop => return Ok(HolderOutcome::Spent(errors)),
             }
+            dial = dial.next();
         }
     }
 }
