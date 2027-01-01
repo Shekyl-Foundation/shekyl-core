@@ -5,6 +5,7 @@
 
 //! Summarize each selected draw while its portfolios are in memory.
 //! A3 and A4 read the same exact histogram. Stage 2 retains its controls.
+mod regrouping;
 mod stuffing;
 pub(super) use stuffing::Site;
 mod stranding;
@@ -91,6 +92,8 @@ pub(super) struct Summary {
     historical_age_zero_milli: u64,
     a3: stranding::Market,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    regrouping: Vec<regrouping::Regrouping>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     a4: Vec<stuffing::Campaign>,
 }
 
@@ -116,6 +119,7 @@ impl Summary {
         let eligible_shards = market.shards.len() as u64;
         let a3 = stranding::Market::read(market, input, &persona_work_milli)?;
         Ok(Self {
+            regrouping: regrouping::read(market, input, a3.epoch_budget_atomic),
             a3,
             a4: Vec::new(),
             basis: "fresh_yearly_placement_one_size_zero_operating_cost_staggered_wallet_all_market_holders_serve",
@@ -136,5 +140,17 @@ impl Summary {
                 eligible_shards, DQ2H_TAIL, market.size as u64, Credit::Linear, params,
             ),
         })
+    }
+}
+
+fn fee_point(input: &crate::market_year::MarketYear) -> shekyl_staking_sim::FeePoint {
+    let y = &input.snapshot;
+    shekyl_staking_sim::FeePoint {
+        standard_rate_atomic: y.standard_rate_atomic,
+        spend_layers: y.spend_layers,
+        epoch: shekyl_archival_retention::archival_params()
+            .schedule()
+            .epoch_at_height(y.reward_close_height),
+        shards: y.closed_at_least_epochs_ago[2],
     }
 }
