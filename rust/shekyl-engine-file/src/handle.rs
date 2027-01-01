@@ -1538,9 +1538,12 @@ mod tests {
     }
 
     /// A new wallet's name can have files under it already, an earlier
-    /// wallet's store among them. A create makes them private, and one it
-    /// cannot make private refuses before the keys file is written, so the
-    /// name can be created once the file is dealt with.
+    /// wallet's store among them. A create makes the ones it keeps private,
+    /// and one it cannot make private refuses before the keys file is
+    /// written, so the name can be created once the file is dealt with. The
+    /// link is at the transaction-key file's name: a create removes none of
+    /// that file (the engine checks it, Rick 2026-12-29), where it removes a
+    /// link at a name it clears (`a_link_at_the_tor_folders_name_is_removed_and_not_followed`).
     #[cfg(unix)]
     #[test]
     fn a_create_tightens_what_was_under_the_name_and_a_refusal_writes_nothing() {
@@ -1550,7 +1553,7 @@ mod tests {
         let cap = fx.capability();
         let ledger = WalletLedger::empty();
         let store = crate::paths::curve_tree_store_path_from(&base);
-        let link = crate::paths::p_store_path_from(&base);
+        let link = crate::paths::txkeys_path_from(&base);
         std::fs::write(&store, b"an earlier wallet's store").expect("write");
         loosen(&store);
         std::os::unix::fs::symlink(dir.path().join("nowhere"), &link).expect("a link");
@@ -1563,7 +1566,7 @@ mod tests {
             matches!(
                 refused,
                 WalletFileError::NotPrivate {
-                    file: crate::FamilyFile::PStore,
+                    file: crate::FamilyFile::TxKeys,
                     ..
                 }
             ),
