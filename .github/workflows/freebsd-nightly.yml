@@ -86,6 +86,65 @@ jobs:
           python3 scripts/ci/fetch_test_chain.py shard-fill
           python3 scripts/ci/fetch_test_chain.py chain-l
 
+      - name: the runner's free disk, before the VM, then watched
+        # The VM's disk is a file on this runner, and the VM runs under
+        # QEMU's -snapshot: every block the guest writes for the first time
+        # goes to a temporary overlay QEMU deletes as it opens it, so no du
+        # on the runner sees it. A run that fills the runner ends with no
+        # log from inside the VM. So the headroom is read here, and a
+        # watcher records, each minute, the free disk on /, the bytes QEMU
+        # has written since it started (its /proc io: every write the guest
+        # made to its disks passes through it), and the size of every file
+        # QEMU holds open, the deleted overlay included. If the overlay
+        # tracks the bytes written rather than the bytes the guest holds,
+        # freed blocks are not returned. Under
+        # 3 GB free it stops the tests in the VM and marks the floor there,
+        # so the VM step ends and its logs come back; under 1 GB it ends the
+        # VM. Its record is outside $HOME/work, which the action copies into
+        # the VM.
+        run: |
+          df -h
+          echo "::notice::the runner's free disk before the VM: $(df -h --output=avail / | tail -n 1 | tr -d ' ') on /"
+          mkdir -p "$HOME/disk-watch"
+          cat > "$HOME/disk-watch/watch.sh" <<'WATCH'
+          set -u
+          log=$HOME/disk-watch/disk.tsv
+          floor_kb=$((3 * 1024 * 1024))
+          last_kb=$((1024 * 1024))
+          stopped=
+          printf 'time\tavail_kb\tqemu written (pid=wchar:write_bytes)\tqemu open files (path=bytes:512-byte blocks)\n' > "$log"
+          while :; do
+            avail=$(df -k --output=avail / | tail -n 1 | tr -d ' ')
+            written=
+            files=
+            for q in $(pgrep -f '^[^ ]*qemu-system-x86_64 '); do
+              w=$(sudo awk '$1 == "wchar:" { c = $2 } $1 == "write_bytes:" { b = $2 } END { print c ":" b }' "/proc/$q/io" 2>/dev/null) || w=unread
+              written="$written $q=$w"
+              for f in /proc/$q/fd/*; do
+                t=$(sudo readlink "$f") || continue
+                case "$t" in /*) ;; *) continue ;; esac
+                case "$t" in /dev/*) continue ;; esac
+                size=$(sudo stat -L -c '%s:%b' "$f" 2>/dev/null) || continue
+                files="$files [$t]=$size"
+              done
+            done
+            printf '%s\t%s\t%s\t%s\n' "$(date -u +%H:%M:%S)" "$avail" "$written" "$files" >> "$log"
+            if [ -z "$stopped" ] && [ "$avail" -lt "$floor_kb" ]; then
+              stopped=tests
+              echo "$(date -u +%H:%M:%S) under 3 GB free: the tests in the VM are stopped" >> "$log"
+              ssh -o ConnectTimeout=20 -o BatchMode=yes freebsd 'touch /var/tmp/runner-disk-floor; pkill -f "^[^ ]*cargo-nextest "; pkill -x rustdoc' >> "$log" 2>&1 || echo "the VM did not take the stop" >> "$log"
+            elif [ "$stopped" = tests ] && [ "$avail" -lt "$last_kb" ]; then
+              stopped=vm
+              echo "$(date -u +%H:%M:%S) under 1 GB free: the VM is ended" >> "$log"
+              sudo pkill -f '^[^ ]*qemu-system-x86_64 ' || true
+            fi
+            sleep 60
+          done
+          WATCH
+          setsid nohup bash "$HOME/disk-watch/watch.sh" > "$HOME/disk-watch/watch.out" 2>&1 < /dev/null &
+          echo "$!" > "$HOME/disk-watch/watch.pid"
+          echo "the disk watcher runs as $!"
+
       - name: FreeBSD VM
         # v1.6.0, pinned by commit (MIT; boots the image under KVM).
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b
@@ -123,7 +182,7 @@ jobs:
               while :; do
                 set -- $(sysctl -n vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_laundry_count)
                 sw=$(swapinfo -k | awk 'NR>1 { u += $3 } END { print u + 0 }')
-                echo "$(date +%s) free_mb=$(( $1 * ps / 1048576 )) inact_mb=$(( $2 * ps / 1048576 )) laundry_mb=$(( $3 * ps / 1048576 )) avail_mb=$(( ($1 + $2 + $3) * ps / 1048576 )) swap_used_kb=$sw"
+                echo "$(date +%s) free_mb=$(( $1 * ps / 1048576 )) inact_mb=$(( $2 * ps / 1048576 )) laundry_mb=$(( $3 * ps / 1048576 )) avail_mb=$(( ($1 + $2 + $3) * ps / 1048576 )) swap_used_kb=$sw root_avail_kb=$(df -k / | awk 'NR == 2 { print $4 }')"
                 sleep 30
               done
             ) > "$R/memory.log" 2>&1 &
@@ -133,6 +192,27 @@ jobs:
             # under /root, mode 0700), in the home `pw useradd -m` made.
             T=$(getent passwd shekyltest | cut -d: -f6)
             [ -n "$T" ] && [ -d "$T" ] || { echo "no home for shekyltest: '$T'"; exit 1; }
+            # What on the VM's root grows, every ten minutes: the runner's
+            # watcher sees the overlay grow, this names where in the guest.
+            (
+              while :; do
+                echo "$(date -u +%H:%M:%S)"
+                du -sk /tmp /var/tmp /root "$T/target" "$T/ws" "$T/.cargo" 2>/dev/null
+                sleep 600
+              done
+            ) > "$R/vm-disk.log" 2>&1 &
+            du_sampler=$!
+            # The guest's own count of what it wrote to each disk since it
+            # booted (kw/i, KB), each minute, beside the runner's count of
+            # what QEMU wrote.
+            (
+              while :; do
+                echo "$(date -u +%H:%M:%S)"
+                iostat -x -I
+                sleep 60
+              done
+            ) > "$R/vm-io.log" 2>&1 &
+            io_sampler=$!
             rsync -a "$W/" "$T/ws/" --exclude fbsd-results
             mkdir -p "$T/results"
             chown -R shekyltest "$T/ws" "$T/results"
@@ -140,6 +220,14 @@ jobs:
             set -u
             R=$HOME/results
             stamp() { echo "$1 $(date -u +%Y-%m-%dT%H:%M:%SZ) $(date +%s)" >> "$R/timings.txt"; }
+            # The runner's disk watcher marks its floor here; no phase starts
+            # after it.
+            floor() {
+              if [ -e /var/tmp/runner-disk-floor ]; then
+                echo "stopped at the runner's disk floor" >> "$R/timings.txt"
+                exit 0
+              fi
+            }
             export CARGO_TARGET_DIR="$HOME/target"
             export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
             export PATH="$CARGO_HOME/bin:$PATH"
@@ -166,6 +254,7 @@ jobs:
             echo "build rc=$build_rc" >> "$R/timings.txt"
             if [ "$build_rc" -ne 0 ]; then grep -E '^error' "$R/build.log"; tail -n 40 "$R/build.log"; exit 0; fi
 
+            floor
             stamp test-start
             test_rc=0
             cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential > "$R/test.log" 2>&1 || test_rc=$?
@@ -176,6 +265,7 @@ jobs:
             # The `ci` profile's one report (rust/.config/nextest.toml), the
             # file the Linux Rust job uploads.
             cp "$CARGO_TARGET_DIR/nextest/ci/junit.xml" "$R/junit.xml" || echo "no nextest junit.xml written"
+            floor
             stamp doctest-start
             doc_rc=0
             RUST_TESTS=all bash ../scripts/ci/rust_scoped_tests.sh doctests > "$R/doctest.log" 2>&1 || doc_rc=$?
@@ -190,11 +280,35 @@ jobs:
               rm "$T/results/timings.txt"
             fi
             stamp user-phases-end
-            kill "$sampler" || true
+            kill "$sampler" "$du_sampler" "$io_sampler" || true
             cp -R "$T/results/." "$R/"
             awk '{ split($5, a, "="); if (min == "" || a[2] + 0 < min) min = a[2] + 0 } END { print "least available MB " min }' "$R/memory.log" >> "$R/timings.txt"
             awk '{ split($6, a, "="); if (a[2] + 0 > max) max = a[2] + 0 } END { print "most swap used KB " max + 0 }' "$R/memory.log" >> "$R/timings.txt"
             cat "$R/timings.txt"
+
+      - name: the runner's free disk, after the VM
+        # The VM's root and its scratch are files on this runner, so the
+        # margin left is read here, as a number, on every run the runner
+        # survives; with the watcher's record, the least it fell to, and
+        # the record itself in the results.
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f "$HOME/disk-watch/watch.pid" ]; then
+            kill "$(cat "$HOME/disk-watch/watch.pid")" || true
+          fi
+          df -h
+          echo "::notice::the runner's free disk after the VM: $(df -h --output=avail / | tail -n 1 | tr -d ' ') on /"
+          w="$HOME/disk-watch/disk.tsv"
+          if [ -f "$w" ]; then
+            mkdir -p fbsd-results
+            cp "$w" fbsd-results/runner-disk.tsv
+            least=$(awk -F '\t' 'NR > 1 && $2 ~ /^[0-9]+$/ { if (m == "" || $2 + 0 < m) m = $2 + 0 } END { print m }' "$w")
+            echo "::notice::the runner's least free disk while the VM ran: ${least:-unread} KB on /"
+            grep -E 'under [0-9] GB|did not take' "$w" || true
+            tail -n 3 "$w"
+          else
+            echo "::warning::the disk watcher left no record"
+          fi
 
       - name: verdict
         # Each phase passed, and the VM kept at least 1 GB available.
@@ -209,6 +323,10 @@ jobs:
               rc=1
             fi
           done
+          if grep -qx "stopped at the runner's disk floor" "$t"; then
+            echo "::error::FreeBSD: the runner's disk fell under 3 GB free; the tests were stopped (runner-disk.tsv in the results)"
+            rc=1
+          fi
           least=$(sed -n 's/^least available MB \([0-9][0-9]*\)$/\1/p' "$t")
           if [ -z "$least" ]; then
             echo "::error::FreeBSD: no memory sample recorded"
