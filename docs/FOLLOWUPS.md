@@ -31,6 +31,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: RPC lane; [RPC channel](design/RPC_CHANNEL.md) §7.1
   - Target: pre-genesis (trigger: before the alpha.14 cut)
 
+- **The wallet's daemon identity check refuses a daemon on another settlement schedule (Rick, 2026-12-31).** On regtest a wallet server takes its settlement schedule from its own `dev-settlement-epoch-blocks` and `dev-archival-reorg-depth` rows (SL-D15, #2165), and nothing compares them with its daemon's. A wallet server whose rows differ from its daemon's works out every epoch, quote and claim window on a schedule the chain does not run, and says nothing. The identity check (`VC-4`, `DaemonEngine::verify_identity`) refuses such a daemon, and its refusal names the settlement schedule. *Falsifier:* a regtest wallet server started with `--dev-settlement-epoch-blocks 300` against a daemon on 400 opens a wallet and answers `stake_quote`.
+  - Owner: RPC lane; [market stake entry](design/MARKET_STAKE_ENTRY.md) §3.15
+  - Target: pre-genesis
+
 - **Correct the comment on `Owner::drain` in the next sync-owner PR (Rick, 2026-12-29).** It says "Only the loop publishes" and gives a refused offer and its room sample as the line a publish between them would get wrong. The warnings wake also publishes the view, from the input loop, between loops; and a refusal for room holds the arrival, so the stall line published between the two reads the same as the one published after both. `SESSION_OWNER_ROUND.md` §9 was corrected in #2145; the comment carries the same sentence and example. *Falsifier:* `rg -n 'Only the loop publishes' rust/shekyl-chain-sync-runtime/src/owner.rs` still matching after the next PR that changes `owner.rs`.
   - Owner: DRS chain lane; [`SESSION_OWNER_ROUND.md`](design/SESSION_OWNER_ROUND.md) §9
   - Target: pre-genesis
@@ -1155,10 +1159,6 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **Restore semantic thread labels in the Rust subscriber ().**
-  - Target: pre-genesis
-
-- **The wallet engine's settlement-schedule lever still reads the environment.** The daemon arms the schedule from its `dev-settlement-epoch-blocks` and `dev-archival-reorg-depth` rows (`DAEMON_CONFIG_CUTOVER.md` §4.2) and reads no environment; the wallet engine (`shekyl-engine-core` `lifecycle/assemble.rs`) and its regtest harness (`regtest_e2e.rs`) still arm through `arm_settlement_epoch_override_for_regtest`, which reads `SHEKYL_SETTLEMENT_EPOCH_BLOCKS` and `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS`, and the harness spawns the daemon with those variables and the old spellings. Blocked on the engine lane: the daemon-configuration cutover does not change a wallet reader (rule 15, every consumer served first); the harness's launcher is commit (f)'s. Falsify by `rg -n 'env::var\("SHEKYL_SETTLEMENT' rust` returning nothing.
-  - Owner: [`DAEMON_CONFIG_CUTOVER.md`](design/DAEMON_CONFIG_CUTOVER.md) §4
   - Target: pre-genesis
 
 - **MSVC / Windows build-debt cluster (migrated from `STRUCTURAL_TODO.md`, 2026-05-30).**

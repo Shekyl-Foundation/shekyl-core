@@ -64,8 +64,8 @@
 use shekyl_types::BlockHeight;
 
 use crate::consensus_state::{epoch_close_height, shard_age_milli};
-use crate::constants::effective_settlement_epoch_blocks;
 use crate::reward_arithmetic::WORK_MILLI_SCALE;
+use crate::schedule_latch::effective_settlement_epoch_blocks;
 
 /// The shard's relative-depth age in `shard_age_milli` units (`[0, WORK_MILLI_SCALE]`),
 /// **evaluated at the shard's add-epoch settlement close and frozen there**.
@@ -161,7 +161,7 @@ pub fn bond_duration(age: ShardAgeAtAdd, params: &crate::ArchivalParams) -> u64 
 mod tests {
     use super::*;
     use crate::bond_floor::{BOND_DURATION_AGE_SCALE, BOND_DURATION_BASE_EPOCHS};
-    use crate::constants::effective_settlement_epoch_blocks;
+    use crate::schedule_latch::effective_settlement_epoch_blocks;
 
     // Construct a raw age for the pure-formula sweeps (bypasses `from_add`; the
     // add-epoch derivation is covered separately below).
