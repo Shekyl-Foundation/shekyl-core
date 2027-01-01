@@ -4,8 +4,10 @@
 // BSD-3-Clause
 
 //! WI-3 dispatch selection (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.2 part 2,
-//! gates 1 and 2): which signed post one tick sends. Pure, so the driver in
-//! [`super::dispatch`] and its tests read the same predicate.
+//! gates 1 and 2): which signed post one tick sends, and which slots that
+//! tick holds for their onion. The lane is read once into [`OnionUp`];
+//! [`choose_send`] partitions that reading. Pure, so the driver in
+//! [`super::dispatch`] and its tests read the same partition.
 
 use std::collections::BTreeSet;
 
@@ -15,7 +17,81 @@ use shekyl_types::{ChainCount, PCanonicalId, PSlot};
 use super::offer::can_still_land;
 use crate::engine::bond_plan::{canonical_reference, is_due};
 
-/// Select the single signed post to send this tick, or `None` (§3.2 part 2).
+/// The slots whose onion one tick's lane reading confirmed.
+///
+/// Built only by [`Self::read`], which asks once per distinct slot. Selection
+/// and the hold log both take this value, so neither can ask the lane again
+/// and the two cannot disagree. The send, after the dispersal sleep, asks
+/// again on its own: a confirmation says nothing about a later moment
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q4).
+#[derive(Debug, Clone, Default)]
+pub(super) struct OnionUp(BTreeSet<PSlot>);
+
+impl OnionUp {
+    /// Ask `confirmed` once for each distinct slot among `posts`.
+    pub(super) fn read(posts: &[PendingBondPost], confirmed: impl Fn(PSlot) -> bool) -> Self {
+        let slots: BTreeSet<PSlot> = posts.iter().map(|post| post.p_slot).collect();
+        Self(slots.into_iter().filter(|slot| confirmed(*slot)).collect())
+    }
+
+    /// Every slot of `posts` is up. A test that does not model a lane.
+    #[cfg(test)]
+    pub(super) fn every(posts: &[PendingBondPost]) -> Self {
+        Self(posts.iter().map(|post| post.p_slot).collect())
+    }
+
+    fn contains(&self, slot: PSlot) -> bool {
+        self.0.contains(&slot)
+    }
+}
+
+/// What one tick sends, and which of its slots are waiting on an onion.
+pub(super) struct SendChoice<'a> {
+    /// The one post to mark and send, if any.
+    pub(super) candidate: Option<&'a PendingBondPost>,
+    /// The hold's bookkeeping. It carries no post borrow, so it leaves the
+    /// pending lock with the driver.
+    pub(super) onion: OnionWatch,
+}
+
+/// The two sets a tick's onion hold is judged by.
+///
+/// `waiting` is the posts this tick would send if the onion were up: a slot
+/// here that the hold does not already know starts the log.
+/// `still_down` is every live post whose onion is down, sendable or not: a
+/// hold stays while its slot is here, including a tick the post waits on a
+/// re-sign and is not in `waiting`.
+#[derive(Debug, Default)]
+pub(super) struct OnionWatch {
+    /// Sendable this tick, onion down.
+    pub(super) waiting: BTreeSet<PSlot>,
+    /// Live, onion down.
+    pub(super) still_down: BTreeSet<PSlot>,
+}
+
+/// The slots whose signed post has been held for its onion and still waits
+/// on it, so the hold is logged once when it starts, not every tick it lasts.
+#[derive(Debug, Default)]
+pub(super) struct OnionHolds(BTreeSet<PSlot>);
+
+impl OnionHolds {
+    /// Note this tick's [`OnionWatch`]. A slot leaves only once its post is
+    /// gone or its onion is up: a tick its post waits on a re-sign does not
+    /// end the hold, and does not log it again.
+    pub(super) fn note(&mut self, watch: OnionWatch) {
+        if watch.waiting.difference(&self.0).next().is_some() {
+            tracing::info!(
+                "staking: a signed stake is due and is not sent until this wallet can serve \
+                 it over Tor; if that takes longer than a few minutes, the wallet's alarms \
+                 say why"
+            );
+        }
+        self.0.extend(watch.waiting);
+        self.0.retain(|slot| watch.still_down.contains(slot));
+    }
+}
+
+/// Partition `posts` by `onion_up` (§3.2 part 2).
 ///
 /// Candidates are live signed posts that saw no terminal verdict and whose
 /// transaction can still land:
@@ -37,96 +113,49 @@ use crate::engine::bond_plan::{canonical_reference, is_due};
 /// reference: the send would waste traffic and show one origin re-offering
 /// dead bytes. The scan's own frontier, not the tip, decides the release.
 ///
-/// Held back, for the tick: a post whose persona's onion is not confirmed
-/// reachable (`onion_confirmed`, `SINGLE_STAKE_ENTRY.md` SV-Q4). The post names the
-/// persona to the market, so it goes out only once the persona can be
-/// reached; a resubmit waits the same way.
+/// Held back, for the tick: a post whose slot is absent from `onion_up`
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q4). The post names the persona to the market,
+/// so it goes out only once the persona can be reached; a resubmit waits the
+/// same way.
 ///
 /// Ordering: lowest reference height, then persona id — pinned so a backlog
 /// replays deterministically. The posts left behind wait for subsequent
 /// ticks (one-per-tick: co-launching a backlog links the wallet's personas
 /// by simultaneity).
-pub(super) fn select_dispatch_candidate<'a>(
+pub(super) fn choose_send<'a>(
     posts: &'a [PendingBondPost],
     tip: ChainCount,
     held: &BTreeSet<PCanonicalId>,
-    onion_confirmed: impl Fn(PSlot) -> bool,
-) -> Option<&'a PendingBondPost> {
-    posts
-        .iter()
-        .filter(|p| sendable(p, tip, held))
-        .filter(|p| onion_confirmed(p.p_slot))
-        .min_by_key(|p| (p.reference_height, p.persona))
-}
-
-/// The slots of the posts [`select_dispatch_candidate`] holds back only for
-/// their onion: each would be a candidate this tick if its persona's onion
-/// were confirmed reachable (`SINGLE_STAKE_ENTRY.md` SV-Q4).
-pub(super) fn held_for_onion(
-    posts: &[PendingBondPost],
-    tip: ChainCount,
-    held: &BTreeSet<PCanonicalId>,
-    onion_confirmed: impl Fn(PSlot) -> bool,
-) -> BTreeSet<PSlot> {
-    posts
-        .iter()
-        .filter(|p| sendable(p, tip, held))
-        .filter(|p| !onion_confirmed(p.p_slot))
-        .map(|p| p.p_slot)
-        .collect()
-}
-
-/// The slots among `posts` whose persona's onion `onion_confirmed` confirms,
-/// each asked once: one reading of the lane per tick, so the selection and
-/// the hold's log judge the same answer.
-pub(super) fn onion_up(
-    posts: &[PendingBondPost],
-    onion_confirmed: impl Fn(PSlot) -> bool,
-) -> BTreeSet<PSlot> {
-    let slots: BTreeSet<PSlot> = posts.iter().map(|p| p.p_slot).collect();
-    slots
-        .into_iter()
-        .filter(|slot| onion_confirmed(*slot))
-        .collect()
-}
-
-/// The slots of every live post whose persona's onion is not confirmed,
-/// whatever else holds the post. The hold log keeps a slot while it is
-/// here, including a tick the post waits on a re-sign and is not sendable.
-/// That is a different question from [`held_for_onion`], which is only the
-/// posts this tick would send.
-pub(super) fn onion_still_down(
-    posts: &[PendingBondPost],
-    onion_confirmed: impl Fn(PSlot) -> bool,
-) -> BTreeSet<PSlot> {
-    posts
-        .iter()
-        .filter(|p| p.terminal.is_none() && !onion_confirmed(p.p_slot))
-        .map(|p| p.p_slot)
-        .collect()
-}
-
-/// The slots whose signed post has been held for its onion and still waits
-/// on it, so the hold is logged once when it starts, not every tick it
-/// lasts.
-#[derive(Debug, Default)]
-pub(super) struct OnionHolds(BTreeSet<PSlot>);
-
-impl OnionHolds {
-    /// Note this tick's holds: `held` from [`held_for_onion`], `still_down`
-    /// from [`onion_still_down`]. A slot leaves only once its post is gone
-    /// or its onion is up: a tick its post waits on a re-sign does not end
-    /// the hold.
-    pub(super) fn note(&mut self, held: BTreeSet<PSlot>, still_down: &BTreeSet<PSlot>) {
-        if held.difference(&self.0).next().is_some() {
-            tracing::info!(
-                "staking: a signed stake is due and is not sent until this wallet can serve \
-                 it over Tor; if that takes longer than a few minutes, the wallet's alarms \
-                 say why"
-            );
+    onion_up: &OnionUp,
+) -> SendChoice<'a> {
+    let mut candidate: Option<&PendingBondPost> = None;
+    let mut waiting = BTreeSet::new();
+    let mut still_down = BTreeSet::new();
+    for post in posts {
+        let up = onion_up.contains(post.p_slot);
+        if post.terminal.is_none() && !up {
+            still_down.insert(post.p_slot);
         }
-        self.0.extend(held);
-        self.0.retain(|slot| still_down.contains(slot));
+        if !sendable(post, tip, held) {
+            continue;
+        }
+        if up {
+            let earlier = candidate.is_none_or(|best| {
+                (post.reference_height, post.persona) < (best.reference_height, best.persona)
+            });
+            if earlier {
+                candidate = Some(post);
+            }
+        } else {
+            waiting.insert(post.p_slot);
+        }
+    }
+    SendChoice {
+        candidate,
+        onion: OnionWatch {
+            waiting,
+            still_down,
+        },
     }
 }
 

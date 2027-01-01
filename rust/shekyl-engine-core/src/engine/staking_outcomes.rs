@@ -6,11 +6,18 @@
 //! What `staking_info` reports about staking work in flight and how it
 //! ended (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q1, WR-Q2, WR-Q5, WR-Q6).
 //!
-//! A pure projection over the sealed [`PendingPostBlock`], the wallet
-//! ledger's synced tip, and, for whether a sealed stake is due, the
-//! daemon-claimed chain count. Every state comes from sealed records, never
-//! from the dispatcher's in-memory sets, so a restart reads the same answer.
-//! The one addition is how far an unfunded stake's gather is, which the
+//! `refused`, `expired`, `confirming`, `dispatched` and a plain `pending`
+//! are a projection of the sealed [`PendingPostBlock`] and the wallet
+//! ledger's synced tip. None of them is read from the dispatcher's
+//! in-memory sets, so a restart reads those the same way.
+//!
+//! [`InFlightState::AwaitingServe`] is not sealed. A post the send would
+//! offer ([`first_send_ready`] on the daemon-claimed tip) whose persona's
+//! onion is not confirmed reads that state, and the sealed record under it
+//! stays `pending`. Each read asks the lane and the tip again, so a restart
+//! reads it from a lane that is down until the host confirms.
+//!
+//! The other live input is how far an unfunded stake's gather is, which the
 //! stake engine publishes ([`StakeProgress`]) and a restart starts over.
 //!
 //! Nothing here names a persona, a slot, a funding output or the bond-post

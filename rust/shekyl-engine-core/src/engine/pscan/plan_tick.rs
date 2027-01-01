@@ -322,6 +322,22 @@ pub(crate) struct TickOutcome {
     pub(crate) retire_slashed: Vec<DrainedSlashedExit>,
 }
 
+/// What this tick does about a due stake.
+///
+/// [`Self::Sign`] is signed. [`Self::Unconfirmed`] is not: the pending
+/// file's last save is not confirmed. [`report_plan_endings`] says so on
+/// each such tick, because that line is the hold's only signal. This pass
+/// does not log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DueSign {
+    /// Nothing is due.
+    NotDue,
+    /// The seal is covered and a due target exists.
+    Sign(SignSubject),
+    /// A due target exists, and the pending file's last save is not confirmed.
+    Unconfirmed(SignSubject),
+}
+
 /// What the plan half of phase 1 decided, under the pending lock.
 pub(super) struct PlanPass {
     /// Plans whose funding send can no longer land (SV-Q2): ended as
@@ -336,8 +352,9 @@ pub(super) struct PlanPass {
     /// Slashed exits whose persona's own coins are drained: the task retires
     /// them. A [`DrainedSlashedExit`] is that predicate's proof.
     pub(super) drained_slashed: Vec<DrainedSlashedExit>,
-    /// The stake to sign this tick, chosen from a covered seal.
-    pub(super) sign: Option<SignSubject>,
+    /// What this tick does about a due stake. [`DueSign::Sign`] is the one
+    /// the driver signs.
+    pub(super) due: DueSign,
     /// The one ended persona whose drain is owed this tick, if any.
     pub(super) drain_owed: Option<(PSlot, PCanonicalId)>,
     /// Slots of ended personas whose retirement is durable: their records
@@ -355,8 +372,8 @@ pub(super) struct PlanPass {
 /// plans whose funding send can no longer land (SV-Q1, SV-Q2), end what was
 /// spent elsewhere, drop ended plans whose persona the scan has durably
 /// retired, find the ended plans whose funding is drained (the task retires
-/// them) and the one drain owed, and, from a covered seal only, choose what
-/// to sign. Returns whether the block changed.
+/// them) and the one drain owed, and choose what a due stake does this tick
+/// ([`DueSign`]). Returns whether the block changed.
 #[allow(clippy::too_many_arguments)] // each is a distinct input of the one pass; a struct would only rename them.
 pub(super) fn plan_pass(
     block: &mut PendingPostBlock,
@@ -403,17 +420,13 @@ pub(super) fn plan_pass(
         .iter()
         .find(|e| e.holds_funding(evidence.live_funding) && !block.has_live_drain_for(&e.persona))
         .map(|e| (e.p_slot, e.persona));
-    // Signing only from a covered seal: a save not yet confirmed on disk
-    // holds a due stake until one is. The log is the hold, said on the tick
-    // a due target exists; the filter only decides whether this tick signs.
-    let sign = select_sign_target(block, evidence.funding, reorg_depth, tip);
-    if sign.is_some() && !covered {
-        tracing::info!(
-            "staking: a due stake is not signed this tick: the pending file's last save \
-             is not yet confirmed on disk"
-        );
-    }
-    let sign = sign.filter(|_| covered);
+    // A covered seal signs. An uncovered one names the target and does not
+    // sign it; the log of that hold is [`report_plan_endings`]'s.
+    let due = match select_sign_target(block, evidence.funding, reorg_depth, tip) {
+        Some(subject) if covered => DueSign::Sign(subject),
+        Some(subject) => DueSign::Unconfirmed(subject),
+        None => DueSign::NotDue,
+    };
     (
         changed,
         PlanPass {
@@ -421,7 +434,7 @@ pub(super) fn plan_pass(
             spent_elsewhere,
             drained,
             drained_slashed,
-            sign,
+            due,
             drain_owed,
             retired_slots,
             ended_slots,
@@ -459,6 +472,15 @@ pub(super) async fn report_plan_endings<G: BondPlanSigner>(signer: &G, pass: &Pl
             "staking: a planned stake's funding was spent by another transaction; the stake \
              ended as spent elsewhere, nothing was sent, and whatever is left is returned to \
              this wallet"
+        );
+    }
+    // The hold's only signal. The onion hold logs once, because the user
+    // sentence and the alarms carry it after that; nothing else says that a
+    // save is what holds this sign, so the line is said on each tick it lasts.
+    if let DueSign::Unconfirmed(_) = pass.due {
+        tracing::info!(
+            "staking: a due stake is not signed this tick: the pending file's last save \
+             is not yet confirmed on disk"
         );
     }
 }

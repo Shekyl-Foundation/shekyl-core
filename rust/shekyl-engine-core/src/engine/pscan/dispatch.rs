@@ -98,13 +98,11 @@ use crate::engine::bond_assembly::{PBoundBytes, ReadSeal};
 // `pscan/pending_store.rs`; the driver is one of its writers.
 pub(crate) use super::pending_store::{PendingPostStore, PendingSealStore};
 // Selection (pure, gates 1 and 2): `pscan/dispatch_select.rs`.
-use super::dispatch_select::{
-    held_for_onion, onion_still_down, onion_up, select_dispatch_candidate, OnionHolds,
-};
+use super::dispatch_select::{choose_send, OnionHolds, OnionUp};
 // The plan half of the tick (BD-Q3): the signing seam, what to sign, the
 // endings decided from the scan's evidence.
 use super::plan_tick::{
-    funding_fates_resending, plan_pass, report_plan_endings, sign_due, PlanPass,
+    funding_fates_resending, plan_pass, report_plan_endings, sign_due, DueSign, PlanPass,
 };
 pub(crate) use super::plan_tick::{BondPlanSigner, TickOutcome};
 
@@ -583,7 +581,7 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
         };
 
         // -- Phase 3: sign a due stake (outside the pending lock) -------------
-        if let Some(target) = plan.plans.sign {
+        if let DueSign::Sign(target) = plan.plans.due {
             sign_due(&self.store, &self.signer, target, tip, at, cancel).await?;
         }
 
@@ -612,33 +610,27 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
                     && seeder.as_mut().is_some_and(|s| s.seed(block, tip));
                 #[cfg(not(all(test, feature = "gf7-hooks")))]
                 let seeded = false;
-                // Production: the onion is up. The measurement's own slots
-                // are the seeder's answer, not a hole in this gate.
-                let asked = |slot| {
-                    #[cfg(all(test, feature = "gf7-hooks"))]
-                    {
-                        post_may_leave_measured(signer, seeder.as_deref(), slot)
-                    }
-                    #[cfg(not(all(test, feature = "gf7-hooks")))]
-                    post_may_leave(signer, slot)
-                };
-                let covered_now = coverage == Coverage::Covered;
-                let up = if covered_now {
-                    onion_up(block.posts(), asked)
+                // One reading of the lane, then one partition. The
+                // measurement's own slots are the seeder's answer, not a
+                // hole in this gate. An uncovered seal neither marks nor
+                // revises the hold.
+                let (picked, onion_watch) = if coverage == Coverage::Covered {
+                    let asked = |slot| {
+                        #[cfg(all(test, feature = "gf7-hooks"))]
+                        {
+                            post_may_leave_measured(signer, seeder.as_deref(), slot)
+                        }
+                        #[cfg(not(all(test, feature = "gf7-hooks")))]
+                        post_may_leave(signer, slot)
+                    };
+                    let up = OnionUp::read(block.posts(), asked);
+                    let choice = choose_send(block.posts(), tip, &held, &up);
+                    let picked = choice.candidate.map(|post| (post.p_slot, post.persona));
+                    (picked, Some(choice.onion))
                 } else {
-                    BTreeSet::new()
+                    (None, None)
                 };
-                let may_leave = |slot| up.contains(&slot);
-                let onion_held = covered_now.then(|| {
-                    let posts = block.posts();
-                    let waits = held_for_onion(posts, tip, &held, may_leave);
-                    (waits, onion_still_down(posts, may_leave))
-                });
-                let candidate = covered_now
-                    .then(|| select_dispatch_candidate(block.posts(), tip, &held, may_leave))
-                    .flatten()
-                    .map(|p| (p.p_slot, p.persona));
-                let marked = candidate.map(|(p_slot, persona)| {
+                let marked = picked.map(|(p_slot, persona)| {
                     let attempts = block
                         .mark_offered(RecordKind::Post, &persona, tip)
                         .expect("the selected post is live in this block");
@@ -651,13 +643,13 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
                         seal: PBoundBytes::read_from(&record),
                     }
                 });
-                (marked.is_some() || seeded, (marked, onion_held))
+                (marked.is_some() || seeded, (marked, onion_watch))
             })
             .await
             .map_err(|e| DispatchError::Store(Box::new(e)))?;
-        let (marked, onion_held) = marked;
-        if let Some((waits, still_down)) = onion_held {
-            self.onion_held.note(waits, &still_down);
+        let (marked, onion_watch) = marked;
+        if let Some(watch) = onion_watch {
+            self.onion_held.note(watch);
         }
 
         // -- Phase 5: the single send; an owed drain only on a tick with no post

@@ -317,12 +317,18 @@ mean that (rule 43). A new required list is additive for a reader that
 ignores unknown keys; a reader that refuses unknown keys updates in the
 same change.
 
-**Every state comes from sealed records.** `pending` and `dispatched` are
+**Sealed states come from the records.** `pending` and `dispatched` are
 the record's `PendingPostState`. `refused` is the terminal verdict
 recorded on the record (its `TerminalErrorKind`) while the end date has
 not passed. `expired` is the record's durable `reference_height` (WR-Q3)
-against the clock below. No state is read
-from the in-memory alarm sets (§2), so each one survives a restart.
+against the clock below. None of those is read from the in-memory alarm
+sets (§2), so each of them survives a restart.
+
+The serve sentence on a `pending` stake does not. Each read re-derives it
+from the daemon-claimed tip and from whether the persona's onion is
+confirmed (`engine/staking_outcomes.rs`, `InFlightState::AwaitingServe`).
+A restart asks again: the lane is down until the host confirms, and the
+sentence shows until then. The sealed record stays `pending`.
 
 **The clock is the wallet ledger's synced height**, the one
 `get_wallet_info` already reads (`queries.rs:258-259`), for `refused`
