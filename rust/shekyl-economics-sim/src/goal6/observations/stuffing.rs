@@ -8,15 +8,15 @@
 use super::{Histogram, Summary};
 use crate::engine::SimParams;
 use crate::goal6::{PlacementScope, Year};
+use crate::grouping::{sizes, split, Credit, Fees, Grouping, Split, Work, CONTROL};
 use crate::miner_stuffer::{envelope_at, shard_capacity, MinerShard, SHARES_PCT};
-use crate::stage2::{A1YearAgg, A4_ATTACKER_HOLDINGS, A4_DELTA_SWEEP};
+use crate::stage2::{A1YearAgg, A4_DELTA_SWEEP};
 use serde::Serialize;
-use shekyl_archival_retention::{
-    credited_work_milli, reward_share_floor, scarcity_micro, shard_age_milli, work_milli_from_micro,
-};
+use shekyl_archival_retention::{reward_share_floor, scarcity_micro, shard_age_milli};
+use shekyl_staking_sim::FeePoint;
 use shekyl_types::BlockHeight;
 
-const YEARS: [u64; 3] = [1, 10, 30];
+pub(super) const YEARS: [u64; 3] = [1, 10, 30];
 
 #[derive(Clone, Copy, Serialize)]
 pub(in crate::goal6) struct Site {
@@ -67,6 +67,7 @@ pub(super) struct Campaign {
     held: Income,
     #[serde(skip_serializing_if = "Option::is_none")]
     immediate: Option<Response>,
+    sweep: Sweep,
 }
 
 /// Use the observed youngest eligible cohort, even when its minimum
@@ -140,13 +141,50 @@ struct Reach {
     reachable_in_one_year: bool,
 }
 
-/// Every additional holder mirrors the attacker's four-shard bonds.
-/// A single bond is credited before multiplying by the number of bonds.
-struct Split {
-    bond_milli: u64,
-    bonds: u64,
-    sigma: u64,
-    attacker: u64,
+#[derive(Serialize)]
+struct Sweep {
+    fresh: Vec<Cell>,
+    held: Vec<Cell>,
+}
+
+/// Sole first, then K's four observed ranks in order when in scope.
+#[derive(Serialize)]
+struct Cell {
+    others: u64,
+    pooled: Award,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pooled_fixed_four: Option<Award>,
+    sizes: Vec<Reading>,
+}
+
+#[derive(Serialize)]
+struct Reading {
+    shards_per_bond: u64,
+    work: Credit,
+    mirrored: Award,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fixed_four: Option<Award>,
+    /// A threshold belongs to the whole holder curve. Report it once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_total_holders_below_cost: Option<Thresholds>,
+    fees: Fees,
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct Thresholds {
+    relay: Option<u64>,
+    miner_unenforced: Option<u64>,
+    miner_enforced: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct Award {
+    #[serde(flatten)]
+    pay: Split,
+    annual_skl_per_shard: f64,
+    relay_ratio: Option<f64>,
+    miner_unenforced_ratio: Option<f64>,
+    miner_enforced_ratio: Option<f64>,
 }
 
 struct Market<'a> {
@@ -156,103 +194,167 @@ struct Market<'a> {
     blocks: u64,
     epoch_blocks: u64,
     age_weight: u64,
+    fees: FeePoint,
 }
 
 impl Market<'_> {
-    fn split(&self, delta: u64, age: u64, holders: u64) -> Split {
-        assert!(delta > 0 && delta.is_multiple_of(A4_ATTACKER_HOLDINGS));
-        let bonds = delta / A4_ATTACKER_HOLDINGS;
-        let micro = scarcity_micro(holders, age, self.age_weight) * A4_ATTACKER_HOLDINGS;
-        let bond_milli = credited_work_milli(work_milli_from_micro(micro), true);
-        let sigma = self.honest + holders * bonds * bond_milli;
-        let attacker = bonds * reward_share_floor(self.budget, bond_milli, sigma);
-        Split {
-            bond_milli,
-            bonds,
-            sigma,
+    fn award(
+        &self,
+        site: Site,
+        delta: u64,
+        attacker: &Work,
+        responder: &Work,
+        others: u64,
+    ) -> Award {
+        let pay = split(
+            self.budget,
+            self.honest,
+            self.histogram.iter().map(|(&w, &n)| (w, n)),
             attacker,
-        }
-    }
-
-    fn income(&self, site: Site, delta: u64, age: u64) -> Income {
-        self.payout(site, delta, age, 0)
-    }
-
-    fn responses(&self, site: Site, delta: u64, cohort: Cohort, sole: &Income) -> [Income; 4] {
-        cohort.minimum_p10_p50_p90.map(|others| {
-            if others == 0 {
-                sole.clone()
-            } else {
-                self.payout(site, delta, sole.age_milli, others)
-            }
-        })
-    }
-
-    fn payout(&self, site: Site, delta: u64, age: u64, others: u64) -> Income {
-        let paid = self.split(delta, age, others + 1);
-        // Reconcile from individual reward remainders, independently
-        // of subtracting the two paid totals from the purse.
-        let sigma = u128::from(paid.sigma);
-        assert!(sigma > 0, "campaign has no credited work");
-        let remainder = |w| (u128::from(self.budget) * u128::from(w)) % sigma;
-        let mut dust = remainder(paid.bond_milli) * u128::from(paid.bonds) * u128::from(others + 1);
-        let mut honest = others * paid.attacker;
-        for (&work, &n) in self.histogram {
-            honest += n * reward_share_floor(self.budget, work, paid.sigma);
-            dust += remainder(work) * u128::from(n);
-        }
-        assert_eq!(dust % sigma, 0);
-        let rounding = u64::try_from(dust / sigma).expect("bounded by the purse");
-        assert_eq!(honest + paid.attacker + rounding, self.budget);
-
-        // Annualize the epoch payout without truncating fractional epochs.
-        // Only display ratios use floating point. Equality covers the cost.
-        let annual = |reward| u128::from(reward) * u128::from(self.blocks);
+            responder,
+            others,
+        );
+        assert_eq!(pay.unallocated_atomic, 0, "campaign has no credited work");
+        let annual = u128::from(pay.attacker_atomic) * u128::from(self.blocks);
         let divisor = u128::from(self.epoch_blocks) * u128::from(delta);
-        let compare = |cost: u128, miner: Option<MinerShard>| {
-            let bill = cost * divisor;
-            let first_holder_count_below_cost = (cost > 0).then(|| {
-                // For positive cost this terminates at the latest when
-                // micro work rounds to zero. Check every preceding count.
-                (1..)
-                    .find(|&h| annual(self.split(delta, age, h).attacker) < bill)
-                    .expect("finite positive-cost crossing")
-            });
-            let miner_reach = miner
-                .into_iter()
-                .flat_map(|packing| {
-                    SHARES_PCT.map(|hashrate_pct| {
-                        let shards_per_year =
-                            shard_capacity(self.blocks, hashrate_pct, packing.blocks);
-                        Reach {
-                            hashrate_pct,
-                            shards_per_year,
-                            reachable_in_one_year: delta <= shards_per_year,
+        let ratio = |cost: u128| (cost > 0).then(|| annual as f64 / (cost * divisor) as f64);
+        Award {
+            pay,
+            annual_skl_per_shard: annual as f64 / divisor as f64 / crate::burden::COIN as f64,
+            relay_ratio: ratio(site.relay_atomic),
+            miner_unenforced_ratio: ratio(site.miner_unenforced.cost_atomic),
+            miner_enforced_ratio: ratio(site.miner_enforced.cost_atomic),
+        }
+    }
+
+    fn thresholds(&self, site: Site, g: Grouping, age: u64) -> Thresholds {
+        let income = |holders| {
+            let work = g.work(scarcity_micro(holders, age, self.age_weight));
+            let paid = work.pay(self.budget, self.honest + holders * work.credited);
+            u128::from(paid) * u128::from(self.blocks)
+        };
+        let first = |cost: u128| {
+            g.crossing(
+                cost * u128::from(g.shards) * u128::from(self.epoch_blocks),
+                income,
+            )
+        };
+        Thresholds {
+            relay: first(site.relay_atomic),
+            miner_unenforced: first(site.miner_unenforced.cost_atomic),
+            miner_enforced: first(site.miner_enforced.cost_atomic),
+        }
+    }
+
+    fn cells(&self, site: Site, delta: u64, age: u64, cohort: Option<Cohort>) -> Vec<Cell> {
+        let ranks = cohort.into_iter().flat_map(|c| c.minimum_p10_p50_p90);
+        std::iter::once(0)
+            .chain(ranks)
+            .enumerate()
+            .map(|(index, others)| {
+                let unit = scarcity_micro(others + 1, age, self.age_weight);
+                let grouping = |size| Grouping {
+                    shards: delta,
+                    size,
+                };
+                let whole = grouping(delta).work(unit);
+                let fixed = grouping(CONTROL).work(unit);
+                let award = |a: &Work, r: &Work| self.award(site, delta, a, r, others);
+                let pooled = award(&whole, &whole);
+                let pooled_fixed_four = (index > 0).then(|| award(&whole, &fixed));
+                let mut prior = 0;
+                let sizes = sizes(delta)
+                    .map(|size| {
+                        let g = grouping(size);
+                        let work = g.work(unit);
+                        assert!(prior <= work.credited && work.credited <= whole.credited);
+                        prior = work.credited;
+                        let mirrored = award(&work, &work);
+                        assert!(mirrored.pay.attacker_atomic <= pooled.pay.attacker_atomic);
+                        let fixed_four = pooled_fixed_four.as_ref().map(|bound| {
+                            let read = award(&work, &fixed);
+                            assert!(read.pay.attacker_atomic <= bound.pay.attacker_atomic);
+                            read
+                        });
+                        let sigma = self.honest + (others + 1) * work.credited;
+                        Reading {
+                            shards_per_bond: size,
+                            work: work.summary(),
+                            mirrored,
+                            fixed_four,
+                            first_total_holders_below_cost: (index == 0)
+                                .then(|| self.thresholds(site, g, age)),
+                            fees: g.fees(self.fees, unit, |w| {
+                                reward_share_floor(self.budget, w, sigma)
+                            }),
                         }
                     })
-                })
-                .collect();
-            Comparison {
-                income_over_cost: (cost > 0).then(|| annual(paid.attacker) as f64 / bill as f64),
-                first_holder_count_below_cost,
-                miner_reach,
-            }
+                    .collect();
+                Cell {
+                    others,
+                    pooled,
+                    pooled_fixed_four,
+                    sizes,
+                }
+            })
+            .collect()
+    }
+
+    /// Project the original J/K report from the four-shard sweep cell.
+    /// Every K rank carries J's threshold on total mirrored holders.
+    fn control(&self, site: Site, delta: u64, age: u64, cells: &[Cell], index: usize) -> Income {
+        let four = |i: usize| {
+            cells[i]
+                .sizes
+                .iter()
+                .find(|r| r.shards_per_bond == CONTROL)
+                .expect("four-shard control")
         };
+        let threshold = four(0)
+            .first_total_holders_below_cost
+            .expect("sole holder curve");
+        let row = four(index);
+        let paid = &row.mirrored;
+        let compare =
+            |income_over_cost, first_holder_count_below_cost, miner: Option<MinerShard>| {
+                let miner_reach = miner
+                    .into_iter()
+                    .flat_map(|packing| {
+                        SHARES_PCT.map(|hashrate_pct| {
+                            let shards_per_year =
+                                shard_capacity(self.blocks, hashrate_pct, packing.blocks);
+                            Reach {
+                                hashrate_pct,
+                                shards_per_year,
+                                reachable_in_one_year: delta <= shards_per_year,
+                            }
+                        })
+                    })
+                    .collect();
+                Comparison {
+                    income_over_cost,
+                    first_holder_count_below_cost,
+                    miner_reach,
+                }
+            };
         Income {
             age_milli: age,
-            attacker_work_milli: paid.bond_milli * paid.bonds,
-            attacker_epoch_atomic: paid.attacker,
-            honest_epoch_atomic: honest,
-            rounding_epoch_atomic: rounding,
-            annual_skl_per_shard: annual(paid.attacker) as f64
-                / divisor as f64
-                / crate::burden::COIN as f64,
-            relay: compare(site.relay_atomic, None),
+            attacker_work_milli: row.work.credited_milli,
+            attacker_epoch_atomic: paid.pay.attacker_atomic,
+            honest_epoch_atomic: paid.pay.honest_atomic,
+            rounding_epoch_atomic: paid.pay.rounding_atomic,
+            annual_skl_per_shard: paid.annual_skl_per_shard,
+            relay: compare(paid.relay_ratio, threshold.relay, None),
             miner_unenforced: compare(
-                site.miner_unenforced.cost_atomic,
+                paid.miner_unenforced_ratio,
+                threshold.miner_unenforced,
                 Some(site.miner_unenforced),
             ),
-            miner_enforced: compare(site.miner_enforced.cost_atomic, Some(site.miner_enforced)),
+            miner_enforced: compare(
+                paid.miner_enforced_ratio,
+                threshold.miner_enforced,
+                Some(site.miner_enforced),
+            ),
         }
     }
 }
@@ -270,6 +372,7 @@ impl Summary {
             .input;
         let market = Market {
             histogram: &self.persona_work_milli,
+            fees: super::fee_point(input),
             honest: self.credited_milli,
             budget: self.a3.epoch_budget_atomic,
             blocks: input.blocks_per_year,
@@ -289,24 +392,26 @@ impl Summary {
                 market.epoch_blocks,
             );
             for delta in A4_DELTA_SWEEP {
-                let fresh = market.income(site, delta, 0);
-                let held = market.income(site, delta, age);
-                let immediate =
-                    cohort
-                        .filter(|_| in_scope(site.stuffing_year, delta))
-                        .map(|cohort| Response {
-                            cohort,
-                            fresh: market.responses(site, delta, cohort, &fresh),
-                            held: market.responses(site, delta, cohort, &held),
-                        });
+                let observed = cohort.filter(|_| in_scope(site.stuffing_year, delta));
+                let sweep = Sweep {
+                    fresh: market.cells(site, delta, 0, observed),
+                    held: market.cells(site, delta, age, observed),
+                };
+                let fresh = |i| market.control(site, delta, 0, &sweep.fresh, i);
+                let held = |i| market.control(site, delta, age, &sweep.held, i);
+                let immediate = observed.map(|cohort| Response {
+                    cohort,
+                    fresh: std::array::from_fn(|i| fresh(i + 1)),
+                    held: std::array::from_fn(|i| held(i + 1)),
+                });
                 self.a4.push(Campaign {
                     limits: "pending review, fresh yearly placement, one honest size, zero operating cost, all serve. Sole attacker except holder sensitivity. Gross before bond, claim and release fees. Last-block cost without median or fee feedback. Intervening income unknown, do not sum years.",
                     site,
                     reading_year: self.year,
                     closed_shards: input.snapshot.closed_shards,
                     delta,
-                    shards_per_bond: A4_ATTACKER_HOLDINGS,
-                    fresh, held, immediate,
+                    shards_per_bond: CONTROL,
+                    fresh: fresh(0), held: held(0), immediate,sweep,
                 });
             }
         }
@@ -325,6 +430,12 @@ mod tests {
         let market = Market {
             histogram: &Histogram::from([(2_000, 2)]),
             honest: 4_000,
+            fees: FeePoint {
+                standard_rate_atomic: 1,
+                spend_layers: 1,
+                epoch: 0,
+                shards: 8,
+            },
             budget: 25,
             blocks: 80,
             epoch_blocks: 40,
@@ -350,7 +461,8 @@ mod tests {
                 ..packing
             },
         };
-        let fresh = market.income(site, 8, 0);
+        let cells = market.cells(site, 8, 0, None);
+        let fresh = market.control(site, 8, 0, &cells, 0);
         assert_eq!(fresh.attacker_epoch_atomic, 16);
         assert_eq!(fresh.honest_epoch_atomic, 8);
         assert_eq!(fresh.rounding_epoch_atomic, 1);
@@ -365,8 +477,7 @@ mod tests {
         // At two holders both groups receive 8 per epoch. Three
         // holders credit 1,333 per bond, giving 4 per group. Omitting
         // the additional honest work would still give the attacker 8.
-        assert_eq!(market.split(8, 0, 2).attacker, 8);
-        assert_eq!(market.split(8, 0, 3).attacker, 4);
+
         assert_eq!(fresh.miner_enforced.first_holder_count_below_cost, Some(3));
         let cohort = Cohort::youngest(&std::collections::BTreeMap::from([
             (7, Histogram::from([(9, 500)])),
@@ -375,7 +486,9 @@ mod tests {
         .unwrap();
         assert_eq!(cohort.youngest_age_epochs, 2);
         assert_eq!(cohort.minimum_p10_p50_p90, [0, 0, 1, 2]);
-        let response = market.responses(site, 8, cohort, &fresh);
+        let ranks = market.cells(site, 8, 0, Some(cohort));
+        let response: [Income; 4] =
+            std::array::from_fn(|i| market.control(site, 8, 0, &ranks, i + 1));
         assert_eq!(
             serde_json::to_value(&response[0]).unwrap(),
             serde_json::to_value(&fresh).unwrap()
@@ -385,7 +498,7 @@ mod tests {
         assert!(!in_scope(10, 50_000));
         assert!(in_scope(30, 50_000));
         assert!(!in_scope(30, 100_000));
-        let aged = market.income(site, 8, 500);
+        let aged = market.control(site, 8, 500, &market.cells(site, 8, 500, None), 0);
         assert_eq!(aged.attacker_work_milli, 16_000);
         assert_eq!(aged.attacker_epoch_atomic, 20);
     }

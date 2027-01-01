@@ -110,7 +110,7 @@ Order agreed 2026-12-25. Each letter has one validation surface. The
 ruling numbers refer to the table above. The observation and its four
 readers (H through L) assume **fresh yearly placement, one holding size
 at a time and zero operating cost**. Each year starts over with the
-priced population. There is no model of continuing incumbents. K also reads a
+priced population. There is no model of continuing incumbents. K and L also read a
 separate launch path without placement, as ruled on 2026-12-28.
 
 | Order | PR | Ruling | Scope | Status |
@@ -119,8 +119,8 @@ separate launch path without placement, as ruled on 2026-12-28.
 | 2 | H | 8 | [Observe portfolios and reconcile holders, ages and linear work](ECONOMICS_SIM_PRODUCTION_REBASE.md#550-market-observations-for-archive-attacks) | Done in #2079 |
 | 3 | I | 8 | [Measure A3 stranding on the observations](ECONOMICS_SIM_PRODUCTION_REBASE.md#551-a3-stranding-on-market-observations) and retain the historical size control | Done in #2085 |
 | 4 | J | 8 | [Measure A4 archive stuffing on the observations](ECONOMICS_SIM_PRODUCTION_REBASE.md#552-a4-archive-stuffing-on-market-observations) at fresh and attained ages | Done in #2137 |
-| 5 | K | 6 | [Read immediate replication against J and follow the launch epochs](ECONOMICS_SIM_PRODUCTION_REBASE.md#553-immediate-response-and-launch) | Implemented here, readings pending review |
-| 6 | L | 9 | Sweep attacker holdings from one shard through the production maximum per bond and measure rounding loss | Open |
+| 5 | K | 6 | [Read immediate replication against J and follow the launch epochs](ECONOMICS_SIM_PRODUCTION_REBASE.md#553-immediate-response-and-launch) | Done in #2143 |
+| 6 | L | 9 | [Sweep attacker holdings and measure per-bond rounding loss](ECONOMICS_SIM_PRODUCTION_REBASE.md#554-bond-grouping-and-rounding-loss) | Implemented here, readings pending review |
 | 7 | B | 2 | Sweep bundle inclusion delay over the challenge window | Open |
 | 8 | D | 5 | Measure tail share and the crossing height | Open |
 | 9 | E | 5 | Derive the ratchet offer from feasible block weights | Open |
@@ -186,6 +186,14 @@ and a separate launch reading.
   standard baseline and steady 15 (scenario 9's tail), 5 and 1
   sends per block from genesis. These sensitivities test free room.
   They supply no forecast of traffic or participation.
+
+**Ruling 9, bond grouping.** L retains the four-shard rows as
+controls. Double from one through the production maximum, rounding
+each bond separately. In the launch reading hold purchases of 64
+and 4,096 shards fixed while varying grouping. A continuous miner
+waits for a full bond. Regroup H's ten-shard portfolios into groups
+of 1, 2, 5 and 10 without repricing entry. Keep carry at zero and
+quote 2% separately. Precision remains open for settlement and Rick.
 
 [The market and outside-value change](ECONOMICS_SIM_PRODUCTION_REBASE.md#544-outside-values-and-the-market-holder-floor-2026-12-23)
 in #2005 removed the assumed capital schedule (4) and fiat tariffs (7)
@@ -543,7 +551,7 @@ already classified still requires reviewing the changed row.
 | `work` | A3 and A4 accounting, group sizes, observation points and fixed OQ comparisons. Rebase §§5.43 and 5.51 include the historical control and A3 reward ranks. |
 | `profiles` | A3 classes and A4 work profiles. See the decision list above. |
 | `timing` | A1 ramp and A4 response times. See the decision list above. |
-| `attacker` | A4 grouping and historical 2% carry sensitivity. See the decision list above. |
+| `attacker` | Historical A4 grouping, its 2% carry sensitivity and §5.54’s live four-shard control and doubling sweep. See the decision list above. |
 | `padding` | Archiver counts, attack sizes and horizons, campaign windows, groupings and miner recapture comparisons. Rebase §5.52 pairs the existing A4 sizes and 10% and 33% miner shares with the three observed years. §5.53 uses the same shares, published capacity exclusions, youngest cohort ranks and one-year launch sensitivities above. See also EUP §4 and the sweeps above. |
 | `recapture` | One of 100 holders is the middle recapture sensitivity only. |
 | `draws` | Issue, packing and service controls. Includes the historical maturity scenarios, retry stresses, service-time sweep and measured capacity controls of Rebase §5.41. |

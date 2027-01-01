@@ -31,6 +31,6 @@ mod transport;
 
 pub use coupled::fees::free_entry::annual::placement;
 pub use coupled::fees::free_entry::annual::{
-    price_year, ClaimBatch, ClaimSchedule, Locks, MarketYear, Price, Reading,
+    price_year, BondQuote, ClaimBatch, ClaimSchedule, FeePoint, Locks, MarketYear, Price, Reading,
 };
 pub use coupled::Snapshot;

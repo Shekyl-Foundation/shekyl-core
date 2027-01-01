@@ -1,5 +1,5 @@
 ---
-description: "shekyl-core's part of secure memory (35): how its binaries harden the process and which types own locked storage."
+description: "shekyl-core's part of secure memory (35): how its binaries harden the process, and the locked storage that holds the long-lived secret types."
 globs:
   - rust/**
 scope: core
@@ -16,13 +16,19 @@ binaries and its secret types implement the OS-level protection.
 A secret must not reach swap or a core dump. This is a requirement, and it
 has two named implementations:
 
-- **Every binary hardens its process first.** `shekyld`, `shekyl-cli` and
-  `shekyl-wallet-rpc` call `shekyl_process::harden::harden_process()` as
-  the first statement of `main` and refuse to start if it fails. It sets
-  the core limit to zero and, on Linux, `prctl(PR_SET_DUMPABLE, 0)`.
-- **The long-lived secret types own locked storage.** The typed secret
-  types in `shekyl-crypto-pq` (wallet spend and view keys, the PQC secret
-  keys, the transaction key) lock their pages (`mlock`; `VirtualLock` on
-  Windows) and exclude them from core dumps (`madvise(MADV_DONTDUMP)`)
-  once, at construction. A caller gets the protection by holding the
-  type, never by calling an OS function itself.
+- **Every binary hardens its process first.** Every binary in the release
+  matrix (`rust/xtask/matrix.toml`'s `binaries`) calls
+  `shekyl_process::start` as the first statement of its `main`, or of the
+  library `main` its `main` hands its arguments to, and refuses to start if
+  it fails. `start` hardens the process (`harden_process`: the core limit
+  to zero and, on Linux, `prctl(PR_SET_DUMPABLE, 0)`), then installs the
+  panic hook. `scripts/ci/check_binaries_start_first.py` reads the matrix
+  and holds every binary to this, so a binary is covered when it enters
+  the matrix.
+- **The long-lived secret types are held in locked storage.** Every
+  long-lived secret type in every crate is allocated from
+  `shekyl-locked-pages`' arena, which locks its pages (`mlock`;
+  `VirtualLock` on Windows) and excludes them from core dumps
+  (`MADV_DONTDUMP`, `MADV_NOCORE`, a WER exclusion) when it maps them. A
+  caller gets the protection by holding the type, never by calling an OS
+  function itself. `docs/ci/inline-secret-fields.tsv` names them.

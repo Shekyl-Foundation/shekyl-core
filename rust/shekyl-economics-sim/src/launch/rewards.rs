@@ -6,10 +6,11 @@
 //! Launch holdings in closure order. Each full bond joins as soon as
 //! its last shard permits. Each epoch pays only after the join boundary.
 use super::*;
+use crate::grouping::{credit, split, Credit, Split, Work};
 use crate::market_year::MarketYear;
 use shekyl_archival_retention::{
-    credited_work_milli, first_admissible_join, reward_share_floor, scarcity_micro,
-    shard_age_milli, work_milli_from_micro, ARCHIVAL_REORG_DEPTH_BLOCKS,
+    first_admissible_join, good_through, scarcity_micro, shard_age_milli,
+    ARCHIVAL_REORG_DEPTH_BLOCKS,
 };
 use shekyl_types::{BlockCount, BlockHeight};
 
@@ -34,7 +35,7 @@ impl Shard {
     }
 
     pub(super) fn age(self, epoch: u64, close: u64, schedule: SettlementSchedule) -> Option<u64> {
-        (shekyl_archival_retention::good_through(self.join, epoch, &[])).then(|| {
+        good_through(self.join, epoch, &[]).then(|| {
             shard_age_milli(
                 BlockHeight::from_raw(close),
                 self.closed,
@@ -44,58 +45,51 @@ impl Shard {
     }
 }
 
-#[derive(Serialize, Default)]
+#[derive(Serialize)]
 struct Payment {
     epoch: u64,
     honest_closures: u64,
-    attacker_atomic: u64,
-    honest_atomic: u64,
-    rounding_atomic: u64,
-    unallocated_atomic: u64,
+    #[serde(flatten)]
+    pay: Split,
+    work: Credit,
 }
 
-/// One honest aggregate without work rounding. Replicas in the one-bond
-/// sensitivity mirror J: each earns the same rounded award as the attacker.
-fn settle(p: &Period, shards: &[Shard], holders: u64, rules: &Rules) -> Option<Payment> {
-    let s = p.settlement.as_ref()?;
-    let mut work = Vec::new();
-    for group in shards.chunks_exact(A4_ATTACKER_HOLDINGS as usize) {
-        let micro: Option<u64> = group
-            .iter()
-            .map(|shard| {
-                let age = shard.age(p.epoch, s.close_height, rules.schedule)?;
-                Some(scarcity_micro(holders, age, rules.age_weight))
-            })
-            .sum();
-        if let Some(total) = micro {
-            work.push(credited_work_milli(work_milli_from_micro(total), true));
-        }
-    }
-    let sigma = s.honest_work_milli + holders * work.iter().sum::<u64>();
-    let budget = p.purse_atomic;
-    let mut pay = Payment {
+fn payment(p: &Period, s: &Settlement, work: &Work, holders: u64) -> Payment {
+    let honest = s.honest_work_milli;
+    let pay = split(
+        p.purse_atomic,
+        honest,
+        [(honest, 1)],
+        work,
+        work,
+        holders - 1,
+    );
+    Payment {
         epoch: p.epoch,
         honest_closures: p.honest_closures,
-        ..Payment::default()
-    };
-    if sigma == 0 {
-        pay.unallocated_atomic = budget;
-    } else {
-        let share = |w| reward_share_floor(budget, w, sigma);
-        pay.attacker_atomic = work.iter().copied().map(share).sum();
-        pay.honest_atomic = share(s.honest_work_milli) + (holders - 1) * pay.attacker_atomic;
-        let denominator = u128::from(sigma);
-        let remainder = |w| u128::from(budget) * u128::from(w) % denominator;
-        let dust = remainder(s.honest_work_milli)
-            + u128::from(holders) * work.into_iter().map(remainder).sum::<u128>();
-        assert_eq!(dust % denominator, 0);
-        pay.rounding_atomic = u64::try_from(dust / denominator).expect("bounded by budget");
+        pay,
+        work: work.summary(),
     }
-    assert_eq!(
-        pay.attacker_atomic + pay.honest_atomic + pay.rounding_atomic + pay.unallocated_atomic,
-        budget
-    );
-    Some(pay)
+}
+
+/// The last shard sets the admission time, but each member retains its
+/// own age. Joining two admitted halves cannot lose credited work.
+fn settle(p: &Period, shards: &[Shard], size: usize, rules: &Rules) -> Option<Payment> {
+    let s = p.settlement.as_ref()?;
+    let mut work = Work::default();
+    for group in shards.chunks_exact(size) {
+        let micro = |shard: &Shard| {
+            let age = shard.age(p.epoch, s.close_height, rules.schedule)?;
+            Some(scarcity_micro(1, age, rules.age_weight))
+        };
+        let (left, right) = group.split_at(size / 2);
+        let half = |g: &[Shard]| g.iter().map(micro).sum::<Option<u64>>();
+        if let (Some(a), Some(b)) = (half(left), half(right)) {
+            assert!(credit(a) + credit(b) <= credit(a + b));
+            work.add(a + b, 1);
+        }
+    }
+    Some(payment(p, s, &work, 1))
 }
 
 #[derive(Serialize)]
@@ -119,34 +113,51 @@ pub(super) struct Bond {
 }
 
 impl Bond {
-    pub(super) fn read(start: &Period, periods: &[Period], rules: &Rules) -> Self {
+    pub(super) fn read(start: &Period, periods: &[Period], rules: &Rules, g: Grouping) -> Self {
         let shard = Shard::new(start.prices.price_height, rules.schedule);
-        let shards = [shard; A4_ATTACKER_HOLDINGS as usize];
-        let payments_at = |holders| {
-            periods
-                .iter()
-                .filter(|p| p.epoch >= start.epoch)
-                .filter_map(move |p| settle(p, &shards, holders, rules))
-        };
-        let payments: Vec<_> = payments_at(1).collect();
-        let gross = payments
+        // All purchased shards close together. Price one bond length
+        // per epoch, including during the mirrored crossing search.
+        assert!(g.shards.is_multiple_of(g.size));
+        let epochs = periods
             .iter()
-            .map(|p| u128::from(p.attacker_atomic))
-            .sum::<u128>();
-        let size = u128::from(A4_ATTACKER_HOLDINGS);
+            .filter(|p| p.epoch >= start.epoch)
+            .filter_map(|p| {
+                let s = p.settlement.as_ref()?;
+                Some((p, s, shard.age(p.epoch, s.close_height, rules.schedule)))
+            })
+            .collect::<Vec<_>>();
+        let work = |age: Option<u64>, h| {
+            age.map(|a| g.work(scarcity_micro(h, a, rules.age_weight)))
+                .unwrap_or_default()
+        };
+        let payments: Vec<_> = epochs
+            .iter()
+            .map(|&(p, s, age)| {
+                let w = work(age, 1);
+                payment(p, s, &w, 1)
+            })
+            .collect();
+        let income = |holders| {
+            epochs
+                .iter()
+                .map(|&(p, s, age)| {
+                    let w = work(age, holders);
+                    u128::from(w.pay(p.purse_atomic, s.honest_work_milli + holders * w.credited))
+                })
+                .sum::<u128>()
+        };
+        let gross = income(1);
+        assert_eq!(
+            gross,
+            payments
+                .iter()
+                .map(|p| u128::from(p.pay.attacker_atomic))
+                .sum::<u128>()
+        );
+        let size = u128::from(g.shards);
         let compare = |per_shard_atomic: u128| {
             let bill = per_shard_atomic * size;
-            // First failure including one. Zero cost has no crossing.
-            let first_total_holders_below_cost = (bill > 0).then(|| {
-                (1..)
-                    .find(|&n| {
-                        payments_at(n)
-                            .map(|p| u128::from(p.attacker_atomic))
-                            .sum::<u128>()
-                            < bill
-                    })
-                    .expect("finite credit rounds to zero")
-            });
+            let first_total_holders_below_cost = g.crossing(bill, income);
             Cost {
                 per_shard_atomic,
                 income_over_cost: (bill > 0).then(|| gross as f64 / bill as f64),
@@ -159,7 +170,7 @@ impl Bond {
             join_epoch: shard.join,
             first_paid_epoch: payments
                 .iter()
-                .find(|p| p.attacker_atomic > 0)
+                .find(|p| p.pay.attacker_atomic > 0)
                 .map(|p| p.epoch),
             income_per_shard_skl: gross as f64 / size as f64 / crate::burden::COIN as f64,
             relay: compare(start.prices.relay_atomic),
@@ -183,7 +194,7 @@ struct Mining {
 pub(super) struct Campaign {
     hashrate_pct: u64,
     enforced: bool,
-    stuffed_shards: u64,
+    pub(super) stuffed_shards: u64,
     honest_closures: u64,
     fraction_of_all_closures: f64,
     income_atomic: u64,
@@ -194,19 +205,27 @@ pub(super) struct Campaign {
 }
 
 impl Campaign {
+    pub(super) fn earning_bonds(&self) -> u64 {
+        self.trace
+            .iter()
+            .rev()
+            .find_map(|m| m.payment.as_ref())
+            .map_or(0, |p| p.work.bonds)
+    }
     pub(super) fn read(
         periods: &[Period],
         rules: &Rules,
         annual: &MarketYear,
         pct: u64,
         enforced: bool,
+        size: u64,
     ) -> Self {
         let mut shards = Vec::new();
         let mut trace = Vec::new();
         for p in periods {
             let (capacity, price) = p.capacity(pct, enforced);
             // All whole shards cost money immediately. Any incomplete
-            // four-shard group waits for more closures before joining.
+            // group waits for more closures before joining.
             let shard = Shard::new(p.prices.price_height, rules.schedule);
             shards.extend(std::iter::repeat_n(
                 shard,
@@ -217,7 +236,7 @@ impl Campaign {
                 honest_closures: p.honest_closures,
                 capacity,
                 cost_atomic: u128::from(capacity) * price,
-                payment: settle(p, &shards, 1, rules),
+                payment: settle(p, &shards, size as usize, rules),
             });
         }
         let stuffed_shards = shards.len() as u64;
@@ -225,7 +244,7 @@ impl Campaign {
         let income_atomic = trace
             .iter()
             .filter_map(|p| p.payment.as_ref())
-            .map(|p| p.attacker_atomic)
+            .map(|p| p.pay.attacker_atomic)
             .sum::<u64>();
         let cost_atomic = trace.iter().map(|p| p.cost_atomic).sum::<u128>();
         assert!(annual.purse_atomic > 0 && honest_closures + stuffed_shards > 0);
@@ -262,8 +281,26 @@ mod tests {
         scenario.sim_years = 1;
         let annual = crate::stage2::a1_year_aggs(&params, &scenario);
         let last = &annual[0].last_block;
-        let report = path(&params, None);
+        let report = path(&params, None, sizes(CONTROL));
         assert_eq!(report.periods.len(), 2);
+        let sweep = serde_json::to_value(&report.sweep).unwrap();
+        let four = &sweep[2];
+        assert_eq!(four["shards_per_bond"], 4);
+        for (i, c) in report.continuous.iter().enumerate() {
+            let row = &four["continuous"][i];
+            assert_eq!(row["income_atomic"], c.income_atomic);
+            assert_eq!(row["waiting_for_completion"], c.stuffed_shards % 4);
+            assert_eq!(row["full_but_unpaid_shards"], c.stuffed_shards / 4 * 4);
+        }
+        let offers = &four["periods"][0];
+        assert_eq!(offers["purchases"][0]["shards"], 4);
+        assert_eq!(offers["purchases"][1]["shards"], 64);
+        assert_eq!(offers["purchases"][2]["reachable_33pct_enforced"], false);
+        let fees = &offers["single_bond_fees"]["quotes"][0];
+        assert_eq!(fees["claims"], 2);
+        assert_eq!(fees["window"], "multiple_claims");
+        assert_eq!(fees["max_batch_epochs"], 15);
+        assert!(fees["window_fee_atomic"].as_u64().unwrap() > 0);
         let first = &report.periods[0];
         assert_eq!(first.prices.price_height, 3999);
         assert_eq!(first.settlement.as_ref().unwrap().close_height, 4000);
@@ -275,7 +312,7 @@ mod tests {
         assert!(p.settlement.is_none());
         assert_eq!(report.one_bond[0].payments.len(), 1);
         assert_eq!(
-            report.one_bond[0].payments[0].unallocated_atomic,
+            report.one_bond[0].payments[0].pay.unallocated_atomic,
             first.purse_atomic
         );
         assert!(report.one_bond[1].payments.is_empty());
@@ -310,7 +347,7 @@ mod tests {
                 Override::parse("economic.daa_target_seconds=86400").unwrap()
             ])
             .unwrap();
-        let mut p = path(&short, None).periods.remove(0);
+        let mut p = path(&short, None, std::iter::empty()).periods.remove(0);
         p.epoch = 3;
         p.purse_atomic = 25;
         p.settlement = Some(Settlement {
@@ -318,12 +355,13 @@ mod tests {
             eligible_by_age_milli: BTreeMap::from([(750, 4)]),
             honest_work_milli: 10_000,
         });
-        let pay = settle(&p, &[early; 4], 1, &rules).unwrap();
+        let pay = settle(&p, &[early; 4], 4, &rules).unwrap().pay;
         assert_eq!(
             (pay.attacker_atomic, pay.honest_atomic, pay.rounding_atomic),
             (12, 12, 1)
         );
-        let shared = settle(&p, &[early; 4], 2, &rules).unwrap();
+        let work = Grouping { shards: 4, size: 4 }.work(scarcity_micro(2, 750, rules.age_weight));
+        let shared = payment(&p, p.settlement.as_ref().unwrap(), &work, 2).pay;
         assert_eq!(
             (
                 shared.attacker_atomic,
@@ -333,9 +371,15 @@ mod tests {
             (6, 18, 1)
         );
         for pending in [&[early; 3][..], &[early, early, early, later][..]] {
-            assert_eq!(settle(&p, pending, 1, &rules).unwrap().attacker_atomic, 0);
+            assert_eq!(
+                settle(&p, pending, 4, &rules).unwrap().pay.attacker_atomic,
+                0
+            );
         }
         p.settlement.as_mut().unwrap().honest_work_milli = 0;
-        assert_eq!(settle(&p, &[], 1, &rules).unwrap().unallocated_atomic, 25);
+        assert_eq!(
+            settle(&p, &[], 4, &rules).unwrap().pay.unallocated_atomic,
+            25
+        );
     }
 }
