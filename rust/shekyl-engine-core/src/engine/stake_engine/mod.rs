@@ -85,6 +85,7 @@ pub(crate) mod fill;
 mod handle;
 mod helpers;
 mod open_stake;
+mod owner;
 mod persona;
 mod proving;
 mod retire;

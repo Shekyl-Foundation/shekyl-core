@@ -94,7 +94,7 @@ use self::submit::SubmitLifecycleLeg;
 use self::sync::SyncLeg;
 use super::body_reconcile::{ShardAlarmReport, ShardAlarms};
 
-pub(crate) use self::claim::EpochClaimLeg;
+pub(crate) use self::claim::{EpochClaimLeg, CLAIM_FAULT_ALARM_THRESHOLD};
 pub(crate) use self::exit_drain::ExitDrain;
 pub(crate) use self::release::stopped_drain_owed;
 
