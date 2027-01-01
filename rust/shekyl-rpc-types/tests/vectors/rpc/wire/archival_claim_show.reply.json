@@ -13,7 +13,7 @@
     5
   ],
   "bond_total": "1000000000000",
-  "failure_count": 1,
+  "interval_count": 1,
   "served_epoch": 6,
   "exit_outputs": "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
   "epoch": [
