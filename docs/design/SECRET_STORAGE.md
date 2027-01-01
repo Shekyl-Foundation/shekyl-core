@@ -12,6 +12,11 @@ sent transactions' keys leave memory, and a full arena is a path of its
 own (§4, §5). On 2027-01-01 Rick ruled the spare count (32) and what a custody
 half that lost its state plans for (§4), and where the tunnel's lock check
 runs (§8).
+**Round 1 (§16, `LS-Q10`…`LS-Q15`) was posed on 2027-01-01, at Rick's
+brief of that day, and is not ruled.** It reopens the shape in which the
+secret types move onto the arena. Two of the HeapSecret PR's questions
+are ruled and recorded there (A3, A4), and three are reopened (A1, A2,
+A5). No arena code lands before Rick rules.
 The earlier round's ids stay here (§14): `SSR-R1` is retired into `LS-R2`,
 `SSR-R2` (rule 44's decoder gate) follows this work, `SSR-Q3` is answered
 and built, `SSR-Q4` stays open.
@@ -891,3 +896,714 @@ Each test was shown to fail with what it checks removed: on a build VM at
 Miri with undefined behaviour. A wipe 48 bytes past the body's last slot
 passed Miri while the guards were part of the body's allocation
 (`dd17e7872e`) and stopped it once the body was its own (`21d052df1f`).
+
+## 16. Round 1: the arena as a first-class part (`LS-Q10`…`LS-Q15`, rule 126)
+
+**Status: POSED 2027-01-01, not ruled.** Rick's brief of 2027-01-01. No
+arena code lands before he rules (the brief: "No arena code before Rick
+rules").
+
+**Read at:** dev `aafa6ecc19`, later than the brief's `c9f6a708db`. In
+this section every `path:N` is at that commit, relative to `rust/` unless
+it names `docs/`, `scripts/` or a crate outside the workspace. Where the
+brief and the code disagree, the code wins, and §16.2 lists each place.
+
+### 16.1 Rick's direction, and what it reopens
+
+"We are essentially building this greenfield, so we can build this right.
+If we need to be more elaborate or more integrated, or we need it to do
+something in particular to make it its own first-class crate, we can do
+all those things." (Rick, 2027-01-01.)
+
+The HeapSecret PR (#2187) had put five questions (A1–A5) to Rick. Their
+dispositions after this brief:
+
+- **A3, ruled:** the record of secrets held in ordinary memory is a call
+  on the crate, with no wire field yet.
+- **A4, ruled (Rick, 2027-01-01):** no Android wallet is built, so the
+  arena links unconditionally. `os/unix.rs`'s `compile_error!` for any
+  other Unix system stays, and there is no `cfg` gate. The mobile wallet
+  is the `shekyl-mobile-wallet` repository, and it is not built.
+- **A1, A2 and A5, not confirmed.** Each kept something of the old shape
+  so as not to change callers:
+  - A1 kept `HeapSecret::zeroed` infallible, so a secret could land in
+    ordinary memory in a service, with an alarm afterwards.
+  - A2 kept a state in which a shipped binary has no arena and
+    `HeapSecret` is a plain box.
+  - A5 kept the copy that the FN-DSA decode leaves on a dead stack frame.
+
+  `LS-Q10` to `LS-Q14` pose the shape with those constraints removed.
+
+**Rulings a pick below would change.** Each pick says which one.
+
+- `LS-Q1`: `HeapSecret`'s contract stays unchanged (§3). Changed by
+  `LS-Q13`.
+- `LS-Q3`: a desk wallet with a full arena holds that one secret in
+  ordinary memory (§5). The outcome for the person stays; `LS-Q11` changes
+  how it is reached.
+- `LS-Q6`: the one-computation secrets stay outside the arena, and a desk
+  wallet's can reach swap for the length of one operation (§9). Changed by
+  `LS-Q14`.
+- §15: nothing links the arena yet, and `HeapSecret` moves onto it next.
+  Replaced by `LS-Q15`'s order.
+
+### 16.2 Where the brief and the tree differ
+
+- **The construction sites: 24, not 17.** Counting rule: every call of
+  `HeapSecret::zeroed` or `HeapSecret::copied_from` outside
+  `shekyl-heap-secret`. A call is test-only when a `cfg` keeps it out of a
+  build with `test` off. Each call was read in place.
+  - 20 are in `shekyl-crypto-pq`. One more, `tx_key.rs:374`, is under
+    `cfg(any(test, feature = "test-utils"))`, and one is in
+    `archival_p_seal_tests.rs`; neither counts.
+  - 4 are in `shekyl-onion-key`.
+  - Two of the 24 construct more than once per call:
+    - the macro arm at `archival_p_halves.rs:97` expands once for each
+      non-`key` row of the persona seed sets: 3 serving and 7 custody, so
+      10 secrets per persona derivation;
+    - `take_heap` (`archival_p_halves.rs:229`) makes the same 10 when a
+      seed set is read back.
+
+  Of the 24, 6 make a secret that lives only for one computation:
+  - `shekyl-onion-key/src/lib.rs:167`, the seed of an ephemeral onion key;
+  - `tx_key.rs:285`, a `StoredTxKey` on its way to the seal;
+  - `shekyl-crypto-pq/src/tx_key_store.rs:172`, `:224` and `:245`, the lookup tag's input and
+    the seal and open buffers;
+  - `archival_p_halves.rs:910`, the release seed.
+
+  The other 18 make a secret something keeps.
+  `shekyl-crypto-pq/src/account.rs:225` is among them: it is the one place a `SaltForKey` is
+  derived, and the key is kept.
+- **`HeapSecret` is not most of the inventory.** Of the 60 `long` rows in
+  `docs/ci/inline-secret-fields.tsv`, 7 are typed `HeapSecret`, and 2 more
+  are the two seed sets, whose 10 fields are `HeapSecret`. The other 51
+  are:
+  - `Zeroizing` arrays of several lengths (17), and plain arrays (5);
+  - `Vec<u8>` or `Zeroizing<Vec<u8>>` (8);
+  - scalar and field types (11), among them `<Ed25519 as Ciphersuite>::F`
+    (4) and `C::F` (2);
+  - foreign key types (`StaticSecret`, `ml_kem_768::DecapsKey`,
+    `Box<Option<SigningKey1024>>`, `ThresholdKeys`) and other types (10).
+
+  `LS-Q13`'s "one type" reaches all 60, not only the 24 sites.
+- **`shekyl_process::start` is every binary's first statement, as the
+  brief says.** The brief cites only `shekyl-process/src/lib.rs:47`, so
+  here are the calls:
+  - `shekyl-cli/src/main.rs:116`, `shekyl-wallet-rpc/src/main.rs:61` and
+    `shekyl-rpc-tunnel/src/main.rs:21`;
+  - `shekyld`, through `shekyl_daemon::main` (`shekyl-daemon/src/lib.rs:50`);
+  - the GUI wallet's first statement, line 125 of its back end's
+    library root, in its own repository.
+
+  `scripts/ci/check_binaries_start_first.py` holds every release-matrix
+  binary to it.
+
+  Two facts bear on `LS-Q10`:
+  - The call runs before an argument is read, and some of a plan's inputs
+    are read later: `rpc-connections-max`, a configured count with no
+    maximum (`shekyl-daemon-config/src/table.rs:397`,
+    `sections/mod.rs:176`), and, for a custody half, the slot count it
+    keeps as its own record (§4).
+  - The daemon's configuration load, which reads that count, also builds
+    a long-lived secret, the SOCKS credential
+    (`shekyl-daemon-config/src/sections/posture.rs:286`).
+- **The KeyActor exists, as the brief says:** `KeyActor`
+  (`shekyl-engine-core/src/engine/key_actor.rs:114`) holds the wallet's
+  `LocalKeys` (`:116`).
+- **§9's limit, that a key "can leave a copy on the stack on its way into
+  its slot" (#2187): the receipt signer's does.** Its decode left a copy
+  on every platform probed (§16.3).
+
+### 16.3 Measurements (2027-01-01)
+
+A throwaway probe, never committed and not arena code, was built on dev
+`aafa6ecc19` with the workspace's release profile and its pins. It calls
+the production functions of `shekyl-crypto-pq` and the pinned `fn-dsa`
+and `fips203`. Each job runs on a new thread whose stack the probe filled
+with a pattern first; the probe then reads the stack back:
+
+- **The depth:** the stack the job used, measured from the stack's top to
+  the lowest byte that no longer holds the pattern.
+- **What the job left behind.** Known 64-byte pieces of five keys,
+  counted on the dead stack:
+  - for FN-DSA, the last 64 bytes of the verifying key. The decoded
+    `SigningKey1024` carries it at a fixed offset after its secret `f`,
+    `g`, `F` and `G` (fn-dsa-sign 0.4.0, its library root, lines 155–160). So where it
+    occurs, the probe also reports how many of the 2,048 bytes at `f` and
+    `g`'s offset are small (|x| ≤ 16), as FN-DSA-1024's `f` and `g` are
+    and the fill pattern is not;
+  - 64 bytes of the encoded FN-DSA signing key;
+  - ML-DSA's secret `K`;
+  - 64 bytes of ML-KEM's decapsulation key.
+
+  The check finds whole copies of these pieces; a copy partly overwritten
+  is not counted. No other secret is searched for: an Ed25519 key, a
+  scalar, a seed, a decoded ML-DSA key past `K`, or `F` and `G` on their
+  own. "None found" below means none of these five, not a clean stack.
+- **The same job followed by a scrub frame:** a zeroed local array on the
+  same thread after the job returns, of the smallest size class (64, 128,
+  256 or 512 KiB) at or above the job's depth plus 4 KiB. The probe then
+  counts what is left. On Windows the scrub run is a second new thread
+  that runs the same job and then the scrub.
+
+The hosts: a build VM (Linux x86_64), the floor device (Raspberry Pi 4,
+Linux aarch64, 4 KiB pages), a FreeBSD 15.1 host, a macOS host on Apple
+silicon (16 KiB pages) and a Windows Server 2025 host. On the three Unix
+systems the job's thread runs on a stack the probe mapped (on Linux read
+back from `smaps` as `lo`, `dd` and `wf`). On Windows, which cannot run a
+thread on a stack the caller mapped (below), each run is a new thread
+whose 1 MiB stack was committed at creation; the thread makes its lowest
+page a guard page, locks the rest, and fills everything below its own
+frame less 1 KiB. So a Windows depth is measured from 1 KiB under the
+probe's frame, not from the stack's top, and its empty job reads 0. Each
+host ran the probe twice; the figures below are the second run, whose
+depths match the first within 0.4 KiB on Unix.
+
+**Stack depth, and what each job leaves** (bytes; "left" is the count of
+whole copies found after the job; after a scrub frame the count was 0 for
+every job on every platform):
+
+| job | Linux x86_64 | Pi 4 | FreeBSD | macOS | Windows | left |
+| --- | --- | --- | --- | --- | --- | --- |
+| thread start, and on Linux the thread's TLS, which glibc puts in a given stack (an empty job) | 6,392 | 8,080 | 3,616 | 272 | 0 | — |
+| `FnDsaHybridSigner::new` (the receipt signer's decode, §9) | 361,464 | 363,136 | 357,000 | 357,144 | 356,232 | 1 decoded key: 1,985 of 2,048 bytes at `f` and `g` small, on every platform |
+| `derive_persona_handoff` | 308,528 | 313,744 | 304,064 | 307,528 | 303,384 | 1 decoded key (1,975 of 2,048 small) among 8–9 public-key copies¹ |
+| `PersonaCustodyKeys::from_seeds` | 296,032 | 301,232 | 291,568 | 295,016 | 290,888 | 2 public-key copies¹ |
+| FN-DSA sign, key decoded at each sign | 251,000 | 252,656 | 246,536 | 246,680 | 245,832 | none found |
+| ML-DSA-65 sign (hybrid) | 214,416 | 223,584 | 209,952 | 213,560 | 209,224 | 1 copy of `K` |
+| `PersonaServingKeys::from_seeds` | 70,115 | 70,976 | 65,651 | 65,032 | 65,451 | 4–6 public-key copies¹ |
+| FN-DSA key generation | 66,131 | 66,976 | 61,667 | 61,032 | 61,435 | 2–3 public-key copies¹ |
+| ML-KEM-768 key generation, then encapsulation | 39,648 | 41,632 | 36,384 | 36,392 | 35,544 | none found |
+| ML-KEM-768 key generation | 38,496 | 34,144 | 28,944 | 28,920 | 34,104 | none found |
+| ML-KEM-768 decapsulation | 32,528 | 34,624 | 28,064 | 28,520 | 27,528 | none found |
+| FN-DSA sign with the held key | 16,760 | 18,624 | 12,296 | 12,520 | 13,384 | none found |
+
+¹ Copies of the verifying key whose `f` and `g` offset holds 200–800 small
+bytes of 2,048: arrays of the public key, not a decoded key.
+
+The encoded signing key, searched for in the four decode variants below, was found in none.
+
+**Whether the decode's copy stays depends on code generation, not on our
+source.** Four ways of taking the crate's decode into a heap slot, on a
+key of the probe's own (copies of the decoded key found afterwards; 1,992
+of 2,048 bytes at `f` and `g` small in each):
+
+| how the decode reaches its slot | Linux (both), FreeBSD, macOS | Windows |
+| --- | --- | --- |
+| into a local, used, then wiped (as `fn_dsa_sign` does, `shekyl-crypto-pq/src/fn_dsa_hybrid.rs:545`) | 1 | 1 |
+| into a local, swapped into an empty heap slot, the local wiped (as `fn_dsa_decode_held` does, `fn_dsa_hybrid/signer.rs:230`) | 0 | 1 |
+| assigned into an empty heap slot | 0 | 1 |
+| `Box::new` of the decode | 0 | 1 |
+
+The copy found after "into a local, then wiped" is not the local, which
+was wiped: it is in the decode's own frame. The receipt signer's real
+path (`FnDsaHybridSigner::new`) left one on every platform. The same
+source pattern left none in the probe's copy of it on Unix, and
+`fn_dsa_sign`'s left none in the "decoded at each sign" job, whose sign
+overwrote the region afterwards. No arrangement of our source was seen to
+leave no copy on every platform. A scrub frame removed every copy, in
+every variant, on every platform.
+
+**Running a thread on a stack the crate owns, by platform.** What was
+probed and what was only read is said for each.
+
+- **Linux (probed).** `pthread_attr_setstack` on a mapping the crate made.
+  The thread ran there, and the body read back `lo`, `dd` and `wf` with
+  `Locked: 4096 kB`, on both x86_64 and the floor device. glibc puts the
+  thread's descriptor and its thread-local storage at the top of a stack
+  it is given, so that thread's thread-locals are locked as well.
+- **FreeBSD (the thread probed; the lock refused).**
+  `pthread_attr_setstack` ran the thread. `mlock` was refused (`ENOMEM`)
+  at the account's own 64 KiB limit, as in §2.2, so a locked owned stack
+  was not shown on FreeBSD; a service under the `daemon` class has
+  128 MiB, and was not probed. The `libc` crate (0.2.191) has no
+  `pthread_attr_setstack` for FreeBSD or macOS, so the probe declared it
+  itself. The arena crate would do the same, or add the binding to `libc`
+  first.
+- **macOS (probed).** `pthread_attr_setstack` ran the thread, with 16 KiB
+  pages, and `mlock` succeeded. As §15 says, there is no per-page dump
+  mark.
+- **Windows (the committed stack probed; the alternative read).** No
+  documented call runs a thread on memory the caller mapped:
+  `CreateThread` takes a size, and a fiber's stack is the system's. That
+  was read in the API's documentation, not probed. The route probed lets
+  the crate own the thread and lock the thread's own stack:
+  - `CreateThread` without `STACK_SIZE_PARAM_IS_A_RESERVATION` commits
+    the whole stack at creation, read back with `VirtualQuery` as one
+    committed read-write region of 1 MiB with no guard page in it;
+  - `GetCurrentThreadStackLimits` finds that region;
+  - `VirtualProtect` to `PAGE_NOACCESS` made its lowest page a guard
+    page, and succeeded;
+  - `VirtualLock` locked the rest (1,020 KiB) once the working set was
+    raised by that much.
+
+  Each job ran on such a thread, a new one per run.
+- **A system-allocated stack, found and locked from inside its thread.**
+  This is the route for a thread the crate does not start. A 2 MiB `std`
+  thread stack locked on Linux (with `MADV_DONTDUMP`) and on macOS. On
+  FreeBSD the lock was refused at the login limit.
+
+**The receipt sign at the floor** (Raspberry Pi 4, the workspace's
+release profile with `overflow-checks = true`, 200 signs each, in two
+rounds three minutes apart; the stack is the decode's depth plus 64 KiB,
+420 KiB). "Added" is against the first line, from the first round's
+medians. An earlier run of the same build, without the fourth row,
+agreed with these within 0.09 ms on every median:
+
+| how the held receipt sign runs | median, first round | median, second round | p90, first round | added |
+| --- | --- | --- | --- | --- |
+| on the caller's thread (today's sign, without today's hops) | 1.655 ms | 1.655 ms | 1.686 ms | — |
+| on the caller's thread, then a scrub frame of the 64 KiB class | 1.675 ms | 1.672 ms | 1.700 ms | +0.020 ms |
+| **a standing thread on the locked stack**: a channel hop, the sign, a scrub frame of the 64 KiB class, the hop back | 1.723 ms | 1.723 ms | 1.745 ms | +0.068 ms (4 %) |
+| a standing thread on the locked stack, wiping the whole stack below its own frame after each sign instead of a scrub frame | 1.839 ms | 1.838 ms | 1.856 ms | +0.184 ms (11 %) |
+| a new thread per sign on a stack mapped at start, the stack's top 23 KiB wiped after | 2.762 ms | 2.851 ms | 3.080 ms | +1.107 ms (67 %) |
+| the same, the whole 420 KiB stack wiped after | 3.010 ms | 2.949 ms | 3.502 ms | +1.355 ms (82 %) |
+| a new mapping, lock, thread and unmap per sign | 4.306 ms | 4.295 ms | 4.506 ms | +2.651 ms |
+
+Wiping the whole 420 KiB stack alone takes 0.063–0.069 ms there. The
+decode (`FnDsaHybridSigner::new`) takes 0.574–0.575 ms on the caller's
+thread and 1.223–1.226 ms on a new thread per job. The held sign's
+1.655 ms is above §9's 1.42 ms. The two were measured with different
+builds (§9's without `overflow-checks`) and different harnesses; the
+difference was not broken down.
+
+The probe, its logs and the commands are kept with the Foundation's host
+records, not in this repository.
+
+### 16.4 `LS-Q10`: is the arena mandatory?
+
+**Problem.** Today three things are true:
+- a process can run with no arena: `arena()` is `None` until `start`
+  (`shekyl-locked-pages/src/lib.rs:516`);
+- `HeapSecret` is a plain box;
+- nothing orders a secret's construction after the arena's start.
+
+So "no arena in this process" is a state every caller and every status
+read must handle, and a secret built early lands in ordinary memory
+without anyone choosing that.
+
+**Findings** (§16.2):
+- The plan's inputs come after the first statement: a configured count
+  with no maximum, the lock limit (readable at once), and a custody half's
+  own record (a file).
+- The daemon's configuration load builds the SOCKS credential in the same
+  pass that reads the count.
+- `shekyl-locked-pages` dev-depends on `shekyl-process`, on Windows only
+  (`shekyl-locked-pages/Cargo.toml:44`), so that a test child hardens
+  itself. If `shekyl-process` depended on the arena, the arena's Windows
+  tests would build two copies of the crate, each with its own
+  process-wide arena.
+
+**Candidates.**
+
+- **(a) `start(PROGRAM, plan)` with a constant plan at the first
+  statement.** Every count is planned at its maximum. This needs a maximum
+  for `rpc-connections-max` (today any `u32`). A custody half's record
+  cannot be known before a file is read, so (a) cannot plan a custody
+  half.
+- **(b) One call, two steps:**
+  `shekyl_process::start(PROGRAM, |hardened| -> Plan)`:
+  1. It hardens the process.
+  2. It runs the binary's plan step, which may read only counts: the
+     configured counts, the lock limit, a custody half's record.
+  3. It starts the arena from the returned plan.
+  4. It returns a `Started` value.
+
+  Nothing can build a secret before it returns: after `LS-Q11`, building
+  a secret needs a reservation, and only `Started` gives one. A
+  configuration file that holds a secret is read twice: once for its
+  counts inside the plan step, and once in full afterwards. What the
+  second read parses goes straight into the arena; the file's text is in
+  ordinary memory for the length of the parse, and is wiped after.
+- **(c) Keep a separate `shekyl_locked_pages::start`** called second, and
+  gate its position. The order is then a convention held by a gate
+  rather than by the type.
+
+**Pick: (b).** Its costs:
+- every binary's first statement changes: the four release binaries, the
+  GUI wallet, and the staking halves when they exist;
+- `check_binaries_start_first.py` checks the new form;
+- `shekyl-process` takes `shekyl-locked-pages` as a dependency. Its
+  Windows test child then calls the hardening function directly instead
+  of through `shekyl-process`, so that no dependency cycle gives it two
+  arenas;
+- the daemon's configuration reader gains a counts-only pass;
+- "no arena in this process" stops being a state: `arena()` and its
+  `Option` go.
+
+**Tests and tools.** They are the larger count. Crates whose normal
+dependencies reach `shekyl-heap-secret` (by `cargo metadata`):
+- 68 of the workspace's 149 crates. Their targets:
+  - 65 libraries' unit tests;
+  - 211 integration tests;
+  - 43 benches;
+  - 5 examples;
+  - 26 binaries: the 4 release binaries and 22 tools, spikes and
+    simulators.
+- 8 more crates reach it through dev-dependencies only.
+- Of the 12 fuzz crates, 9 reach it, with 36 fuzz targets.
+- The GUI wallet's back end reaches it: 1 integration test file, and unit
+  tests in 46 source files.
+
+A test has no `main`. Two ways, and they conflict with each other:
+
+- **(i) The production call, with a test's plan.** A fixture calls
+  `shekyl_process::start` once per test process (the arena is per
+  process). It passes `OnRefusal::RunUnlocked`, since a test host's lock
+  limit is not the test's subject, and a plan that is the sum of the
+  units the test binary builds, at the test harness's thread count.
+  There is no second code path, only test inputs to the production one.
+  What it costs:
+  - every test process hardens itself: no core dump and no tracer, the
+    latter with `PR_SET_DUMPABLE` 0 on Linux, which a debugger in
+    development would meet;
+  - each test binary's plan has to be written.
+- **(ii) A lazily started test arena,** started by the first secret built
+  in a test build. That is a second path that production never takes: the
+  seam Rick ruled out on 2026-12-31 ("tests go through production
+  pathways"). It is listed only to say why it is not picked.
+
+**Pick: (i).** Tools, simulators and spikes call the same `start` with a
+plan of their own. So does a fuzz target, in its harness's
+initialisation, since libFuzzer owns `main`. Miri runs the heap backing
+(`os/heap.rs`, §15) as today.
+
+### 16.5 `LS-Q11`: where the fallible step lives
+
+**Problem.** With `HeapSecret::zeroed` infallible (A1 as proposed), a
+service that meets a full arena either aborts or falls back to ordinary
+memory and raises an alarm after the fact. Neither is a refusal the
+operator can act on at the point where the count came in (`LS-Q3`).
+
+**Candidate (the brief's): a reservation.** Where a count enters, the
+admitting code reserves every slot that one unit will need, and that step
+can be refused:
+- the wallet opened;
+- a persona's handoff accepted;
+- a connection admitted, P2P or RPC;
+- a channel opened;
+- a pending transaction started.
+
+`Arena::reserve(&Need) -> Result<Reservation, Full>`. Constructions after
+that draw from the reservation and cannot fail. A reservation dropped
+gives back its unused slots. A service then has no path to ordinary
+memory, by type, and needs no alarm after the fact: the refusal is at
+admission, with the message `LS-Q3` already ruled.
+
+**What each of the 24 sites becomes.** Their cost is most of this
+question's cost.
+
+- **The 18 that make a kept secret** take the reservation of the unit
+  that keeps it: `zeroed_in(&mut Reservation)` and
+  `copied_from_in(&mut Reservation, …)`. The macro (10 per persona)
+  draws from the persona's reservation.
+- **The 6 that make a one-computation secret** run on `LS-Q14`'s stack
+  if it is ruled, and draw nothing from the arena. Otherwise they draw
+  from the reservation of the unit whose work they are.
+- **Four sites have nowhere to carry a reservation:**
+  - `Clone` for `SaltForKey` (`shekyl-crypto-pq/src/account.rs:269`) and `duplicate` in
+    `shekyl-onion-key` (`:266`). `Clone` cannot take a parameter, so both
+    become `duplicate_in(&mut Reservation)` and `Clone` goes.
+  - The two `serde` visitors for `StoredTxKey` (`tx_key.rs:427`, `:443`).
+    `Deserialize` has no context to carry one. A search found no
+    production deserialiser of a `StoredTxKey` since the keys moved to
+    the KeyActor's own file (§4). If the build confirms none, the impls
+    are deleted; otherwise they become a `DeserializeSeed` that takes the
+    reservation.
+
+**The desk wallet's explicit unprotected path, and its record.**
+- `start` under `OnRefusal::RunUnlocked`, the desk wallet's choice (§15),
+  returns with `Started` an `Unprotected` capability. `start` under
+  `Refuse` does not.
+- Only a holder of that capability can call
+  `Reservation::unprotected(&Need, &Unprotected)`. It returns a
+  reservation backed by ordinary heap memory and adds the need's types
+  and counts to the crate's record (A3: a call on the crate). The status
+  read shows that record for as long as any such reservation lives
+  (`LS-Q3`).
+- A service never holds the capability, so it has no call that yields
+  ordinary memory.
+
+**A draw past the reservation** is a defect in a unit's declared need
+(`LS-Q12`), not a runtime condition. It ends the process with a message
+that names the type and the unit, as an allocation failure does. The gate
+in `LS-Q12` is what keeps it from happening.
+
+**Pick: the reservation, as above.** It reverses `LS-Q1`'s "contract
+unchanged" (`LS-Q13`). Cost: every admission point gains a refusal path
+and its message (rule 82); 24 sites change their signatures; 4 sites
+change form.
+
+### 16.6 `LS-Q12`: who counts
+
+**Problem.** A plan counted by hand (§4's tables) drifts from the code
+the moment a unit gains a secret, and the first sign is a full arena in
+the field.
+
+**Candidate (the brief's): each crate declares the need of one of its
+units**, as a `Need` constant next to the unit's type:
+- one persona's custody keys and one persona's serving keys
+  (`shekyl-crypto-pq`);
+- one Noise session (`shekyl-noise`) and one channel session
+  (`shekyl-rpc-channel`);
+- one open wallet and one pending transaction (the engine);
+- the daemon's fixed secrets (`shekyl-daemon`);
+- the onion key (`shekyl-onion-key`).
+
+§4's tables have 9 such units. A binary's plan is its fixed units plus
+each counted unit times its cap. It is not a hand count.
+
+**The gate.**
+- For each unit, a test builds one through the unit's production
+  constructor, against a reservation of exactly its declared need, and
+  succeeds only if nothing drew past it and every slot was drawn. This is
+  the production pathway, with the count as the subject.
+- The inventory gate (`LS-Q8`) then checks that every `long` row's type
+  is in some unit's need, and that every need's type is a row.
+
+**Pick: as the brief proposes, with that gate.** Cost: 9 `Need` constants
+and 9 tests; and the plan step of each binary (`LS-Q10`) is written as
+sums of them.
+
+### 16.7 `LS-Q13`: one type
+
+**Problem.** Two types for "a secret on the heap" (`HeapSecret`, a box;
+the arena's `LockedBytes`) let a caller pick the unprotected one.
+
+**Candidate (the brief's): `HeapSecret<N>` is the arena's handle.**
+- `shekyl-heap-secret` as a separate box goes. Its name stays, as the
+  arena crate's export or as a one-line crate that re-exports it. The pick
+  is to delete the crate and export the name from `shekyl-locked-pages`:
+  one crate, one owner.
+- The 24 sites change as `LS-Q11` says.
+- The other 51 `long` rows (§16.2) move onto `LockedBytes<N>` or
+  `Locked<T>`, surface by surface, in `LS-Q15`'s order.
+
+**What the GUI wallet changes.** Nothing names `HeapSecret` in its tree.
+It changes its first statement (`LS-Q10`),
+its lock file, and its status words for the unprotected record
+(`LS-Q11`). Its own Tauri-side holders stay as §11 says.
+
+**Pick: as the brief proposes, the crate deleted.** It reverses `LS-Q1`'s
+"contract unchanged".
+
+### 16.8 `LS-Q14`: a stack the crate owns, for work on secrets
+
+**Problem.** `LS-Q6` left the one-computation secrets on ordinary thread
+stacks (§9). §16.3 measures what that leaves:
+- one whole decoded FN-DSA key on the dead stack after every receipt
+  signer is built, on every platform;
+- one ML-DSA secret `K` after every ML-DSA sign;
+- a decoded key after a persona derivation.
+
+Those are the copies of the five keys the probe searched for; other
+secrets on the same stacks were not searched (§16.3). Whether a copy stays was not in our source's control. On an ordinary
+stack it is outside the arena: it can reach swap in a desk wallet, and
+a dump's exclusion covers it only as far as `harden_process` does.
+
+**Candidate (the brief's): `shekyl-locked-pages` runs a job on a stack it
+owns.**
+- The crate owns the stack: locked, kept out of dumps, guarded.
+- It wipes that stack when the job ends.
+- Decode, key generation, derivation and signing run there.
+
+**Thread per job, or a standing thread.** At the floor, a standing
+thread adds 0.068–0.184 ms (4–11 %) to the receipt sign, and a thread per
+job adds 1.11–1.36 ms (67–82 %) (§16.3). The pick is a standing thread
+per owner.
+
+**What it wipes after each job.** Two ways, measured:
+- **A scrub frame** of a size class at or above each job's depth
+  (+0.068 ms with the sign's 64 KiB class; the decode's is the 512 KiB
+  class, not timed). Each size is a constant measured from today's code: a dependency upgrade or a compiler change
+  that deepens a job leaves the part below the scrub unwiped, and
+  nothing fails. A gate would have to re-measure each job's depth on
+  every pin bump.
+- **The whole stack below the thread's own frame,** from the mapping's
+  low end, which the crate knows because it made the mapping
+  (+0.184 ms). No depth enters it; a deeper job is wiped as fully as a
+  shallow one.
+
+The pick is the second: it is the one whose coverage does not depend on
+a number measured today.
+
+**The owners.** Most of today's secret jobs already leave their
+caller's thread for `tokio`'s blocking pool, whose stacks are the
+system's:
+- the stake actor's funding match, in `stake_engine/actor.rs:300`;
+- the persona scan, in `stake_engine/scan.rs:64`;
+- wallet-rpc's password check, in `shekyl-wallet-rpc/src/lifecycle.rs:1014`;
+- the clearnet Noise handshake, in `shekyl-clearnet/src/handshake.rs:104`,
+  `:176` and `:256`.
+
+For these, a standing locked thread replaces that hop; it does not add
+one. The receipt sign is different. The serve loop's pre-flight
+(`shekyl-p-serve/src/serve.rs:1090`) and its sign (`:1227`) go to the
+blocking pool, but the sign itself does not run there: the blocking
+thread parks on the stake actor's reply
+(`shekyl-engine-core/src/engine/stake_engine/serving/receipt_key.rs:148`),
+and the actor signs in its own task, on a runtime worker's stack. For
+that path a locked thread is a hop added after the actor's, unless the
+signer leaves the actor for the locked thread, whose hop then takes the
+actor's place. The +0.068–0.184 ms above is against the sign on the
+caller's thread; today's path with its two hops was not measured. Its
+owners:
+- **The wallet's KeyActor:** the wallet's derivations, its signing and
+  its scan's decapsulations.
+- **A serving half's signer:** the receipt signer's decode and each
+  receipt sign. The sign takes the signer by `&mut` and is serialised
+  already.
+- **A custody half:** its key rebuild and its signing.
+- **`shekyld`'s handshake thread:** the P2P runtime's one blocking thread
+  (`shekyl-transport-layer/src/spans.rs:83`), where the clearnet
+  handshakes already run.
+- **The tunnel's and the channel's handshake.**
+
+`shekyl-runtime`'s `ThreadHooks` (`shekyl-runtime/src/lib.rs:120`) can
+lock a pool thread's own stack from inside it, the route for a thread
+the crate does not start.
+
+**What it adds to each binary's locked pages** (§4's tables). Each
+stack's size is the deepest job it runs, measured at the floor, plus
+64 KiB of margin. Pages are 4 KiB here; at 16 KiB, a quarter. The jobs
+probed are those in §16.3. Not probed: a transaction's signing and its
+membership proof, the claim key's SLH-DSA key generation, and FROST
+signing. So the wallet and custody rows are lower bounds; their stacks
+are sized when those jobs are measured, in the crate's PR.
+
+| owner | deepest job (floor) | stack | pages | §4's arena |
+| --- | --- | --- | --- | --- |
+| serving half's signer | the decode, 363,136 B | 419 KiB | 105 | 632 (1,000 slots, one live) |
+| custody half | `from_seeds`, 301,232 B | 359 KiB | at least 90 | 676 (260 slots) to 2,595 (1,000) |
+| desk wallet or wallet-rpc, one serving persona (until slice 7) | the decode, 363,136 B | 419 KiB | at least 105 | 36 |
+| desk wallet or wallet-rpc, no persona | a persona derivation, 313,744 B | 371 KiB | at least 93 | 11 |
+| `shekyld`, one handshake thread | ML-KEM key generation and encapsulation, 41,632 B | 105 KiB | 27 | 2,048 |
+| the tunnel | the same | 105 KiB | 27 | — |
+
+A desk wallet's arena goes from 11–65 pages to about 104–170, still
+within an 8 MiB Linux login limit (2,048 pages). It is over FreeBSD's
+64 KiB login limit (16 pages) and Windows' default working set
+(44 pages), as the arena already is (§4).
+
+**What it does not cover:**
+- **registers and vector registers,** which hold key material after a
+  job until overwritten, and are saved into kernel memory at each
+  context switch;
+- **a library's own heap:** `HybridSecretKey`'s two `Vec<u8>`
+  (`signature.rs:137`) are in ordinary memory, and are inventory rows of
+  their own (§10);
+- **what crosses the hop:** the job's closure and its inputs and outputs
+  pass through ordinary memory (a `Box` and a channel). A secret that
+  must not do so is drawn from the arena before the hop;
+- **thread-local storage outside the stack** on FreeBSD, macOS and
+  Windows. On Linux glibc puts it in the given stack;
+- **signal frames** land on the thread's own stack, so they are covered;
+- **a hibernation image or a guest's snapshot** (§1).
+
+**The fallback, compared.**
+- **(f1) A scrub frame after each job, on the thread that ran it
+  (measured: +0.020 ms on the sign).** It removed every copy of the five
+  keys searched, on every platform. But the stack stays an ordinary one: not locked, so a desk
+  wallet's job can reach swap, and out of a dump only by
+  `harden_process`. And the scrub's size must cover the job's depth,
+  which a dependency upgrade can move; a gate would have to measure it
+  on each pin bump.
+- **(f2) A decode into caller-provided memory for `fn-dsa-sign`,**
+  upstream or first-party. It removes the decode's copy only, not
+  ML-DSA's `K` or a derivation's copies. It needs a change to a
+  pre-standard crate (`FN_DSA_HYBRID.md` §2; rule 17).
+
+**Pick: the crate-owned stack,** a standing thread per owner that wipes
+its stack below its own frame after each job, with each platform's route:
+- on Linux, FreeBSD and macOS, a stack the crate maps, with a guard page
+  below it;
+- on Windows, a thread the crate starts with its stack committed at
+  creation, its lowest page made a guard page, the rest locked in place.
+
+It reverses `LS-Q6`'s "what stays outside" for every job that runs
+there. Cost:
+- `pthread_attr_setstack` declared by the crate for FreeBSD and macOS;
+- a per-platform test that reads the stack back as locked and as wiped
+  after a job;
+- the hop and the wipe on each secret job (+0.184 ms on the receipt
+  sign at the floor);
+- the pages in the table above.
+
+If (f1) alone is preferred, it is the lighter change, and the swap half
+for a desk wallet's one-computation secrets stays open as `LS-Q6` left
+it.
+
+### 16.9 `LS-Q15`: the order
+
+Each PR has its own validation surface (rule 119). No PR leaves a shipped
+binary claiming more than it does: a binary's status read says
+"protected" only for the types already moved, and rule 135's text is
+already ruled (§12).
+
+1. **#2187.** The unit probe's calls, and the receipt signer's path in
+   §9. Reviewed; it lands now, independent of this round. Surface: a CI
+   script and docs.
+2. **The crate:**
+   - reservations, `Need` and the unprotected capability (`LS-Q11`,
+     `LS-Q12`);
+   - the owned stack and its standing thread on each platform (`LS-Q14`),
+     with the depths of the jobs §16.8 did not probe measured;
+   - the `HeapSecret` name exported (`LS-Q13`).
+
+   No caller yet. Surface: the crate's tests on each platform, Miri, and
+   Crypto Audit's review.
+3. **`shekyl_process::start` takes the plan step (`LS-Q10`).**
+   - Every binary's first statement changes, with a plan of only the
+     units it already holds in the arena, which is none.
+   - The test fixture, the tools and the fuzz initialisation.
+   - `check_binaries_start_first.py`.
+
+   Surface: every binary's start and every test process. Nothing moves
+   into the arena yet, so nothing claims to.
+4. **`HeapSecret` onto the arena,** and `shekyl-heap-secret` deleted.
+   - The 24 sites, the units' `Need`s and their tests, and the
+     admissions that reserve them.
+   - The one-computation jobs onto the owned stack, with the KeyActor
+     and the signers as owners.
+
+   Surface: `shekyl-crypto-pq`, `shekyl-onion-key` and their callers'
+   admission paths. Each binary's status read covers these types from
+   this PR.
+5. **The other `long` rows, one surface each,** in this order:
+   1. the tunnel: the channel's keys and sessions;
+   2. `shekyld`: the onion key, the SOCKS credential and the sessions,
+      with the inbound bound's second input (§4);
+   3. wallet-rpc: the wallet's keys, the KeyActor's stack and its
+      password;
+   4. the desk wallet: `shekyl-cli` and, paired, the GUI wallet's half.
+
+   Each PR's status read grows by what it moves. The FOLLOWUPS row for
+   the long-lived secret types stays open until the last one lands.
+
+The staking halves take their plans and stacks in their own slices
+(`STAKING_SERVICE.md` §8). They are not in the matrix yet.
+
+### 16.10 Attacker objectives (rule 126 A3)
+
+- **Read a key from swap** after a crash or a power cut:
+  - the arena covers the long-lived secrets;
+  - `LS-Q14` covers one computation's copies;
+  - what crosses the hop stays open, stated in §16.8.
+- **Read a key from a core dump or a crash report:**
+  - `harden_process` at process scope;
+  - dump exclusion on the arena and the owned stacks;
+  - the Windows policy check (§7).
+- **Read a dead stack frame through a later memory-disclosure bug** in
+  the same process, such as a read of uninitialised memory in a parser:
+  - the owned stack's wipe after each job;
+  - (f1)'s scrub as the fallback.
+
+  Registers stay open.
+- **Drive a service into ordinary memory by filling its arena:**
+  `LS-Q11`. There is no call that does it in a service, and the refusal
+  is at admission.
+- **Read the parent's pages from a forked child:** the wipe on fork on
+  each mapping, the owned stacks included, and the fork-site gate (§15).
+- **Make a desk wallet run unprotected without the person knowing:** the
+  record and the status read (`LS-Q3`, `LS-Q11`), for as long as it is
+  true.
