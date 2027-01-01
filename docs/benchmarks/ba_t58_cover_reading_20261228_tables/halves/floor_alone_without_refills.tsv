@@ -30,25 +30,45 @@ block_cost.tsv	typical|one	max_ms	0	1		0			0	0	1
 block_cost.tsv	typical|one	median_ms	0	1		0			0	0	1		
 block_cost.tsv	typical|one	p90_ms	0	1		0			0	0	1		
 what.tsv	high|block|size	auc	0.430939	1		0			0	0.776761	1		
+what.tsv	high|block|size	auc_distance	0.069061	1		0			0	0.276761	1		
 what.tsv	high|block|spacing	auc	0.620166	1		0			0	0.329027	1		
+what.tsv	high|block|spacing	auc_distance	0.120166	1		0			0	0.170973	1		
 what.tsv	high|sync|size	auc	0.654351	1		0			0	0.812947	1		
+what.tsv	high|sync|size	auc_distance	0.154351	1		0			0	0.312947	1		
 what.tsv	high|sync|spacing	auc	0.653315	1		0			0	0.727331	1		
+what.tsv	high|sync|spacing	auc_distance	0.153315	1		0			0	0.227331	1		
 what.tsv	idle|block|size	auc	0.435266	1		0			0	0.731287	1		
+what.tsv	idle|block|size	auc_distance	0.064734	1		0			0	0.231287	1		
 what.tsv	idle|block|spacing	auc	0.423188	1		0			0	0.426365	1		
+what.tsv	idle|block|spacing	auc_distance	0.076812	1		0			0	0.073635	1		
 what.tsv	idle|sync|size	auc	0.655072	1		0			0	0.795361	1		
+what.tsv	idle|sync|size	auc_distance	0.155072	1		0			0	0.295361	1		
 what.tsv	idle|sync|spacing	auc	0.758333	1		0			0	0.678285	1		
+what.tsv	idle|sync|spacing	auc_distance	0.258333	1		0			0	0.178285	1		
 what.tsv	low|block|size	auc	0.603359	1		0			0	0.692941	1		
+what.tsv	low|block|size	auc_distance	0.103359	1		0			0	0.192941	1		
 what.tsv	low|block|spacing	auc	0.53876	1		0			0	0.410155	1		
+what.tsv	low|block|spacing	auc_distance	0.03876	1		0			0	0.089845	1		
 what.tsv	low|sync|size	auc	0.748062	1		0			0	0.779142	1		
+what.tsv	low|sync|size	auc_distance	0.248062	1		0			0	0.279142	1		
 what.tsv	low|sync|spacing	auc	0.71041	1		0			0	0.670931	1		
+what.tsv	low|sync|spacing	auc_distance	0.21041	1		0			0	0.170931	1		
 what.tsv	start|block|size	auc	0.125	1		0			0		0		
+what.tsv	start|block|size	auc_distance	0.375	1		0			0		0		
 what.tsv	start|block|spacing	auc	0.916667	1		0			0		0		
+what.tsv	start|block|spacing	auc_distance	0.416667	1		0			0		0		
 what.tsv	start|sync|size	auc		0		0			0	0.896552	1		
+what.tsv	start|sync|size	auc_distance		0		0			0	0.396552	1		
 what.tsv	start|sync|spacing	auc		0		0			0	0.37931	1		
+what.tsv	start|sync|spacing	auc_distance		0		0			0	0.12069	1		
 what.tsv	typical|block|size	auc	0.461796	1		0			0	0.76471	1		
+what.tsv	typical|block|size	auc_distance	0.038204	1		0			0	0.26471	1		
 what.tsv	typical|block|spacing	auc	0.351408	1		0			0	0.507133	1		
+what.tsv	typical|block|spacing	auc_distance	0.148592	1		0			0	0.007133	1		
 what.tsv	typical|sync|size	auc	0.631808	1		0			0	0.833893	1		
+what.tsv	typical|sync|size	auc_distance	0.131808	1		0			0	0.333893	1		
 what.tsv	typical|sync|spacing	auc	0.657981	1		0			0	0.6554	1		
+what.tsv	typical|sync|spacing	auc_distance	0.157981	1		0			0	0.1554	1		
 whose.tsv	high|best:combined|hour	caught_any_burst_per_100	19.469	1		0			0		0		
 whose.tsv	high|best:combined|hour	caught_per_100	0.884956	1		0			0		0		
 whose.tsv	high|best:size|day	caught_any_burst_per_100	0	1		0			0	0	1		
