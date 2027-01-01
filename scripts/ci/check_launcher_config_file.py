@@ -80,6 +80,7 @@ NOT_A_SPAWN = {
     "rust/shekyl-daemon/src/network.rs": "builds a configuration from parsed rows and starts nothing",
     "rust/shekyl-daemon/src/options.rs": "builds a configuration from parsed rows and starts nothing",
     "rust/shekyl-rpc-tunnel/src/config.rs": "the tunnel's own loader, under a test platform's root; starts no daemon",
+    "rust/shekyl-wallet-rpc/src/config.rs": "the wallet server's own loader, under a test platform's root; starts no daemon",
     "rust/shekyl-rpc-tunnel/tests/no_home.rs": "the tunnel's loader tests; starts no daemon",
     "scripts/bench/drs_fixture.py": "an artifact fixture's recorded argv; spawns nothing",
 }

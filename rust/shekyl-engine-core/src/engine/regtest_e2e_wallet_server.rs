@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::{regtest_expectation, regtest_params, ChannelClient, RegtestDaemon};
+use super::{regtest_expectation, regtest_params, ChannelClient, RegtestDaemon, RegtestSchedule};
 
 /// A JSON-RPC refusal from the wallet server.
 #[derive(Debug)]
@@ -52,7 +52,15 @@ impl WalletServer {
             config_dir.path(),
             shekyl_rpc_types::wire::rpc::CeilingWord::Wallet,
         );
-        Self::spawn_with(wallet_dir, &channel, config_dir, log_dir, tag, None)
+        Self::spawn_with(
+            wallet_dir,
+            &channel,
+            config_dir,
+            log_dir,
+            tag,
+            None,
+            daemon.schedule,
+        )
     }
 
     /// [`Self::spawn`] with the pinned Tor named as an operator names it,
@@ -78,19 +86,25 @@ impl WalletServer {
             log_dir,
             tag,
             Some(tor_file),
+            daemon.schedule,
         )
     }
 
     /// A server on `channel`, which a test points where it likes: another
-    /// node's bundle, or an endpoint in front of the node.
+    /// node's bundle, or an endpoint in front of the node. `schedule` is the
+    /// schedule of the node the channel reaches, named by the caller because
+    /// the channel alone does not say which node that is.
     pub(super) fn spawn_on(
         wallet_dir: &Path,
         channel: &ChannelClient,
+        schedule: Option<RegtestSchedule>,
         log_dir: &Path,
         tag: &str,
     ) -> Self {
         let config_dir = shekyl_os_account::test_fixture::tempdir().expect("a fixture directory");
-        Self::spawn_with(wallet_dir, channel, config_dir, log_dir, tag, None)
+        Self::spawn_with(
+            wallet_dir, channel, config_dir, log_dir, tag, None, schedule,
+        )
     }
 
     fn spawn_with(
@@ -100,6 +114,7 @@ impl WalletServer {
         log_dir: &Path,
         tag: &str,
         tor_file: Option<&Path>,
+        schedule: Option<RegtestSchedule>,
     ) -> Self {
         let bin = std::env::var_os("SHEKYL_WALLET_RPC_BIN").unwrap_or_else(|| {
             panic!(
@@ -129,6 +144,9 @@ impl WalletServer {
             .arg("--log-file")
             .arg(&log)
             .args(["--log-level", "info"]);
+        if let Some(schedule) = schedule {
+            schedule.pass_rows_to(&mut cmd);
+        }
         if let Some(tor_file) = tor_file {
             cmd.arg("--tor-file").arg(tor_file);
         }

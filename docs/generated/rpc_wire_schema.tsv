@@ -210,7 +210,7 @@ archival_claim_show	field	archival claim	holding	chain	one-of shards|complete-tr
 archival_claim_show	field	archival claim	shard	chain	list of integer, at most 4096
 archival_claim_show	field	archival claim	claimed	chain	list of integer, at most 32
 archival_claim_show	field	archival claim	bond_total	chain	amount
-archival_claim_show	field	archival claim	failure_count	chain	count
+archival_claim_show	field	archival claim	interval_count	chain	count
 archival_claim_show	field	archival claim	served_epoch	chain	integer or null
 archival_claim_show	field	archival claim	exit_outputs	chain	hash or null
 archival_claim_show	field	archival claim	epoch	chain	list of object (epoch), at most 26

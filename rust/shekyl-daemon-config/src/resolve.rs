@@ -42,6 +42,28 @@ impl Resolved {
     }
 }
 
+/// A value its owner refuses at its own start (§6).
+///
+/// A row's refusal is pinned to that row, at the source the value came
+/// from. A latch that already happened names no row: the machine holds the
+/// fact, and either lever would be the wrong one to blame. The walk and
+/// start's record both build the diagnostic here, so the row's terms are
+/// written once.
+#[must_use]
+pub fn owner_refusal(resolved: &Resolved, row: Option<&str>, rule: &str) -> Diagnostic {
+    let Some(row) = row else {
+        return Diagnostic::new(Code::ValueRange, Source::Machine).param("rule", rule);
+    };
+    let value = resolved
+        .get(row)
+        .map_or_else(|| "unset".to_owned(), Value::render);
+    let source = resolved.source(row).cloned().unwrap_or(Source::Default);
+    Diagnostic::new(Code::ValueRange, source)
+        .option(row)
+        .param("value", value)
+        .param("rule", rule)
+}
+
 /// The network the command line chose, read before the file is located
 /// (DC-Q18). The file cannot change it. Absent, it is mainnet.
 #[must_use]

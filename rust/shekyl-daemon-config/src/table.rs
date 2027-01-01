@@ -224,6 +224,27 @@ const fn dev(
     }
 }
 
+/// The `dev-settlement-epoch-blocks` row: the settlement epoch length, in
+/// blocks. The daemon's and `shekyl-wallet-rpc`'s tables both hold it, so the
+/// two programs take a regtest schedule in the same words (SL-D15).
+pub const DEV_SETTLEMENT_EPOCH_BLOCKS_ROW: Row = dev(
+    Lever::SettlementEpochBlocks.name(),
+    COUNT,
+    Default::Unset,
+    DevGate::Lever(Lever::SettlementEpochBlocks),
+    "The settlement epoch length, in blocks.",
+);
+
+/// The `dev-archival-reorg-depth` row: the archival reorg depth, in blocks.
+/// Shared as [`DEV_SETTLEMENT_EPOCH_BLOCKS_ROW`] is.
+pub const DEV_ARCHIVAL_REORG_DEPTH_ROW: Row = dev(
+    Lever::ArchivalReorgDepth.name(),
+    COUNT,
+    Default::Unset,
+    DevGate::Lever(Lever::ArchivalReorgDepth),
+    "The archival reorg depth, in blocks.",
+);
+
 const fn rejected(name: &'static str, takes: Takes, reason: &'static str) -> Row {
     Row {
         name,
@@ -392,8 +413,8 @@ const ROWS: &[Row] = &[
     // Development levers that were environment variables (IG-8)
     dev("dev-pow-seed-epoch-blocks", COUNT, Default::Unset, DevGate::Lever(Lever::PowSeedEpochBlocks), "The RandomX seed epoch length, in blocks."),
     dev("dev-pow-seed-epoch-lag", COUNT, Default::Unset, DevGate::Lever(Lever::PowSeedEpochLag), "The RandomX seed epoch lag, in blocks."),
-    dev("dev-settlement-epoch-blocks", COUNT, Default::Unset, DevGate::Lever(Lever::SettlementEpochBlocks), "The settlement epoch length, in blocks."),
-    dev("dev-archival-reorg-depth", COUNT, Default::Unset, DevGate::Lever(Lever::ArchivalReorgDepth), "The archival reorg depth, in blocks."),
+    DEV_SETTLEMENT_EPOCH_BLOCKS_ROW,
+    DEV_ARCHIVAL_REORG_DEPTH_ROW,
     rejected("detach", Takes::Nothing, NO_DAEMONIZE),
     rejected("pidfile", Takes::Value, NO_DAEMONIZE),
     rejected("install-service", Takes::Nothing, NO_DAEMONIZE),

@@ -516,3 +516,44 @@ fn a_fakechain_schedule_refuses_a_cap_wider_than_half_a_seed_epoch() {
         Err(CappedEpochRefused::ReorgCapNotInsideEpoch(_))
     ));
 }
+
+/// Every pair the process latch admits is a [`CappedEpoch`]. The latch
+/// (`shekyl_archival_retention::ScheduleLevers`) is the door for callers
+/// that hold no rule set, the wallet server among them, so a schedule a
+/// wallet server arms must be one its daemon's rule set accepts. Each
+/// relation `CappedEpoch::new` checks moves with one value: the two on the
+/// cap with the depth, the anchor's with the epoch. So for every depth the
+/// latch admits, its shortest and its longest epoch cover the range. The
+/// depths run past the latch's own range, so a widened range is judged too.
+/// Red edit: widen the depth range in `ScheduleLevers::new` to `1..=1_100`,
+/// and depth 1,024 is refused here, two caps no longer fitting a seed epoch.
+#[test]
+fn every_pair_the_latch_admits_is_a_capped_epoch() {
+    use shekyl_archival_retention::{
+        settlement_epoch_floor, ScheduleLevers, ARCHIVAL_REORG_DEPTH_BLOCKS,
+    };
+    let longest = ScheduleLevers::GENESIS.settlement_epoch_blocks().get();
+    let mut admitted = 0_u64;
+    for depth in 1..=1_100 {
+        let shortest = settlement_epoch_floor(BlockCount::from_raw(depth));
+        for epoch in [shortest, longest] {
+            let Ok(levers) = ScheduleLevers::new(Some(epoch), Some(depth)) else {
+                continue;
+            };
+            admitted += 1;
+            assert!(
+                CappedEpoch::new(
+                    levers.settlement_epoch_blocks(),
+                    levers.archival_reorg_depth()
+                )
+                .is_ok(),
+                "the latch admits ({epoch}, {depth}) and the rule set refuses it"
+            );
+        }
+    }
+    assert_eq!(
+        admitted,
+        2 * ARCHIVAL_REORG_DEPTH_BLOCKS,
+        "every depth the latch admits was judged at both ends"
+    );
+}

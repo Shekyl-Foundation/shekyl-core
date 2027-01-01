@@ -625,6 +625,12 @@ pub enum SettlementCheck {
         /// How many Served rows it has at the epoch.
         served: u64,
     },
+    /// The emission gather's members' work does not sum to a `u64`
+    /// (`CLAIM_VERIFY_PERSONA_VIEW.md` CVP-D1). A member's own sum is
+    /// bounded, but nothing bounds the number of members, so the total is
+    /// refused and never clamped into `archival_sigma_work`: a clamped
+    /// denominator would pay every claim against it more than its share.
+    SigmaWorkOverflow,
     /// A settled member's Served rows disagree with its recorded count.
     MemberCountMismatch {
         persona: shekyl_types::PCanonicalId,
@@ -957,6 +963,10 @@ impl fmt::Display for Corrupt {
                     f,
                     "member {persona} has {served} Served rows at epoch {epoch}, more than a \
                      holdings descriptor names (SI-25)"
+                ),
+                SettlementCheck::SigmaWorkOverflow => write!(
+                    f,
+                    "the members' work at epoch {epoch} does not sum to a u64 (SI-25)"
                 ),
                 SettlementCheck::BeaconNotRecorded => write!(
                     f,
