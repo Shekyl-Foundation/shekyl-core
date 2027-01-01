@@ -8247,3 +8247,36 @@ The three new genesis hashes change the network IDs that bind the
 wallet’s signing and archival exit vectors and the spend intents in
 `docs/test_vectors/TX_SEED_HEDGE_V1.json`. Regenerate those vectors
 under this decision. Regtest’s recipients and network ID carry over.
+
+## 2026-12-31 — A staking record's end date is judged by one judge against the staking scan; `confirming`
+
+Rick ruled that a stake, claim, drain or exit whose end date the wallet
+ledger has passed, and the staking scan has not, reads `confirming`, and
+that one judge decides every record's end date from the scan's evidence,
+never the ledger's clock. This replaces the 2026-12-30 amendment's
+sentence keeping claims, drains and exits on `expired` from the ledger
+clock (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q1, §7.4).
+
+**Why.** alpha.13 showed a drain mined at 10,927 with its end date at
+11,011 reading `expired` while the staking scan was about 720 blocks
+behind: the ledger's clock said the end date had passed, and nothing
+yet said whether the drain had landed. The dispatch, the read and the
+held alarm each judged the end date with their own clock and evidence,
+so they could disagree.
+
+**What moved.** One evidence type, `pscan::end_date::StakeScan`, built
+only from the saved scan: the frontier (the last block it verified),
+the live coins with slot and amount, and the confirmed stakes. One
+judge, `impl Judge for StakeScan`, answers `Open`, `Landed`, `Held` or
+`Ended(outcome)`; the precedence table is private to it. engine-state
+keeps the verdict types and applies them (`release_ended` takes the
+judge; no function takes a separate clock); the judge lives in
+engine-core because recognising a JoinMarket stake needs the wire crate.
+The dispatch retires and releases through `pscan::dispatch::settle`, the
+owner's `C1` to `C3` and the held alarm use the judge, and the owner's
+end-date events carry the outcome. `FundingScan`, `ScanEvidence`,
+`end_date_disposition` as public and `confirmed_join_market_personas`
+are gone. Wallet RPC 0.70.0 adds the state `confirming`.
+
+**Reopen** if a record's end date must be decided before the staking
+scan reaches it, with the evidence that decides it named.

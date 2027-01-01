@@ -485,7 +485,7 @@ the scanned height, and the evidence in the order today's Phase 1 reads it
 | --- | --- | --- |
 | `C1` | posts the scan confirmed | `remove_confirmed` |
 | `C2` | records whose reserved inputs are all spent | `remove_settled` |
-| `C3` | records whose end date the scan has passed | `release_ended` |
+| `C3` | records the end-date judge ends: the scan has reached the end date (`pscan::end_date`, Rick 2026-12-31) | `release_ended(judge)` |
 | `C4` | a plan's funding output found | `resolve_funding` |
 | `C5` | a waiting row's funding spent elsewhere | `end_spent_elsewhere` |
 | `C6` | personas the scan retired | `drop_retired_plans`, `drop_retired_slashed_exits` |

@@ -167,7 +167,7 @@ is admitted while the slot holds this save. The next tick reads `P5` or
 | `N4` | The node refused the post as another persona's. Nothing was admitted. The post is held to its end date, and `C3` ends it. This is the post's own cell. `SLO-C6` is the claim, the drain and the release. |
 | `N5` | The transport refused before the wire. The next `select` may offer it again, as `N2` does. |
 | `C1` | Remove the post and save. The save's commit is `P8`, and serving begins unless the persona is stopped. |
-| `C3` | By the end-date disposition (`end_date_disposition`): every input spent, hold (the scan has not matched the block yet); some spent, end `SpentElsewhere`; otherwise end `NeverLanded`, expired or rejected. Save. `P12` when it ends. |
+| `C3` | By the end-date judge (`StakeScan`'s `Judge`, once the scan reaches the end date): every input spent, held, and no event (the scan has not matched the block yet); some spent, end `SpentElsewhere`; otherwise end `NeverLanded`, expired or rejected. The event carries the judge's outcome. Save. `P12` when it ends. |
 | `select` | Offered again, still unjudged: attempts + 1, then the re-offer save. Its commit submits. Its undo sends nothing and stays `P7`. |
 
 **`P8 Bonded`**
