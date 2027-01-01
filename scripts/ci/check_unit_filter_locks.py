@@ -57,6 +57,7 @@ never reached `mlock` among them, fails the check.
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 import subprocess
 import sys
@@ -274,8 +275,11 @@ def linux_calls(text: str) -> set[str]:
 
 
 def probe_calls(probe: str) -> set[str]:
-    """The libc functions the probe calls."""
-    return set(re.findall(r"\blibc\.([a-z_][a-z0-9_]*)\(", probe))
+    """The libc functions the probe calls: the probe's parsed `libc.name(...)`
+    call nodes, so a call left in a comment or a string is not counted."""
+    return {node.func.attr for node in ast.walk(ast.parse(probe))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name) and node.func.value.id == "libc"}
 
 
 def differences(unix_text: str, probe: str) -> list[str]:
@@ -314,9 +318,16 @@ def selftest(root: Path) -> int:
         ("a call in a comment and in a string", real + "\n// libc::mremap(a)\n/* libc::msync(b) */\n"
          "fn x() { let _ = \"libc::mremap(c) {\"; }\n", ""),
     ]
+    # The probe's side: a call it no longer makes, kept in a comment and a string.
+    dropped = PROBE.replace("if libc.munlock(body, page) != 0:",
+                            "if 0 != 0:  # libc.munlock(body, page)\n    'libc.munlock(body, page)'")
+    cases = [(label, text, want, PROBE) for label, text, want in cases] + [
+        ("a probe call left only in a comment and a string", real, "munlock on Linux, and the probe does not",
+         dropped),
+    ]
     failed = 0
-    for label, text, want in cases:
-        got = differences(text, PROBE)
+    for label, text, want, probe in cases:
+        got = differences(text, probe)
         ok = (not got) if not want else any(want in g for g in got)
         print(f"{'ok' if ok else 'FAIL'}: {label}: {got or 'alike'}")
         failed += not ok
