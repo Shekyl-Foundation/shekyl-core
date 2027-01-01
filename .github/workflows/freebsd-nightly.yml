@@ -101,6 +101,27 @@ jobs:
             # the base image. bash: rust_scoped_tests.sh.
             pkg install -y bash ca_root_nss curl git python3 rsync
             pw useradd -n shekyltest -m -s /bin/sh -c 'unprivileged test user'
+            # The image's root is UFS without access lists. The system tor's
+            # check refuses a non-trivial list (TB-14), and its tests set
+            # one with setfacl, so the test user's scratch directory is on a
+            # file system that keeps NFSv4 lists, as FreeBSD's ZFS does: a
+            # file-backed UFS with them on, its tmp made as /tmp is
+            # (root:wheel, 1777). The root stays as it is, where the same
+            # check meets a file system with no lists.
+            truncate -s 64g /var/acl-scratch.img
+            md=$(mdconfig -a -t vnode -f /var/acl-scratch.img)
+            newfs -U "/dev/$md" > /dev/null
+            tunefs -N enable "/dev/$md"
+            mkdir -p /acl-scratch
+            mount "/dev/$md" /acl-scratch
+            mkdir /acl-scratch/tmp
+            chown root:wheel /acl-scratch/tmp
+            chmod 1777 /acl-scratch/tmp
+            options=$(mount -p | awk '$2 == "/acl-scratch" { print $4 }')
+            case ",$options," in
+              *,nfsv4acls,*) ;;
+              *) echo "the scratch file system keeps no NFSv4 lists: options '$options'"; mount -p; exit 1 ;;
+            esac
           run: |
             # The action runs this under `sh -e`: each phase's status is
             # captured with `|| rc=$?` and recorded, never fatal here.
@@ -141,6 +162,8 @@ jobs:
             R=$HOME/results
             stamp() { echo "$1 $(date -u +%Y-%m-%dT%H:%M:%SZ) $(date +%s)" >> "$R/timings.txt"; }
             export CARGO_TARGET_DIR="$HOME/target"
+            # The scratch directories, on the file system with access lists.
+            export TMPDIR=/acl-scratch/tmp
             export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
             export PATH="$CARGO_HOME/bin:$PATH"
             cd "$HOME/ws/rust"
