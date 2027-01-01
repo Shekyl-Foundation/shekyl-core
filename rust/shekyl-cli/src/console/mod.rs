@@ -607,7 +607,7 @@ fn print_connections(src: &DaemonClient) -> Result<String, String> {
                 "{}({})/{}({})",
                 c.download.0, c.download_idle.0, c.upload.0, c.upload_idle.0
             ),
-            c.mode.0.map_or("-", sync_mode_word),
+            c.mode.0.map_or("-", wire::p2p::SyncMode::as_str),
             c.age.0,
             c.download_speed_average.0,
             c.download_speed_current.0,
@@ -617,20 +617,6 @@ fn print_connections(src: &DaemonClient) -> Result<String, String> {
         ));
     }
     Ok(out.join("\n"))
-}
-
-/// A sync mode as the wire spells it.
-fn sync_mode_word(mode: wire::p2p::SyncMode) -> &'static str {
-    use wire::p2p::SyncMode as M;
-    match mode {
-        M::Idle => "idle",
-        M::Reachable => "reachable",
-        M::Slot => "slot",
-        M::Challenging => "challenging",
-        M::PastCap => "past-cap",
-        M::EvidenceCandidate => "evidence-candidate",
-        M::Evidence => "evidence",
-    }
 }
 
 /// The two rate rows `p2p stats` reads, from `option_show`
@@ -764,7 +750,7 @@ fn sync_info(src: &DaemonClient) -> Result<String, String> {
         out.push(format!(
             "{:<24}  {:<18}  {:>7}  {:>8}  {:<7}  {}",
             p.endpoint.0,
-            sync_mode_word(p.mode),
+            p.mode.as_str(),
             // The claim is a tip; printed as the count it implies, as the
             // height above is.
             p.height

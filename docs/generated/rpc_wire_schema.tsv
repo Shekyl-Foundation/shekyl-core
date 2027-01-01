@@ -316,7 +316,7 @@ daemon_status	field	tor onion	age	status	duration
 daemon_status	field	tor onion	cause	status	state probe-missed|uploads-refused|descriptor-missing|clock-behind|published-elsewhere|guards-refused|guards-unfilled|network-down or null
 daemon_status	field	tor onion	directory	status	one-of held|unmatched or null
 daemon_status	field	tor	bootstrap	status	object (tor bootstrap) or null
-daemon_status	field	tor bootstrap	pace	status	one-of advancing|slow|stalled|held
+daemon_status	field	tor bootstrap	pace	status	one-of advancing|slow|stalled|unread
 daemon_status	field	tor bootstrap	unchanged	status	duration
 daemon_status	field	tor bootstrap	download	status	size or null
 daemon_status	field	tor bootstrap	window	status	duration
@@ -340,7 +340,7 @@ sync_status	field	sync	session	peers	list of object (sync session)
 sync_status	field	sync session	connection	peers	text
 sync_status	field	sync session	endpoint	peers	endpoint
 sync_status	field	sync session	height	peers	height or null
-sync_status	field	sync session	mode	peers	one-of idle|reachable|slot|challenging|past-cap|evidence-candidate|evidence
+sync_status	field	sync session	mode	peers	one-of idle|in-cap|slot|challenging|past-cap|evidence-candidate|evidence
 sync_status	field	sync session	header	peers	object (sync session header) or null
 sync_status	field	sync session header	age	peers	duration
 sync_status	field	sync session header	due	peers	duration
@@ -360,7 +360,7 @@ peer_connections	field	peer connection	download	peers	size
 peer_connections	field	peer connection	upload	peers	size
 peer_connections	field	peer connection	download_idle	peers	duration
 peer_connections	field	peer connection	upload_idle	peers	duration
-peer_connections	field	peer connection	mode	peers	one-of idle|reachable|slot|challenging|past-cap|evidence-candidate|evidence or null
+peer_connections	field	peer connection	mode	peers	one-of idle|in-cap|slot|challenging|past-cap|evidence-candidate|evidence or null
 peer_connections	field	peer connection	age	peers	duration
 peer_connections	field	peer connection	download_speed_average	peers	rate
 peer_connections	field	peer connection	download_speed_current	peers	rate
