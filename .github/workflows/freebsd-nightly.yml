@@ -86,6 +86,14 @@ jobs:
           python3 scripts/ci/fetch_test_chain.py shard-fill
           python3 scripts/ci/fetch_test_chain.py chain-l
 
+      - name: the runner's free disk, before the VM
+        # The VM's disk is a file on this runner: a run that fills the
+        # runner ends with no log from inside the VM, so the headroom it
+        # started with is read here, where it survives.
+        run: |
+          df -h
+          echo "::notice::the runner's free disk before the VM: $(df -h --output=avail / | tail -n 1 | tr -d ' ') on /"
+
       - name: FreeBSD VM
         # v1.6.0, pinned by commit (MIT; boots the image under KVM).
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b
@@ -102,13 +110,16 @@ jobs:
             pkg install -y bash ca_root_nss curl git python3 rsync
             pw useradd -n shekyltest -m -s /bin/sh -c 'unprivileged test user'
             # The image's root is UFS without access lists. The system tor's
-            # check refuses a non-trivial list (TB-14), and its tests set
-            # one with setfacl, so the test user's scratch directory is on a
-            # file system that keeps NFSv4 lists, as FreeBSD's ZFS does: a
-            # file-backed UFS with them on, its tmp made as /tmp is
-            # (root:wheel, 1777). The root stays as it is, where the same
-            # check meets a file system with no lists.
-            truncate -s 64g /var/acl-scratch.img
+            # check refuses a non-trivial list (TB-14), and two of its tests
+            # set one with setfacl, so those two run with their scratch
+            # directory on a file system that keeps NFSv4 lists, as
+            # FreeBSD's ZFS does: a small file-backed UFS with them on, its
+            # tmp made as /tmp is (root:wheel, 1777). Every other test keeps
+            # the root's /tmp, where the same check meets a file system with
+            # no lists. (A run with the whole suite on this scratch ended
+            # with the hosted runner's disk full, 2027-01-01, run
+            # 53132197522; the cause was not found.)
+            truncate -s 1g /var/acl-scratch.img
             md=$(mdconfig -a -t vnode -f /var/acl-scratch.img)
             newfs -U "/dev/$md" > /dev/null
             tunefs -N enable "/dev/$md"
@@ -162,8 +173,9 @@ jobs:
             R=$HOME/results
             stamp() { echo "$1 $(date -u +%Y-%m-%dT%H:%M:%SZ) $(date +%s)" >> "$R/timings.txt"; }
             export CARGO_TARGET_DIR="$HOME/target"
-            # The scratch directories, on the file system with access lists.
-            export TMPDIR=/acl-scratch/tmp
+            # The tests that set an access list with setfacl, run apart with
+            # their scratch directories on the file system that keeps lists.
+            lists='(package(shekyl-os-account) & test(=tests::an_access_list_entry_beyond_the_mode_is_read)) | (package(shekyl-tor-control-client) & test(=binary::system::tests::on_disk::a_component_with_an_extra_write_entry_is_refused_and_named))'
             export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
             export PATH="$CARGO_HOME/bin:$PATH"
             cd "$HOME/ws/rust"
@@ -191,14 +203,26 @@ jobs:
 
             stamp test-start
             test_rc=0
-            cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential > "$R/test.log" 2>&1 || test_rc=$?
+            cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential -E "not ($lists)" > "$R/test.log" 2>&1 || test_rc=$?
+            # The `ci` profile's one report (rust/.config/nextest.toml), the
+            # file the Linux Rust job uploads, kept before the second run
+            # writes its own.
+            cp "$CARGO_TARGET_DIR/nextest/ci/junit.xml" "$R/junit.xml" || echo "no nextest junit.xml written"
+            lists_rc=0
+            TMPDIR=/acl-scratch/tmp cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential --no-tests=fail -E "$lists" > "$R/test-lists.log" 2>&1 || lists_rc=$?
+            cp "$CARGO_TARGET_DIR/nextest/ci/junit.xml" "$R/junit-lists.xml" || echo "no nextest junit.xml written for the access-list tests"
+            # Both tests ran: a filter that matched one would pass on it alone.
+            if [ "$lists_rc" -eq 0 ] && ! grep -Eq '^ *Summary \[.*\] 2 tests run:' "$R/test-lists.log"; then
+              echo "the access-list run did not run both tests"
+              lists_rc=1
+            fi
+            echo "access-list tests rc=$lists_rc" >> "$R/timings.txt"
+            if [ "$test_rc" -eq 0 ]; then test_rc=$lists_rc; fi
             stamp test-end
             # nextest's final status lines, into the job log, where
             # report-dev-red's failed_tests.py names the failing tests.
             sed -n '/^ *Summary \[/,$p' "$R/test.log"
-            # The `ci` profile's one report (rust/.config/nextest.toml), the
-            # file the Linux Rust job uploads.
-            cp "$CARGO_TARGET_DIR/nextest/ci/junit.xml" "$R/junit.xml" || echo "no nextest junit.xml written"
+            sed -n '/^ *Summary \[/,$p' "$R/test-lists.log"
             stamp doctest-start
             doc_rc=0
             RUST_TESTS=all bash ../scripts/ci/rust_scoped_tests.sh doctests > "$R/doctest.log" 2>&1 || doc_rc=$?
