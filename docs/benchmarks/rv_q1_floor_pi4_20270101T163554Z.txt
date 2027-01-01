@@ -1,0 +1,2013 @@
+# RV-Q1 floor session, raw. Fleet Raspberry Pi 4 Model B Rev 1.4, 8 GB, governor ondemand.
+# Build: feat/embargo-follows-shape at cbad461398, rustc 1.97.1, cross-built for aarch64-unknown-linux-gnu.
+# Session 2027-01-01T16:35:54Z to 20:06:51Z. An earlier start at 16:33:07Z was stopped within a minute
+# (another lane's job was found running on the device) and its output is void; it is not in this file.
+# Binary checksums (md5):
+#   shekyl_chain_ingest-67c3f762cd5b3967     0cb6da72fa2f141b4585ed17135c0531
+#   relay_admission_verify-6499030690f328f4  ad853e92d8f3510c46329bec8c055eb6
+#   block_connect_verify-eb7cfe1ce1fa84d3    d56cd9f650e10b8db8e720a9fd0952dc
+# On-device check before the runs:
+#   shekyl_chain_ingest-67c3f762cd5b3967: OK
+#   relay_admission_verify-6499030690f328f4: OK
+#   block_connect_verify-eb7cfe1ce1fa84d3: OK
+# --- steps ---
+start budget 2027-01-01T16:35:54Z
+end budget 2027-01-01T16:44:24Z rc=0
+start lane 2027-01-01T16:44:24Z
+end lane 2027-01-01T16:50:28Z rc=0
+start relay 2027-01-01T16:50:28Z
+end relay 2027-01-01T20:02:20Z rc=0
+start terms 2027-01-01T20:02:20Z
+end terms 2027-01-01T20:06:51Z rc=0
+SESSION-DONE
+# --- journal over the session ---
+session 2027-01-01 16:35:54 to 2027-01-01 20:06:51 (UTC)
+logins_opened=0
+package activity lines:
+# --- conditions at the start and end of each run ---
+== before budget 2027-01-01T16:35:54Z kernel=6.8.0-1068-raspi load=0.22 0.63 0.67
+cpu0 gov=ondemand cur=1200000 max=1800000
+cpu1 gov=ondemand cur=1300000 max=1800000
+cpu2 gov=ondemand cur=1300000 max=1800000
+cpu3 gov=ondemand cur=1400000 max=1800000
+temp_mC=59400
+Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+throttle flags not readable (no /dev/vcio)
+other users' processes over 1% cpu:
+agent  300 ps
+agent  8.5 bash
+agent  2.2 bash
+== after budget 2027-01-01T16:44:24Z kernel=6.8.0-1068-raspi load=1.68 1.25 0.95
+cpu0 gov=ondemand cur=1700000 max=1800000
+cpu1 gov=ondemand cur=1500000 max=1800000
+cpu2 gov=ondemand cur=1200000 max=1800000
+cpu3 gov=ondemand cur=1200000 max=1800000
+temp_mC=71088
+Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+throttle flags not readable (no /dev/vcio)
+other users' processes over 1% cpu:
+agent  300 ps
+== before lane 2027-01-01T16:44:24Z kernel=6.8.0-1068-raspi load=1.68 1.25 0.95
+cpu0 gov=ondemand cur=1700000 max=1800000
+cpu1 gov=ondemand cur=1400000 max=1800000
+cpu2 gov=ondemand cur=1200000 max=1800000
+cpu3 gov=ondemand cur=1700000 max=1800000
+temp_mC=71575
+Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+throttle flags not readable (no /dev/vcio)
+other users' processes over 1% cpu:
+agent  150 ps
+== after lane 2027-01-01T16:50:28Z kernel=6.8.0-1068-raspi load=1.20 1.12 1.01
+cpu0 gov=ondemand cur=1500000 max=1800000
+cpu1 gov=ondemand cur=1300000 max=1800000
+cpu2 gov=ondemand cur=1200000 max=1800000
+cpu3 gov=ondemand cur=1300000 max=1800000
+temp_mC=68166
+Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+throttle flags not readable (no /dev/vcio)
+other users' processes over 1% cpu:
+agent  300 ps
+== before relay 2027-01-01T16:50:28Z kernel=6.8.0-1068-raspi load=1.20 1.12 1.01
+cpu0 gov=ondemand cur=1700000 max=1800000
+cpu1 gov=ondemand cur=1700000 max=1800000
+cpu2 gov=ondemand cur=1300000 max=1800000
+cpu3 gov=ondemand cur=1300000 max=1800000
+temp_mC=67679
+Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+throttle flags not readable (no /dev/vcio)
+other users' processes over 1% cpu:
+agent  300 ps
+== after relay 2027-01-01T20:02:20Z kernel=6.8.0-1068-raspi load=1.00 1.00 1.00
+cpu0 gov=ondemand cur=1300000 max=1800000
+cpu1 gov=ondemand cur=1200000 max=1800000
+cpu2 gov=ondemand cur=1500000 max=1800000
+cpu3 gov=ondemand cur=1500000 max=1800000
+temp_mC=67192
+Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+throttle flags not readable (no /dev/vcio)
+other users' processes over 1% cpu:
+agent  300 ps
+== before terms 2027-01-01T20:02:20Z kernel=6.8.0-1068-raspi load=1.00 1.00 1.00
+cpu0 gov=ondemand cur=1600000 max=1800000
+cpu1 gov=ondemand cur=1200000 max=1800000
+cpu2 gov=ondemand cur=1500000 max=1800000
+cpu3 gov=ondemand cur=1700000 max=1800000
+temp_mC=66705
+Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+throttle flags not readable (no /dev/vcio)
+other users' processes over 1% cpu:
+agent  300 ps
+== after terms 2027-01-01T20:06:51Z kernel=6.8.0-1068-raspi load=1.02 1.02 1.00
+cpu0 gov=ondemand cur=1200000 max=1800000
+cpu1 gov=ondemand cur=1500000 max=1800000
+cpu2 gov=ondemand cur=1100000 max=1800000
+cpu3 gov=ondemand cur=1400000 max=1800000
+temp_mC=67679
+Can't open device file: /dev/vcio
+Try creating a device file with: sudo mknod /dev/vcio c 100 0
+throttle flags not readable (no /dev/vcio)
+other users' processes over 1% cpu:
+agent  300 ps
+# --- clock and temperature once a minute ---
+2027-01-01T16:35:54Z gov=ondemand temp_mC=57939 cur0=1700000 cur3=1800000 load=0.22
+2027-01-01T16:36:54Z gov=ondemand temp_mC=63296 cur0=1800000 cur3=1800000 load=0.75
+2027-01-01T16:37:54Z gov=ondemand temp_mC=64757 cur0=1800000 cur3=1800000 load=0.91
+2027-01-01T16:38:54Z gov=ondemand temp_mC=65731 cur0=1800000 cur3=1800000 load=0.97
+2027-01-01T16:39:54Z gov=ondemand temp_mC=64757 cur0=1800000 cur3=1800000 load=0.99
+2027-01-01T16:40:54Z gov=ondemand temp_mC=65731 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T16:41:54Z gov=ondemand temp_mC=65731 cur0=1800000 cur3=1800000 load=1.15
+2027-01-01T16:42:54Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.56
+2027-01-01T16:43:54Z gov=ondemand temp_mC=72062 cur0=1800000 cur3=1800000 load=1.61
+2027-01-01T16:44:54Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.47
+2027-01-01T16:45:54Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.17
+2027-01-01T16:46:54Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.10
+2027-01-01T16:47:54Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.04
+2027-01-01T16:48:54Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T16:49:54Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T16:50:54Z gov=ondemand temp_mC=66705 cur0=1800000 cur3=1800000 load=1.13
+2027-01-01T16:51:54Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.05
+2027-01-01T16:52:54Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.02
+2027-01-01T16:53:54Z gov=ondemand temp_mC=66705 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T16:54:54Z gov=ondemand temp_mC=66705 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T16:55:55Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.05
+2027-01-01T16:56:55Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.06
+2027-01-01T16:57:55Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.02
+2027-01-01T16:58:55Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T16:59:55Z gov=ondemand temp_mC=66705 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:00:55Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:01:55Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:02:55Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:03:55Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:04:55Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:05:55Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:06:55Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:07:55Z gov=ondemand temp_mC=66705 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:08:55Z gov=ondemand temp_mC=67192 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:09:55Z gov=ondemand temp_mC=67192 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:10:55Z gov=ondemand temp_mC=66705 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:11:55Z gov=ondemand temp_mC=66705 cur0=1800000 cur3=1800000 load=1.05
+2027-01-01T17:12:55Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.02
+2027-01-01T17:13:55Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:14:55Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:15:55Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:16:55Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:17:55Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.11
+2027-01-01T17:18:55Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.04
+2027-01-01T17:19:56Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T17:20:56Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:21:56Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.05
+2027-01-01T17:22:56Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.02
+2027-01-01T17:23:56Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:24:56Z gov=ondemand temp_mC=67192 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:25:56Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:26:56Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:27:56Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:28:56Z gov=ondemand temp_mC=66218 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:29:56Z gov=ondemand temp_mC=67192 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:30:56Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:31:56Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:32:56Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:33:56Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:34:56Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:35:56Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:36:56Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.05
+2027-01-01T17:37:56Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.02
+2027-01-01T17:38:56Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:39:56Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:40:56Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:41:56Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:42:56Z gov=ondemand temp_mC=67192 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:43:57Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:44:57Z gov=ondemand temp_mC=70114 cur0=1800000 cur3=1800000 load=1.03
+2027-01-01T17:45:57Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T17:46:57Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:47:57Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:48:57Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:49:57Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:50:57Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:51:57Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.06
+2027-01-01T17:52:57Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.02
+2027-01-01T17:53:57Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:54:57Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:55:57Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:56:57Z gov=ondemand temp_mC=70601 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:57:57Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:58:57Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T17:59:57Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:00:57Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:01:57Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.06
+2027-01-01T18:02:57Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.02
+2027-01-01T18:03:57Z gov=ondemand temp_mC=71088 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T18:04:57Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:05:57Z gov=ondemand temp_mC=70601 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:06:57Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:07:58Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:08:58Z gov=ondemand temp_mC=67192 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:09:58Z gov=ondemand temp_mC=66705 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:10:58Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:11:58Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:12:58Z gov=ondemand temp_mC=67192 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:13:58Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:14:58Z gov=ondemand temp_mC=66705 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:15:58Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:16:58Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.07
+2027-01-01T18:17:58Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.07
+2027-01-01T18:18:58Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.02
+2027-01-01T18:19:58Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T18:20:58Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:21:58Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:22:58Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.04
+2027-01-01T18:23:58Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T18:24:58Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:25:58Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:26:58Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.22
+2027-01-01T18:27:58Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.08
+2027-01-01T18:28:58Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.03
+2027-01-01T18:29:58Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T18:30:58Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:31:59Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.12
+2027-01-01T18:32:59Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.04
+2027-01-01T18:33:59Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T18:34:59Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:35:59Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:36:59Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.15
+2027-01-01T18:37:59Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.05
+2027-01-01T18:38:59Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.02
+2027-01-01T18:39:59Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:40:59Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:41:59Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.08
+2027-01-01T18:42:59Z gov=ondemand temp_mC=67192 cur0=1800000 cur3=1800000 load=1.03
+2027-01-01T18:43:59Z gov=ondemand temp_mC=66705 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T18:44:59Z gov=ondemand temp_mC=70601 cur0=1800000 cur3=1800000 load=1.08
+2027-01-01T18:45:59Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.03
+2027-01-01T18:46:59Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T18:47:59Z gov=ondemand temp_mC=71088 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:48:59Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:49:59Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:50:59Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:51:59Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:52:59Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:53:59Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:54:59Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:56:00Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:57:00Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T18:58:00Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.03
+2027-01-01T18:59:00Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T19:00:00Z gov=ondemand temp_mC=70601 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:01:00Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:02:00Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:03:00Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:04:00Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:05:00Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:06:00Z gov=ondemand temp_mC=67192 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:07:00Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:08:00Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.03
+2027-01-01T19:09:00Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T19:10:00Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:11:00Z gov=ondemand temp_mC=66705 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:12:00Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:13:00Z gov=ondemand temp_mC=70114 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:14:00Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:15:00Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:16:00Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:17:00Z gov=ondemand temp_mC=70601 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:18:00Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:19:00Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:20:01Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:21:01Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:22:01Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:23:01Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.04
+2027-01-01T19:24:01Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.05
+2027-01-01T19:25:01Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.02
+2027-01-01T19:26:01Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:27:01Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:28:01Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:29:01Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:30:01Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.05
+2027-01-01T19:31:01Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.02
+2027-01-01T19:32:01Z gov=ondemand temp_mC=67192 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:33:01Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:34:01Z gov=ondemand temp_mC=71088 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:35:01Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:36:01Z gov=ondemand temp_mC=70114 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:37:01Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:38:01Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.04
+2027-01-01T19:39:01Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.08
+2027-01-01T19:40:01Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.03
+2027-01-01T19:41:01Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T19:42:01Z gov=ondemand temp_mC=66705 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:43:01Z gov=ondemand temp_mC=67192 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:44:02Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:45:02Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:46:02Z gov=ondemand temp_mC=70114 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:47:02Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:48:02Z gov=ondemand temp_mC=70601 cur0=1800000 cur3=1800000 load=1.04
+2027-01-01T19:49:02Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.01
+2027-01-01T19:50:02Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:51:02Z gov=ondemand temp_mC=71088 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:52:02Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:53:02Z gov=ondemand temp_mC=69140 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:54:02Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:55:02Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:56:02Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:57:02Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:58:02Z gov=ondemand temp_mC=70114 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T19:59:02Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T20:00:02Z gov=ondemand temp_mC=69627 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T20:01:02Z gov=ondemand temp_mC=70114 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T20:02:02Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.00
+2027-01-01T20:03:02Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.05
+2027-01-01T20:04:02Z gov=ondemand temp_mC=68166 cur0=1800000 cur3=1800000 load=1.02
+2027-01-01T20:05:02Z gov=ondemand temp_mC=67679 cur0=1800000 cur3=1800000 load=1.11
+2027-01-01T20:06:02Z gov=ondemand temp_mC=68653 cur0=1800000 cur3=1800000 load=1.04
+# --- run 1: the_relayed_lane_under_the_budget ---
+
+running 1 test
+test pool_owner_floor_tests::the_relayed_lane_under_the_budget ... pool-owner-budget round=0 beside=Nothing offered=28 first=202.18891ms lane_wait=2.394967228s drained=2.597156138s formed=0 form_times=[] hashes=0 latencies=[202.18891ms, 208.636208ms, 390.292579ms, 391.077855ms, 575.061165ms, 580.389521ms, 758.656382ms, 764.000998ms, 940.815234ms, 946.508422ms, 1.123305417s, 1.128707422s, 1.30732056s, 1.312686268s, 1.490992017s, 1.49633941s, 1.674901918s, 1.680425645s, 1.858201303s, 1.863578177s, 2.040498542s, 2.045857842s, 2.225289829s, 2.230755222s, 2.408892583s, 2.41435542s, 2.591852967s, 2.597156138s]
+pool-owner-budget round=0 beside=Forming offered=28 first=201.520992ms lane_wait=2.396441187s drained=2.597962179s formed=1 form_times=[5.934445064s] hashes=0 latencies=[201.520992ms, 209.241879ms, 387.86921ms, 393.296047ms, 570.438049ms, 575.935793ms, 753.15111ms, 758.640669ms, 936.116595ms, 941.621062ms, 1.120653966s, 1.126173858s, 1.303588989s, 1.309115789s, 1.486720307s, 1.492191977s, 1.670040328s, 1.675418202s, 1.858314243s, 1.864728911s, 2.042537928s, 2.04931628s, 2.225614043s, 2.231583175s, 2.408643304s, 2.414990343s, 2.591484752s, 2.597962179s]
+pool-owner-budget round=0 beside=Mining offered=28 first=1.483830005s lane_wait=5.712764207s drained=7.196594212s formed=0 form_times=[] hashes=12 latencies=[1.483830005s, 1.489470304s, 2.878298508s, 3.015822773s, 3.194799829s, 3.370694153s, 3.548810933s, 3.727802822s, 3.904217458s, 4.081841296s, 4.259867668s, 4.420856551s, 4.599731939s, 4.779236937s, 4.957486105s, 5.139772372s, 5.318505093s, 5.498842477s, 5.679605729s, 5.812370024s, 5.991660391s, 6.174132324s, 6.355015001s, 6.533236167s, 6.71584708s, 6.895652946s, 7.074897498s, 7.196594212s]
+pool-owner-budget round=1 beside=Nothing offered=28 first=193.749047ms lane_wait=2.384598281s drained=2.578347328s formed=0 form_times=[] hashes=0 latencies=[193.749047ms, 199.121958ms, 376.561939ms, 382.149016ms, 558.342315ms, 563.784614ms, 740.477523ms, 745.868415ms, 923.130785ms, 928.487863ms, 1.106604267s, 1.111955048s, 1.290354156s, 1.295710048s, 1.472383549s, 1.477811015s, 1.654873755s, 1.660237981s, 1.839085808s, 1.844436645s, 2.022624678s, 2.02822057s, 2.206991342s, 2.212349271s, 2.390214102s, 2.395575772s, 2.574051914s, 2.578347328s]
+pool-owner-budget round=1 beside=Forming offered=28 first=195.19592ms lane_wait=2.390933144s drained=2.586129064s formed=1 form_times=[5.881502258s] hashes=0 latencies=[195.19592ms, 200.728089ms, 377.199582ms, 382.738084ms, 562.651251ms, 568.180847ms, 746.072519ms, 751.570003ms, 928.976659ms, 936.698933ms, 1.112552519s, 1.121237642s, 1.295274159s, 1.303747302s, 1.478705427s, 1.486409905s, 1.661800991s, 1.668757952s, 1.845090814s, 1.85360816s, 2.028559192s, 2.037770999s, 2.211953515s, 2.220576879s, 2.395801466s, 2.4031705s, 2.578853492s, 2.586129064s]
+pool-owner-budget round=1 beside=Mining offered=28 first=1.477727998s lane_wait=5.70406436s drained=7.181792358s formed=0 form_times=[] hashes=12 latencies=[1.477727998s, 1.478651551s, 2.850800443s, 3.025442816s, 3.205875672s, 3.381015339s, 3.559817976s, 3.737045118s, 3.919837262s, 4.095839593s, 4.271888294s, 4.3888238s, 4.565413294s, 4.744054561s, 4.926838982s, 5.103717198s, 5.281317894s, 5.458878071s, 5.638856573s, 5.799196227s, 5.976787347s, 6.155817927s, 6.335795041s, 6.512265849s, 6.69681893s, 6.874188736s, 7.052851204s, 7.181792358s]
+pool-owner-budget round=2 beside=Nothing offered=28 first=192.922962ms lane_wait=2.390441096s drained=2.583364058s formed=0 form_times=[] hashes=0 latencies=[192.922962ms, 198.377112ms, 375.115178ms, 380.680013ms, 558.216965ms, 563.566467ms, 741.919971ms, 747.292104ms, 925.450164ms, 930.808111ms, 1.10967165s, 1.115024727s, 1.293776063s, 1.299123084s, 1.477491533s, 1.482836702s, 1.661338576s, 1.66669756s, 1.8437274s, 1.849069588s, 2.026424817s, 2.03179706s, 2.211217282s, 2.216632562s, 2.395078269s, 2.400452012s, 2.579726513s, 2.583364058s]
+pool-owner-budget round=2 beside=Forming offered=28 first=196.558958ms lane_wait=2.396053357s drained=2.592612315s formed=1 form_times=[5.87030402s] hashes=0 latencies=[196.558958ms, 201.973164ms, 379.225163ms, 384.739442ms, 563.107419ms, 568.547643ms, 745.445161ms, 750.852144ms, 928.841603ms, 934.36303ms, 1.115475517s, 1.120934796s, 1.299141513s, 1.304676571s, 1.482928621s, 1.488455363s, 1.666372174s, 1.673026801s, 1.849463838s, 1.856104892s, 2.032739354s, 2.039244019s, 2.215942296s, 2.227038225s, 2.399127849s, 2.409492928s, 2.582825604s, 2.592612315s]
+pool-owner-budget round=2 beside=Mining offered=28 first=1.454719543s lane_wait=5.417038816s drained=6.871758359s formed=0 form_times=[] hashes=10 latencies=[1.454719543s, 1.455706095s, 2.784826463s, 2.961811375s, 2.995176772s, 3.174189289s, 3.359198454s, 3.533433614s, 3.715214159s, 3.892223663s, 4.066959693s, 4.250249473s, 4.345218659s, 4.521242795s, 4.699605368s, 4.879181919s, 5.060093669s, 5.23917374s, 5.423222017s, 5.602184013s, 5.782648709s, 5.803086089s, 5.982663713s, 6.160585694s, 6.339246673s, 6.515396548s, 6.693265566s, 6.871758359s]
+pool-owner-budget round=3 beside=Nothing offered=28 first=193.646615ms lane_wait=2.384480731s drained=2.578127346s formed=0 form_times=[] hashes=0 latencies=[193.646615ms, 199.012376ms, 376.999669ms, 382.425189ms, 559.864521ms, 565.21369ms, 741.931968ms, 747.28484ms, 925.050875ms, 930.403247ms, 1.107257562s, 1.113141488s, 1.28992047s, 1.295274416s, 1.472759895s, 1.478116749s, 1.655661858s, 1.66187232s, 1.837877489s, 1.843265046s, 2.021126858s, 2.026480489s, 2.205340667s, 2.210699965s, 2.389125107s, 2.394482368s, 2.573250843s, 2.578127346s]
+pool-owner-budget round=3 beside=Forming offered=28 first=196.249152ms lane_wait=2.399086027s drained=2.595335179s formed=1 form_times=[5.867559714s] hashes=0 latencies=[196.249152ms, 201.71469ms, 378.912403ms, 384.516978ms, 564.079961ms, 569.51574ms, 750.630459ms, 751.428216ms, 934.683002ms, 943.196789ms, 1.120154465s, 1.125650392s, 1.302372124s, 1.310180599s, 1.486012057s, 1.493372978s, 1.668749233s, 1.67628332s, 1.85161189s, 1.860220658s, 2.037275519s, 2.047030376s, 2.223291498s, 2.229155868s, 2.407424169s, 2.412890688s, 2.590910471s, 2.595335179s]
+pool-owner-budget round=3 beside=Mining offered=28 first=1.477679387s lane_wait=5.682070672s drained=7.159750059s formed=0 form_times=[] hashes=12 latencies=[1.477679387s, 1.483205129s, 2.86820979s, 3.024919224s, 3.20233698s, 3.384770404s, 3.561640235s, 3.73844777s, 3.92121849s, 4.097930061s, 4.275401408s, 4.411712093s, 4.589364607s, 4.767055045s, 4.944344282s, 5.121197908s, 5.303764108s, 5.481232491s, 5.661764902s, 5.787524658s, 5.964829949s, 6.149787677s, 6.327890836s, 6.511151866s, 6.688020603s, 6.865131412s, 7.048912255s, 7.159750059s]
+pool-owner-budget round=4 beside=Nothing offered=28 first=197.797389ms lane_wait=2.387796342s drained=2.585593731s formed=0 form_times=[] hashes=0 latencies=[197.797389ms, 198.592294ms, 383.954778ms, 389.353501ms, 568.347821ms, 573.854396ms, 751.130629ms, 756.540889ms, 932.921902ms, 938.570587ms, 1.117110779s, 1.122456114s, 1.29979392s, 1.305151328s, 1.481866414s, 1.487226378s, 1.665388311s, 1.671093237s, 1.847742453s, 1.85313388s, 2.031651627s, 2.037010924s, 2.215417486s, 2.220785227s, 2.398878382s, 2.404244124s, 2.581288282s, 2.585593731s]
+pool-owner-budget round=4 beside=Forming offered=28 first=195.28511ms lane_wait=2.392253066s drained=2.587538176s formed=1 form_times=[5.8654842s] hashes=0 latencies=[195.28511ms, 200.804943ms, 383.030207ms, 388.603596ms, 565.659877ms, 571.138137ms, 751.293685ms, 756.755796ms, 933.766689ms, 939.296448ms, 1.115864045s, 1.122593319s, 1.298089512s, 1.305743931s, 1.482207788s, 1.488457637s, 1.664764494s, 1.670981232s, 1.848501233s, 1.856571095s, 2.032043048s, 2.039777577s, 2.215077363s, 2.222378469s, 2.398215252s, 2.404769767s, 2.581085827s, 2.587538176s]
+pool-owner-budget round=4 beside=Mining offered=28 first=1.476918689s lane_wait=4.520832636s drained=5.997751325s formed=0 form_times=[] hashes=9 latencies=[1.476918689s, 1.49244858s, 1.667680617s, 1.84476211s, 2.022234731s, 2.20140692s, 2.378447246s, 2.558766486s, 2.738594951s, 2.863111158s, 3.027432083s, 3.210459962s, 3.388860931s, 3.573493415s, 3.755455612s, 3.932838862s, 4.111425904s, 4.289149689s, 4.416418275s, 4.593142471s, 4.775703647s, 4.954432799s, 5.131837141s, 5.316500606s, 5.495456349s, 5.676079105s, 5.819351414s, 5.997751325s]
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 424 filtered out; finished in 509.69s
+
+# --- run 2: the_relayed_lane_at_the_design_load ---
+
+running 1 test
+test pool_owner_floor_tests::the_relayed_lane_at_the_design_load ... pool-owner-floor workers=2 pipeline_busy=false offered=28 first=199.509525ms per_proof=185.395845ms lane_wait=5.011453777s drained=5.210963302s pipeline_blocks=0
+pool-owner-floor workers=2 pipeline_busy=true offered=28 first=198.54686ms per_proof=182.079228ms lane_wait=4.92068427s drained=5.11923113s pipeline_blocks=1
+pool-owner-floor workers=3 pipeline_busy=false offered=28 first=196.122202ms per_proof=5.68992ms lane_wait=2.391904069s drained=2.588026271s pipeline_blocks=0
+pool-owner-floor workers=3 pipeline_busy=true offered=28 first=196.851994ms per_proof=6.852785ms lane_wait=2.405470091s drained=2.602322085s pipeline_blocks=1
+pool-owner-floor workers=4 pipeline_busy=false offered=28 first=196.880492ms per_proof=7.970373ms lane_wait=1.667355643s drained=1.864236135s pipeline_blocks=0
+pool-owner-floor workers=4 pipeline_busy=true offered=28 first=196.712881ms per_proof=9.507162ms lane_wait=1.681047781s drained=1.877760662s pipeline_blocks=1
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 424 filtered out; finished in 363.92s
+
+# --- run 3: relay bench ---
+Gnuplot not found, using plotters backend
+Benchmarking relay_admission_verify/d1_in1_out2
+Benchmarking relay_admission_verify/d1_in1_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.4s or enable flat sampling.
+Benchmarking relay_admission_verify/d1_in1_out2: Collecting 10 samples in estimated 6.3538 s (55 iterations)
+Benchmarking relay_admission_verify/d1_in1_out2: Analyzing
+relay_admission_verify/d1_in1_out2
+                        time:   [115.69 ms 115.70 ms 115.71 ms]
+                        thrpt:  [8.6422  elem/s 8.6430  elem/s 8.6441  elem/s]
+Benchmarking relay_admission_verify/d1_in2_out2
+Benchmarking relay_admission_verify/d1_in2_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.6s or enable flat sampling.
+Benchmarking relay_admission_verify/d1_in2_out2: Collecting 10 samples in estimated 7.5609 s (55 iterations)
+Benchmarking relay_admission_verify/d1_in2_out2: Analyzing
+relay_admission_verify/d1_in2_out2
+                        time:   [137.57 ms 137.62 ms 137.70 ms]
+                        thrpt:  [14.524  elem/s 14.533  elem/s 14.538  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  1 (10.00%) low mild
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d1_in3_out2
+Benchmarking relay_admission_verify/d1_in3_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d1_in3_out2: Collecting 10 samples in estimated 5.6523 s (30 iterations)
+Benchmarking relay_admission_verify/d1_in3_out2: Analyzing
+relay_admission_verify/d1_in3_out2
+                        time:   [186.35 ms 186.40 ms 186.44 ms]
+                        thrpt:  [16.091  elem/s 16.095  elem/s 16.098  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d1_in4_out2
+Benchmarking relay_admission_verify/d1_in4_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d1_in4_out2: Collecting 10 samples in estimated 6.1447 s (30 iterations)
+Benchmarking relay_admission_verify/d1_in4_out2: Analyzing
+relay_admission_verify/d1_in4_out2
+                        time:   [204.97 ms 205.01 ms 205.06 ms]
+                        thrpt:  [19.507  elem/s 19.511  elem/s 19.515  elem/s]
+Benchmarking relay_admission_verify/d1_in5_out2
+Benchmarking relay_admission_verify/d1_in5_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d1_in5_out2: Collecting 10 samples in estimated 5.7299 s (20 iterations)
+Benchmarking relay_admission_verify/d1_in5_out2: Analyzing
+relay_admission_verify/d1_in5_out2
+                        time:   [286.41 ms 286.52 ms 286.64 ms]
+                        thrpt:  [17.443  elem/s 17.451  elem/s 17.457  elem/s]
+Benchmarking relay_admission_verify/d1_in6_out2
+Benchmarking relay_admission_verify/d1_in6_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d1_in6_out2: Collecting 10 samples in estimated 6.0900 s (20 iterations)
+Benchmarking relay_admission_verify/d1_in6_out2: Analyzing
+relay_admission_verify/d1_in6_out2
+                        time:   [304.53 ms 304.63 ms 304.75 ms]
+                        thrpt:  [19.689  elem/s 19.696  elem/s 19.702  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d1_in7_out2
+Benchmarking relay_admission_verify/d1_in7_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d1_in7_out2: Collecting 10 samples in estimated 6.4667 s (20 iterations)
+Benchmarking relay_admission_verify/d1_in7_out2: Analyzing
+relay_admission_verify/d1_in7_out2
+                        time:   [323.40 ms 323.46 ms 323.53 ms]
+                        thrpt:  [21.636  elem/s 21.641  elem/s 21.645  elem/s]
+Benchmarking relay_admission_verify/d1_in8_out2
+Benchmarking relay_admission_verify/d1_in8_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d1_in8_out2: Collecting 10 samples in estimated 6.8243 s (20 iterations)
+Benchmarking relay_admission_verify/d1_in8_out2: Analyzing
+relay_admission_verify/d1_in8_out2
+                        time:   [341.31 ms 341.53 ms 341.89 ms]
+                        thrpt:  [23.399  elem/s 23.424  elem/s 23.439  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d1_in9_out2
+Benchmarking relay_admission_verify/d1_in9_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d1_in9_out2: Collecting 10 samples in estimated 7.1833 s (20 iterations)
+Benchmarking relay_admission_verify/d1_in9_out2: Analyzing
+relay_admission_verify/d1_in9_out2
+                        time:   [359.26 ms 359.30 ms 359.33 ms]
+                        thrpt:  [25.047  elem/s 25.049  elem/s 25.052  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) low mild
+Benchmarking relay_admission_verify/d1_in10_out2
+Benchmarking relay_admission_verify/d1_in10_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.1s.
+Benchmarking relay_admission_verify/d1_in10_out2: Collecting 10 samples in estimated 5.0817 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in10_out2: Analyzing
+relay_admission_verify/d1_in10_out2
+                        time:   [508.12 ms 509.04 ms 509.97 ms]
+                        thrpt:  [19.609  elem/s 19.645  elem/s 19.680  elem/s]
+Benchmarking relay_admission_verify/d1_in11_out2
+Benchmarking relay_admission_verify/d1_in11_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.3s.
+Benchmarking relay_admission_verify/d1_in11_out2: Collecting 10 samples in estimated 5.2651 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in11_out2: Analyzing
+relay_admission_verify/d1_in11_out2
+                        time:   [526.65 ms 526.84 ms 527.03 ms]
+                        thrpt:  [20.872  elem/s 20.879  elem/s 20.887  elem/s]
+Benchmarking relay_admission_verify/d1_in12_out2
+Benchmarking relay_admission_verify/d1_in12_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.5s.
+Benchmarking relay_admission_verify/d1_in12_out2: Collecting 10 samples in estimated 5.4502 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in12_out2: Analyzing
+relay_admission_verify/d1_in12_out2
+                        time:   [542.92 ms 546.77 ms 552.09 ms]
+                        thrpt:  [21.736  elem/s 21.947  elem/s 22.103  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  2 (20.00%) high severe
+Benchmarking relay_admission_verify/d1_in13_out2
+Benchmarking relay_admission_verify/d1_in13_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.6s.
+Benchmarking relay_admission_verify/d1_in13_out2: Collecting 10 samples in estimated 5.6036 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in13_out2: Analyzing
+relay_admission_verify/d1_in13_out2
+                        time:   [560.67 ms 560.86 ms 561.02 ms]
+                        thrpt:  [23.172  elem/s 23.179  elem/s 23.186  elem/s]
+Benchmarking relay_admission_verify/d1_in14_out2
+Benchmarking relay_admission_verify/d1_in14_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.8s.
+Benchmarking relay_admission_verify/d1_in14_out2: Collecting 10 samples in estimated 5.7941 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in14_out2: Analyzing
+relay_admission_verify/d1_in14_out2
+                        time:   [579.24 ms 579.45 ms 579.64 ms]
+                        thrpt:  [24.153  elem/s 24.161  elem/s 24.169  elem/s]
+Benchmarking relay_admission_verify/d1_in15_out2
+Benchmarking relay_admission_verify/d1_in15_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.0s.
+Benchmarking relay_admission_verify/d1_in15_out2: Collecting 10 samples in estimated 5.9647 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in15_out2: Analyzing
+relay_admission_verify/d1_in15_out2
+                        time:   [596.44 ms 596.59 ms 596.74 ms]
+                        thrpt:  [25.137  elem/s 25.143  elem/s 25.149  elem/s]
+Benchmarking relay_admission_verify/d1_in16_out2
+Benchmarking relay_admission_verify/d1_in16_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.1s.
+Benchmarking relay_admission_verify/d1_in16_out2: Collecting 10 samples in estimated 6.1486 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in16_out2: Analyzing
+relay_admission_verify/d1_in16_out2
+                        time:   [614.79 ms 615.14 ms 615.64 ms]
+                        thrpt:  [25.989  elem/s 26.010  elem/s 26.025  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  1 (10.00%) low mild
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d1_in17_out2
+Benchmarking relay_admission_verify/d1_in17_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.3s.
+Benchmarking relay_admission_verify/d1_in17_out2: Collecting 10 samples in estimated 6.3368 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in17_out2: Analyzing
+relay_admission_verify/d1_in17_out2
+                        time:   [633.26 ms 633.47 ms 633.68 ms]
+                        thrpt:  [26.827  elem/s 26.836  elem/s 26.845  elem/s]
+Benchmarking relay_admission_verify/d1_in18_out2
+Benchmarking relay_admission_verify/d1_in18_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.5s.
+Benchmarking relay_admission_verify/d1_in18_out2: Collecting 10 samples in estimated 6.5242 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in18_out2: Analyzing
+relay_admission_verify/d1_in18_out2
+                        time:   [652.40 ms 652.63 ms 652.85 ms]
+                        thrpt:  [27.571  elem/s 27.581  elem/s 27.590  elem/s]
+Benchmarking relay_admission_verify/d1_in19_out2
+Benchmarking relay_admission_verify/d1_in19_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 9.3s.
+Benchmarking relay_admission_verify/d1_in19_out2: Collecting 10 samples in estimated 9.3098 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in19_out2: Analyzing
+relay_admission_verify/d1_in19_out2
+                        time:   [930.88 ms 931.17 ms 931.43 ms]
+                        thrpt:  [20.399  elem/s 20.405  elem/s 20.411  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) low mild
+Benchmarking relay_admission_verify/d1_in20_out2
+Benchmarking relay_admission_verify/d1_in20_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 9.5s.
+Benchmarking relay_admission_verify/d1_in20_out2: Collecting 10 samples in estimated 9.4680 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in20_out2: Analyzing
+relay_admission_verify/d1_in20_out2
+                        time:   [946.54 ms 947.00 ms 947.45 ms]
+                        thrpt:  [21.109  elem/s 21.119  elem/s 21.130  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  1 (10.00%) low mild
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d1_in21_out2
+Benchmarking relay_admission_verify/d1_in21_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 9.6s.
+Benchmarking relay_admission_verify/d1_in21_out2: Collecting 10 samples in estimated 9.6328 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in21_out2: Analyzing
+relay_admission_verify/d1_in21_out2
+                        time:   [962.29 ms 962.51 ms 962.84 ms]
+                        thrpt:  [21.811  elem/s 21.818  elem/s 21.823  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d1_in22_out2
+Benchmarking relay_admission_verify/d1_in22_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 9.9s.
+Benchmarking relay_admission_verify/d1_in22_out2: Collecting 10 samples in estimated 9.9068 s (10 iterations)
+Benchmarking relay_admission_verify/d1_in22_out2: Analyzing
+relay_admission_verify/d1_in22_out2
+                        time:   [983.86 ms 984.81 ms 986.32 ms]
+                        thrpt:  [22.305  elem/s 22.339  elem/s 22.361  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d2_in1_out2
+Benchmarking relay_admission_verify/d2_in1_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.7s or enable flat sampling.
+Benchmarking relay_admission_verify/d2_in1_out2: Collecting 10 samples in estimated 6.6802 s (55 iterations)
+Benchmarking relay_admission_verify/d2_in1_out2: Analyzing
+relay_admission_verify/d2_in1_out2
+                        time:   [121.59 ms 121.61 ms 121.62 ms]
+                        thrpt:  [8.2224  elem/s 8.2233  elem/s 8.2246  elem/s]
+Benchmarking relay_admission_verify/d2_in2_out2
+Benchmarking relay_admission_verify/d2_in2_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 8.1s or enable flat sampling.
+Benchmarking relay_admission_verify/d2_in2_out2: Collecting 10 samples in estimated 8.1028 s (55 iterations)
+Benchmarking relay_admission_verify/d2_in2_out2: Analyzing
+relay_admission_verify/d2_in2_out2
+                        time:   [147.51 ms 147.53 ms 147.56 ms]
+                        thrpt:  [13.554  elem/s 13.556  elem/s 13.558  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  1 (10.00%) low mild
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d2_in3_out2
+Benchmarking relay_admission_verify/d2_in3_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2_in3_out2: Collecting 10 samples in estimated 6.0106 s (30 iterations)
+Benchmarking relay_admission_verify/d2_in3_out2: Analyzing
+relay_admission_verify/d2_in3_out2
+                        time:   [200.34 ms 200.43 ms 200.55 ms]
+                        thrpt:  [14.959  elem/s 14.968  elem/s 14.974  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d2_in4_out2
+Benchmarking relay_admission_verify/d2_in4_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2_in4_out2: Collecting 10 samples in estimated 6.6938 s (30 iterations)
+Benchmarking relay_admission_verify/d2_in4_out2: Analyzing
+relay_admission_verify/d2_in4_out2
+                        time:   [223.32 ms 223.35 ms 223.38 ms]
+                        thrpt:  [17.906  elem/s 17.909  elem/s 17.912  elem/s]
+Benchmarking relay_admission_verify/d2_in5_out2
+Benchmarking relay_admission_verify/d2_in5_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2_in5_out2: Collecting 10 samples in estimated 6.6204 s (20 iterations)
+Benchmarking relay_admission_verify/d2_in5_out2: Analyzing
+relay_admission_verify/d2_in5_out2
+                        time:   [331.20 ms 331.30 ms 331.44 ms]
+                        thrpt:  [15.086  elem/s 15.092  elem/s 15.097  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d2_in6_out2
+Benchmarking relay_admission_verify/d2_in6_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2_in6_out2: Collecting 10 samples in estimated 7.0432 s (20 iterations)
+Benchmarking relay_admission_verify/d2_in6_out2: Analyzing
+relay_admission_verify/d2_in6_out2
+                        time:   [352.44 ms 352.57 ms 352.72 ms]
+                        thrpt:  [17.011  elem/s 17.018  elem/s 17.024  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d2_in7_out2
+Benchmarking relay_admission_verify/d2_in7_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2_in7_out2: Collecting 10 samples in estimated 7.4700 s (20 iterations)
+Benchmarking relay_admission_verify/d2_in7_out2: Analyzing
+relay_admission_verify/d2_in7_out2
+                        time:   [373.77 ms 373.92 ms 374.08 ms]
+                        thrpt:  [18.712  elem/s 18.721  elem/s 18.728  elem/s]
+Benchmarking relay_admission_verify/d2_in8_out2
+Benchmarking relay_admission_verify/d2_in8_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2_in8_out2: Collecting 10 samples in estimated 7.8980 s (20 iterations)
+Benchmarking relay_admission_verify/d2_in8_out2: Analyzing
+relay_admission_verify/d2_in8_out2
+                        time:   [394.96 ms 395.08 ms 395.19 ms]
+                        thrpt:  [20.243  elem/s 20.249  elem/s 20.255  elem/s]
+Benchmarking relay_admission_verify/d2_in9_out2
+Benchmarking relay_admission_verify/d2_in9_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2_in9_out2: Collecting 10 samples in estimated 9.1682 s (20 iterations)
+Benchmarking relay_admission_verify/d2_in9_out2: Analyzing
+relay_admission_verify/d2_in9_out2
+                        time:   [458.83 ms 458.95 ms 459.13 ms]
+                        thrpt:  [19.602  elem/s 19.610  elem/s 19.615  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d2_in10_out2
+Benchmarking relay_admission_verify/d2_in10_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.1s.
+Benchmarking relay_admission_verify/d2_in10_out2: Collecting 10 samples in estimated 6.1063 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in10_out2: Analyzing
+relay_admission_verify/d2_in10_out2
+                        time:   [611.24 ms 611.38 ms 611.56 ms]
+                        thrpt:  [16.352  elem/s 16.356  elem/s 16.360  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d2_in11_out2
+Benchmarking relay_admission_verify/d2_in11_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.3s.
+Benchmarking relay_admission_verify/d2_in11_out2: Collecting 10 samples in estimated 6.3221 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in11_out2: Analyzing
+relay_admission_verify/d2_in11_out2
+                        time:   [632.65 ms 632.91 ms 633.10 ms]
+                        thrpt:  [17.375  elem/s 17.380  elem/s 17.387  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) low severe
+Benchmarking relay_admission_verify/d2_in12_out2
+Benchmarking relay_admission_verify/d2_in12_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.5s.
+Benchmarking relay_admission_verify/d2_in12_out2: Collecting 10 samples in estimated 6.5208 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in12_out2: Analyzing
+relay_admission_verify/d2_in12_out2
+                        time:   [652.52 ms 652.73 ms 652.95 ms]
+                        thrpt:  [18.378  elem/s 18.384  elem/s 18.390  elem/s]
+Benchmarking relay_admission_verify/d2_in13_out2
+Benchmarking relay_admission_verify/d2_in13_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.7s.
+Benchmarking relay_admission_verify/d2_in13_out2: Collecting 10 samples in estimated 6.7437 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in13_out2: Analyzing
+relay_admission_verify/d2_in13_out2
+                        time:   [674.63 ms 674.88 ms 675.09 ms]
+                        thrpt:  [19.257  elem/s 19.263  elem/s 19.270  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) low mild
+Benchmarking relay_admission_verify/d2_in14_out2
+Benchmarking relay_admission_verify/d2_in14_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.0s.
+Benchmarking relay_admission_verify/d2_in14_out2: Collecting 10 samples in estimated 6.9624 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in14_out2: Analyzing
+relay_admission_verify/d2_in14_out2
+                        time:   [696.21 ms 696.47 ms 696.74 ms]
+                        thrpt:  [20.094  elem/s 20.101  elem/s 20.109  elem/s]
+Benchmarking relay_admission_verify/d2_in15_out2
+Benchmarking relay_admission_verify/d2_in15_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.3s.
+Benchmarking relay_admission_verify/d2_in15_out2: Collecting 10 samples in estimated 7.2503 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in15_out2: Analyzing
+relay_admission_verify/d2_in15_out2
+                        time:   [716.51 ms 716.69 ms 716.89 ms]
+                        thrpt:  [20.924  elem/s 20.930  elem/s 20.935  elem/s]
+Benchmarking relay_admission_verify/d2_in16_out2
+Benchmarking relay_admission_verify/d2_in16_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.4s.
+Benchmarking relay_admission_verify/d2_in16_out2: Collecting 10 samples in estimated 7.3724 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in16_out2: Analyzing
+relay_admission_verify/d2_in16_out2
+                        time:   [737.35 ms 737.62 ms 737.91 ms]
+                        thrpt:  [21.683  elem/s 21.691  elem/s 21.699  elem/s]
+Benchmarking relay_admission_verify/d2_in17_out2
+Benchmarking relay_admission_verify/d2_in17_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 8.5s.
+Benchmarking relay_admission_verify/d2_in17_out2: Collecting 10 samples in estimated 8.5042 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in17_out2: Analyzing
+relay_admission_verify/d2_in17_out2
+                        time:   [851.24 ms 851.68 ms 852.12 ms]
+                        thrpt:  [19.950  elem/s 19.961  elem/s 19.971  elem/s]
+Benchmarking relay_admission_verify/d2_in18_out2
+Benchmarking relay_admission_verify/d2_in18_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 8.7s.
+Benchmarking relay_admission_verify/d2_in18_out2: Collecting 10 samples in estimated 8.6957 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in18_out2: Analyzing
+relay_admission_verify/d2_in18_out2
+                        time:   [870.01 ms 870.30 ms 870.57 ms]
+                        thrpt:  [20.676  elem/s 20.683  elem/s 20.689  elem/s]
+Benchmarking relay_admission_verify/d2_in19_out2
+Benchmarking relay_admission_verify/d2_in19_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.8s.
+Benchmarking relay_admission_verify/d2_in19_out2: Collecting 10 samples in estimated 11.767 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in19_out2: Analyzing
+relay_admission_verify/d2_in19_out2
+                        time:   [1.1616 s 1.1621 s 1.1626 s]
+                        thrpt:  [16.342  elem/s 16.349  elem/s 16.357  elem/s]
+Benchmarking relay_admission_verify/d2_in20_out2
+Benchmarking relay_admission_verify/d2_in20_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.8s.
+Benchmarking relay_admission_verify/d2_in20_out2: Collecting 10 samples in estimated 11.811 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in20_out2: Analyzing
+relay_admission_verify/d2_in20_out2
+                        time:   [1.1808 s 1.1815 s 1.1823 s]
+                        thrpt:  [16.917  elem/s 16.928  elem/s 16.938  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d2_in21_out2
+Benchmarking relay_admission_verify/d2_in21_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 12.0s.
+Benchmarking relay_admission_verify/d2_in21_out2: Collecting 10 samples in estimated 12.021 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in21_out2: Analyzing
+relay_admission_verify/d2_in21_out2
+                        time:   [1.2034 s 1.2039 s 1.2043 s]
+                        thrpt:  [17.437  elem/s 17.444  elem/s 17.451  elem/s]
+Benchmarking relay_admission_verify/d2_in22_out2
+Benchmarking relay_admission_verify/d2_in22_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 12.3s.
+Benchmarking relay_admission_verify/d2_in22_out2: Collecting 10 samples in estimated 12.266 s (10 iterations)
+Benchmarking relay_admission_verify/d2_in22_out2: Analyzing
+relay_admission_verify/d2_in22_out2
+                        time:   [1.2262 s 1.2267 s 1.2272 s]
+                        thrpt:  [17.927  elem/s 17.935  elem/s 17.942  elem/s]
+Benchmarking relay_admission_verify/d2spread_in1_out2
+Benchmarking relay_admission_verify/d2spread_in1_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.7s or enable flat sampling.
+Benchmarking relay_admission_verify/d2spread_in1_out2: Collecting 10 samples in estimated 6.6829 s (55 iterations)
+Benchmarking relay_admission_verify/d2spread_in1_out2: Analyzing
+relay_admission_verify/d2spread_in1_out2
+                        time:   [121.72 ms 122.73 ms 124.41 ms]
+                        thrpt:  [8.0377  elem/s 8.1480  elem/s 8.2157  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d2spread_in2_out2
+Benchmarking relay_admission_verify/d2spread_in2_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 8.1s or enable flat sampling.
+Benchmarking relay_admission_verify/d2spread_in2_out2: Collecting 10 samples in estimated 8.1280 s (55 iterations)
+Benchmarking relay_admission_verify/d2spread_in2_out2: Analyzing
+relay_admission_verify/d2spread_in2_out2
+                        time:   [147.93 ms 147.93 ms 147.95 ms]
+                        thrpt:  [13.519  elem/s 13.519  elem/s 13.520  elem/s]
+Benchmarking relay_admission_verify/d2spread_in3_out2
+Benchmarking relay_admission_verify/d2spread_in3_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2spread_in3_out2: Collecting 10 samples in estimated 6.0170 s (30 iterations)
+Benchmarking relay_admission_verify/d2spread_in3_out2: Analyzing
+relay_admission_verify/d2spread_in3_out2
+                        time:   [200.70 ms 200.73 ms 200.75 ms]
+                        thrpt:  [14.944  elem/s 14.946  elem/s 14.948  elem/s]
+Benchmarking relay_admission_verify/d2spread_in4_out2
+Benchmarking relay_admission_verify/d2spread_in4_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2spread_in4_out2: Collecting 10 samples in estimated 6.7030 s (30 iterations)
+Benchmarking relay_admission_verify/d2spread_in4_out2: Analyzing
+relay_admission_verify/d2spread_in4_out2
+                        time:   [223.55 ms 223.57 ms 223.60 ms]
+                        thrpt:  [17.889  elem/s 17.891  elem/s 17.893  elem/s]
+Benchmarking relay_admission_verify/d2spread_in5_out2
+Benchmarking relay_admission_verify/d2spread_in5_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2spread_in5_out2: Collecting 10 samples in estimated 6.6312 s (20 iterations)
+Benchmarking relay_admission_verify/d2spread_in5_out2: Analyzing
+relay_admission_verify/d2spread_in5_out2
+                        time:   [331.65 ms 331.71 ms 331.78 ms]
+                        thrpt:  [15.070  elem/s 15.073  elem/s 15.076  elem/s]
+Benchmarking relay_admission_verify/d2spread_in6_out2
+Benchmarking relay_admission_verify/d2spread_in6_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2spread_in6_out2: Collecting 10 samples in estimated 7.0555 s (20 iterations)
+Benchmarking relay_admission_verify/d2spread_in6_out2: Analyzing
+relay_admission_verify/d2spread_in6_out2
+                        time:   [352.84 ms 352.93 ms 353.03 ms]
+                        thrpt:  [16.996  elem/s 17.001  elem/s 17.005  elem/s]
+Benchmarking relay_admission_verify/d2spread_in7_out2
+Benchmarking relay_admission_verify/d2spread_in7_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2spread_in7_out2: Collecting 10 samples in estimated 7.4778 s (20 iterations)
+Benchmarking relay_admission_verify/d2spread_in7_out2: Analyzing
+relay_admission_verify/d2spread_in7_out2
+                        time:   [374.20 ms 374.26 ms 374.31 ms]
+                        thrpt:  [18.701  elem/s 18.704  elem/s 18.707  elem/s]
+Benchmarking relay_admission_verify/d2spread_in8_out2
+Benchmarking relay_admission_verify/d2spread_in8_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2spread_in8_out2: Collecting 10 samples in estimated 7.9099 s (20 iterations)
+Benchmarking relay_admission_verify/d2spread_in8_out2: Analyzing
+relay_admission_verify/d2spread_in8_out2
+                        time:   [395.69 ms 395.80 ms 395.90 ms]
+                        thrpt:  [20.207  elem/s 20.212  elem/s 20.218  elem/s]
+Benchmarking relay_admission_verify/d2spread_in9_out2
+Benchmarking relay_admission_verify/d2spread_in9_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d2spread_in9_out2: Collecting 10 samples in estimated 9.1499 s (20 iterations)
+Benchmarking relay_admission_verify/d2spread_in9_out2: Analyzing
+relay_admission_verify/d2spread_in9_out2
+                        time:   [457.87 ms 457.97 ms 458.06 ms]
+                        thrpt:  [19.648  elem/s 19.652  elem/s 19.656  elem/s]
+Benchmarking relay_admission_verify/d2spread_in10_out2
+Benchmarking relay_admission_verify/d2spread_in10_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.1s.
+Benchmarking relay_admission_verify/d2spread_in10_out2: Collecting 10 samples in estimated 6.1197 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in10_out2: Analyzing
+relay_admission_verify/d2spread_in10_out2
+                        time:   [612.52 ms 612.68 ms 612.84 ms]
+                        thrpt:  [16.318  elem/s 16.322  elem/s 16.326  elem/s]
+Benchmarking relay_admission_verify/d2spread_in11_out2
+Benchmarking relay_admission_verify/d2spread_in11_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.3s.
+Benchmarking relay_admission_verify/d2spread_in11_out2: Collecting 10 samples in estimated 6.3325 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in11_out2: Analyzing
+relay_admission_verify/d2spread_in11_out2
+                        time:   [633.44 ms 633.63 ms 633.88 ms]
+                        thrpt:  [17.353  elem/s 17.360  elem/s 17.365  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d2spread_in12_out2
+Benchmarking relay_admission_verify/d2spread_in12_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.5s.
+Benchmarking relay_admission_verify/d2spread_in12_out2: Collecting 10 samples in estimated 6.5409 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in12_out2: Analyzing
+relay_admission_verify/d2spread_in12_out2
+                        time:   [654.74 ms 654.92 ms 655.12 ms]
+                        thrpt:  [18.317  elem/s 18.323  elem/s 18.328  elem/s]
+Benchmarking relay_admission_verify/d2spread_in13_out2
+Benchmarking relay_admission_verify/d2spread_in13_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.7s.
+Benchmarking relay_admission_verify/d2spread_in13_out2: Collecting 10 samples in estimated 6.7440 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in13_out2: Analyzing
+relay_admission_verify/d2spread_in13_out2
+                        time:   [674.51 ms 674.80 ms 675.07 ms]
+                        thrpt:  [19.257  elem/s 19.265  elem/s 19.273  elem/s]
+Benchmarking relay_admission_verify/d2spread_in14_out2
+Benchmarking relay_admission_verify/d2spread_in14_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.0s.
+Benchmarking relay_admission_verify/d2spread_in14_out2: Collecting 10 samples in estimated 6.9641 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in14_out2: Analyzing
+relay_admission_verify/d2spread_in14_out2
+                        time:   [696.04 ms 696.33 ms 696.66 ms]
+                        thrpt:  [20.096  elem/s 20.105  elem/s 20.114  elem/s]
+Benchmarking relay_admission_verify/d2spread_in15_out2
+Benchmarking relay_admission_verify/d2spread_in15_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.2s.
+Benchmarking relay_admission_verify/d2spread_in15_out2: Collecting 10 samples in estimated 7.1736 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in15_out2: Analyzing
+relay_admission_verify/d2spread_in15_out2
+                        time:   [717.22 ms 717.60 ms 717.96 ms]
+                        thrpt:  [20.892  elem/s 20.903  elem/s 20.914  elem/s]
+Benchmarking relay_admission_verify/d2spread_in16_out2
+Benchmarking relay_admission_verify/d2spread_in16_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.4s.
+Benchmarking relay_admission_verify/d2spread_in16_out2: Collecting 10 samples in estimated 7.3886 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in16_out2: Analyzing
+relay_admission_verify/d2spread_in16_out2
+                        time:   [738.55 ms 738.86 ms 739.25 ms]
+                        thrpt:  [21.643  elem/s 21.655  elem/s 21.664  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d2spread_in17_out2
+Benchmarking relay_admission_verify/d2spread_in17_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 8.5s.
+Benchmarking relay_admission_verify/d2spread_in17_out2: Collecting 10 samples in estimated 8.4941 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in17_out2: Analyzing
+relay_admission_verify/d2spread_in17_out2
+                        time:   [849.76 ms 850.07 ms 850.41 ms]
+                        thrpt:  [19.990  elem/s 19.998  elem/s 20.006  elem/s]
+Benchmarking relay_admission_verify/d2spread_in18_out2
+Benchmarking relay_admission_verify/d2spread_in18_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 8.7s.
+Benchmarking relay_admission_verify/d2spread_in18_out2: Collecting 10 samples in estimated 8.7070 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in18_out2: Analyzing
+relay_admission_verify/d2spread_in18_out2
+                        time:   [870.96 ms 871.19 ms 871.44 ms]
+                        thrpt:  [20.655  elem/s 20.661  elem/s 20.667  elem/s]
+Benchmarking relay_admission_verify/d2spread_in19_out2
+Benchmarking relay_admission_verify/d2spread_in19_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.6s.
+Benchmarking relay_admission_verify/d2spread_in19_out2: Collecting 10 samples in estimated 11.598 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in19_out2: Analyzing
+relay_admission_verify/d2spread_in19_out2
+                        time:   [1.1596 s 1.1600 s 1.1603 s]
+                        thrpt:  [16.375  elem/s 16.380  elem/s 16.384  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  1 (10.00%) low mild
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d2spread_in20_out2
+Benchmarking relay_admission_verify/d2spread_in20_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.8s.
+Benchmarking relay_admission_verify/d2spread_in20_out2: Collecting 10 samples in estimated 11.800 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in20_out2: Analyzing
+relay_admission_verify/d2spread_in20_out2
+                        time:   [1.1810 s 1.1813 s 1.1817 s]
+                        thrpt:  [16.925  elem/s 16.930  elem/s 16.935  elem/s]
+Benchmarking relay_admission_verify/d2spread_in21_out2
+Benchmarking relay_admission_verify/d2spread_in21_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 12.1s.
+Benchmarking relay_admission_verify/d2spread_in21_out2: Collecting 10 samples in estimated 12.050 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in21_out2: Analyzing
+relay_admission_verify/d2spread_in21_out2
+                        time:   [1.2046 s 1.2051 s 1.2055 s]
+                        thrpt:  [17.420  elem/s 17.426  elem/s 17.434  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) low mild
+Benchmarking relay_admission_verify/d2spread_in22_out2
+Benchmarking relay_admission_verify/d2spread_in22_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 12.3s.
+Benchmarking relay_admission_verify/d2spread_in22_out2: Collecting 10 samples in estimated 12.271 s (10 iterations)
+Benchmarking relay_admission_verify/d2spread_in22_out2: Analyzing
+relay_admission_verify/d2spread_in22_out2
+                        time:   [1.2283 s 1.2287 s 1.2291 s]
+                        thrpt:  [17.900  elem/s 17.906  elem/s 17.911  elem/s]
+Found 3 outliers among 10 measurements (30.00%)
+  2 (20.00%) low severe
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d3proj_in1_out2
+Benchmarking relay_admission_verify/d3proj_in1_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.9s or enable flat sampling.
+Benchmarking relay_admission_verify/d3proj_in1_out2: Collecting 10 samples in estimated 6.8792 s (55 iterations)
+Benchmarking relay_admission_verify/d3proj_in1_out2: Analyzing
+relay_admission_verify/d3proj_in1_out2
+                        time:   [125.18 ms 125.21 ms 125.23 ms]
+                        thrpt:  [7.9850  elem/s 7.9865  elem/s 7.9887  elem/s]
+Benchmarking relay_admission_verify/d3proj_in2_out2
+Benchmarking relay_admission_verify/d3proj_in2_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d3proj_in2_out2: Collecting 10 samples in estimated 5.4969 s (30 iterations)
+Benchmarking relay_admission_verify/d3proj_in2_out2: Analyzing
+relay_admission_verify/d3proj_in2_out2
+                        time:   [183.39 ms 183.42 ms 183.44 ms]
+                        thrpt:  [10.903  elem/s 10.904  elem/s 10.905  elem/s]
+Benchmarking relay_admission_verify/d3proj_in3_out2
+Benchmarking relay_admission_verify/d3proj_in3_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d3proj_in3_out2: Collecting 10 samples in estimated 6.2744 s (30 iterations)
+Benchmarking relay_admission_verify/d3proj_in3_out2: Analyzing
+relay_admission_verify/d3proj_in3_out2
+                        time:   [209.26 ms 209.29 ms 209.32 ms]
+                        thrpt:  [14.332  elem/s 14.334  elem/s 14.336  elem/s]
+Benchmarking relay_admission_verify/d3proj_in4_out2
+Benchmarking relay_admission_verify/d3proj_in4_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d3proj_in4_out2: Collecting 10 samples in estimated 5.9687 s (20 iterations)
+Benchmarking relay_admission_verify/d3proj_in4_out2: Analyzing
+relay_admission_verify/d3proj_in4_out2
+                        time:   [298.62 ms 298.72 ms 298.83 ms]
+                        thrpt:  [13.385  elem/s 13.391  elem/s 13.395  elem/s]
+Benchmarking relay_admission_verify/d3proj_in5_out2
+Benchmarking relay_admission_verify/d3proj_in5_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d3proj_in5_out2: Collecting 10 samples in estimated 6.9115 s (20 iterations)
+Benchmarking relay_admission_verify/d3proj_in5_out2: Analyzing
+relay_admission_verify/d3proj_in5_out2
+                        time:   [345.92 ms 346.01 ms 346.09 ms]
+                        thrpt:  [14.447  elem/s 14.451  elem/s 14.454  elem/s]
+Benchmarking relay_admission_verify/d3proj_in6_out2
+Benchmarking relay_admission_verify/d3proj_in6_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d3proj_in6_out2: Collecting 10 samples in estimated 7.4028 s (20 iterations)
+Benchmarking relay_admission_verify/d3proj_in6_out2: Analyzing
+relay_admission_verify/d3proj_in6_out2
+                        time:   [370.49 ms 370.70 ms 370.92 ms]
+                        thrpt:  [16.176  elem/s 16.186  elem/s 16.195  elem/s]
+Benchmarking relay_admission_verify/d3proj_in7_out2
+Benchmarking relay_admission_verify/d3proj_in7_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.3s.
+Benchmarking relay_admission_verify/d3proj_in7_out2: Collecting 10 samples in estimated 5.2847 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in7_out2: Analyzing
+relay_admission_verify/d3proj_in7_out2
+                        time:   [528.41 ms 528.59 ms 528.78 ms]
+                        thrpt:  [13.238  elem/s 13.243  elem/s 13.247  elem/s]
+Benchmarking relay_admission_verify/d3proj_in8_out2
+Benchmarking relay_admission_verify/d3proj_in8_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.5s.
+Benchmarking relay_admission_verify/d3proj_in8_out2: Collecting 10 samples in estimated 5.5092 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in8_out2: Analyzing
+relay_admission_verify/d3proj_in8_out2
+                        time:   [551.71 ms 551.78 ms 551.86 ms]
+                        thrpt:  [14.496  elem/s 14.498  elem/s 14.500  elem/s]
+Benchmarking relay_admission_verify/d3proj_in9_out2
+Benchmarking relay_admission_verify/d3proj_in9_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.2s.
+Benchmarking relay_admission_verify/d3proj_in9_out2: Collecting 10 samples in estimated 6.1650 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in9_out2: Analyzing
+relay_admission_verify/d3proj_in9_out2
+                        time:   [617.17 ms 617.29 ms 617.41 ms]
+                        thrpt:  [14.577  elem/s 14.580  elem/s 14.583  elem/s]
+Benchmarking relay_admission_verify/d3proj_in10_out2
+Benchmarking relay_admission_verify/d3proj_in10_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.4s.
+Benchmarking relay_admission_verify/d3proj_in10_out2: Collecting 10 samples in estimated 6.4074 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in10_out2: Analyzing
+relay_admission_verify/d3proj_in10_out2
+                        time:   [641.14 ms 641.24 ms 641.35 ms]
+                        thrpt:  [15.592  elem/s 15.595  elem/s 15.597  elem/s]
+Benchmarking relay_admission_verify/d3proj_in11_out2
+Benchmarking relay_admission_verify/d3proj_in11_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.6s.
+Benchmarking relay_admission_verify/d3proj_in11_out2: Collecting 10 samples in estimated 6.6278 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in11_out2: Analyzing
+relay_admission_verify/d3proj_in11_out2
+                        time:   [663.12 ms 663.25 ms 663.40 ms]
+                        thrpt:  [16.581  elem/s 16.585  elem/s 16.588  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d3proj_in12_out2
+Benchmarking relay_admission_verify/d3proj_in12_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.9s.
+Benchmarking relay_admission_verify/d3proj_in12_out2: Collecting 10 samples in estimated 6.8744 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in12_out2: Analyzing
+relay_admission_verify/d3proj_in12_out2
+                        time:   [687.85 ms 688.00 ms 688.18 ms]
+                        thrpt:  [17.437  elem/s 17.442  elem/s 17.446  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d3proj_in13_out2
+Benchmarking relay_admission_verify/d3proj_in13_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 9.8s.
+Benchmarking relay_admission_verify/d3proj_in13_out2: Collecting 10 samples in estimated 9.8296 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in13_out2: Analyzing
+relay_admission_verify/d3proj_in13_out2
+                        time:   [982.51 ms 983.01 ms 983.47 ms]
+                        thrpt:  [13.218  elem/s 13.225  elem/s 13.231  elem/s]
+Benchmarking relay_admission_verify/d3proj_in14_out2
+Benchmarking relay_admission_verify/d3proj_in14_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 10.1s.
+Benchmarking relay_admission_verify/d3proj_in14_out2: Collecting 10 samples in estimated 10.056 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in14_out2: Analyzing
+relay_admission_verify/d3proj_in14_out2
+                        time:   [1.0060 s 1.0064 s 1.0068 s]
+                        thrpt:  [13.906  elem/s 13.911  elem/s 13.916  elem/s]
+Benchmarking relay_admission_verify/d3proj_in15_out2
+Benchmarking relay_admission_verify/d3proj_in15_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 10.3s.
+Benchmarking relay_admission_verify/d3proj_in15_out2: Collecting 10 samples in estimated 10.308 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in15_out2: Analyzing
+relay_admission_verify/d3proj_in15_out2
+                        time:   [1.0306 s 1.0310 s 1.0313 s]
+                        thrpt:  [14.545  elem/s 14.550  elem/s 14.554  elem/s]
+Benchmarking relay_admission_verify/d3proj_in16_out2
+Benchmarking relay_admission_verify/d3proj_in16_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 10.5s.
+Benchmarking relay_admission_verify/d3proj_in16_out2: Collecting 10 samples in estimated 10.540 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in16_out2: Analyzing
+relay_admission_verify/d3proj_in16_out2
+                        time:   [1.0550 s 1.0553 s 1.0555 s]
+                        thrpt:  [15.158  elem/s 15.162  elem/s 15.166  elem/s]
+Benchmarking relay_admission_verify/d3proj_in17_out2
+Benchmarking relay_admission_verify/d3proj_in17_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.7s.
+Benchmarking relay_admission_verify/d3proj_in17_out2: Collecting 10 samples in estimated 11.662 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in17_out2: Analyzing
+relay_admission_verify/d3proj_in17_out2
+                        time:   [1.1676 s 1.1682 s 1.1689 s]
+                        thrpt:  [14.543  elem/s 14.553  elem/s 14.560  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d3proj_in18_out2
+Benchmarking relay_admission_verify/d3proj_in18_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.9s.
+Benchmarking relay_admission_verify/d3proj_in18_out2: Collecting 10 samples in estimated 11.893 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in18_out2: Analyzing
+relay_admission_verify/d3proj_in18_out2
+                        time:   [1.1909 s 1.1913 s 1.1917 s]
+                        thrpt:  [15.105  elem/s 15.109  elem/s 15.114  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) low mild
+Benchmarking relay_admission_verify/d3proj_in19_out2
+Benchmarking relay_admission_verify/d3proj_in19_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 12.1s.
+Benchmarking relay_admission_verify/d3proj_in19_out2: Collecting 10 samples in estimated 12.144 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in19_out2: Analyzing
+relay_admission_verify/d3proj_in19_out2
+                        time:   [1.2153 s 1.2155 s 1.2159 s]
+                        thrpt:  [15.627  elem/s 15.631  elem/s 15.635  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  1 (10.00%) low mild
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d3proj_in20_out2
+Benchmarking relay_admission_verify/d3proj_in20_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 12.4s.
+Benchmarking relay_admission_verify/d3proj_in20_out2: Collecting 10 samples in estimated 12.400 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in20_out2: Analyzing
+relay_admission_verify/d3proj_in20_out2
+                        time:   [1.2392 s 1.2397 s 1.2400 s]
+                        thrpt:  [16.129  elem/s 16.134  elem/s 16.139  elem/s]
+Benchmarking relay_admission_verify/d3proj_in21_out2
+Benchmarking relay_admission_verify/d3proj_in21_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 12.6s.
+Benchmarking relay_admission_verify/d3proj_in21_out2: Collecting 10 samples in estimated 12.630 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in21_out2: Analyzing
+relay_admission_verify/d3proj_in21_out2
+                        time:   [1.2631 s 1.2637 s 1.2644 s]
+                        thrpt:  [16.609  elem/s 16.617  elem/s 16.625  elem/s]
+Benchmarking relay_admission_verify/d3proj_in22_out2
+Benchmarking relay_admission_verify/d3proj_in22_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 12.9s.
+Benchmarking relay_admission_verify/d3proj_in22_out2: Collecting 10 samples in estimated 12.882 s (10 iterations)
+Benchmarking relay_admission_verify/d3proj_in22_out2: Analyzing
+relay_admission_verify/d3proj_in22_out2
+                        time:   [1.2871 s 1.2876 s 1.2882 s]
+                        thrpt:  [17.078  elem/s 17.086  elem/s 17.092  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d4proj_in1_out2
+Benchmarking relay_admission_verify/d4proj_in1_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.1s or enable flat sampling.
+Benchmarking relay_admission_verify/d4proj_in1_out2: Collecting 10 samples in estimated 7.1435 s (55 iterations)
+Benchmarking relay_admission_verify/d4proj_in1_out2: Analyzing
+relay_admission_verify/d4proj_in1_out2
+                        time:   [129.96 ms 129.99 ms 130.01 ms]
+                        thrpt:  [7.6919  elem/s 7.6932  elem/s 7.6946  elem/s]
+Benchmarking relay_admission_verify/d4proj_in2_out2
+Benchmarking relay_admission_verify/d4proj_in2_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d4proj_in2_out2: Collecting 10 samples in estimated 5.7557 s (30 iterations)
+Benchmarking relay_admission_verify/d4proj_in2_out2: Analyzing
+relay_admission_verify/d4proj_in2_out2
+                        time:   [192.10 ms 192.14 ms 192.19 ms]
+                        thrpt:  [10.406  elem/s 10.409  elem/s 10.411  elem/s]
+Benchmarking relay_admission_verify/d4proj_in3_out2
+Benchmarking relay_admission_verify/d4proj_in3_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d4proj_in3_out2: Collecting 10 samples in estimated 7.2719 s (30 iterations)
+Benchmarking relay_admission_verify/d4proj_in3_out2: Analyzing
+relay_admission_verify/d4proj_in3_out2
+                        time:   [242.63 ms 242.65 ms 242.67 ms]
+                        thrpt:  [12.362  elem/s 12.364  elem/s 12.365  elem/s]
+Benchmarking relay_admission_verify/d4proj_in4_out2
+Benchmarking relay_admission_verify/d4proj_in4_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d4proj_in4_out2: Collecting 10 samples in estimated 6.6548 s (20 iterations)
+Benchmarking relay_admission_verify/d4proj_in4_out2: Analyzing
+relay_admission_verify/d4proj_in4_out2
+                        time:   [332.95 ms 333.00 ms 333.05 ms]
+                        thrpt:  [12.010  elem/s 12.012  elem/s 12.014  elem/s]
+Benchmarking relay_admission_verify/d4proj_in5_out2
+Benchmarking relay_admission_verify/d4proj_in5_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d4proj_in5_out2: Collecting 10 samples in estimated 8.0236 s (20 iterations)
+Benchmarking relay_admission_verify/d4proj_in5_out2: Analyzing
+relay_admission_verify/d4proj_in5_out2
+                        time:   [401.65 ms 401.77 ms 401.90 ms]
+                        thrpt:  [12.441  elem/s 12.445  elem/s 12.449  elem/s]
+Benchmarking relay_admission_verify/d4proj_in6_out2
+Benchmarking relay_admission_verify/d4proj_in6_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d4proj_in6_out2: Collecting 10 samples in estimated 8.5373 s (20 iterations)
+Benchmarking relay_admission_verify/d4proj_in6_out2: Analyzing
+relay_admission_verify/d4proj_in6_out2
+                        time:   [427.33 ms 427.43 ms 427.53 ms]
+                        thrpt:  [14.034  elem/s 14.037  elem/s 14.041  elem/s]
+Benchmarking relay_admission_verify/d4proj_in7_out2
+Benchmarking relay_admission_verify/d4proj_in7_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.9s.
+Benchmarking relay_admission_verify/d4proj_in7_out2: Collecting 10 samples in estimated 5.8899 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in7_out2: Analyzing
+relay_admission_verify/d4proj_in7_out2
+                        time:   [589.23 ms 589.41 ms 589.54 ms]
+                        thrpt:  [11.874  elem/s 11.876  elem/s 11.880  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) low severe
+Benchmarking relay_admission_verify/d4proj_in8_out2
+Benchmarking relay_admission_verify/d4proj_in8_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.1s.
+Benchmarking relay_admission_verify/d4proj_in8_out2: Collecting 10 samples in estimated 6.1427 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in8_out2: Analyzing
+relay_admission_verify/d4proj_in8_out2
+                        time:   [614.96 ms 615.08 ms 615.20 ms]
+                        thrpt:  [13.004  elem/s 13.006  elem/s 13.009  elem/s]
+Benchmarking relay_admission_verify/d4proj_in9_out2
+Benchmarking relay_admission_verify/d4proj_in9_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.3s.
+Benchmarking relay_admission_verify/d4proj_in9_out2: Collecting 10 samples in estimated 7.2945 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in9_out2: Analyzing
+relay_admission_verify/d4proj_in9_out2
+                        time:   [729.73 ms 730.01 ms 730.36 ms]
+                        thrpt:  [12.323  elem/s 12.329  elem/s 12.333  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d4proj_in10_out2
+Benchmarking relay_admission_verify/d4proj_in10_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.6s.
+Benchmarking relay_admission_verify/d4proj_in10_out2: Collecting 10 samples in estimated 7.5644 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in10_out2: Analyzing
+relay_admission_verify/d4proj_in10_out2
+                        time:   [756.56 ms 756.69 ms 756.85 ms]
+                        thrpt:  [13.213  elem/s 13.216  elem/s 13.218  elem/s]
+Found 3 outliers among 10 measurements (30.00%)
+  1 (10.00%) low mild
+  1 (10.00%) high mild
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d4proj_in11_out2
+Benchmarking relay_admission_verify/d4proj_in11_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.8s.
+Benchmarking relay_admission_verify/d4proj_in11_out2: Collecting 10 samples in estimated 7.8224 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in11_out2: Analyzing
+relay_admission_verify/d4proj_in11_out2
+                        time:   [783.31 ms 783.65 ms 784.05 ms]
+                        thrpt:  [14.030  elem/s 14.037  elem/s 14.043  elem/s]
+Found 3 outliers among 10 measurements (30.00%)
+  1 (10.00%) low mild
+  2 (20.00%) high severe
+Benchmarking relay_admission_verify/d4proj_in12_out2
+Benchmarking relay_admission_verify/d4proj_in12_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 8.1s.
+Benchmarking relay_admission_verify/d4proj_in12_out2: Collecting 10 samples in estimated 8.1103 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in12_out2: Analyzing
+relay_admission_verify/d4proj_in12_out2
+                        time:   [811.42 ms 811.71 ms 812.03 ms]
+                        thrpt:  [14.778  elem/s 14.784  elem/s 14.789  elem/s]
+Benchmarking relay_admission_verify/d4proj_in13_out2
+Benchmarking relay_admission_verify/d4proj_in13_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.1s.
+Benchmarking relay_admission_verify/d4proj_in13_out2: Collecting 10 samples in estimated 11.131 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in13_out2: Analyzing
+relay_admission_verify/d4proj_in13_out2
+                        time:   [1.1140 s 1.1142 s 1.1143 s]
+                        thrpt:  [11.666  elem/s 11.668  elem/s 11.670  elem/s]
+Benchmarking relay_admission_verify/d4proj_in14_out2
+Benchmarking relay_admission_verify/d4proj_in14_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.4s.
+Benchmarking relay_admission_verify/d4proj_in14_out2: Collecting 10 samples in estimated 11.421 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in14_out2: Analyzing
+relay_admission_verify/d4proj_in14_out2
+                        time:   [1.1431 s 1.1433 s 1.1436 s]
+                        thrpt:  [12.242  elem/s 12.245  elem/s 12.247  elem/s]
+Benchmarking relay_admission_verify/d4proj_in15_out2
+Benchmarking relay_admission_verify/d4proj_in15_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.7s.
+Benchmarking relay_admission_verify/d4proj_in15_out2: Collecting 10 samples in estimated 11.682 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in15_out2: Analyzing
+relay_admission_verify/d4proj_in15_out2
+                        time:   [1.1687 s 1.1691 s 1.1695 s]
+                        thrpt:  [12.826  elem/s 12.830  elem/s 12.834  elem/s]
+Benchmarking relay_admission_verify/d4proj_in16_out2
+Benchmarking relay_admission_verify/d4proj_in16_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 12.0s.
+Benchmarking relay_admission_verify/d4proj_in16_out2: Collecting 10 samples in estimated 11.966 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in16_out2: Analyzing
+relay_admission_verify/d4proj_in16_out2
+                        time:   [1.1960 s 1.1965 s 1.1972 s]
+                        thrpt:  [13.364  elem/s 13.372  elem/s 13.377  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d4proj_in17_out2
+Benchmarking relay_admission_verify/d4proj_in17_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 14.1s.
+Benchmarking relay_admission_verify/d4proj_in17_out2: Collecting 10 samples in estimated 14.063 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in17_out2: Analyzing
+relay_admission_verify/d4proj_in17_out2
+                        time:   [1.4070 s 1.4077 s 1.4085 s]
+                        thrpt:  [12.069  elem/s 12.076  elem/s 12.082  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d4proj_in18_out2
+Benchmarking relay_admission_verify/d4proj_in18_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 14.4s.
+Benchmarking relay_admission_verify/d4proj_in18_out2: Collecting 10 samples in estimated 14.381 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in18_out2: Analyzing
+relay_admission_verify/d4proj_in18_out2
+                        time:   [1.4373 s 1.4381 s 1.4390 s]
+                        thrpt:  [12.509  elem/s 12.517  elem/s 12.524  elem/s]
+Benchmarking relay_admission_verify/d4proj_in19_out2
+Benchmarking relay_admission_verify/d4proj_in19_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 14.7s.
+Benchmarking relay_admission_verify/d4proj_in19_out2: Collecting 10 samples in estimated 14.656 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in19_out2: Analyzing
+relay_admission_verify/d4proj_in19_out2
+                        time:   [1.4669 s 1.4674 s 1.4679 s]
+                        thrpt:  [12.944  elem/s 12.948  elem/s 12.953  elem/s]
+Benchmarking relay_admission_verify/d4proj_in20_out2
+Benchmarking relay_admission_verify/d4proj_in20_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 14.9s.
+Benchmarking relay_admission_verify/d4proj_in20_out2: Collecting 10 samples in estimated 14.936 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in20_out2: Analyzing
+relay_admission_verify/d4proj_in20_out2
+                        time:   [1.4934 s 1.4942 s 1.4948 s]
+                        thrpt:  [13.380  elem/s 13.385  elem/s 13.392  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) low mild
+Benchmarking relay_admission_verify/d4proj_in21_out2
+Benchmarking relay_admission_verify/d4proj_in21_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 15.2s.
+Benchmarking relay_admission_verify/d4proj_in21_out2: Collecting 10 samples in estimated 15.228 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in21_out2: Analyzing
+relay_admission_verify/d4proj_in21_out2
+                        time:   [1.5247 s 1.5252 s 1.5256 s]
+                        thrpt:  [13.765  elem/s 13.769  elem/s 13.773  elem/s]
+Benchmarking relay_admission_verify/d4proj_in22_out2
+Benchmarking relay_admission_verify/d4proj_in22_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 15.5s.
+Benchmarking relay_admission_verify/d4proj_in22_out2: Collecting 10 samples in estimated 15.513 s (10 iterations)
+Benchmarking relay_admission_verify/d4proj_in22_out2: Analyzing
+relay_admission_verify/d4proj_in22_out2
+                        time:   [1.5527 s 1.5535 s 1.5542 s]
+                        thrpt:  [14.155  elem/s 14.162  elem/s 14.169  elem/s]
+Benchmarking relay_admission_verify/d5proj_in1_out2
+Benchmarking relay_admission_verify/d5proj_in1_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.3s or enable flat sampling.
+Benchmarking relay_admission_verify/d5proj_in1_out2: Collecting 10 samples in estimated 7.2675 s (55 iterations)
+Benchmarking relay_admission_verify/d5proj_in1_out2: Analyzing
+relay_admission_verify/d5proj_in1_out2
+                        time:   [132.27 ms 132.29 ms 132.32 ms]
+                        thrpt:  [7.5573  elem/s 7.5589  elem/s 7.5605  elem/s]
+Benchmarking relay_admission_verify/d5proj_in2_out2
+Benchmarking relay_admission_verify/d5proj_in2_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d5proj_in2_out2: Collecting 10 samples in estimated 5.9084 s (30 iterations)
+Benchmarking relay_admission_verify/d5proj_in2_out2: Analyzing
+relay_admission_verify/d5proj_in2_out2
+                        time:   [197.09 ms 197.12 ms 197.15 ms]
+                        thrpt:  [10.144  elem/s 10.146  elem/s 10.148  elem/s]
+Benchmarking relay_admission_verify/d5proj_in3_out2
+Benchmarking relay_admission_verify/d5proj_in3_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d5proj_in3_out2: Collecting 10 samples in estimated 6.2877 s (20 iterations)
+Benchmarking relay_admission_verify/d5proj_in3_out2: Analyzing
+relay_admission_verify/d5proj_in3_out2
+                        time:   [314.52 ms 314.61 ms 314.68 ms]
+                        thrpt:  [9.5334  elem/s 9.5358  elem/s 9.5382  elem/s]
+Benchmarking relay_admission_verify/d5proj_in4_out2
+Benchmarking relay_admission_verify/d5proj_in4_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d5proj_in4_out2: Collecting 10 samples in estimated 6.8778 s (20 iterations)
+Benchmarking relay_admission_verify/d5proj_in4_out2: Analyzing
+relay_admission_verify/d5proj_in4_out2
+                        time:   [343.95 ms 344.05 ms 344.15 ms]
+                        thrpt:  [11.623  elem/s 11.626  elem/s 11.630  elem/s]
+Benchmarking relay_admission_verify/d5proj_in5_out2
+Benchmarking relay_admission_verify/d5proj_in5_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.5s.
+Benchmarking relay_admission_verify/d5proj_in5_out2: Collecting 10 samples in estimated 5.5028 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in5_out2: Analyzing
+relay_admission_verify/d5proj_in5_out2
+                        time:   [551.12 ms 556.02 ms 561.55 ms]
+                        thrpt:  [8.9039  elem/s 8.9925  elem/s 9.0724  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d5proj_in6_out2
+Benchmarking relay_admission_verify/d5proj_in6_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.8s.
+Benchmarking relay_admission_verify/d5proj_in6_out2: Collecting 10 samples in estimated 5.8012 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in6_out2: Analyzing
+relay_admission_verify/d5proj_in6_out2
+                        time:   [580.50 ms 580.64 ms 580.77 ms]
+                        thrpt:  [10.331  elem/s 10.333  elem/s 10.336  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  1 (10.00%) low mild
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d5proj_in7_out2
+Benchmarking relay_admission_verify/d5proj_in7_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.1s.
+Benchmarking relay_admission_verify/d5proj_in7_out2: Collecting 10 samples in estimated 6.0819 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in7_out2: Analyzing
+relay_admission_verify/d5proj_in7_out2
+                        time:   [608.45 ms 608.56 ms 608.69 ms]
+                        thrpt:  [11.500  elem/s 11.502  elem/s 11.505  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d5proj_in8_out2
+Benchmarking relay_admission_verify/d5proj_in8_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.4s.
+Benchmarking relay_admission_verify/d5proj_in8_out2: Collecting 10 samples in estimated 6.3727 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in8_out2: Analyzing
+relay_admission_verify/d5proj_in8_out2
+                        time:   [637.08 ms 637.22 ms 637.37 ms]
+                        thrpt:  [12.552  elem/s 12.554  elem/s 12.557  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d5proj_in9_out2
+Benchmarking relay_admission_verify/d5proj_in9_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.6s.
+Benchmarking relay_admission_verify/d5proj_in9_out2: Collecting 10 samples in estimated 7.5566 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in9_out2: Analyzing
+relay_admission_verify/d5proj_in9_out2
+                        time:   [755.86 ms 756.05 ms 756.25 ms]
+                        thrpt:  [11.901  elem/s 11.904  elem/s 11.907  elem/s]
+Benchmarking relay_admission_verify/d5proj_in10_out2
+Benchmarking relay_admission_verify/d5proj_in10_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 10.6s.
+Benchmarking relay_admission_verify/d5proj_in10_out2: Collecting 10 samples in estimated 10.610 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in10_out2: Analyzing
+relay_admission_verify/d5proj_in10_out2
+                        time:   [1.0614 s 1.0616 s 1.0619 s]
+                        thrpt:  [9.4175  elem/s 9.4195  elem/s 9.4217  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) low mild
+Benchmarking relay_admission_verify/d5proj_in11_out2
+Benchmarking relay_admission_verify/d5proj_in11_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 10.9s.
+Benchmarking relay_admission_verify/d5proj_in11_out2: Collecting 10 samples in estimated 10.915 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in11_out2: Analyzing
+relay_admission_verify/d5proj_in11_out2
+                        time:   [1.0919 s 1.0922 s 1.0924 s]
+                        thrpt:  [10.070  elem/s 10.072  elem/s 10.074  elem/s]
+Benchmarking relay_admission_verify/d5proj_in12_out2
+Benchmarking relay_admission_verify/d5proj_in12_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.2s.
+Benchmarking relay_admission_verify/d5proj_in12_out2: Collecting 10 samples in estimated 11.203 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in12_out2: Analyzing
+relay_admission_verify/d5proj_in12_out2
+                        time:   [1.1201 s 1.1204 s 1.1207 s]
+                        thrpt:  [10.707  elem/s 10.710  elem/s 10.713  elem/s]
+Benchmarking relay_admission_verify/d5proj_in13_out2
+Benchmarking relay_admission_verify/d5proj_in13_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.5s.
+Benchmarking relay_admission_verify/d5proj_in13_out2: Collecting 10 samples in estimated 11.504 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in13_out2: Analyzing
+relay_admission_verify/d5proj_in13_out2
+                        time:   [1.1514 s 1.1517 s 1.1521 s]
+                        thrpt:  [11.284  elem/s 11.287  elem/s 11.291  elem/s]
+Benchmarking relay_admission_verify/d5proj_in14_out2
+Benchmarking relay_admission_verify/d5proj_in14_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.8s.
+Benchmarking relay_admission_verify/d5proj_in14_out2: Collecting 10 samples in estimated 11.802 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in14_out2: Analyzing
+relay_admission_verify/d5proj_in14_out2
+                        time:   [1.1807 s 1.1811 s 1.1814 s]
+                        thrpt:  [11.850  elem/s 11.854  elem/s 11.858  elem/s]
+Benchmarking relay_admission_verify/d5proj_in15_out2
+Benchmarking relay_admission_verify/d5proj_in15_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 12.1s.
+Benchmarking relay_admission_verify/d5proj_in15_out2: Collecting 10 samples in estimated 12.123 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in15_out2: Analyzing
+relay_admission_verify/d5proj_in15_out2
+                        time:   [1.2132 s 1.2136 s 1.2140 s]
+                        thrpt:  [12.356  elem/s 12.360  elem/s 12.364  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  1 (10.00%) low mild
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d5proj_in16_out2
+Benchmarking relay_admission_verify/d5proj_in16_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 12.4s.
+Benchmarking relay_admission_verify/d5proj_in16_out2: Collecting 10 samples in estimated 12.434 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in16_out2: Analyzing
+relay_admission_verify/d5proj_in16_out2
+                        time:   [1.2419 s 1.2424 s 1.2429 s]
+                        thrpt:  [12.873  elem/s 12.878  elem/s 12.884  elem/s]
+Benchmarking relay_admission_verify/d5proj_in17_out2
+Benchmarking relay_admission_verify/d5proj_in17_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 14.6s.
+Benchmarking relay_admission_verify/d5proj_in17_out2: Collecting 10 samples in estimated 14.613 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in17_out2: Analyzing
+relay_admission_verify/d5proj_in17_out2
+                        time:   [1.4613 s 1.4618 s 1.4623 s]
+                        thrpt:  [11.625  elem/s 11.630  elem/s 11.634  elem/s]
+Benchmarking relay_admission_verify/d5proj_in18_out2
+Benchmarking relay_admission_verify/d5proj_in18_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 14.9s.
+Benchmarking relay_admission_verify/d5proj_in18_out2: Collecting 10 samples in estimated 14.927 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in18_out2: Analyzing
+relay_admission_verify/d5proj_in18_out2
+                        time:   [1.4938 s 1.4942 s 1.4946 s]
+                        thrpt:  [12.044  elem/s 12.047  elem/s 12.050  elem/s]
+Benchmarking relay_admission_verify/d5proj_in19_out2
+Benchmarking relay_admission_verify/d5proj_in19_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 15.3s.
+Benchmarking relay_admission_verify/d5proj_in19_out2: Collecting 10 samples in estimated 15.267 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in19_out2: Analyzing
+relay_admission_verify/d5proj_in19_out2
+                        time:   [1.5283 s 1.5290 s 1.5297 s]
+                        thrpt:  [12.421  elem/s 12.427  elem/s 12.432  elem/s]
+Benchmarking relay_admission_verify/d5proj_in20_out2
+Benchmarking relay_admission_verify/d5proj_in20_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 21.3s.
+Benchmarking relay_admission_verify/d5proj_in20_out2: Collecting 10 samples in estimated 21.291 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in20_out2: Analyzing
+relay_admission_verify/d5proj_in20_out2
+                        time:   [2.1295 s 2.1305 s 2.1317 s]
+                        thrpt:  [9.3824  elem/s 9.3873  elem/s 9.3920  elem/s]
+Benchmarking relay_admission_verify/d5proj_in21_out2
+Benchmarking relay_admission_verify/d5proj_in21_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 21.6s.
+Benchmarking relay_admission_verify/d5proj_in21_out2: Collecting 10 samples in estimated 21.596 s (10 iterations)
+Benchmarking relay_admission_verify/d5proj_in21_out2: Analyzing
+relay_admission_verify/d5proj_in21_out2
+                        time:   [2.1622 s 2.1625 s 2.1629 s]
+                        thrpt:  [9.7094  elem/s 9.7108  elem/s 9.7123  elem/s]
+Benchmarking relay_admission_verify/d6proj_in1_out2
+Benchmarking relay_admission_verify/d6proj_in1_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.5s or enable flat sampling.
+Benchmarking relay_admission_verify/d6proj_in1_out2: Collecting 10 samples in estimated 7.5278 s (55 iterations)
+Benchmarking relay_admission_verify/d6proj_in1_out2: Analyzing
+relay_admission_verify/d6proj_in1_out2
+                        time:   [137.01 ms 137.03 ms 137.05 ms]
+                        thrpt:  [7.2968  elem/s 7.2977  elem/s 7.2986  elem/s]
+Benchmarking relay_admission_verify/d6proj_in2_out2
+Benchmarking relay_admission_verify/d6proj_in2_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d6proj_in2_out2: Collecting 10 samples in estimated 6.8368 s (30 iterations)
+Benchmarking relay_admission_verify/d6proj_in2_out2: Analyzing
+relay_admission_verify/d6proj_in2_out2
+                        time:   [225.81 ms 227.02 ms 229.30 ms]
+                        thrpt:  [8.7221  elem/s 8.8097  elem/s 8.8571  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  2 (20.00%) high severe
+Benchmarking relay_admission_verify/d6proj_in3_out2
+Benchmarking relay_admission_verify/d6proj_in3_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d6proj_in3_out2: Collecting 10 samples in estimated 7.2918 s (20 iterations)
+Benchmarking relay_admission_verify/d6proj_in3_out2: Analyzing
+relay_admission_verify/d6proj_in3_out2
+                        time:   [364.82 ms 365.12 ms 365.62 ms]
+                        thrpt:  [8.2053  elem/s 8.2166  elem/s 8.2233  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d6proj_in4_out2
+Benchmarking relay_admission_verify/d6proj_in4_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d6proj_in4_out2: Collecting 10 samples in estimated 7.9019 s (20 iterations)
+Benchmarking relay_admission_verify/d6proj_in4_out2: Analyzing
+relay_admission_verify/d6proj_in4_out2
+                        time:   [395.39 ms 395.53 ms 395.71 ms]
+                        thrpt:  [10.108  elem/s 10.113  elem/s 10.116  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d6proj_in5_out2
+Benchmarking relay_admission_verify/d6proj_in5_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.6s.
+Benchmarking relay_admission_verify/d6proj_in5_out2: Collecting 10 samples in estimated 5.6389 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in5_out2: Analyzing
+relay_admission_verify/d6proj_in5_out2
+                        time:   [564.14 ms 564.27 ms 564.41 ms]
+                        thrpt:  [8.8588  elem/s 8.8611  elem/s 8.8630  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d6proj_in6_out2
+Benchmarking relay_admission_verify/d6proj_in6_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 6.8s.
+Benchmarking relay_admission_verify/d6proj_in6_out2: Collecting 10 samples in estimated 6.8366 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in6_out2: Analyzing
+relay_admission_verify/d6proj_in6_out2
+                        time:   [684.20 ms 684.30 ms 684.40 ms]
+                        thrpt:  [8.7668  elem/s 8.7681  elem/s 8.7694  elem/s]
+Benchmarking relay_admission_verify/d6proj_in7_out2
+Benchmarking relay_admission_verify/d6proj_in7_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.2s.
+Benchmarking relay_admission_verify/d6proj_in7_out2: Collecting 10 samples in estimated 7.1600 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in7_out2: Analyzing
+relay_admission_verify/d6proj_in7_out2
+                        time:   [716.32 ms 716.45 ms 716.54 ms]
+                        thrpt:  [9.7692  elem/s 9.7704  elem/s 9.7722  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) low severe
+Benchmarking relay_admission_verify/d6proj_in8_out2
+Benchmarking relay_admission_verify/d6proj_in8_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.5s.
+Benchmarking relay_admission_verify/d6proj_in8_out2: Collecting 10 samples in estimated 7.4812 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in8_out2: Analyzing
+relay_admission_verify/d6proj_in8_out2
+                        time:   [747.70 ms 747.94 ms 748.17 ms]
+                        thrpt:  [10.693  elem/s 10.696  elem/s 10.699  elem/s]
+Benchmarking relay_admission_verify/d6proj_in9_out2
+Benchmarking relay_admission_verify/d6proj_in9_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.8s.
+Benchmarking relay_admission_verify/d6proj_in9_out2: Collecting 10 samples in estimated 7.8169 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in9_out2: Analyzing
+relay_admission_verify/d6proj_in9_out2
+                        time:   [782.78 ms 783.23 ms 783.82 ms]
+                        thrpt:  [11.482  elem/s 11.491  elem/s 11.498  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d6proj_in10_out2
+Benchmarking relay_admission_verify/d6proj_in10_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 10.9s.
+Benchmarking relay_admission_verify/d6proj_in10_out2: Collecting 10 samples in estimated 10.935 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in10_out2: Analyzing
+relay_admission_verify/d6proj_in10_out2
+                        time:   [1.0937 s 1.0939 s 1.0942 s]
+                        thrpt:  [9.1393  elem/s 9.1415  elem/s 9.1436  elem/s]
+Benchmarking relay_admission_verify/d6proj_in11_out2
+Benchmarking relay_admission_verify/d6proj_in11_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 13.1s.
+Benchmarking relay_admission_verify/d6proj_in11_out2: Collecting 10 samples in estimated 13.148 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in11_out2: Analyzing
+relay_admission_verify/d6proj_in11_out2
+                        time:   [1.3150 s 1.3157 s 1.3166 s]
+                        thrpt:  [8.3548  elem/s 8.3603  elem/s 8.3652  elem/s]
+Benchmarking relay_admission_verify/d6proj_in12_out2
+Benchmarking relay_admission_verify/d6proj_in12_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 13.5s.
+Benchmarking relay_admission_verify/d6proj_in12_out2: Collecting 10 samples in estimated 13.466 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in12_out2: Analyzing
+relay_admission_verify/d6proj_in12_out2
+                        time:   [1.3475 s 1.3479 s 1.3483 s]
+                        thrpt:  [8.9000  elem/s 8.9025  elem/s 8.9054  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) low mild
+Benchmarking relay_admission_verify/d6proj_in13_out2
+Benchmarking relay_admission_verify/d6proj_in13_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 13.8s.
+Benchmarking relay_admission_verify/d6proj_in13_out2: Collecting 10 samples in estimated 13.816 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in13_out2: Analyzing
+relay_admission_verify/d6proj_in13_out2
+                        time:   [1.3821 s 1.3827 s 1.3831 s]
+                        thrpt:  [9.3991  elem/s 9.4021  elem/s 9.4057  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) low mild
+Benchmarking relay_admission_verify/d6proj_in14_out2
+Benchmarking relay_admission_verify/d6proj_in14_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 14.1s.
+Benchmarking relay_admission_verify/d6proj_in14_out2: Collecting 10 samples in estimated 14.143 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in14_out2: Analyzing
+relay_admission_verify/d6proj_in14_out2
+                        time:   [1.4158 s 1.4161 s 1.4163 s]
+                        thrpt:  [9.8848  elem/s 9.8866  elem/s 9.8883  elem/s]
+Found 3 outliers among 10 measurements (30.00%)
+  1 (10.00%) low mild
+  2 (20.00%) high mild
+Benchmarking relay_admission_verify/d6proj_in15_out2
+Benchmarking relay_admission_verify/d6proj_in15_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 14.5s.
+Benchmarking relay_admission_verify/d6proj_in15_out2: Collecting 10 samples in estimated 14.521 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in15_out2: Analyzing
+relay_admission_verify/d6proj_in15_out2
+                        time:   [1.4532 s 1.4536 s 1.4540 s]
+                        thrpt:  [10.316  elem/s 10.319  elem/s 10.322  elem/s]
+Benchmarking relay_admission_verify/d6proj_in16_out2
+Benchmarking relay_admission_verify/d6proj_in16_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 14.9s.
+Benchmarking relay_admission_verify/d6proj_in16_out2: Collecting 10 samples in estimated 14.862 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in16_out2: Analyzing
+relay_admission_verify/d6proj_in16_out2
+                        time:   [1.4876 s 1.4878 s 1.4881 s]
+                        thrpt:  [10.752  elem/s 10.754  elem/s 10.756  elem/s]
+Benchmarking relay_admission_verify/d6proj_in17_out2
+Benchmarking relay_admission_verify/d6proj_in17_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 15.2s.
+Benchmarking relay_admission_verify/d6proj_in17_out2: Collecting 10 samples in estimated 15.241 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in17_out2: Analyzing
+relay_admission_verify/d6proj_in17_out2
+                        time:   [1.5256 s 1.5262 s 1.5267 s]
+                        thrpt:  [11.135  elem/s 11.139  elem/s 11.143  elem/s]
+Benchmarking relay_admission_verify/d6proj_in18_out2
+Benchmarking relay_admission_verify/d6proj_in18_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 15.6s.
+Benchmarking relay_admission_verify/d6proj_in18_out2: Collecting 10 samples in estimated 15.615 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in18_out2: Analyzing
+relay_admission_verify/d6proj_in18_out2
+                        time:   [1.5624 s 1.5630 s 1.5637 s]
+                        thrpt:  [11.511  elem/s 11.516  elem/s 11.521  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  2 (20.00%) high mild
+Benchmarking relay_admission_verify/d6proj_in19_out2
+Benchmarking relay_admission_verify/d6proj_in19_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 16.0s.
+Benchmarking relay_admission_verify/d6proj_in19_out2: Collecting 10 samples in estimated 16.003 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in19_out2: Analyzing
+relay_admission_verify/d6proj_in19_out2
+                        time:   [1.6015 s 1.6023 s 1.6032 s]
+                        thrpt:  [11.852  elem/s 11.858  elem/s 11.864  elem/s]
+Found 3 outliers among 10 measurements (30.00%)
+  2 (20.00%) low mild
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d6proj_in20_out2
+Benchmarking relay_admission_verify/d6proj_in20_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 22.2s.
+Benchmarking relay_admission_verify/d6proj_in20_out2: Collecting 10 samples in estimated 22.236 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in20_out2: Analyzing
+relay_admission_verify/d6proj_in20_out2
+                        time:   [2.2248 s 2.2259 s 2.2269 s]
+                        thrpt:  [8.9812  elem/s 8.9852  elem/s 8.9894  elem/s]
+Benchmarking relay_admission_verify/d6proj_in21_out2
+Benchmarking relay_admission_verify/d6proj_in21_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 22.7s.
+Benchmarking relay_admission_verify/d6proj_in21_out2: Collecting 10 samples in estimated 22.664 s (10 iterations)
+Benchmarking relay_admission_verify/d6proj_in21_out2: Analyzing
+relay_admission_verify/d6proj_in21_out2
+                        time:   [2.2640 s 2.2649 s 2.2659 s]
+                        thrpt:  [9.2679  elem/s 9.2718  elem/s 9.2754  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d7proj_in1_out2
+Benchmarking relay_admission_verify/d7proj_in1_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 9.4s or enable flat sampling.
+Benchmarking relay_admission_verify/d7proj_in1_out2: Collecting 10 samples in estimated 9.3894 s (55 iterations)
+Benchmarking relay_admission_verify/d7proj_in1_out2: Analyzing
+relay_admission_verify/d7proj_in1_out2
+                        time:   [170.86 ms 170.88 ms 170.90 ms]
+                        thrpt:  [5.8515  elem/s 5.8521  elem/s 5.8527  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d7proj_in2_out2
+Benchmarking relay_admission_verify/d7proj_in2_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d7proj_in2_out2: Collecting 10 samples in estimated 6.0167 s (20 iterations)
+Benchmarking relay_admission_verify/d7proj_in2_out2: Analyzing
+relay_admission_verify/d7proj_in2_out2
+                        time:   [296.65 ms 296.71 ms 296.78 ms]
+                        thrpt:  [6.7391  elem/s 6.7405  elem/s 6.7420  elem/s]
+Benchmarking relay_admission_verify/d7proj_in3_out2
+Benchmarking relay_admission_verify/d7proj_in3_out2: Warming up for 3.0000 s
+Benchmarking relay_admission_verify/d7proj_in3_out2: Collecting 10 samples in estimated 7.4357 s (20 iterations)
+Benchmarking relay_admission_verify/d7proj_in3_out2: Analyzing
+relay_admission_verify/d7proj_in3_out2
+                        time:   [372.06 ms 372.17 ms 372.29 ms]
+                        thrpt:  [8.0582  elem/s 8.0609  elem/s 8.0633  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking relay_admission_verify/d7proj_in4_out2
+Benchmarking relay_admission_verify/d7proj_in4_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.4s.
+Benchmarking relay_admission_verify/d7proj_in4_out2: Collecting 10 samples in estimated 5.4297 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in4_out2: Analyzing
+relay_admission_verify/d7proj_in4_out2
+                        time:   [543.44 ms 543.53 ms 543.61 ms]
+                        thrpt:  [7.3583  elem/s 7.3593  elem/s 7.3605  elem/s]
+Benchmarking relay_admission_verify/d7proj_in5_out2
+Benchmarking relay_admission_verify/d7proj_in5_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 5.8s.
+Benchmarking relay_admission_verify/d7proj_in5_out2: Collecting 10 samples in estimated 5.7672 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in5_out2: Analyzing
+relay_admission_verify/d7proj_in5_out2
+                        time:   [576.97 ms 577.10 ms 577.23 ms]
+                        thrpt:  [8.6621  elem/s 8.6640  elem/s 8.6659  elem/s]
+Benchmarking relay_admission_verify/d7proj_in6_out2
+Benchmarking relay_admission_verify/d7proj_in6_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.0s.
+Benchmarking relay_admission_verify/d7proj_in6_out2: Collecting 10 samples in estimated 7.0080 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in6_out2: Analyzing
+relay_admission_verify/d7proj_in6_out2
+                        time:   [700.84 ms 701.03 ms 701.21 ms]
+                        thrpt:  [8.5567  elem/s 8.5588  elem/s 8.5612  elem/s]
+Benchmarking relay_admission_verify/d7proj_in7_out2
+Benchmarking relay_admission_verify/d7proj_in7_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 7.4s.
+Benchmarking relay_admission_verify/d7proj_in7_out2: Collecting 10 samples in estimated 7.3568 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in7_out2: Analyzing
+relay_admission_verify/d7proj_in7_out2
+                        time:   [736.33 ms 736.56 ms 736.81 ms]
+                        thrpt:  [9.5004  elem/s 9.5036  elem/s 9.5066  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  2 (20.00%) high mild
+Benchmarking relay_admission_verify/d7proj_in8_out2
+Benchmarking relay_admission_verify/d7proj_in8_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 10.5s.
+Benchmarking relay_admission_verify/d7proj_in8_out2: Collecting 10 samples in estimated 10.484 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in8_out2: Analyzing
+relay_admission_verify/d7proj_in8_out2
+                        time:   [1.0487 s 1.0489 s 1.0492 s]
+                        thrpt:  [7.6250  elem/s 7.6269  elem/s 7.6288  elem/s]
+Benchmarking relay_admission_verify/d7proj_in9_out2
+Benchmarking relay_admission_verify/d7proj_in9_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 10.8s.
+Benchmarking relay_admission_verify/d7proj_in9_out2: Collecting 10 samples in estimated 10.840 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in9_out2: Analyzing
+relay_admission_verify/d7proj_in9_out2
+                        time:   [1.0847 s 1.0849 s 1.0851 s]
+                        thrpt:  [8.2945  elem/s 8.2960  elem/s 8.2976  elem/s]
+Benchmarking relay_admission_verify/d7proj_in10_out2
+Benchmarking relay_admission_verify/d7proj_in10_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 11.2s.
+Benchmarking relay_admission_verify/d7proj_in10_out2: Collecting 10 samples in estimated 11.207 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in10_out2: Analyzing
+relay_admission_verify/d7proj_in10_out2
+                        time:   [1.1210 s 1.1213 s 1.1215 s]
+                        thrpt:  [8.9167  elem/s 8.9184  elem/s 8.9203  elem/s]
+Benchmarking relay_admission_verify/d7proj_in11_out2
+Benchmarking relay_admission_verify/d7proj_in11_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 13.5s.
+Benchmarking relay_admission_verify/d7proj_in11_out2: Collecting 10 samples in estimated 13.461 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in11_out2: Analyzing
+relay_admission_verify/d7proj_in11_out2
+                        time:   [1.3477 s 1.3479 s 1.3482 s]
+                        thrpt:  [8.1590  elem/s 8.1607  elem/s 8.1622  elem/s]
+Found 2 outliers among 10 measurements (20.00%)
+  2 (20.00%) high mild
+Benchmarking relay_admission_verify/d7proj_in12_out2
+Benchmarking relay_admission_verify/d7proj_in12_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 13.8s.
+Benchmarking relay_admission_verify/d7proj_in12_out2: Collecting 10 samples in estimated 13.835 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in12_out2: Analyzing
+relay_admission_verify/d7proj_in12_out2
+                        time:   [1.3844 s 1.3849 s 1.3854 s]
+                        thrpt:  [8.6619  elem/s 8.6649  elem/s 8.6680  elem/s]
+Benchmarking relay_admission_verify/d7proj_in13_out2
+Benchmarking relay_admission_verify/d7proj_in13_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 14.2s.
+Benchmarking relay_admission_verify/d7proj_in13_out2: Collecting 10 samples in estimated 14.220 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in13_out2: Analyzing
+relay_admission_verify/d7proj_in13_out2
+                        time:   [1.4237 s 1.4245 s 1.4252 s]
+                        thrpt:  [9.1213  elem/s 9.1260  elem/s 9.1308  elem/s]
+Benchmarking relay_admission_verify/d7proj_in14_out2
+Benchmarking relay_admission_verify/d7proj_in14_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 14.6s.
+Benchmarking relay_admission_verify/d7proj_in14_out2: Collecting 10 samples in estimated 14.607 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in14_out2: Analyzing
+relay_admission_verify/d7proj_in14_out2
+                        time:   [1.4615 s 1.4621 s 1.4629 s]
+                        thrpt:  [9.5701  elem/s 9.5753  elem/s 9.5792  elem/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high severe
+Benchmarking relay_admission_verify/d7proj_in15_out2
+Benchmarking relay_admission_verify/d7proj_in15_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 15.0s.
+Benchmarking relay_admission_verify/d7proj_in15_out2: Collecting 10 samples in estimated 15.044 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in15_out2: Analyzing
+relay_admission_verify/d7proj_in15_out2
+                        time:   [1.5045 s 1.5049 s 1.5053 s]
+                        thrpt:  [9.9646  elem/s 9.9672  elem/s 9.9698  elem/s]
+Benchmarking relay_admission_verify/d7proj_in16_out2
+Benchmarking relay_admission_verify/d7proj_in16_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 21.3s.
+Benchmarking relay_admission_verify/d7proj_in16_out2: Collecting 10 samples in estimated 21.264 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in16_out2: Analyzing
+relay_admission_verify/d7proj_in16_out2
+                        time:   [2.1279 s 2.1285 s 2.1292 s]
+                        thrpt:  [7.5146  elem/s 7.5170  elem/s 7.5191  elem/s]
+Benchmarking relay_admission_verify/d7proj_in17_out2
+Benchmarking relay_admission_verify/d7proj_in17_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 21.7s.
+Benchmarking relay_admission_verify/d7proj_in17_out2: Collecting 10 samples in estimated 21.654 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in17_out2: Analyzing
+relay_admission_verify/d7proj_in17_out2
+                        time:   [2.1661 s 2.1667 s 2.1673 s]
+                        thrpt:  [7.8439  elem/s 7.8459  elem/s 7.8481  elem/s]
+Benchmarking relay_admission_verify/d7proj_in18_out2
+Benchmarking relay_admission_verify/d7proj_in18_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 22.1s.
+Benchmarking relay_admission_verify/d7proj_in18_out2: Collecting 10 samples in estimated 22.125 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in18_out2: Analyzing
+relay_admission_verify/d7proj_in18_out2
+                        time:   [2.2141 s 2.2147 s 2.2153 s]
+                        thrpt:  [8.1254  elem/s 8.1275  elem/s 8.1297  elem/s]
+Benchmarking relay_admission_verify/d7proj_in19_out2
+Benchmarking relay_admission_verify/d7proj_in19_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 22.6s.
+Benchmarking relay_admission_verify/d7proj_in19_out2: Collecting 10 samples in estimated 22.568 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in19_out2: Analyzing
+relay_admission_verify/d7proj_in19_out2
+                        time:   [2.2548 s 2.2554 s 2.2561 s]
+                        thrpt:  [8.4216  elem/s 8.4241  elem/s 8.4265  elem/s]
+Benchmarking relay_admission_verify/d7proj_in20_out2
+Benchmarking relay_admission_verify/d7proj_in20_out2: Warming up for 3.0000 s
+
+Warning: Unable to complete 10 samples in 5.0s. You may wish to increase target time to 22.9s.
+Benchmarking relay_admission_verify/d7proj_in20_out2: Collecting 10 samples in estimated 22.935 s (10 iterations)
+Benchmarking relay_admission_verify/d7proj_in20_out2: Analyzing
+relay_admission_verify/d7proj_in20_out2
+                        time:   [2.2943 s 2.2958 s 2.2974 s]
+                        thrpt:  [8.7055  elem/s 8.7117  elem/s 8.7172  elem/s]
+
+# --- run 4: terms bench ---
+Gnuplot not found, using plotters backend
+Benchmarking block_connect_terms/pqc_per_input/in1_out2_w13198
+Benchmarking block_connect_terms/pqc_per_input/in1_out2_w13198: Warming up for 3.0000 s
+Benchmarking block_connect_terms/pqc_per_input/in1_out2_w13198: Collecting 10 samples in estimated 5.0511 s (4675 iterations)
+Benchmarking block_connect_terms/pqc_per_input/in1_out2_w13198: Analyzing
+block_connect_terms/pqc_per_input/in1_out2_w13198
+                        time:   [1.0344 ms 1.0346 ms 1.0349 ms]
+                        thrpt:  [12.163 MiB/s 12.166 MiB/s 12.168 MiB/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high mild
+Benchmarking block_connect_terms/bp_lone/in1_out2_w13198
+Benchmarking block_connect_terms/bp_lone/in1_out2_w13198: Warming up for 3.0000 s
+Benchmarking block_connect_terms/bp_lone/in1_out2_w13198: Collecting 10 samples in estimated 5.2075 s (275 iterations)
+Benchmarking block_connect_terms/bp_lone/in1_out2_w13198: Analyzing
+block_connect_terms/bp_lone/in1_out2_w13198
+                        time:   [18.924 ms 18.928 ms 18.934 ms]
+                        thrpt:  [680.73 KiB/s 680.93 KiB/s 681.09 KiB/s]
+Found 1 outliers among 10 measurements (10.00%)
+  1 (10.00%) high severe
+Benchmarking block_connect_terms/pqc_per_input/in22_out2_w142527
+Benchmarking block_connect_terms/pqc_per_input/in22_out2_w142527: Warming up for 3.0000 s
+Benchmarking block_connect_terms/pqc_per_input/in22_out2_w142527: Collecting 10 samples in estimated 5.0326 s (4895 iterations)
+Benchmarking block_connect_terms/pqc_per_input/in22_out2_w142527: Analyzing
+block_connect_terms/pqc_per_input/in22_out2_w142527
+                        time:   [1.0307 ms 1.0308 ms 1.0309 ms]
+                        thrpt:  [131.85 MiB/s 131.86 MiB/s 131.88 MiB/s]
+Benchmarking block_connect_terms/bp_lone/in22_out2_w142527
+Benchmarking block_connect_terms/bp_lone/in22_out2_w142527: Warming up for 3.0000 s
+Benchmarking block_connect_terms/bp_lone/in22_out2_w142527: Collecting 10 samples in estimated 5.2250 s (275 iterations)
+Benchmarking block_connect_terms/bp_lone/in22_out2_w142527: Analyzing
+block_connect_terms/bp_lone/in22_out2_w142527
+                        time:   [18.987 ms 18.988 ms 18.990 ms]
+                        thrpt:  [7.1575 MiB/s 7.1584 MiB/s 7.1589 MiB/s]
+Found 2 outliers among 10 measurements (20.00%)
+  1 (10.00%) high mild
+  1 (10.00%) high severe
+
