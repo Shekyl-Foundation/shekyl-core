@@ -50,9 +50,9 @@ const NODE_DOWN: FundingWait =
     FundingWait::Blocked(shekyl_engine_state::pending_post_block::PlanWait::NodeUnreachable);
 
 /// `F5` at `O2`: a build that failed for a reason that lifts ends the
-/// round, shows its reason, and gathers again, so the next funding is
-/// priced anew. Twice over: there is no limit. Red edit: leave the stake in
-/// `Building` on a failed build.
+/// round, gathers again and shows its reason on that gather, so the next
+/// funding is priced anew. Twice over: there is no limit. Red edit: leave
+/// the stake in `Building` on a failed build.
 #[test]
 fn a_failed_funding_build_gathers_again_at_a_new_price_and_shows_why() {
     let mut lifecycle = empty();
@@ -74,11 +74,17 @@ fn a_failed_funding_build_gathers_again_at_a_new_price_and_shows_why() {
             }),
             "the reason is shown: {effects:?}"
         );
+        let started = effects
+            .iter()
+            .position(|e| matches!(e, Effect::StartGather { opening: o, .. } if *o == opening))
+            .expect("the gather starts again");
+        let shown = effects
+            .iter()
+            .position(|e| matches!(e, Effect::GatherShows { .. }))
+            .expect("the reason is shown");
         assert!(
-            effects
-                .iter()
-                .any(|e| matches!(e, Effect::StartGather { opening: o, .. } if *o == opening)),
-            "the gather starts again: {effects:?}"
+            started < shown,
+            "the reason is shown on the running gather: {effects:?}"
         );
         assert!(!effects.iter().any(|e| matches!(e, Effect::Save { .. })));
         assert!(matches!(lifecycle.state.open, Open::Gathering(_)));

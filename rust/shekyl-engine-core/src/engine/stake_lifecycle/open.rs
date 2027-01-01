@@ -401,13 +401,14 @@ fn building(
                 FundingBuild::Failed { wait } => {
                     let stake = open.stake.clone();
                     state.open = Open::Gathering(open);
+                    // The gather starts before the reason is shown on it.
                     Step::effects(vec![
                         Effect::EndFunding { funding },
+                        Effect::StartGather { opening, stake },
                         Effect::GatherShows {
                             opening,
                             shows: GatherShows::Waiting(wait),
                         },
-                        Effect::StartGather { opening, stake },
                     ])
                 }
             }
