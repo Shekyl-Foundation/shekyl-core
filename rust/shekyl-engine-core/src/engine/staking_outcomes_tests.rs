@@ -20,7 +20,8 @@ fn in_flight(
     ledger_tip: BlockHeight,
     evidence: ScanEvidence<'_>,
 ) -> Vec<InFlightRecord> {
-    super::in_flight(block, Some(ledger_tip), evidence, None).expect("a fixture's amounts fit u64")
+    super::in_flight(block, Some(ledger_tip), evidence, None, |_| true)
+        .expect("a fixture's amounts fit u64")
 }
 
 use std::collections::BTreeSet;
@@ -103,6 +104,73 @@ enum Record {
     Claim(PendingEmissionClaim),
     Drain(PendingDrain),
     Release(PendingRelease),
+}
+
+/// A post sealed and not sent whose persona the serving lane does not
+/// confirm reads [`InFlightState::Unserved`], with its sentence; once the
+/// onion is up it reads pending again, and once sent it reads dispatched
+/// whatever the lane says. A claim or a drain does not wait on an onion,
+/// and a post whose re-sign is blocked says why it is blocked first.
+/// Red edit: drop the `Unserved` arm in `in_flight`: the first assertion
+/// reads pending with no reason.
+#[test]
+fn a_post_waiting_on_its_onion_says_so() {
+    let mut block = PendingPostBlock::empty();
+    seal(&mut block, Record::Post(post(1, &[1])));
+    seal(&mut block, Record::Claim(claim(2, &[2])));
+    seal(&mut block, Record::Drain(drain(3, &[3])));
+    let down = |block: &PendingPostBlock| {
+        super::in_flight(
+            block,
+            Some(at(5_010)),
+            ScanEvidence::unscanned(),
+            None,
+            |_| false,
+        )
+        .expect("a fixture's amounts fit u64")
+    };
+    let states: Vec<_> = down(&block).iter().map(|r| (r.kind, r.state)).collect();
+    assert_eq!(
+        states,
+        [
+            (RecordKind::Post, InFlightState::Unserved),
+            (RecordKind::Claim, InFlightState::Dispatched),
+            (RecordKind::Drain, InFlightState::Dispatched),
+        ]
+    );
+    let reason = InFlightState::Unserved
+        .reason()
+        .expect("a post waiting on its onion has a reason");
+    assert!(reason.contains("over Tor"), "{reason}");
+    assert_eq!(InFlightState::Unserved.funds_return_at(), None);
+
+    // The lane confirms the persona's onion: pending, no reason.
+    let up = super::in_flight(
+        &block,
+        Some(at(5_010)),
+        ScanEvidence::unscanned(),
+        None,
+        |slot| slot == PSlot::from_raw(1),
+    )
+    .expect("a fixture's amounts fit u64");
+    assert_eq!(up[0].state, InFlightState::Pending);
+
+    // A re-sign that is blocked says why, not the onion.
+    let mut waiting = PendingPostBlock::empty();
+    seal(&mut waiting, Record::Post(post(1, &[1])));
+    assert!(waiting.set_sign_wait(&persona(1), Some(PlanWait::NodeSyncing)));
+    assert_eq!(
+        down(&waiting)[0].state,
+        InFlightState::Planned {
+            wait: Some(PlanWait::NodeSyncing)
+        }
+    );
+
+    // Sent: dispatched, whatever the lane says now.
+    assert!(block
+        .mark_offered(RecordKind::Post, &persona(1), ChainCount::from_raw(5_011))
+        .is_some());
+    assert_eq!(down(&block)[0].state, InFlightState::Dispatched);
 }
 
 #[test]
@@ -774,7 +842,7 @@ fn an_unfunded_stake_shows_how_far_it_is() {
         admissible_from: None,
     }));
     let state = |open| {
-        let listed = super::in_flight(&block, None, ScanEvidence::unscanned(), open)
+        let listed = super::in_flight(&block, None, ScanEvidence::unscanned(), open, |_| true)
             .expect("a fixture's amounts fit u64");
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].kind, RecordKind::Post);

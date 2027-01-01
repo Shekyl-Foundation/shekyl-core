@@ -71,7 +71,9 @@ impl From<InFlightState> for StakingRecordState {
             InFlightState::Gathering { .. } => Self::Gathering,
             InFlightState::Ready { .. } => Self::Ready,
             // A plan not yet signed is `pending` (WR-Q1), as a sealed post is.
-            InFlightState::Planned { .. } | InFlightState::Pending => Self::Pending,
+            InFlightState::Planned { .. } | InFlightState::Pending | InFlightState::Unserved => {
+                Self::Pending
+            }
             InFlightState::Dispatched => Self::Dispatched,
             InFlightState::Refused { .. } => Self::Refused,
             InFlightState::Expired { .. } => Self::Expired,

@@ -555,6 +555,14 @@ mod tests {
         let planned = entry(InFlightState::Planned { wait: None });
         assert_eq!(planned["state"], "pending");
         assert_eq!(planned["funds_return_at"], Value::Null);
+        // A post waiting on its onion is pending on the wire, and says so.
+        let unserved = entry(InFlightState::Unserved);
+        assert_eq!(unserved["state"], "pending");
+        assert_eq!(unserved["funds_return_at"], Value::Null);
+        assert_eq!(
+            unserved["reason"],
+            InFlightState::Unserved.reason().expect("it has a sentence")
+        );
     }
 
     /// A read that meets a closing wallet answers that its session ended,

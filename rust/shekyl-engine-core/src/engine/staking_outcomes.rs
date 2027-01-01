@@ -26,7 +26,7 @@ use shekyl_engine_state::pending_post_block::{
 };
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::{PendingPostBlock, PendingPostState, PlanWait};
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId};
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
@@ -114,6 +114,12 @@ pub enum InFlightState {
     },
     /// Sealed, not yet sent.
     Pending,
+    /// A stake sealed at its due and not yet sent, because this wallet does
+    /// not yet serve its persona over Tor: the post names the persona to the
+    /// market, so it leaves only once the persona can be reached
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4). The wire calls it `pending`; why the
+    /// wallet cannot serve is the serving alarm's to say.
+    Unserved,
     /// Offered to the node at least once and still able to land.
     Dispatched,
     /// A daemon refused it outright and its end date has not passed. Not
@@ -162,6 +168,7 @@ impl InFlightState {
             | Self::Ready { .. }
             | Self::Planned { .. }
             | Self::Pending
+            | Self::Unserved
             | Self::Dispatched
             | Self::Held => None,
         }
@@ -209,6 +216,11 @@ impl InFlightState {
                     .to_owned(),
             ),
             Self::Planned { wait: Some(wait) } => Some(plan_wait(*wait).to_owned()),
+            Self::Unserved => Some(
+                "Your stake is due and signed. It is sent once this wallet can serve it over \
+                 Tor, and it cannot yet; the wallet's alarms say why."
+                    .to_owned(),
+            ),
             Self::Planned { wait: None }
             | Self::Pending
             | Self::Dispatched
@@ -758,7 +770,10 @@ pub(crate) struct ReservedOverflow;
 /// Every live record in `block`, judged at `ledger_tip` (the wallet ledger's
 /// synced height, inclusive; `None` before the first block is scanned)
 /// against `evidence`. `open` is how far the stake engine says an unfunded
-/// stake is; one of another persona is not read.
+/// stake is; one of another persona is not read. `onion_confirmed` is the
+/// serving lane's answer for a slot, the one the dispatch tick sends by: a
+/// post sealed and not sent whose persona it does not confirm reads
+/// [`InFlightState::Unserved`].
 ///
 /// # Errors
 ///
@@ -768,6 +783,7 @@ pub(crate) fn in_flight(
     ledger_tip: Option<BlockHeight>,
     evidence: ScanEvidence<'_>,
     open: Option<StakeProgress>,
+    onion_confirmed: impl Fn(PSlot) -> bool,
 ) -> Result<Vec<InFlightRecord>, ReservedOverflow> {
     // The stake not yet funded, then plans (not yet signed), then the sealed
     // records.
@@ -798,10 +814,22 @@ pub(crate) fn in_flight(
             reserved: reserved_amount(&plan.funding_gindexes, evidence)?,
         })
     });
+    let unserved = |record: &SealedRecord<'_>| {
+        record.kind == RecordKind::Post
+            && block
+                .posts()
+                .iter()
+                .find(|post| post.persona == *record.persona)
+                .is_some_and(|post| !onion_confirmed(post.p_slot))
+    };
     let sealed = block.sealed_records().map(|record| {
+        let state = match project(record, ledger_tip, evidence) {
+            InFlightState::Pending if unserved(&record) => InFlightState::Unserved,
+            state => state,
+        };
         Ok(InFlightRecord {
             kind: record.kind,
-            state: project(record, ledger_tip, evidence),
+            state,
             sends: match record.state {
                 PendingPostState::Pending => None,
                 PendingPostState::Dispatched { at, attempts } => Some(Sends {

@@ -74,7 +74,15 @@ impl DueBlock {
     pub(crate) fn from_fill(e: CompleteTreeFillError) -> Self {
         use super::holdings_fill::FillFailure;
         match e {
-            CompleteTreeFillError::ScanBehind { .. } => Self::Wait(PlanWait::WalletBehind),
+            CompleteTreeFillError::ScanBehind { scanned, needed } => {
+                tracing::info!(
+                    scanned = scanned.to_raw(),
+                    needed = needed.to_raw(),
+                    "staking: a stake waits for the staking scan to reach the block its shards \
+                     are judged at"
+                );
+                Self::Wait(PlanWait::WalletBehind)
+            }
             CompleteTreeFillError::Fill(f) => match f {
                 FillFailure::Handoff { refusal, .. } => Self::from_handoff(&refusal),
                 FillFailure::DaemonSyncing => Self::Wait(PlanWait::NodeSyncing),
@@ -126,7 +134,19 @@ impl DueBlock {
     /// on (`MARKET_STAKE_ENTRY.md` §3.10, SL-D11).
     pub(crate) fn from_market_fill(e: MarketFillError) -> Self {
         match e {
-            MarketFillError::ScanBehind { .. } => Self::Wait(PlanWait::WalletBehind),
+            MarketFillError::ScanBehind {
+                shard,
+                scanned,
+                needed,
+            } => {
+                tracing::info!(
+                    %shard,
+                    scanned = scanned.to_raw(),
+                    needed = needed.to_raw(),
+                    "staking: a stake waits for the staking scan to reach a named shard's close"
+                );
+                Self::Wait(PlanWait::WalletBehind)
+            }
             MarketFillError::NotFinal { .. } => Self::Wait(PlanWait::NodeMismatch),
             MarketFillError::Fill(f) => Self::from_fill(CompleteTreeFillError::Fill(f)),
         }
@@ -365,13 +385,15 @@ where
         })?;
         let filled = match &posture {
             PlannedPosture::SupportCompleteTree => {
-                Self::fill_complete_tree(self_arc.clone(), holdings.clone())
+                Self::fill_complete_tree(self_arc.clone(), holdings.clone(), tip)
                     .await
                     .map_err(DueBlock::from_fill)?
             }
-            PlannedPosture::Market { .. } => Self::fill_market(self_arc.clone(), holdings.clone())
-                .await
-                .map_err(DueBlock::from_market_fill)?,
+            PlannedPosture::Market { .. } => {
+                Self::fill_market(self_arc.clone(), holdings.clone(), tip)
+                    .await
+                    .map_err(DueBlock::from_market_fill)?
+            }
         };
 
         // The chain as it stands after the fill.

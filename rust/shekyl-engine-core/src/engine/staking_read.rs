@@ -473,6 +473,7 @@ impl<
                         ledger_tip,
                         scan.evidence(),
                         self.stake_handle().and_then(|stake| stake.stake_progress()),
+                        |slot| self.open_slots.serving.onion_confirmed(slot),
                     )
                     .map_err(|_| StakingReadError::Overflow)?,
                     staking_outcomes::outcomes(block),

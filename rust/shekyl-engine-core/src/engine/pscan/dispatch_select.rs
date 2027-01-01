@@ -52,17 +52,40 @@ pub(super) fn select_dispatch_candidate<'a>(
     held: &BTreeSet<PCanonicalId>,
     onion_confirmed: impl Fn(PSlot) -> bool,
 ) -> Option<&'a PendingBondPost> {
-    let canonical = canonical_reference(tip);
     posts
         .iter()
-        .filter(|p| p.terminal.is_none())
-        .filter(|p| can_still_land(p.reference_height, tip))
-        .filter(|p| match p.state {
-            PendingPostState::Pending => {
-                Some(p.reference_height) == canonical && is_due(p.due, tip)
-            }
-            PendingPostState::Dispatched { .. } => !held.contains(&p.persona),
-        })
+        .filter(|p| sendable(p, tip, held))
         .filter(|p| onion_confirmed(p.p_slot))
         .min_by_key(|p| (p.reference_height, p.persona))
+}
+
+/// The slots of the posts [`select_dispatch_candidate`] holds back only for
+/// their onion: each would be a candidate this tick if its persona's onion
+/// were confirmed reachable (`SINGLE_STAKE_ENTRY.md` SV-Q4).
+pub(super) fn held_for_onion(
+    posts: &[PendingBondPost],
+    tip: ChainCount,
+    held: &BTreeSet<PCanonicalId>,
+    onion_confirmed: impl Fn(PSlot) -> bool,
+) -> BTreeSet<PSlot> {
+    posts
+        .iter()
+        .filter(|p| sendable(p, tip, held))
+        .filter(|p| !onion_confirmed(p.p_slot))
+        .map(|p| p.p_slot)
+        .collect()
+}
+
+/// Whether `p` may leave this tick but for its onion: no terminal verdict,
+/// still able to land, and a first send at the canonical reference once
+/// due, or a resubmit of a persona not held.
+fn sendable(p: &PendingBondPost, tip: ChainCount, held: &BTreeSet<PCanonicalId>) -> bool {
+    p.terminal.is_none()
+        && can_still_land(p.reference_height, tip)
+        && match p.state {
+            PendingPostState::Pending => {
+                Some(p.reference_height) == canonical_reference(tip) && is_due(p.due, tip)
+            }
+            PendingPostState::Dispatched { .. } => !held.contains(&p.persona),
+        }
 }
