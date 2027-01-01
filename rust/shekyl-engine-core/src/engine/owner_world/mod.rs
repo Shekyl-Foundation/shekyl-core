@@ -10,7 +10,7 @@
 //! that reads or acts on the world runs in a task, and its answer comes back
 //! to the owner as an event. This module is that work, one file a kind:
 //!
-//! - [`reference`]: the block a proof round is anchored to (`D4`);
+//! - [`reference`](mod@reference): the block a proof round is anchored to (`D4`);
 //! - [`claim`]: a claim round (`C8`, `R1`);
 //! - [`fates`]: the fates of plans' funding sends (`D3`);
 //! - [`submit`]: a saved record's submit, and the node's answer (`N1` to
