@@ -1709,6 +1709,26 @@ test, `test_clearnet_links.py`
 red: the link read the other way, the daemon restart not read, and the
 runs split on the `start` rows.
 
+**Matched 2027-01-01, 06:20Z to 06:26Z, after this registration was
+pushed (`1fcc552af0`), the matcher at `8b2db2e7` on each host.** Each
+host's counts are in its `ruling2/clearnet_match.tsv`, by daemon run (a
+run is numbered by the daemon exits before it in the node log, so the
+numbers differ between hosts; the last two are the paced and unpaced
+halves).
+
+| host | sessions | matched | ambiguous | unmatched | clearnet cells | in matched sessions |
+|---|---:|---:|---:|---:|---:|---:|
+| `outside` | 11,654 | 11,621 | 1 | 32 | 1,591,427 | 99.96 % |
+| `inside-1` | 2,944 | 2,842 | 5 | 97 | 1,616,709 | 99.99 % |
+| `inside-2` | 2,954 | 2,847 | 2 | 105 | 1,626,915 | 99.98 % |
+| floor | 2,960 | 2,861 | 3 | 96 | 1,636,727 | 99.99 % |
+
+Every host is above the 95 % bar, in each half: the unmatched and
+ambiguous sessions are small ones (455 cells at most on a host, and the
+ambiguous hold 136 at most). So clearnet messages can be put on their
+links, and the reading goes on only when Rick has seen these
+definitions.
+
 **What a watcher sees, and the labels it does not.** On a matched
 clearnet link the watcher sees each packet's time, direction and payload
 bytes. It does not see the tap or the node's log; those give the labels.
