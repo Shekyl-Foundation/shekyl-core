@@ -24,8 +24,22 @@ shekyl-rpc-client = { path = "../shekyl-rpc-client" }
 # `request_archival_shard`'s wire type and refusal codes, which `get_shard_view`
 # projects and maps (shard_view.rs).
 shekyl-rpc-types = { path = "../shekyl-rpc-types" }
+# `OnionCause`: an onion alarm's cause is the object `daemon_status` carries
+# for a node's onion (`wallet_alarm.rs`). Types only; already reached through
+# shekyl-rpc-types.
+shekyl-tor-status = { path = "../shekyl-tor-status" }
 shekyl-types = { path = "../shekyl-types" }
 shekyl-units = { path = "../shekyl-units" }
+
+[dev-dependencies]
+# The `wallet_alarm` tests raise each condition through its real producer
+# (the alarm crate's raise and clear are crate-private by design), and those
+# producers take their inputs in these crates' vocabulary. The production
+# edge reaches both through shekyl-engine-core already.
+shekyl-operator-alarm = { path = "../shekyl-operator-alarm" }
+shekyl-p-host = { path = "../shekyl-p-host" }
+# The producers' tasks run on a runtime; the workspace already builds tokio.
+tokio = { version = "1", features = ["macros", "rt", "time"] }
 
 [lints]
 workspace = true
