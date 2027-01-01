@@ -76,6 +76,42 @@ pub(super) fn held_for_onion(
         .collect()
 }
 
+/// The slots of every live post whose persona's onion is not confirmed,
+/// whatever else holds it.
+pub(super) fn unserved(
+    posts: &[PendingBondPost],
+    onion_confirmed: impl Fn(PSlot) -> bool,
+) -> BTreeSet<PSlot> {
+    posts
+        .iter()
+        .filter(|p| p.terminal.is_none() && !onion_confirmed(p.p_slot))
+        .map(|p| p.p_slot)
+        .collect()
+}
+
+/// The slots whose signed post has been held for its onion and still waits
+/// on it, so the hold is logged once when it starts, not every tick it
+/// lasts.
+#[derive(Debug, Default)]
+pub(super) struct OnionHolds(BTreeSet<PSlot>);
+
+impl OnionHolds {
+    /// Note this tick's holds: `held` from [`held_for_onion`], `unserved`
+    /// from [`unserved`]. A slot leaves only once its post is gone or its
+    /// onion is up: a tick its post waits on a re-sign does not end the
+    /// hold.
+    pub(super) fn note(&mut self, held: BTreeSet<PSlot>, unserved: &BTreeSet<PSlot>) {
+        if held.difference(&self.0).next().is_some() {
+            tracing::info!(
+                "staking: a signed stake is due and is not sent until this wallet can serve \
+                 it over Tor; the wallet's alarms say why it cannot yet"
+            );
+        }
+        self.0.extend(held);
+        self.0.retain(|slot| unserved.contains(slot));
+    }
+}
+
 /// Whether `p` may leave this tick but for its onion: no terminal verdict,
 /// still able to land, and a first send at the canonical reference once
 /// due, or a resubmit of a persona not held.

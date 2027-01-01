@@ -98,7 +98,7 @@ use crate::engine::bond_assembly::{PBoundBytes, ReadSeal};
 // `pscan/pending_store.rs`; the driver is one of its writers.
 pub(crate) use super::pending_store::{PendingPostStore, PendingSealStore};
 // Selection (pure, gates 1 and 2): `pscan/dispatch_select.rs`.
-use super::dispatch_select::{held_for_onion, select_dispatch_candidate};
+use super::dispatch_select::{held_for_onion, select_dispatch_candidate, unserved, OnionHolds};
 // The plan half of the tick (BD-Q3): the signing seam, what to sign, the
 // endings decided from the scan's evidence.
 use super::plan_tick::{
@@ -281,10 +281,8 @@ pub(crate) struct DispatchDriver<S, T, G> {
     /// Funding sends offered to the daemon again this session (SV-Q2's W2
     /// resubmit): once each, so a refused send is not re-offered every tick.
     resent_this_session: BTreeSet<TxHash>,
-    /// The slots whose signed post has been held for its onion and still
-    /// waits on it, so the hold is logged once when it starts, not every
-    /// tick it lasts.
-    onion_held: BTreeSet<PSlot>,
+    /// The posts held for their onion, logged once per hold.
+    onion_held: OnionHolds,
     /// GF-7 timeline seam (hooks-spec §3/§4 discipline): production injects
     /// [`NoOpObserver`](shekyl_standoff::gf7::NoOpObserver); only the sim
     /// wires a recording observer.
@@ -315,7 +313,7 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchDriver<
             config,
             alarmed_reservations: BTreeSet::new(),
             resent_this_session: BTreeSet::new(),
-            onion_held: BTreeSet::new(),
+            onion_held: OnionHolds::default(),
             #[cfg(feature = "gf7-hooks")]
             observer: Box::new(shekyl_standoff::gf7::NoOpObserver),
             #[cfg(all(test, feature = "gf7-hooks"))]
@@ -624,16 +622,9 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
                 };
                 let covered_now = coverage == Coverage::Covered;
                 let onion_held = covered_now.then(|| {
-                    let unserved: BTreeSet<PSlot> = block
-                        .posts()
-                        .iter()
-                        .filter(|p| p.terminal.is_none() && !may_leave(p.p_slot))
-                        .map(|p| p.p_slot)
-                        .collect();
-                    (
-                        held_for_onion(block.posts(), tip, &held, may_leave),
-                        unserved,
-                    )
+                    let posts = block.posts();
+                    let waits = held_for_onion(posts, tip, &held, may_leave);
+                    (waits, unserved(posts, may_leave))
                 });
                 let candidate = covered_now
                     .then(|| select_dispatch_candidate(block.posts(), tip, &held, may_leave))
@@ -657,18 +648,8 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
             .await
             .map_err(|e| DispatchError::Store(Box::new(e)))?;
         let (marked, onion_held) = marked;
-        if let Some((onion_held, unserved)) = onion_held {
-            if onion_held.difference(&self.onion_held).next().is_some() {
-                tracing::info!(
-                    "staking: a signed stake is due and is not sent until this wallet can serve \
-                     it over Tor; the wallet's alarms say why it cannot yet"
-                );
-            }
-            // A slot leaves the set only once its post is gone or its onion
-            // is up: a tick its post waits on a re-sign is not the end of
-            // the hold.
-            self.onion_held.extend(onion_held);
-            self.onion_held.retain(|slot| unserved.contains(slot));
+        if let Some((waits, unserved)) = onion_held {
+            self.onion_held.note(waits, &unserved);
         }
 
         // -- Phase 5: the single send; an owed drain only on a tick with no post
