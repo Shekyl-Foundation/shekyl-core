@@ -569,7 +569,7 @@ impl Run {
 /// variants that withhold headers carry those headers.
 pub(crate) enum Mode {
     /// In cap. A proved header joins `T`.
-    Reachable {
+    InCap {
         /// The proof in flight, when one is.
         proof: Option<u64>,
     },
@@ -660,7 +660,7 @@ impl Run {
             mode: if past_cap {
                 Mode::PastCap
             } else {
-                Mode::Reachable { proof: None }
+                Mode::InCap { proof: None }
             },
         }
     }
@@ -675,13 +675,13 @@ impl Run {
     /// A reachable run with a proof in flight. The proof moves `H*` when it
     /// lands.
     pub(crate) fn proving_toward_star(&self) -> bool {
-        matches!(self.mode, Mode::Reachable { proof: Some(_) })
+        matches!(self.mode, Mode::InCap { proof: Some(_) })
     }
 
     /// A reachable run holding headers it is not hashing: a prefix that
     /// does not beat `H*`, kept only for its continuation.
     pub(crate) fn unhashed(&self) -> bool {
-        matches!(self.mode, Mode::Reachable { proof: None })
+        matches!(self.mode, Mode::InCap { proof: None })
             && self.chain.proven < self.chain.checked.len()
     }
 
@@ -713,7 +713,7 @@ impl Run {
     /// once they beat `H*`. A past-cap window does not join.
     pub(crate) fn joins_tree(&self, beats_star: bool) -> bool {
         match self.mode {
-            Mode::Reachable { .. } | Mode::Evidence { .. } => true,
+            Mode::InCap { .. } | Mode::Evidence { .. } => true,
             Mode::Slot { .. } | Mode::Challenging { .. } => beats_star,
             Mode::PastCap | Mode::EvidenceCandidate => false,
         }
@@ -778,7 +778,7 @@ impl Run {
     pub(crate) const fn view_mode(&self) -> crate::view::SessionMode {
         use crate::view::SessionMode;
         match self.mode {
-            Mode::Reachable { .. } => SessionMode::Reachable,
+            Mode::InCap { .. } => SessionMode::InCap,
             Mode::Slot { .. } => SessionMode::Slot,
             Mode::Challenging { .. } => SessionMode::Challenging,
             Mode::PastCap => SessionMode::PastCap,
@@ -789,7 +789,7 @@ impl Run {
 
     pub(crate) fn proof(&self) -> Option<u64> {
         match self.mode {
-            Mode::Reachable { proof }
+            Mode::InCap { proof }
             | Mode::Slot { proof, .. }
             | Mode::Challenging { proof, .. }
             | Mode::Evidence { proof } => proof,
@@ -800,7 +800,7 @@ impl Run {
     /// Arm a proof. A window that is not hashed cannot carry one.
     pub(crate) fn arm_proof(&mut self, id: u64) -> bool {
         let slot = match &mut self.mode {
-            Mode::Reachable { proof }
+            Mode::InCap { proof }
             | Mode::Slot { proof, .. }
             | Mode::Challenging { proof, .. }
             | Mode::Evidence { proof } => proof,
@@ -821,7 +821,7 @@ impl Run {
 
     fn proof_slot(&mut self) -> Option<&mut Option<u64>> {
         match &mut self.mode {
-            Mode::Reachable { proof }
+            Mode::InCap { proof }
             | Mode::Slot { proof, .. }
             | Mode::Challenging { proof, .. }
             | Mode::Evidence { proof } => Some(proof),
@@ -870,7 +870,7 @@ impl Run {
     /// The slot moved to a challenger. Keep the proof; drop withheld headers.
     pub(crate) fn release_slot(&mut self) {
         let proof = self.proof();
-        self.mode = Mode::Reachable { proof };
+        self.mode = Mode::InCap { proof };
     }
 
     /// Heavier than the local chain, and still only a window.
