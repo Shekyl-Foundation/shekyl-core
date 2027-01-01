@@ -840,22 +840,24 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         self.driver.zone_mut().set_node_sync(sync, now);
         // The turns are between the two stances. A block arriving and
         // connecting, and a run proving while behind, are unchanged.
-        match self.last_sync.stance().turn(sync.stance()) {
-            StanceTurn::Entered => {
-                if !self.refill.open() {
-                    self.refill.start();
-                    self.start_refill();
-                }
-            }
-            StanceTurn::Left => {
-                // The pool answers nothing while the node is behind: a
-                // session waiting on its batch could not read the block
-                // the node needs.
-                self.release_held();
-            }
-            StanceTurn::Unchanged => {}
-        }
+        // Permits are a property of the accepted stance, not of the edge:
+        // an unsynchronised observation drops every held permit, including
+        // one an offer kept while the watch passed through synchronised
+        // and back before this turn.
+        let turn = self.last_sync.stance().turn(sync.stance());
         self.last_sync = sync;
+        match self.last_sync.stance() {
+            SyncStance::Synchronised => match turn {
+                StanceTurn::Entered => {
+                    if !self.refill.open() {
+                        self.refill.start();
+                        self.start_refill();
+                    }
+                }
+                StanceTurn::Unchanged | StanceTurn::Left => {}
+            },
+            SyncStance::Unsynchronised => self.release_held(),
+        }
         // A turn to synchronised makes held origins due now: poll rather
         // than wait for the grid.
         self.on_wake();

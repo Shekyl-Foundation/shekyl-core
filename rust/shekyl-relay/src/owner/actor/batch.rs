@@ -113,10 +113,11 @@ impl Kind {
 
 impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     /// Hand what one notice carried to the pool. The permit stays with the
-    /// batch while the stance is [`SyncStance::Synchronised`], and comes
-    /// back at once otherwise: behind, the block the node waits for may
-    /// be this session's next frame. `Arriving` judges as usual (Rick
-    /// 2026-12-31).
+    /// batch only while the stance this task has accepted is
+    /// [`SyncStance::Synchronised`]. The live watch is not read here: a
+    /// command runs after the sync turn (`Actor::run`'s biased select),
+    /// and a watch that moves during the command is applied on the next
+    /// turn. `Arriving` is synchronised (Rick 2026-12-31).
     pub(super) fn offer(
         &mut self,
         session: &Established,
@@ -125,7 +126,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         taken: Taken,
     ) {
         let id = session.id();
-        let taken = match self.node_sync.borrow().stance() {
+        let taken = match self.last_sync.stance() {
             SyncStance::Synchronised => Some(taken),
             SyncStance::Unsynchronised => None,
         };
