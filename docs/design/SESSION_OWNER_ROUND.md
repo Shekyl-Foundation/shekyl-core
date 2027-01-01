@@ -3,7 +3,7 @@
 **Status:** RULED. Rick ruled `LO-1` (places) and `LO-2` (how a reply finds
 its asker) on 2026-12-26, then `LO-3` to `LO-9` with changes and `LO-Q1` the
 same day, read against `0ca580b220`. Each answer below states the ruling.
-Built in #2088.
+Built in #2088. **Amended 2026-12-31 (Rick, `BA-T58`):** the stem carrier is deleted, and with it the window token, the give-up, the window lane of `Took` and `SESSION_INBOX`'s two carrier slots (31 to 29); the pace is removed.
 
 **Read at:** dev `5f4c56be14`. Every `path:N` is at that commit, relative to
 `rust/` unless it names another root.
@@ -249,10 +249,10 @@ depth is counted from its own source (Rick, 2026-12-26):
 | --- | --- | --- |
 | A hand-over (notice or request) | the places owners hold | 18 |
 | An answer from an owner | the reply places owed, less the session's own answers to 1001 and 1002 | 10 |
-| A window | the session's one window token, which the relay holds | 1 |
+| A window — DELETED 2026-12-31 with the stem carrier | the session's one window token, which the relay held | 0 |
 | A lease's end | the session's one read lease | 1 |
-| A carried stem given up | one slot: it can cross with its places coming back | 1 |
-| **The inbox** | | **31** |
+| A carried stem given up — DELETED 2026-12-31 with the stem carrier | one slot: it could cross with its places coming back | 0 |
+| **The inbox** | | **29** (31 until 2026-12-31) |
 
 The figure is its own constant, `SESSION_INBOX`, summed from those sources
 and asserted at compile time. It is not tied to `SEND_ROOM`. A send that
@@ -286,7 +286,7 @@ One residue stays for package 8: the relay's port still takes the relay's
 **Changed 2026-12-27 (package 8):** both locks are gone; the session's
 task posts to the relay task and takes nothing of the relay's (#2113).
 
-### LO-5. The carrier, and a stem's verdict — **ruled, 2026-12-26**
+### LO-5. The carrier, and a stem's verdict — **ruled, 2026-12-26; the carrier half DELETED 2026-12-31 (`BA-T58`): a stem's verdict stays the session's**
 
 **A stem's verdict is the session's** (Rick, 2026-12-26). The relay never
 decides that a stem was not sent. Giving one up is a message to the
