@@ -72,7 +72,7 @@ pub(super) struct FundingInFlight {
 /// its inputs. One aborted in its submit is the send journal's, and its
 /// release finds nothing to do (`StakeServices::discard`). The send's own
 /// outcome releases what it did not send ([`Self::sent`]).
-pub(super) struct BuiltFunding {
+pub(crate) struct BuiltFunding {
     funding: PendingTx,
     services: Arc<dyn StakeServices>,
     /// Released on drop: the send is not done.

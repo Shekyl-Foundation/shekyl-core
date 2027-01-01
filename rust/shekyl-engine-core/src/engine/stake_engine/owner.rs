@@ -60,6 +60,14 @@ pub(crate) enum OwnerMsg {
         result: ProofResult,
         claim: Option<ClaimRoundRead>,
     },
+    /// The ledger owner's answer to a park, and the ask it answers: the
+    /// stake engine tags a recorded bond and wipes a retired persona's
+    /// keys before the host hears it (`D1`, `D2`).
+    Ledger {
+        slot: PSlot,
+        ask: LedgerAsk,
+        ok: bool,
+    },
     /// A funding round's answer (`owner_funding.rs`).
     Funding {
         funding: FundingId,
@@ -199,6 +207,7 @@ impl Owner {
                 Vec::new()
             }
             OwnerMsg::Funding { funding, answer } => return self.funding_answer(funding, answer),
+            OwnerMsg::Ledger { slot, ok, .. } => self.host.event(WorldEvent::Ledger { slot, ok }),
             OwnerMsg::Event(event) => self.host.event(event),
             OwnerMsg::Saved(report) => self.host.saved(report),
             OwnerMsg::Round {
@@ -269,12 +278,16 @@ impl Owner {
     /// `D1`, `D2`: ask the ledger owner to save a park.
     pub(super) fn ledger(&mut self, actor: &Answers, slot: PSlot, ask: LedgerAsk) {
         let world = Arc::clone(&self.world);
-        let failed = OwnerMsg::Event(WorldEvent::Ledger { slot, ok: false });
+        let failed = OwnerMsg::Ledger {
+            slot,
+            ask: ask.clone(),
+            ok: false,
+        };
         let task = Self::run(
             actor,
             async move {
-                let ok = world.ledger(slot, ask).await;
-                OwnerMsg::Event(WorldEvent::Ledger { slot, ok })
+                let ok = world.ledger(slot, ask.clone()).await;
+                OwnerMsg::Ledger { slot, ask, ok }
             },
             failed,
         );

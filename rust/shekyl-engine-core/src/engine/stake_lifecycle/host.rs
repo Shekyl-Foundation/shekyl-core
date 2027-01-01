@@ -22,9 +22,11 @@ use shekyl_engine_file::Durability;
 use shekyl_engine_state::pending_post_block::PendingPostBlock;
 use shekyl_types::{PCanonicalId, PSlot};
 
+use crate::engine::drain_orchestrator::DrainCoins;
 use crate::engine::error::PersistenceError;
 use crate::engine::pscan::pending_store::PendingSealStore;
 
+use super::state::Stage;
 use super::{
     AskId, Done, Effect, Lifecycle, LoadError, LoadFacts, Refusal, SaveOutcome, SaveSeq, Tick,
     WorldEvent,
@@ -230,6 +232,28 @@ impl Host {
             }
         }
         self.route(effects, cause)
+    }
+
+    /// The persona at `slot`, as the owner holds it.
+    pub(crate) fn persona_of(&self, slot: PSlot) -> Option<PCanonicalId> {
+        self.lifecycle.state.personas.get(&slot).map(|p| p.id)
+    }
+
+    /// What a drain of the persona at `slot` spends (`C10`): an ended
+    /// plan's own funding (`P12`), or the persona's own pair, exited or
+    /// slashed (`P13`). `None` for a persona no drain is owed for.
+    pub(crate) fn drain_coins(&self, slot: PSlot) -> Option<DrainCoins> {
+        match &self.lifecycle.state.personas.get(&slot)?.stage {
+            Stage::Ended(ended) => Some(DrainCoins::PlanFunding(ended.funding_gindexes.clone())),
+            Stage::Exited | Stage::Slashed(_) => Some(DrainCoins::PersonasOwn),
+            _ => None,
+        }
+    }
+
+    /// The epoch the claims of the persona at `slot` were read in, which
+    /// its release names (`C9`).
+    pub(crate) fn claims_read(&self, slot: PSlot) -> Option<u64> {
+        self.lifecycle.state.personas.get(&slot)?.claims_read
     }
 
     /// Answer the asks among `effects` and return the rest. A `Persist`

@@ -112,6 +112,9 @@ pub(crate) struct StakeEngine {
     /// (`StakeEngineHandle::stake_progress`), so a status read asks no
     /// message.
     pub(super) progress: tokio::sync::watch::Sender<Option<StakeProgress>>,
+    /// The stake lifecycle's owner this engine hosts (`owner.rs`). Taken
+    /// out while a handler carries its effects, and put back.
+    pub(super) owner: Option<super::owner::Owner>,
 }
 
 impl StakeEngine {
@@ -544,16 +547,22 @@ impl StakeEngine {
         if funded_slots.contains(slot) {
             return RetireOutcome::SkippedFunded { slot };
         }
-        // Remove + wipe the now-terminal bonded persona. The match re-confirms the
-        // `Bonded` variant, so `wipe_bonded` (typed contract #4's DQ8 exception) is
-        // reached only here.
-        // Its proof rounds end in this step, so none finishes under keys that
-        // are gone (`super::proving`).
+        self.wipe_retired(slot);
+        RetireOutcome::Retired { slot }
+    }
+
+    /// Remove and wipe the now-terminal bonded persona at `slot`. The match
+    /// re-confirms the `Bonded` variant, so `wipe_bonded` (typed contract
+    /// #4's DQ8 exception) is reached only here. Its proof rounds end in
+    /// this step, so none finishes under keys that are gone
+    /// (`super::proving`). The stake lifecycle's owner calls it once the
+    /// ledger has retired the slot (`P14`, `D1`): it decided the persona is
+    /// not active and holds no funding.
+    pub(super) fn wipe_retired(&mut self, slot: PSlot) {
         self.end_rounds_of(slot, RoundEnd::Retired);
         if let Some(HeldPersona::Bonded(persona)) = self.held.remove(&slot) {
             wipe_bonded(persona);
         }
-        RetireOutcome::Retired { slot }
     }
 }
 
@@ -658,6 +667,7 @@ impl Actor for StakeEngine {
             next_funding: 1,
             next_opening: 1,
             progress: args.progress,
+            owner: None,
         })
     }
 
