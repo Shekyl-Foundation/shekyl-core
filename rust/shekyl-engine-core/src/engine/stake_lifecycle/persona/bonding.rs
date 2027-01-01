@@ -365,9 +365,9 @@ pub(super) fn proving(
                     set_stage(state, slot, Stage::Planned(plan));
                     Change::new(slot, persona).save()
                 }
-                ProofResult::NoneOwed { .. } => {
+                ProofResult::NoneOwed { .. } | ProofResult::NotReady(_) => {
                     set_stage(state, slot, Stage::Planned(plan));
-                    cannot_arise("a post's round answered as a claim's")
+                    cannot_arise("a post's round answered as a claim's or a release's")
                 }
             }
         }
@@ -560,9 +560,9 @@ pub(super) fn resigning(
                     set_stage(state, slot, Stage::Unsent(post));
                     cannot_arise("a re-sign answered with an entry gap")
                 }
-                ProofResult::NoneOwed { .. } => {
+                ProofResult::NoneOwed { .. } | ProofResult::NotReady(_) => {
                     set_stage(state, slot, Stage::Unsent(post));
-                    cannot_arise("a re-sign answered as a claim's")
+                    cannot_arise("a re-sign answered as a claim's or a release's")
                 }
             }
         }

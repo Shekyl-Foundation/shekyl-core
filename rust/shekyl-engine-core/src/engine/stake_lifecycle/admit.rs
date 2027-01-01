@@ -500,7 +500,7 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                 }
                 // A kept zero reading waits for `C11`: nothing to release.
                 if p.zero_kept.is_some()
-                    || !tick.release_ready.contains(slot)
+                    || !rules::release_wait_over(p.release_wait.as_ref(), release_epoch, tick.tip)
                     || rules::record_live(state, *slot, Kind::Release)
                     || !rules::claims_first(state, *slot, release_epoch)
                 {

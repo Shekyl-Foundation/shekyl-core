@@ -23,7 +23,7 @@ use shekyl_units::AtomicUnits;
 
 use super::super::daemon::synced_chain_facts::ChainAnchor;
 use super::super::emission_source::BondReading;
-use super::event::{AskId, FundingId, OpeningId, RoundId, SaveSeq};
+use super::event::{AskId, FundingId, OpeningId, ReleaseWait, RoundId, SaveSeq};
 
 /// The whole state the owner holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,6 +136,11 @@ pub(super) struct Persona {
     /// non-zero, which `C11` judges against the wallet's chain. This
     /// session's only, with the reading.
     pub(super) zero_kept: Option<ChainAnchor>,
+    /// What the last release round's not-ready answer said to wait for;
+    /// no release round starts until it lifts (`rules::release_wait_over`).
+    /// This session's only: after a load the first release round reads the
+    /// record again.
+    pub(super) release_wait: Option<ReleaseWait>,
 }
 
 /// The stages of §5.2. `P4`, `P9` and `P15` are labels of the save slot and

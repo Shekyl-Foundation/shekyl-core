@@ -8311,3 +8311,38 @@ are gone. Wallet RPC 0.71.0 adds the state `confirming`.
 
 **Reopen** if a record's end date must be decided before the staking
 scan reaches it, with the evidence that decides it named.
+
+## 2027-01-01 — The staking tick carries observations; the lifecycle's owner makes every judgment
+
+Rick ruled that the persona scan's tick carries observations, not
+conclusions. The tick carries the daemon tip, the scan's evidence, the
+ledger's verified height and reorg window, the onions up and the
+dispersal draw. The owner of the stake lifecycle judges a plan's time, a
+final zero and a release's readiness from these and from the records its
+rounds read (`STAKE_LIFECYCLE.md` §6.0).
+
+**Why.** The tick had carried the sweep's conclusions (`plan_times`,
+`funding_found`, `final_zero`, `release_ready`). A conclusion drawn
+outside the owner, against state the owner was changing, could disagree
+with the owner's own state, and a table test of the owner could not show
+the judgment.
+
+**What moved.**
+- A plan's due, gap, wait and age are judged in `step` from the live plan
+  and the tip. Funding is matched to its plan from the scan's coins.
+- The claim and release rounds hand the owner the bond record they read,
+  with the block it rests on (`emission_source::BondReading`).
+- A zero reading is kept from its earliest block and is final at the
+  session's reorg depth. A reorg that replaced its block drops it. The
+  judgment moved from the stopped release leg into the owner
+  (`stake_lifecycle::zero`).
+- A release's not-ready answer names its wait (`ReleaseWait`). No round
+  starts before that wait lifts: the cooldown's epoch, or the block by
+  which the last passes are recorded.
+- The readings live in memory only. After a load, the first round reads
+  the record again.
+- A test refuses a lifecycle judgment computed elsewhere in the crate.
+  Its allowlist empties of legacy callers when the deletions land.
+
+**Reopen** if a lifecycle judgment must be made where the owner's state
+cannot be read, with the fact that forces it named.

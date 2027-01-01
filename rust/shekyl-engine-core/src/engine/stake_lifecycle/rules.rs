@@ -16,6 +16,7 @@ use shekyl_types::{ChainCount, GlobalOutputIndex, PSlot};
 use super::super::bond_plan::{canonical_reference, is_due};
 
 use super::effect::Refusal;
+use super::event::ReleaseWait;
 use super::state::{Kind, Record, Stage, State};
 
 /// **Claims first.** A release, or a drain of a `P12` or `P13` persona, does
@@ -145,4 +146,31 @@ pub(super) fn serving_ok(state: &State, slot: PSlot) -> bool {
 pub(super) fn aged(post: &PendingBondPost, tip: ChainCount) -> bool {
     is_due(post.due, tip)
         && canonical_reference(tip).is_some_and(|reference| reference != post.reference_height)
+}
+
+/// **Release waits.** Whether the wait a release round's last not-ready
+/// answer named has lifted, judged on the tick: at `epoch`, the settlement
+/// epoch a release at this tip connects in, and at `tip`. The predicates
+/// are consensus's and the producer's own, called, never restated as a
+/// boundary (`release_cooldown.rs`). A held cause lifts only with a fresh
+/// reading, which clears it (`records::note_reading`).
+pub(super) fn release_wait_over(wait: Option<&ReleaseWait>, epoch: u64, tip: ChainCount) -> bool {
+    match wait {
+        None => true,
+        Some(ReleaseWait::Cooldown { last_served }) => {
+            shekyl_archival_retention::release_cooldown_elapsed(
+                *last_served,
+                epoch,
+                shekyl_archival_retention::archival_params(),
+            )
+        }
+        Some(ReleaseWait::LastPasses { served_until }) => tip.tip().is_some_and(|tip| {
+            shekyl_archival_retention::last_passes_recorded(
+                *served_until,
+                tip,
+                shekyl_archival_retention::SettlementSchedule::effective(),
+            )
+        }),
+        Some(ReleaseWait::Held(_)) => false,
+    }
 }

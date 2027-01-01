@@ -26,9 +26,11 @@ use super::super::curve_tree_actor::CurveTreeHandle;
 use super::super::emission_source::BondReading;
 use super::super::fee_policy::ValidatedFeeEstimates;
 use super::super::prpc::WalletChainReader;
-use super::super::release_dispatch::{build_release, ReleaseAnchor, ReleaseBuild};
-use super::super::stake_engine::StakeEngine;
-use super::super::stake_lifecycle::{ProofResult, ReferenceBlock};
+use super::super::release_dispatch::{
+    build_release, ReleaseAnchor, ReleaseBuild, ReleaseRequestError,
+};
+use super::super::stake_engine::{ReleaseNotReady, StakeEngine, StakeEngineError};
+use super::super::stake_lifecycle::{HeldCause, ProofResult, ReferenceBlock, ReleaseWait};
 use super::super::traits::LedgerEngine;
 
 /// The parts a release's round reads, held by the owner's world.
@@ -138,13 +140,56 @@ pub(crate) async fn run_release_round<R: WalletChainReader, L: LedgerEngine>(
             tracing::warn!("staking: a signed release names another persona");
             ProofResult::Failed
         }
-        Err(cause) => {
-            tracing::info!(
-                %cause,
-                "staking: a stopped stake's release could not be built this tick; retrying"
-            );
-            ProofResult::Failed
-        }
+        Err(cause) => match not_ready(&cause) {
+            Some(wait) => {
+                tracing::info!(
+                    %cause,
+                    "staking: a stopped stake's release is not ready; it waits"
+                );
+                ProofResult::NotReady(wait)
+            }
+            None => {
+                tracing::info!(
+                    %cause,
+                    "staking: a stopped stake's release could not be built this tick; retrying"
+                );
+                ProofResult::Failed
+            }
+        },
     };
     ReleaseRound { result, reading }
+}
+
+/// The wait a refusal names, when it read the record and found the exit not
+/// ready for a reason the owner schedules the next round from. `None` for a
+/// refusal that is not that reading: a zero bond, which the owner judges
+/// from the reading (`C11`); claims read in an earlier epoch, which claims
+/// first reads again; and every failure to build.
+fn not_ready(refused: &ReleaseRequestError) -> Option<ReleaseWait> {
+    let ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(cause)) = refused else {
+        return None;
+    };
+    match cause {
+        ReleaseNotReady::CooldownNotElapsed { last_served, .. } => Some(ReleaseWait::Cooldown {
+            last_served: last_served.as_verify_operand(),
+        }),
+        ReleaseNotReady::LastPassesInFlight { served_until, .. } => Some(ReleaseWait::LastPasses {
+            served_until: *served_until,
+        }),
+        ReleaseNotReady::IntervalLogFull { .. } => {
+            Some(ReleaseWait::Held(HeldCause::IntervalLogFull))
+        }
+        ReleaseNotReady::PaysUnregisteredOutputs => {
+            Some(ReleaseWait::Held(HeldCause::PaysUnregisteredOutputs))
+        }
+        ReleaseNotReady::JoinRegisteredOtherOutputs => {
+            Some(ReleaseWait::Held(HeldCause::JoinRegisteredOtherOutputs))
+        }
+        ReleaseNotReady::ServingEndNotRecorded => {
+            Some(ReleaseWait::Held(HeldCause::ServingEndNotRecorded))
+        }
+        ReleaseNotReady::NothingToRelease | ReleaseNotReady::ClaimsReadInAnEarlierEpoch { .. } => {
+            None
+        }
+    }
 }

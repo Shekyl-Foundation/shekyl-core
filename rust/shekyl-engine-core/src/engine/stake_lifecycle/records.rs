@@ -12,7 +12,7 @@ use shekyl_types::{BlockHeight, PSlot};
 use super::super::emission_source::BondReading;
 use super::deliver::RecordEvent;
 use super::effect::{Effect, RoundKind};
-use super::event::{NodeAnswer, ProofResult};
+use super::event::{NodeAnswer, ProofResult, ReleaseWait};
 use super::save::{Subject, Undo};
 use super::state::{Heard, Kind, Record, Sealed, State};
 use super::Step;
@@ -190,6 +190,18 @@ fn proved(
             }
             Step::none()
         }
+        // The release's reading: its exit is not ready. The next round waits
+        // for what the answer names (Rick, 2027-01-01).
+        ProofResult::NotReady(wait) => {
+            state.records.remove(&(slot, kind));
+            if kind != Kind::Release {
+                return Step::defect("a claim or a drain round answered as a release's");
+            }
+            if let Some(persona) = state.personas.get_mut(&slot) {
+                persona.release_wait = Some(wait);
+            }
+            Step::none()
+        }
         ProofResult::Wait(_)
         | ProofResult::Gap(_)
         | ProofResult::Unbondable
@@ -207,6 +219,10 @@ fn note_reading(state: &mut State, slot: PSlot, reading: BondReading) {
     let Some(persona) = state.personas.get_mut(&slot) else {
         return;
     };
+    // A cause no block lifts waits for a fresh reading: this is one.
+    if matches!(persona.release_wait, Some(ReleaseWait::Held(_))) {
+        persona.release_wait = None;
+    }
     persona.zero_kept = if reading.bonded_total_atomic == 0 {
         Some(persona.zero_kept.unwrap_or(reading.anchor))
     } else {

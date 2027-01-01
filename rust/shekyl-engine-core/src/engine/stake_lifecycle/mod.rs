@@ -48,6 +48,10 @@ mod edge_tests;
 #[cfg(test)]
 mod funding_tests;
 #[cfg(test)]
+mod judgment_gate_tests;
+#[cfg(test)]
+mod release_wait_tests;
+#[cfg(test)]
 mod save_tests;
 #[cfg(test)]
 mod tests;
@@ -69,8 +73,8 @@ use self::state::{SaveSlot, State};
 pub(crate) use self::effect::{Answer, Done, Effect, GatherShows, LedgerAsk, Refusal, RoundKind};
 pub(crate) use self::event::{
     AskId, FundingBuild, FundingFateSeen, FundingId, FundingSent, FundingWait, GatherResult,
-    NodeAnswer, OpeningId, ProofResult, ReferenceBlock, RoundId, SaveOutcome, SaveSeq, Tick,
-    WorldEvent,
+    HeldCause, NodeAnswer, OpeningId, ProofResult, ReferenceBlock, ReleaseWait, RoundId,
+    SaveOutcome, SaveSeq, Tick, WorldEvent,
 };
 pub(crate) use self::host::{
     spawn, write, Host, LoadSources, Reply, SaveCause, SaveReport, SpawnError,

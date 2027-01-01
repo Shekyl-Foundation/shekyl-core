@@ -227,6 +227,38 @@ pub(crate) enum ProofResult {
     /// epoch held below the claim's own fee (`ValueDeferred`). The reading
     /// claims first compares (§6.6). Only a claim's round answers it.
     NoneOwed { read_in: u64 },
+    /// A release round read the persona's record and its exit is not ready,
+    /// for a reason the owner schedules the next round from (Rick,
+    /// 2027-01-01). Only a release's round answers it.
+    NotReady(ReleaseWait),
+}
+
+/// Why a release round found the exit not ready, in the terms `step`
+/// schedules the persona's next release round from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReleaseWait {
+    /// The release cooldown has not elapsed past the record's last served
+    /// epoch (`None`: no pass in the cooldown's window). The next round
+    /// waits for the epoch it elapses in
+    /// (`shekyl_archival_retention::release_cooldown_elapsed`).
+    Cooldown { last_served: Option<u64> },
+    /// A pass the persona signed before it stopped serving at
+    /// `served_until` can still be recorded. The next round waits for the
+    /// block by which every such pass is recorded
+    /// (`shekyl_archival_retention::last_passes_recorded`).
+    LastPasses { served_until: BlockHeight },
+    /// A cause no block lifts. Proposed to Rick, not ruled: no round starts
+    /// again until a fresh reading of the record.
+    Held(HeldCause),
+}
+
+/// The not-ready causes no block lifts (`ReleaseNotReady`'s names).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeldCause {
+    IntervalLogFull,
+    PaysUnregisteredOutputs,
+    JoinRegisteredOtherOutputs,
+    ServingEndNotRecorded,
 }
 
 /// The node's answer to a submit (`pscan/offer.rs`).
@@ -265,8 +297,6 @@ pub(crate) struct Tick {
     /// once its persona can be reached over Tor (`SINGLE_STAKE_ENTRY.md`
     /// SV-Q4): the post names the persona to the market.
     pub(crate) onion_up: BTreeSet<PSlot>,
-    /// `C9`: stopped personas whose release cooldown has elapsed.
-    pub(crate) release_ready: BTreeSet<PSlot>,
     /// The dispersal delay of this tick's one send, drawn by the owner:
     /// uniform below the tick interval, from the OS
     /// (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.2).

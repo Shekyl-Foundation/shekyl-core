@@ -491,7 +491,7 @@ the scanned height, and the evidence in the order today's Phase 1 reads it
 | `C6` | personas the scan retired | `drop_retired_plans`, `drop_retired_slashed_exits` |
 | `C7` | personas whose drain is done (no coins left) | `drained_plans`, `drained_slashed_exits` |
 | `C8` | settled epochs a bonded persona has not claimed | the claim leg |
-| `C9` | a stopped persona still bonded and not exited | `release_candidates` |
+| `C9` | a stopped persona still bonded and not exited, whose last not-ready answer's wait has lifted | `release_candidates` |
 | `C10` | an exited or slashed persona holding coins | `drain_owed` |
 | `C11` | the ledger's window, against which the owner judges a bonded or stopped persona's kept zero reading final | `note_if_final` |
 
@@ -516,7 +516,16 @@ reading is kept from the earliest block it was read at until a non-zero
 reading replaces it; `C11` judges it final once the ledger's window shows
 that block with the session's reorg depth on top of it, and drops it when a
 reorg replaced the block (`stake_lifecycle::zero`). A stopped persona with a
-kept zero starts no release. A scan that
+kept zero starts no release. Release has no readiness fact: claims first
+gates the round, and the round runs `ensure_exit_ready` on the record it
+read. A not-ready answer carries its cause (`ReleaseWait`), and no release
+round starts until it lifts (`rules::release_wait_over`). For a cooldown,
+that is the epoch it elapses in (`release_cooldown_elapsed`). For the last
+passes, it is the block by which they are recorded (`last_passes_recorded`).
+A cause no block lifts holds the release until a fresh reading; that rule
+is proposed and not yet ruled. A test walks the crate and refuses a
+lifecycle judgment computed outside `stake_lifecycle`
+(`judgment_gate_tests.rs`). A scan that
 halts on an exhaustiveness failure sends no tick (`pscan/task.rs:826-838`);
 the owner answers asks from its last state.
 

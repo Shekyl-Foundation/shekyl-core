@@ -102,6 +102,7 @@ pub(super) fn decode(
                 claims_read: None,
                 reading: None,
                 zero_kept: None,
+                release_wait: None,
             },
         );
         Ok(())

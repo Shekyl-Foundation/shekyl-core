@@ -471,13 +471,11 @@ fn a_stop_parks_on_the_ledger_and_answers_on_its_commit() {
     assert_eq!(lifecycle.state.personas[&SLOT].stage, Stage::Stopped);
 }
 
-/// A tick at `tip` in which the stopped persona's release is ready, with
-/// its one coin.
+/// A tick at `tip` over the stopped persona's one coin.
 pub(super) fn release_tick(tip: u64) -> Tick {
     Tick {
         tip: ChainCount::from_raw(tip),
         scan: scanned_through(tip - 1).own_coin(7, SLOT, 1).evidence(),
-        release_ready: BTreeSet::from([SLOT]),
         ..Tick::default()
     }
 }
@@ -506,7 +504,7 @@ pub(super) fn epoch_after(tip: u64) -> u64 {
 
 /// Run `tick`, take the claim round it starts, and answer it `NoneOwed`
 /// read in `read_in`; returns the tick's effects.
-fn read_no_claim(lifecycle: &mut Lifecycle, tick: Tick, read_in: u64) -> Vec<Effect> {
+pub(super) fn read_no_claim(lifecycle: &mut Lifecycle, tick: Tick, read_in: u64) -> Vec<Effect> {
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(tick)));
     let (round, _) = claim_round(&effects).expect("an unread persona starts a claim round");
     assert!(lifecycle
@@ -553,7 +551,6 @@ fn a_released_persona_starts_no_drain() {
         .own_coin(7, SLOT, 1)
         .released(persona(3))
         .evidence();
-    tick.release_ready.clear();
     let effects = read_no_claim(&mut lifecycle, tick.clone(), epoch_after(40_000));
     assert_eq!(lifecycle.state.personas[&SLOT].stage, Stage::Exited);
     tick.tip = ChainCount::from_raw(40_000 + shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS);
@@ -858,8 +855,7 @@ fn a_release_waits_for_a_live_claim() {
         .get_mut(&SLOT)
         .expect("persona")
         .claims_read = Some(epoch_after(40_001));
-    let mut ready = claim_tick(40_001, &[7, 8]);
-    ready.release_ready = BTreeSet::from([SLOT]);
+    let ready = claim_tick(40_001, &[7, 8]);
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(ready)));
     assert!(!release_started(&effects));
 }
