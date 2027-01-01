@@ -68,8 +68,8 @@ const OWN_HEIGHT: u64 = 10_000;
 /// Where the served shard closed.
 const CLOSE_HEIGHT: u64 = 9_000;
 const SHARD: ShardId = ShardId::from_raw(FIXTURE_SHARD_ID);
-/// The onion's virtual port.
-const VIRTUAL_PORT: u16 = 18_090;
+/// The onion's virtual port: the one the fetch client dials.
+const VIRTUAL_PORT: u16 = shekyl_curve_tree::serving_route::SERVING_VIRTUAL_PORT;
 /// A test's hang bound on a Tor reaching its network, or an onion's upload:
 /// not a daemon deadline.
 const TOR_WAIT: Duration = Duration::from_secs(600);

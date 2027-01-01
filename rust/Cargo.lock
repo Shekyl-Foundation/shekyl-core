@@ -3312,6 +3312,7 @@ dependencies = [
  "shekyl-archival-fetch-sched",
  "shekyl-archival-retention",
  "shekyl-crypto-pq",
+ "shekyl-curve-tree",
  "shekyl-daemon-config",
  "shekyl-daemon-rpc",
  "shekyl-difficulty",

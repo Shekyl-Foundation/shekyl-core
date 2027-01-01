@@ -86,6 +86,8 @@ shekyl-service-install = { path = "../shekyl-service-install" }
 shekyl-archival-fetch-sched = { path = "../shekyl-archival-fetch-sched" }
 shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer", "test-support"] }
 shekyl-p-loopback = { path = "../shekyl-p-loopback" }
+# The onion port the fetch client dials, from its one owner.
+shekyl-curve-tree = { path = "../shekyl-curve-tree" }
 # A test's log capture, whichever thread reaches a line first.
 shekyl-test-log = { path = "../shekyl-test-log" }
 # A test's data directory, where the daemon's real check passes it.
