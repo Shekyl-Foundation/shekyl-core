@@ -85,7 +85,7 @@ Two alpha.13 bugs blocked staking. Both are fixed on `dev`:
 
 Three independent items also gate the cut:
 
-- **The embargo by transaction shape (`RV-Q1`, A6).** Each hop prices the transaction’s inputs and depth. A6 includes the relayed lane wait at design load in the floor’s verification term. Rick has yet to rule whether that wait also enters each hop’s price. Both terms come from one floor-device session (`POOL_OWNER_ROUND.md` §5e, ruled 2026-11-29). That derivation still gates the cut, and no lane has started it.
+- **The embargo by transaction shape (`RV-Q1`, A6).** Each hop prices the transaction’s inputs and depth. A6 includes the relayed lane wait at design load in the floor’s verification term. Rick has yet to rule whether that wait also enters each hop’s price. Both terms come from one floor-device session (`POOL_OWNER_ROUND.md` §5e, ruled 2026-11-29). That derivation still gates the cut. The DRS lane has it (Rick, 2027-01-01).
 - **Challenge reads after a holder’s Tor restarts (`SF-D14`).** The serving lane awaits Rick’s ruling on how a requester recovers from a stale descriptor before building the change (`FOLLOWUPS.md`, shard fetch).
 - **The stake rehearsal** (Rick, 2027-01-01). A complete-tree stake runs through `shekyl-cli` and `shekyl-wallet-rpc`, with the persona’s serving Tor up, on private chains of peered daemons. The release lane runs it, on a `dev` that carries #2185. It has two legs:
   - On the alpha.14 testnet genesis, a seed wallet restored from custody funds and posts its bond. It passes when the post confirms.
