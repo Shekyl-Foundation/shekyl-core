@@ -54,7 +54,7 @@ fn decode(v: &Value) -> Result<EmissionClaimSource, Refused> {
 /// The edit that turns this red is a `#[serde(default)]` on any of them.
 #[test]
 fn a_missing_exit_operand_is_a_decode_error_never_a_permissive_default() {
-    for field in ["bond_total", "failure_count", "served_epoch"] {
+    for field in ["bond_total", "interval_count", "served_epoch"] {
         let mut v = fixture();
         v.as_object_mut()
             .expect("fixture is an object")

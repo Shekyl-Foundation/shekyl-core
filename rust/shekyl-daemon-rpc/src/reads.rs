@@ -909,7 +909,7 @@ pub fn archival_claim_show(
                 .collect()
         }),
         bond_total: amount(bond.map_or(0, |b| b.bonded_total.to_raw())),
-        failure_count: usize_count(bond.map_or(0, |b| b.bad_interval_count)),
+        interval_count: usize_count(bond.map_or(0, |b| b.bad_interval_count)),
         served_epoch: bond.and_then(|b| b.last_served).map(Integer).into(),
         exit_outputs: bond.map(|b| hash(b.exit_outputs.to_bytes())).into(),
         epoch: source.epochs.iter().map(claim_epoch).collect(),

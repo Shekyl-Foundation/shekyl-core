@@ -552,6 +552,10 @@ fn a_settlement_integrity_fault_is_si25_under_the_check_it_failed() {
             },
         ),
         (
+            SettlementCheck::SigmaWorkOverflow,
+            SettlementFault::SigmaWorkOverflow,
+        ),
+        (
             SettlementCheck::MemberCountMismatch {
                 persona,
                 expected,

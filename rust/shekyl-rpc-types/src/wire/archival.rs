@@ -93,7 +93,12 @@ crate::wire_object! {
         pub shard: BoundedList<Integer, CLAIM_SHARD_MAX>,
         pub claimed: BoundedList<Integer, CLAIMED_EPOCH_MAX>,
         pub bond_total: Amount,
-        pub failure_count: Count,
+        /// How many entries the bond record's interval log holds: each
+        /// interval the bond failed, and the zero-length one a clean
+        /// release writes. It is the length the release check reads
+        /// (`IntervalLogFull` at `MAX_BOND_BAD_INTERVALS`), not slash
+        /// progress: a persona released cleanly and never slashed reads 1.
+        pub interval_count: Count,
         /// The last epoch in which the record passed a draw, when that is
         /// inside the release cooldown's window (the last
         /// `RELEASE_COOLDOWN_EPOCHS` epochs through the next block's).

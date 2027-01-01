@@ -1,10 +1,12 @@
 # The emission claim verified over a persona-sized view
 
-**Status:** Implementation in PR #2132. The validator, store, claim-source
-RPC, wallet and forge use the claimant's member view. The PR carries the
-post-settlement audit, branch tests and small-chain trace. Hosted trace
-publication and replay at the accepted consensus revision remain merge
-requirements. Rick ruled CVP-Q4 and CVP-Q5 on 2026-12-30 (§9). He
+**Status:** IMPLEMENTED on `dev` (#2132, merged 2026-12-31). The
+validator, store, claim-source RPC, wallet and forge use the claimant's
+member view. The post-settlement audit, branch tests and small-chain trace
+landed with it. The three hosted chains carry its rows, were published at
+`2e82511ac7` and replay on `dev` (§5.1). Open residue: CVP-Q4's
+floor-device measurement and the `closing_height` wire rename (FOLLOWUPS).
+Rick ruled CVP-Q4 and CVP-Q5 on 2026-12-30 (§9). He
 approved the direction on 2026-12-26 with five changes (member rows only, entries strictly increasing, the check
 order, the settling block's cost, the per-height length's retention),
 provided it stays in step with `STAKING_SERVICE.md` (§10). Revised
@@ -164,12 +166,17 @@ The pass builds an `EpochClock` from the settlement epoch, the rule
 set's schedule and validated archival parameters. The clock places the
 epoch close and settling block and prices a served shard using its
 positive market count and branch-local close. Work is the sum of those
-micro-unit terms, floored once to milli-units per member.
+micro-unit terms, floored once to milli-units per member. That sum
+cannot saturate: a member holds at most 4,096 shards and each term is a
+`u32`, so the largest sum is 4,096 × (2³² − 1) = 17,592,186,040,320
+micro-units, which fits a `u64` (§7).
 
 The slash pass selects personas in good standing through the epoch it is settling.
 `settle_epoch` takes their served shard sets, counts holders, reads the
 close once for each positively priced shard and sums the members' work
-into `SigmaWorkMilli`. The pass also writes zero market counts for
+into `SigmaWorkMilli`. That sum is checked: past `u64::MAX` the pass
+refuses the epoch (`SettlementCheck::SigmaWorkOverflow`, §7) and never
+clamps it. The pass also writes zero market counts for
 unserved closed shards and observed shards with no eligible holders.
 The known-answer vectors and generated epoch tests call this same fold.
 
@@ -559,6 +566,28 @@ branch. A second pops the block that closed a shard and reconnects a
 branch that closes it at another height; the close row follows, and the
 `shards_closed_by` walk agrees with the new branch.
 
+### 5.1 The hosted chains replay on `dev` — RECORDED 2026-12-31
+
+The three hosted chains were forged and published at `2e82511ac7`, with
+the settlement and shard-close rows. Each was pulled by its pin in
+`hosted.toml` and replayed on `dev` at `6027b4b5b7` with
+`shekyl-chain-replay replay`, under the schedule its manifest records:
+every block under the production proof of work, the production validator
+and connect, held to the pinned trace.
+
+| Chain | Pin (digest, publish run) | Schedule (epoch, reorg cap) | Replay on `6027b4b5b7` |
+|---|---|---|---|
+| shard-fill | `0b77c5ee…a3b4`, [run 52873231604](https://github.com/Shekyl-Foundation/shekyl-test-chains/actions/runs/52873231604) | 100, 50 | 982 blocks connected; the tables digest matched at all 3 indexed events; the checkpoint after height 981 and all 19 final archival rows matched |
+| Chain L | `7b47b46f…74ce`, [run 52873263934](https://github.com/Shekyl-Foundation/shekyl-test-chains/actions/runs/52873263934) | 300, 10 | 5,213 blocks connected, 31 demoted across five switches; the tables digest matched at all 29 indexed events; the checkpoint after height 5,181 and all 240 final archival rows matched |
+| Chain M | `95974cd6…a904`, [run 52900124918](https://github.com/Shekyl-Foundation/shekyl-test-chains/actions/runs/52900124918) | 200, 10 | 1,125 blocks connected; the tables digest matched at all 65 indexed events; the checkpoint after height 1,124 and all 433 final archival rows matched |
+
+Chain M's corpus is the one pinned before #2132 (at `2dc94782c2`), byte
+for byte; only its trace and manifest changed. That earlier trace no
+longer replays: the same corpus on `6027b4b5b7` diverged from it at all
+65 indexed events, first after record 343 (`shard-0-closed`), while the
+checkpoint after height 1,124 and the 433 final archival rows still
+matched. The rows #2132 adds are what moved the tables digest.
+
 ## 6. What goes, and what stays
 
 There is no `SigmaWorkMismatch` to delete. The texts that name it or a
@@ -602,7 +631,7 @@ reads one persona's Served shards per epoch through it.
 
 **What of `emission_source.rs` stays.** The reply's persona half keeps
 every field and every name (`joined_epoch`, `holding`, `shard`,
-`claimed`, `bond_total`, `failure_count`, `served_epoch`,
+`claimed`, `bond_total`, `interval_count`, `served_epoch`,
 `exit_outputs`, `height`, `hash`, `settled_epoch`), and its decode
 stays. `exit_outputs` joined the half in RPC 4.28 (#2097; Rick,
 2026-12-28): the hash the bond record's join registered, which the
@@ -664,6 +693,21 @@ wallet's check of its reads covers this one too.
   "State `claimant_reward_share` over a persona-sized view, and shape
   `archival_claim_show` to it" asks for, which #2078 adds.
 - A block writes at most `⌊L/W⌋ + 1` close rows (CVP-D4).
+- A member's work sum is at most 4,096 × (2³² − 1) =
+  17,592,186,040,320 micro-units: at most `MAX_HOLDINGS_SHARDS` terms
+  (`ServedCount` in the settling pass, `TooManyShards` in the view), each
+  a `u32`. It fits a `u64`. A compile-time assertion beside `WorkMilli`
+  and the test `a_members_largest_work_sum_fits_a_u64` pin it.
+- No constant bounds the number of members (personas are free, G-1), so
+  `Σwork(E)` has no such bound. `settle_epoch` sums it with `checked_add`
+  and returns `SettleError::SigmaWorkOverflow` past `u64::MAX`. The
+  validator reports that as `Corrupt::SettlementIntegrity` with
+  `SettlementCheck::SigmaWorkOverflow`, and the store halts on it as it
+  does on every settlement-integrity fault. It is never clamped: a
+  clamped `Σwork(E)` is a smaller denominator, and every claim read
+  against it would be paid more than its work's share of the budget.
+  The test `the_epochs_work_total_is_refused_past_u64_never_clamped`
+  holds the fold at the boundary.
 
 Reads per claim: 1 record, then per epoch 4 reads (the two citing rows,
 the member row, the closed-shard count) plus 3 per entry. The worst case

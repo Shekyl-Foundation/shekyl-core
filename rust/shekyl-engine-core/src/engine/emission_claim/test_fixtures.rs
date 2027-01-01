@@ -198,7 +198,7 @@ pub(crate) fn source_reply(source: &EmissionClaimSource) -> reply::ClaimSource {
             })
             .into(),
         bond_total: amount(bond.map_or(0, |b| b.bonded_total_atomic)),
-        failure_count: shekyl_rpc_types::kinds::Count(
+        interval_count: shekyl_rpc_types::kinds::Count(
             bond.map_or(0, |b| b.bad_interval_count as u64),
         ),
         served_epoch: bond

@@ -59,12 +59,16 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: [settlement writer](design/ARCHIVAL_SETTLEMENT_WRITER.md) with [CVP-Q4](design/CLAIM_VERIFY_PERSONA_VIEW.md)
   - Target: pre-genesis
 
-- **Show that a member's work sum fits, or refuse overflow.** `WorkMilli::from_terms` sums micro-units with `saturating_add`. A member has at most 4,096 shards and each `EpochClock::shard_micro` term fits in a `u32`. After the open PRs land, pin the upper bound on the `u64` sum with a test at both maxima, or return and propagate an overflow error. [CVP-D1](design/CLAIM_VERIFY_PERSONA_VIEW.md), ruled 2026-12-28.
-  - Owner: `CVP-` — [`CLAIM_VERIFY_PERSONA_VIEW.md`](design/CLAIM_VERIFY_PERSONA_VIEW.md) CVP-D1
-  - Target: pre-genesis
-
 - **One wire name for a shard's close: `closing_height`.** The claim source's old shard element and `shard_coverage`'s shard element still call it `freeze_height`, while `shard_fetch`, `shard_coverage`'s `unfinal` and the claim source's new epoch view (#2132) call the same height `closing_height`: one fact, two names (rule 83). Rename both to `closing_height`, rule `frozen_count`'s name with them, and delete the glossary's `freeze` row under `shard` once nothing uses it ([INPUT_GRAMMAR](design/INPUT_GRAMMAR.md) §18, §19; Rick, 2026-12-28). Falsify by a wire `freeze_height` on `dev`.
   - Owner: RPC wire lane, [RPC wire](design/RPC_WIRE.md)
+  - Target: pre-genesis
+
+- **Sweep every glossary word with more than one row; each extra row may only narrow (Rick, 2026-12-31).** A term's later rows (§19's gains table, or a row in another glossary section) add a parent and say what the term names there; none may give the term a second meaning, as `failure` under `bond` and `claim` did beside `slash`'s, renamed to `interval` in #2171. Falsify by: each term with more than one row read against its defining row, and every second meaning renamed or ruled, or a walk-gate check that holds it.
+  - Owner: grammar lane, [input grammar](design/INPUT_GRAMMAR.md) glossary
+  - Target: pre-genesis
+
+- **Say what stops a bond record's interval log reaching `MAX_BOND_BAD_INTERVALS` while it still has a bond to release (Rick, 2026-12-31).** The release verify refuses `IntervalLogFull` once the log holds 256 entries, and each failed interval appends one, so a record that fails that often while still bonded could never release its bond. Name the bound that keeps a bonded record below the cap, or a release that needs no room in the log. Falsify by: that bound stated in §3.5 with a test at the cap.
+  - Owner: DRS lane, [archival bond gate 4](design/ARCHIVAL_BOND_GATE4.md) §3.5
   - Target: pre-genesis
 
 - **Take the holdings and constant serve credit byte off the emission claim in the STS-Q3 round.** Before genesis remove both from the claim wire and signed messages. This PR removes only the Rust credit field. The encoder and signing messages write `1` and the parser requires it. Rick ruled the holdings round on 2026-12-26 and added the credit byte on 2026-12-30 ([CVP-Q5](design/CLAIM_VERIFY_PERSONA_VIEW.md)). [STS-Q3](design/STAKING_SERVICE.md) asks whether a claim can be a credit rather than a spend. Nothing but CEN-J23's equality check (`HoldingsMismatch`) decides on the claim's holdings: the parse bounds them, the encoder writes them and the hybrid auth signs their bytes; no other code reads them. Four builders write them (the wallet's and the stake engine's from the record, chain-ingest's assembly from its terms, the chain forge from its held shards), and the round changes all four ([CVP §10](design/CLAIM_VERIFY_PERSONA_VIEW.md)).
