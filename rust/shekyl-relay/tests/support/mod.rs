@@ -177,9 +177,7 @@ pub mod pool;
 use pool::FakePool;
 
 /// Wait for `read` on a thread of its own and send its answer on the
-/// returned receiver. Not on the rig's runtime: a held offer blocks the
-/// worker the relay task runs on, and a reader woken there would wait with
-/// it, so the answer would seem not given while the task is held.
+/// returned receiver, which the test's thread reads with a timeout.
 fn asked_on_a_thread<T: Send + 'static>(
     read: impl std::future::Future<Output = T> + Send + 'static,
 ) -> std::sync::mpsc::Receiver<T> {

@@ -1071,6 +1071,32 @@ fn falling_behind_gives_back_a_waiting_batchs_permit() {
     rig.pool.answer_deferred();
 }
 
+/// Not synchronised, a batch gives its session's permit back before the
+/// pool takes it: the session reads its next notice while the first is
+/// still being offered.
+/// Red edit: in `Actor::offer`, leave out the unsynchronised arm's
+/// `drop(taken)`: the permit then lives until `offer` returns, and the
+/// second notice is read only once the held offer is let go.
+#[test]
+fn an_unsynchronised_batch_gives_its_permit_back_before_its_offer() {
+    let rig = Rig::build(Build {
+        node_sync: SyncPosition::Behind,
+        ..Build::default()
+    });
+    rig.pool.hold_offer(&blob(1));
+    let peer = rig.inbound(1);
+    peer.inject_blocking(new_transactions(vec![blob(1)], true));
+    peer.inject_blocking(new_transactions(vec![blob(2)], true));
+    support::wait_until("the task is held offering the first batch", || {
+        rig.pool.offering().contains(&blob(1))
+    });
+    support::wait_until(
+        "the session read its next notice while the first was offered",
+        || rig.pool.taken().contains(&blob(2)),
+    );
+    rig.pool.release_offers();
+}
+
 /// **A busy inbox does not delay giving the permits back when the node
 /// falls behind.** A stem waits on the pool holding its session's permit,
 /// and the session's next stem waits behind it. The task is held inside
