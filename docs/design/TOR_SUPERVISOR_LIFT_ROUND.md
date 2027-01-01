@@ -865,10 +865,10 @@ change in review.
   wallet's open span. The cadence driver and serving starts write to the same
   board.
 - **Readers.** The wallet lane's reader: the wallet RPC methods
-  `operator_alarm` and `operator_alarm_acknowledge`, and the CLI command
-  `operator alarm` (`wallet_rpc.yaml` 0.28.0). Their names are `IG-Q115` in
-  [`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md) Part M, where the wallet lane
-  recommends `wallet alarm`.
+  `wallet_alarm` and `wallet_alarm_acknowledge`, and the CLI command
+  `wallet alarm` (`wallet_rpc.yaml` 0.68.0; `operator_alarm` from 0.28.0).
+  Their names are `IG-Q115` in [`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md) Part M,
+  ruled by Rick on 2026-12-29.
 
 **The record, agreed between the two lanes (2026-11-28):**
 

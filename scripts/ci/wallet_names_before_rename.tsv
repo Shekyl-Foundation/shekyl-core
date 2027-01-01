@@ -14,8 +14,6 @@
 # which walks every name not listed and refuses a row no longer needed.
 #
 # surface	holder	name
-shekyl-cli		operator alarm
-shekyl-cli		operator alarm acknowledge
 shekyl-cli		request new
 shekyl-cli		shard list mine
 shekyl-cli		stake
@@ -61,8 +59,6 @@ wallet-rpc		get_wallet_info
 wallet-rpc		list_payment_requests
 wallet-rpc		make_uri
 wallet-rpc		open_wallet
-wallet-rpc		operator_alarm
-wallet-rpc		operator_alarm_acknowledge
 wallet-rpc		parse_uri
 wallet-rpc		refresh
 wallet-rpc		rescan_blockchain
@@ -86,34 +82,6 @@ wallet-rpc	balance	total
 wallet-rpc	balance	unspendable
 wallet-rpc	balance	valid
 wallet-rpc	fee	tree_depth
-wallet-rpc	operator alarm	acknowledged
-wallet-rpc	operator alarm	age
-wallet-rpc	operator alarm	alarm
-wallet-rpc	operator alarm	amount
-wallet-rpc	operator alarm	announced
-wallet-rpc	operator alarm	arming
-wallet-rpc	operator alarm	cause
-wallet-rpc	operator alarm	condition
-wallet-rpc	operator alarm	conditions
-wallet-rpc	operator alarm	count
-wallet-rpc	operator alarm	decoded
-wallet-rpc	operator alarm	dropped_count
-wallet-rpc	operator alarm	epoch
-wallet-rpc	operator alarm	epoch_count
-wallet-rpc	operator alarm	fault
-wallet-rpc	operator alarm	free
-wallet-rpc	operator alarm	free_min
-wallet-rpc	operator alarm	frozen_count
-wallet-rpc	operator alarm	height
-wallet-rpc	operator alarm	held_count
-wallet-rpc	operator alarm	incident
-wallet-rpc	operator alarm	late
-wallet-rpc	operator alarm	member_count
-wallet-rpc	operator alarm	minted_height
-wallet-rpc	operator alarm	persona_count
-wallet-rpc	operator alarm	pre_flight
-wallet-rpc	operator alarm	record_count
-wallet-rpc	operator alarm	unacknowledged
 wallet-rpc	request	amount
 wallet-rpc	request	created_at
 wallet-rpc	request	expiry
@@ -228,3 +196,5 @@ wallet-rpc	wallet	staking
 wallet-rpc	wallet	synced_height
 wallet-rpc	wallet	transfers_detected
 wallet-rpc	wallet	wallet_height
+wallet-rpc	wallet alarm	conditions
+wallet-rpc	wallet alarm	unacknowledged

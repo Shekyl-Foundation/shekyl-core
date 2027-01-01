@@ -24,6 +24,7 @@ mod fee_ladder;
 mod fee_model;
 mod fee_signal;
 mod goal6;
+mod grouping;
 mod growth_gate;
 mod growth_trace;
 mod honest_step;
