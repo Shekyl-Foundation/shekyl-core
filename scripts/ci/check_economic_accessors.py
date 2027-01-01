@@ -16,10 +16,10 @@
 # generated archival constants appear in a production expression only in
 # that crate's owner files (their definitions, re-exports and the shipped
 # set). A `use` line is a path, not a read. The one sanctioned second door
-# into the epoch length is the fakechain schedule latch
-# (`constants::arm_settlement_epoch_override`, `SettlementSchedule::effective`;
-# FOLLOWUPS.md, the settlement-schedule lever row): its unarmed value is
-# archival_params()'s, and it is not a read of a bare constant.
+# into the epoch length is the regtest schedule latch
+# (`schedule_latch::ScheduleLevers`, `SettlementSchedule::effective`): its
+# unarmed value is archival_params()'s, and it is not a read of a bare
+# constant.
 #
 # The economics and relay constants that are fields of EconomicParams or
 # RelayPolicy appear in a production expression only inside

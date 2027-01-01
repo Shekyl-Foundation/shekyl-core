@@ -125,6 +125,17 @@ impl PersonaShard {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkMilli(u64);
 
+/// A member's work sum fits a `u64` (CVP-D1). Both callers of
+/// [`WorkMilli::from_terms`] hold a member to at most
+/// [`MAX_HOLDINGS_SHARDS`](crate::MAX_HOLDINGS_SHARDS) shards
+/// (`ServedCount` in the settling pass, `TooManyShards` in the view), and
+/// each term is a `u32` ([`EpochClock::shard_micro`]). The largest sum is
+/// 4,096 × (2³² − 1) = 17,592,186,040,320 micro-units, about a millionth of
+/// `u64::MAX`, so the sum never saturates.
+const _: () = assert!((crate::MAX_HOLDINGS_SHARDS as u64)
+    .checked_mul(u32::MAX as u64)
+    .is_some());
+
 impl WorkMilli {
     fn from_terms(terms: impl Iterator<Item = u32>) -> Self {
         Self(work_milli_from_micro(
@@ -322,6 +333,19 @@ mod member_view_tests {
             AtomicUnits::from_raw(1_000),
             shards,
         )
+    }
+
+    /// CVP-D1: a member's largest work sum, every one of its
+    /// `MAX_HOLDINGS_SHARDS` terms at `u32::MAX`, is summed exactly.
+    #[test]
+    fn a_members_largest_work_sum_fits_a_u64() {
+        assert_eq!(crate::MAX_HOLDINGS_SHARDS, 4_096);
+        let largest = 4_096 * u64::from(u32::MAX);
+        assert_eq!(largest, 17_592_186_040_320);
+        let work =
+            WorkMilli::from_terms(core::iter::repeat_n(u32::MAX, crate::MAX_HOLDINGS_SHARDS));
+        assert_eq!(work.to_raw(), largest / 1_000);
+        assert_eq!(work.to_raw(), 17_592_186_040);
     }
 
     #[test]
