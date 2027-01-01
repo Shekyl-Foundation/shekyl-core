@@ -49,7 +49,7 @@ use shekyl_archival_retention::{
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pscan_cursor::ArchivalFold;
 use shekyl_rpc_client::Refusal;
-use shekyl_types::{BlockCount, BlockHeight, ShardId};
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, ShardId};
 use tokio::sync::RwLock;
 
 use std::sync::Arc;
@@ -394,6 +394,26 @@ pub(crate) async fn fill_context<D: DaemonEngine>(
     bodies: BodyStoreHandle,
     files: SealedFiles,
 ) -> Result<FillContext<D>, FillFailure> {
+    let claimed = daemon_claimed_tip(&daemon.bounded(FILL_RPC_TIMEOUT))
+        .await
+        .map_err(read_of_source)?;
+    fill_context_at(daemon, bodies, files, claimed).await
+}
+
+/// [`fill_context`] at `claimed`, the tip its caller already rides, read
+/// again nowhere. A stake signed at its due block is signed at the tick's
+/// tip, the one the sweep that sealed the scan read: the shards it owes are
+/// those final at that block (`WSS-Q4`). A tip read again here is a block
+/// later whenever one was mined since the sweep, and its horizon is then a
+/// block past the sealed scan, so the sign would wait on a scan that is not
+/// behind. A shard final one block later is filled by the body reconcile,
+/// which reads the tip afresh.
+pub(crate) async fn fill_context_at<D: DaemonEngine>(
+    daemon: &D,
+    bodies: BodyStoreHandle,
+    files: SealedFiles,
+    claimed: ChainCount,
+) -> Result<FillContext<D>, FillFailure> {
     let rpc = daemon.bounded(FILL_RPC_TIMEOUT);
     let handoff = daemon.bounded(HANDOFF_WITHIN);
     let sealed = load_pscan_state(files)
@@ -405,7 +425,6 @@ pub(crate) async fn fill_context<D: DaemonEngine>(
         Some(state) => (state.cursor().archival().clone(), state.synced_height()),
         None => (ArchivalFold::genesis(), BlockHeight::ZERO),
     };
-    let claimed = daemon_claimed_tip(&rpc).await.map_err(read_of_source)?;
     // The P-scan's own horizon expression, with consensus's cap: a close
     // below it sits at least the cap under the claimed tip.
     let final_horizon = claimed
@@ -436,17 +455,32 @@ where
     pub(crate) async fn fill_context(
         self_arc: Arc<RwLock<Self>>,
     ) -> Result<FillContext<D>, FillFailure> {
-        let (daemon, bodies, files) = {
-            let g = self_arc.read().await;
-            let bodies = g
-                .stake_handle()
-                .map(|stake| stake.bodies.clone())
-                .ok_or_else(|| FillFailure::ScanStateUnreadable {
-                    detail: "no stake engine is running".to_owned(),
-                })?;
-            (g.daemon().clone(), bodies, g.sealed_files())
-        };
+        let (daemon, bodies, files) = Self::fill_parts(&self_arc).await?;
         fill_context(&daemon, bodies, files).await
+    }
+
+    /// [`fill_context_at`] over this engine's daemon, stores and scan, at
+    /// `claimed`, the tip the caller rides.
+    pub(crate) async fn fill_context_at(
+        self_arc: Arc<RwLock<Self>>,
+        claimed: ChainCount,
+    ) -> Result<FillContext<D>, FillFailure> {
+        let (daemon, bodies, files) = Self::fill_parts(&self_arc).await?;
+        fill_context_at(&daemon, bodies, files, claimed).await
+    }
+
+    /// The daemon, the body store and the sealed files a fill reads.
+    async fn fill_parts(
+        self_arc: &Arc<RwLock<Self>>,
+    ) -> Result<(D, BodyStoreHandle, SealedFiles), FillFailure> {
+        let g = self_arc.read().await;
+        let bodies = g
+            .stake_handle()
+            .map(|stake| stake.bodies.clone())
+            .ok_or_else(|| FillFailure::ScanStateUnreadable {
+                detail: "no stake engine is running".to_owned(),
+            })?;
+        Ok((g.daemon().clone(), bodies, g.sealed_files()))
     }
 
     /// Fill every final shard a `CompleteTree` bond owes (`WSS-Q15`) and
@@ -464,13 +498,14 @@ where
     pub(crate) async fn fill_complete_tree(
         self_arc: Arc<RwLock<Self>>,
         holdings: HoldingsDescriptor,
+        tip: ChainCount,
     ) -> Result<FilledHoldings, CompleteTreeFillError> {
         assert_eq!(
             holdings.kind,
             HoldingsKind::CompleteTree,
             "fill_complete_tree takes CompleteTree holdings"
         );
-        let ctx = Self::fill_context(self_arc).await?;
+        let ctx = Self::fill_context_at(self_arc, tip).await?;
         ctx.fill(&ctx.complete_tree_shards()?).await?;
         Ok(FilledHoldings(holdings))
     }
@@ -489,13 +524,14 @@ where
     pub(crate) async fn fill_market(
         self_arc: Arc<RwLock<Self>>,
         holdings: HoldingsDescriptor,
+        tip: ChainCount,
     ) -> Result<FilledHoldings, MarketFillError> {
         assert_eq!(
             holdings.kind,
             HoldingsKind::ShardSetCompact,
             "fill_market takes shard-set holdings"
         );
-        let ctx = Self::fill_context(self_arc).await?;
+        let ctx = Self::fill_context_at(self_arc, tip).await?;
         ctx.fill(&ctx.named_shards(&holdings)?).await?;
         Ok(FilledHoldings(holdings))
     }

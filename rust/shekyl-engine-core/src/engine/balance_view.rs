@@ -198,7 +198,13 @@ where
     // between reads as still syncing, never as spendable early.
     let readiness = engine.curve_tree.published_readiness();
     let read = engine.ledger.balance_read(readiness).await?;
-    let staking = degrade_or_loud(engine.staking_read_view_with_facts(&read.staking))?;
+    // The same claimed tip `staking_info` judges a due stake by. A node
+    // that has not claimed one leaves the serve sentence unsaid; it does
+    // not fail the balance.
+    let chain_tip = crate::engine::pscan::block_source::daemon_claimed_tip(&engine.daemon)
+        .await
+        .ok();
+    let staking = degrade_or_loud(engine.staking_read_view_with_facts(&read.staking, chain_tip))?;
     let view = project_balance(&read.summary, staking.as_ref().map(|v| &v.balance)).inspect_err(
         |e| tracing::warn!(error = %e, "balance projection refused a corrupt staking total"),
     )?;

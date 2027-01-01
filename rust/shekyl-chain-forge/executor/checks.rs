@@ -19,7 +19,7 @@ use shekyl_chain_store::store::{ArchivalGood, AtIndex};
 use shekyl_crypto_pq::account::normalize_seed;
 use shekyl_fcmp::tree::SELENE_CHUNK_WIDTH;
 use shekyl_harness_spender::{Owner, Persona};
-use shekyl_harness_wallet::HARNESS_SEED;
+use shekyl_harness_wallet::{HARNESS_SEED, PSCAN_TEST_REORG_DEPTH};
 use shekyl_network::Network;
 use shekyl_types::archival::SettlementOutcome;
 use shekyl_types::{BlockCount, BlockHeight, SettlementEpoch, ShardId};
@@ -498,6 +498,13 @@ impl Forge {
             return Err(failed(
                 what,
                 format!("{cut} leaves no room before {epoch_end}"),
+            ));
+        }
+        let pull_tip = b_close + self.reorg_cap + PSCAN_TEST_REORG_DEPTH;
+        if pull_tip >= epoch_end {
+            return Err(failed(
+                what,
+                format!("shard B first scans as final at {pull_tip}, freeze opens at {epoch_end}"),
             ));
         }
         // The walk posts a complete tree: the tree bond (ABS-D1).

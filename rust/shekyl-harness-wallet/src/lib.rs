@@ -76,6 +76,10 @@ use zeroize::Zeroizing;
 /// Never pay a seed derived from it on any other network.
 pub const HARNESS_SEED: [u8; 32] = *b"shekyl-harness-wallet-miner-v1\0\0";
 
+/// Blocks the live regtest wallet leaves above its P-scan horizon. A forged
+/// wallet fixture must leave the same room for a shard to become visible.
+pub const PSCAN_TEST_REORG_DEPTH: u64 = 4;
+
 /// What a payer needs of a wallet: the three public keys an output is
 /// addressed to.
 #[derive(Clone, Debug, PartialEq, Eq)]
