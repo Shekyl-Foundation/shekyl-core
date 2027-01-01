@@ -165,13 +165,20 @@ pub(super) fn admit(state: &State, event: WorldEvent) -> Vec<Work> {
             )),
             Some(_) | None => Vec::new(),
         },
-        WorldEvent::FundingRebound { slot, funding_tx } => match state.personas.get(&slot) {
-            Some(p) if matches!(p.stage, Stage::Unresolved { .. }) => deliver(Delivery::Persona(
-                slot,
-                PersonaEvent::FundingRebound { funding_tx },
-            )),
-            Some(_) | None => Vec::new(),
-        },
+        // `F4` goes to its persona at any stage: one no longer at `P1` when
+        // the delivery runs tells the submit the plan did not follow
+        // (`persona::step`). A submit follows a plan's save, so the persona
+        // is there.
+        WorldEvent::FundingRebound { slot, funding_tx } => {
+            if state.personas.contains_key(&slot) {
+                deliver(Delivery::Persona(
+                    slot,
+                    PersonaEvent::FundingRebound { funding_tx },
+                ))
+            } else {
+                Vec::new()
+            }
+        }
         WorldEvent::Proved { round, result } => {
             let tip = state.wallet.tip;
             match holder_of(state, round) {

@@ -139,6 +139,15 @@ pub(super) fn step(state: &mut State, slot: PSlot, event: PersonaEvent) -> Step 
     {
         return refuse(ask, refusal);
     }
+    // `F4` for a persona no longer at `P1` (its funding found, or ended,
+    // since the submit began), or parked: the plan does not follow. The
+    // submit is told so, and sends nothing under the new id, rather than
+    // waiting for a save no one makes.
+    if matches!(event, PersonaEvent::FundingRebound { .. })
+        && (persona.park.is_some() || !matches!(persona.stage, Stage::Unresolved { .. }))
+    {
+        return Step::effects(vec![Effect::RebindSaved { slot, saved: false }]);
+    }
     // A parked persona takes the park's answer, a tick as its parked stage,
     // and a refusal of anything that would change it (§6.0).
     if let Some(park) = persona.park.clone() {

@@ -553,7 +553,8 @@ one due delivery per plan that `C5` did not end.
 | Event | Reaches |
 | --- | --- |
 | `U1`–`U3`, `G1`, `G2`, `F1`, `F2`, `F5` | `O` |
-| `F3`, `F4` | the persona at `P1`. No such persona: dropped (`SLO-C4`) |
+| `F3` | the persona at `P1`. No such persona: dropped (`SLO-C4`) |
+| `F4` | its persona, at any stage. One no longer at `P1` when the delivery runs, or parked, does not follow: its submit is told so at once (`RebindSaved` not saved) and sends nothing under the new id, rather than waiting for a save no one makes |
 | `U4`, `E1`, `C4`, `C5`, `C6`, `C7`, `C9`, `C11`, `D3` | the named persona's `P`. `U4` for a persona that does not exist yet reaches `O` |
 | `U5` | no machine. The exit-key sweep (§6.0) |
 | `C8` | the persona's claim `R`, when §6.6 lets it start or the record is already live |
