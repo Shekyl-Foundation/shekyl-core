@@ -23,8 +23,12 @@ use shekyl_operator_alarm::OperatorAlarms;
 use shekyl_types::{BlockHash, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use tokio::sync::RwLock;
 
+use super::super::drain_assembly::DrainDestination;
+use super::super::drain_orchestrator::DrainCoins;
 use super::super::error::IoError;
+use super::super::fee_snapshot::map_daemon_engine_fee_error;
 use super::super::ledger_owner::LedgerStopped;
+use super::super::p_lane_fee::p_lane_estimates;
 use super::super::pscan::pending_file::WalletFilePendingSealStore;
 use super::super::pscan::start::load_pscan_state;
 use super::super::signer::EngineSignerKind;
@@ -38,6 +42,7 @@ use super::super::traits::{
 };
 use super::super::Engine;
 use super::claim::{run_claim_round, ClaimRound, ClaimRoundParts, CLAIM_RPC_TIMEOUT};
+use super::drain::{run_drain_round, DrainRoundParts, DrainSubject};
 use super::fates::funding_fates;
 use super::ledger::ledger_ask;
 use super::post::{run_post_round, PostRoundParts, PostSubject};
@@ -61,6 +66,7 @@ where
 {
     services: Arc<EngineStakeServices<D, P>>,
     alarms: Arc<OperatorAlarms>,
+    dest: DrainDestination,
     engine: WeakEngine<S, D, L, E, R, P>,
 }
 
@@ -73,16 +79,19 @@ where
     R: RefreshEngine,
     P: PendingTxEngine,
 {
-    /// The world over `services` and the operator's `alarms`, offering
-    /// funding sends again through `engine`.
+    /// The world over `services` and the operator's `alarms`, draining to
+    /// the wallet's own principal address `dest` and offering funding sends
+    /// again through `engine`.
     pub(crate) fn new(
         services: Arc<EngineStakeServices<D, P>>,
         alarms: Arc<OperatorAlarms>,
+        dest: DrainDestination,
         engine: WeakEngine<S, D, L, E, R, P>,
     ) -> Self {
         Self {
             services,
             alarms,
+            dest,
             engine,
         }
     }
@@ -152,6 +161,67 @@ where
             };
             let reference = (reference.height, BlockHash::from_bytes(reference.hash));
             run_claim_round(parts, slot, persona, &reserved, reference).await
+        })
+    }
+
+    fn drain_round(
+        &self,
+        stake: ActorRef<StakeEngine>,
+        slot: PSlot,
+        persona: PCanonicalId,
+        coins: DrainCoins,
+        reserved: Vec<GlobalOutputIndex>,
+        reference: ReferenceBlock,
+    ) -> Boxed<'_, ProofResult> {
+        Box::pin(async move {
+            let services = &self.services;
+            let waits = |cause: &dyn std::fmt::Display| {
+                tracing::info!(
+                    %cause,
+                    "staking: an ended stake's funds could not be sent back this tick; retrying"
+                );
+                ProofResult::Failed
+            };
+            let scanned = match load_pscan_state(services.files.clone()).await {
+                Ok(scanned) => scanned,
+                Err(error) => return waits(&error),
+            };
+            // The drain is the wallet's own send: its horizon is the
+            // wallet's synced tip, as the dispatch seam's is.
+            let tip = match services.ledger.snapshot().await {
+                Ok(snapshot) => snapshot.synced_height,
+                Err(error) => return waits(&error),
+            };
+            let Some(tip) = tip else {
+                return waits(&"no block is scanned yet");
+            };
+            // Every read of the round is bounded: a read that hung would
+            // hold the round's coins reserved.
+            let rpc = services.daemon.bounded(CLAIM_RPC_TIMEOUT);
+            let estimates = match rpc.get_fee_estimates().await {
+                Ok(estimates) => estimates,
+                Err(error) => return waits(&map_daemon_engine_fee_error(error)),
+            };
+            let estimates = match p_lane_estimates(estimates) {
+                Ok(estimates) => estimates,
+                Err(error) => return waits(&error),
+            };
+            let parts = DrainRoundParts {
+                stake: &stake,
+                tree: &services.curve_tree,
+                funding_records: scanned.as_ref().map_or(&[][..], |s| s.funding_outputs()),
+                dest: self.dest.clone(),
+                estimates,
+                tip,
+                reorg_depth: services.files.file().effective_max_reorg_depth(),
+            };
+            let subject = DrainSubject {
+                slot,
+                persona,
+                coins,
+                reserved: &reserved,
+            };
+            run_drain_round(parts, subject, reference).await
         })
     }
 

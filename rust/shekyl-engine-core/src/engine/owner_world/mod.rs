@@ -12,6 +12,7 @@
 //!
 //! - [`reference`](mod@reference): the block a proof round is anchored to (`D4`);
 //! - [`claim`]: a claim round (`C8`, `R1`);
+//! - [`drain`]: a drain round (`C10`, `R1`);
 //! - [`engine`]: the wallet engine's world, over which the stake engine
 //!   hosts the owner;
 //! - [`fates`]: the fates of plans' funding sends (`D3`);
@@ -26,6 +27,7 @@
 )]
 
 pub(crate) mod claim;
+pub(crate) mod drain;
 pub(crate) mod engine;
 pub(crate) mod fates;
 pub(crate) mod ledger;
@@ -44,6 +46,7 @@ use shekyl_types::{GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 
 use self::claim::ClaimRound;
 use self::reference::{NoReference, ReferenceRule};
+use super::drain_orchestrator::DrainCoins;
 use super::ledger_owner::LedgerStopped;
 use super::stake_engine::StakeEngine;
 use super::stake_lifecycle::{
@@ -80,6 +83,18 @@ pub(crate) trait OwnerWorld: Send + Sync + 'static {
         reserved: Vec<GlobalOutputIndex>,
         reference: ReferenceBlock,
     ) -> Boxed<'_, ClaimRound>;
+
+    /// The drain round of the persona at `slot`, spending `coins` from
+    /// `reserved`, at `reference` (`C10`, `R1`). `stake` signs the drain.
+    fn drain_round(
+        &self,
+        stake: ActorRef<StakeEngine>,
+        slot: PSlot,
+        persona: PCanonicalId,
+        coins: DrainCoins,
+        reserved: Vec<GlobalOutputIndex>,
+        reference: ReferenceBlock,
+    ) -> Boxed<'_, ProofResult>;
 
     /// The post round of the persona at `slot` over its set `posture` and
     /// its own funding `own`, at `reference`: a post at its due (`P3`) or

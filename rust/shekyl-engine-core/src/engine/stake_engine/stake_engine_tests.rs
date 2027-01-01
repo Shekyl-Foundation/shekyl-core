@@ -2001,6 +2001,18 @@ mod drain_assembly_shape {
     use crate::engine::drain_assembly::{AssembleDrain, DrainAssemblyError, DrainDestination};
     use crate::engine::synthetic_tree::consistent_synthetic_path;
 
+    /// Ask the stake actor to assemble a drain, as the drain pipeline does.
+    async fn assemble_drain(
+        handle: &StakeEngineHandle,
+        drain: AssembleDrain,
+    ) -> Result<crate::engine::drain_assembly::AssembledDrain, StakeEngineError> {
+        handle
+            .actor
+            .ask(drain)
+            .await
+            .map_err(super::super::collapse_send_error)
+    }
+
     /// The funding inputs [`drain_fixture`] builds, and the depth of their
     /// tree.
     const DRAIN_FUNDING_INPUTS: usize = 2;
@@ -2074,16 +2086,18 @@ mod drain_assembly_shape {
         let (funding, tree_ctx, dest, _available) = drain_fixture();
 
         let fee = 10_000u64;
-        let reply = handle
-            .assemble_drain(AssembleDrain {
+        let reply = assemble_drain(
+            &handle,
+            AssembleDrain {
                 p_slot: PSlot::from_raw(0),
                 funding,
                 tree_ctx,
                 dest,
                 priced: drain_at_fee(fee),
-            })
-            .await
-            .expect("drain assembly completes end-to-end");
+            },
+        )
+        .await
+        .expect("drain assembly completes end-to-end");
 
         assert_eq!(
             reply.funding_gindexes.len(),
@@ -2179,7 +2193,7 @@ mod drain_assembly_shape {
         // Polled once by hand, the drain's ask is in the stake engine's
         // mailbox before the receipt's, so the receipt is answered after
         // the drain's handler: behind its proof, if the handler proved.
-        let mut drain = Box::pin(handle.assemble_drain(drain_of(0)));
+        let mut drain = Box::pin(assemble_drain(&handle, drain_of(0)));
         assert!(
             still_pending(drain.as_mut()).await,
             "the drain waits for its proofs"
@@ -2229,7 +2243,7 @@ mod drain_assembly_shape {
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
         let release = prover.hold_for_test().await;
         let handle = spawn_over_on(prover.clone(), &[0], &[0], None);
-        let mut drain = Box::pin(handle.assemble_drain(drain_of(0)));
+        let mut drain = Box::pin(assemble_drain(&handle, drain_of(0)));
         assert!(
             still_pending(drain.as_mut()).await,
             "the drain waits for its proofs"
@@ -2315,7 +2329,7 @@ mod drain_assembly_shape {
         let handle = spawn_over_on(prover.clone(), &[0], &[0], None);
         let drain = tokio::spawn({
             let handle = handle.clone();
-            async move { handle.assemble_drain(drain_of(0)).await }
+            async move { assemble_drain(&handle, drain_of(0)).await }
         });
         // The drain's request waits behind the proof in progress.
         queued(1).await;
@@ -2409,7 +2423,7 @@ mod drain_assembly_shape {
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
         let proving = prover.hold_for_test().await;
         let handle = spawn_over_on(prover.clone(), &[0], &[0], None);
-        let mut drain = Box::pin(handle.assemble_drain(drain_of(0)));
+        let mut drain = Box::pin(assemble_drain(&handle, drain_of(0)));
         assert!(
             still_pending(drain.as_mut()).await,
             "the drain waits for its proofs"
@@ -2481,7 +2495,7 @@ mod drain_assembly_shape {
     #[tokio::test(flavor = "multi_thread")]
     async fn an_unheld_slot_is_refused_by_each_operations_own_handler() {
         let handle = spawn_over(&[0, 1], &[], None);
-        let refused = handle.assemble_drain(drain_of(7)).await;
+        let refused = assemble_drain(&handle, drain_of(7)).await;
         assert!(
             matches!(
                 refused.as_ref().err(),
@@ -2511,7 +2525,7 @@ mod drain_assembly_shape {
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
         let handle = spawn_over_on(prover.clone(), &[0], &[], None);
         prover.shutdown().await;
-        let refused = handle.assemble_drain(drain_of(0)).await;
+        let refused = assemble_drain(&handle, drain_of(0)).await;
         assert!(
             matches!(
                 refused.as_ref().err(),
@@ -2560,8 +2574,8 @@ mod drain_assembly_shape {
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
         let release = prover.hold_for_test().await;
         let handle = spawn_over_on(prover, &[0], &[], None);
-        let mut first = Box::pin(handle.assemble_drain(drain_of(0)));
-        let mut second = Box::pin(handle.assemble_drain(drain_of(0)));
+        let mut first = Box::pin(assemble_drain(&handle, drain_of(0)));
+        let mut second = Box::pin(assemble_drain(&handle, drain_of(0)));
         assert!(still_pending(first.as_mut()).await, "the first waits");
         assert!(still_pending(second.as_mut()).await, "the second waits");
 
@@ -2608,16 +2622,18 @@ mod drain_assembly_shape {
         };
         let lighter = drain_over(DRAIN_FUNDING_INPUTS - 1);
         let under_priced = PricedShape::at_fee(lighter, fee);
-        let err = handle
-            .assemble_drain(AssembleDrain {
+        let err = assemble_drain(
+            &handle,
+            AssembleDrain {
                 p_slot: PSlot::from_raw(0),
                 funding,
                 tree_ctx,
                 dest,
                 priced: under_priced,
-            })
-            .await
-            .expect_err("a drain heavier than its price is refused");
+            },
+        )
+        .await
+        .expect_err("a drain heavier than its price is refused");
         let StakeEngineError::DrainAssembly(DrainAssemblyError::WeightMispredicted {
             predicted,
             built,
@@ -2642,16 +2658,18 @@ mod drain_assembly_shape {
         let handle = spawn_over(&[0], &[], None);
         let refused_at = async |net: u64| {
             let (funding, tree_ctx, dest, available) = drain_fixture();
-            handle
-                .assemble_drain(AssembleDrain {
+            assemble_drain(
+                &handle,
+                AssembleDrain {
                     p_slot: PSlot::from_raw(0),
                     funding,
                     tree_ctx,
                     dest,
                     priced: drain_at_fee(available - net),
-                })
-                .await
-                .expect_err("a net below two atomic units cannot be a modal 2-out")
+                },
+            )
+            .await
+            .expect_err("a net below two atomic units cannot be a modal 2-out")
         };
         for net in [0, 1] {
             let err = refused_at(net).await;

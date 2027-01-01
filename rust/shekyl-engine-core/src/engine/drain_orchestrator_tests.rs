@@ -280,8 +280,9 @@ fn a_sweep_pays_its_total_less_the_fee_or_is_dust() {
 ///    `Engine` method — no `self_arc`, no `Arc<RwLock<Self>>` (the
 ///    `ENGINE_COMPOSITION_DECOMPOSITION.md` discipline the engine-side
 ///    entry delegates through);
-/// 2. it spends the witness's coins ([`NoExitOwed::coins`]), which is where
-///    the pair is designated, and names no other source of them.
+/// 2. it spends the witness's coins ([`NoExitOwed::coins`], through
+///    [`DrainCoins::coins`], which is where the pair is designated), and
+///    names no other source of them.
 ///
 /// Named edit that makes this red: take the coins from
 /// [`scoped_records`] in the body instead of the `witness.coins(` call.
@@ -342,7 +343,7 @@ fn orchestrate_drain_is_a_free_function_over_its_witnesss_coins() {
 /// long in the reference's tree; at 25 deep it drains both
 /// (`spend readiness = max(17, depth)`). Red edits: check only the tree in
 /// [`BackingSet::designate_pair`], or in the plan-funding filter of
-/// `NoExitOwed::coins`.
+/// `DrainCoins::coins`.
 #[test]
 fn a_drain_waits_for_the_sessions_reorg_depth() {
     let depth = BlockCount::from_raw(25);

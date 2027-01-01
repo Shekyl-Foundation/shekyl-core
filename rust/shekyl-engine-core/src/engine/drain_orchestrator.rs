@@ -22,6 +22,7 @@
 
 use std::collections::BTreeSet;
 
+use kameo::actor::ActorRef;
 use shekyl_curve_tree::AssembleInput;
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_engine_state::{with_spend_rule, PendingPostBlock, Rule, SpendHorizon};
@@ -38,7 +39,8 @@ use super::p_lane_fee::{PLaneLeg, PLaneShape};
 use super::pending_post_gate::NoClaimOwed;
 use super::signing_assembly::membership_path_from;
 use super::stake_engine::{
-    split_across_minimum_outputs, PSlot, StakeEngineError, StakeEngineHandle,
+    collapse_send_error, split_across_minimum_outputs, PSlot, StakeEngine, StakeEngineError,
+    StakeEngineHandle,
 };
 use super::tx_fee_model::InputCount;
 use shekyl_tx_weight::{ProofLayers, SpendLayers};
@@ -95,7 +97,7 @@ pub(crate) enum DrainError {
 /// seam refuses the divergence rather than trusting the token
 /// (`submit_drain`).
 ///
-/// The witness also says which coins the drain may move ([`Self::covers`]):
+/// The witness also says which coins the drain may move ([`DrainCoins::covers`]):
 /// what the persona's own transactions paid a slashed one, or the funding of
 /// a plan that ended. A coin anyone else sent to the persona's address is in
 /// neither, so no drain spends it (`MARKET_STAKE_ENTRY.md` SL-D13,
@@ -115,6 +117,27 @@ enum OwedCoins {
     PersonasOwn { claims: NoClaimOwed },
     /// The funding of a plan that ended without a bond.
     PlanFunding(Vec<GlobalOutputIndex>),
+}
+
+/// What a drain spends: all the coins a persona that owes no exit owes
+/// back to the principal, never a selection among them. The dispatch seam
+/// reads it from its witness ([`NoExitOwed`]); the stake lifecycle's owner
+/// names it from the persona's stage.
+#[derive(Clone)]
+pub(crate) enum DrainCoins {
+    /// An exited or fully slashed persona's own coins: its pair.
+    PersonasOwn,
+    /// The funding of a plan that ended without a bond.
+    PlanFunding(Vec<GlobalOutputIndex>),
+}
+
+impl OwedCoins {
+    fn drain_coins(&self) -> DrainCoins {
+        match self {
+            Self::PersonasOwn { .. } => DrainCoins::PersonasOwn,
+            Self::PlanFunding(gindexes) => DrainCoins::PlanFunding(gindexes.clone()),
+        }
+    }
 }
 
 impl NoExitOwed {
@@ -153,7 +176,37 @@ impl NoExitOwed {
             })
     }
 
-    /// The coins the drain under this witness spends: all of what the persona
+    /// The coins the drain under this witness spends ([`DrainCoins::coins`]).
+    fn coins(
+        &self,
+        pruning_landed: &SpentRecordsDurablyPruned,
+        records: &[PFundingOutputRecord],
+        slot: super::stake_engine::PSlot,
+        reserved: &BTreeSet<GlobalOutputIndex>,
+        horizon: SpendHorizon,
+    ) -> Result<Vec<PFundingOutputRecord>, DrainOrchestrationError> {
+        self.owed
+            .drain_coins()
+            .coins(pruning_landed, records, slot, reserved, horizon)
+    }
+
+    /// Whether the witness is of the persona at `p_slot`, whose id is
+    /// `p_canonical_id`: both the exit it saw and the claims it saw settled.
+    pub(crate) fn names(
+        &self,
+        p_slot: super::stake_engine::PSlot,
+        p_canonical_id: &PCanonicalId,
+    ) -> bool {
+        let claims_named = match &self.owed {
+            OwedCoins::PersonasOwn { claims } => claims.p_slot() == p_slot,
+            OwedCoins::PlanFunding(_) => true,
+        };
+        claims_named && self.p_canonical_id == *p_canonical_id
+    }
+}
+
+impl DrainCoins {
+    /// The coins a drain of these spends: all of what the persona
     /// owes back, never a selection among it.
     ///
     /// A slashed persona's are its pair, the two outputs of the last
@@ -174,7 +227,7 @@ impl NoExitOwed {
     /// not a spendable pair, and [`DrainError::SweepNothingSpendable`] while
     /// what is left of an ended plan's funding is not all spendable. What is
     /// owed back is never drained in part.
-    fn coins(
+    pub(crate) fn coins(
         &self,
         pruning_landed: &SpentRecordsDurablyPruned,
         records: &[PFundingOutputRecord],
@@ -182,12 +235,12 @@ impl NoExitOwed {
         reserved: &BTreeSet<GlobalOutputIndex>,
         horizon: SpendHorizon,
     ) -> Result<Vec<PFundingOutputRecord>, DrainOrchestrationError> {
-        match &self.owed {
-            OwedCoins::PersonasOwn { .. } => Ok(BackingSet::of_persona(records, slot, horizon)
+        match self {
+            Self::PersonasOwn => Ok(BackingSet::of_persona(records, slot, horizon)
                 .designate_pair(pruning_landed, reserved)?
                 .into_records()
                 .into()),
-            OwedCoins::PlanFunding(_) => {
+            Self::PlanFunding(_) => {
                 let scoped = scoped_records(pruning_landed, records, slot, reserved);
                 let funding = with_spend_rule!(horizon, |rule| self.owed_ready(scoped, rule));
                 // A funding coin with no record left was spent elsewhere, and
@@ -219,27 +272,13 @@ impl NoExitOwed {
             .collect()
     }
 
-    /// Whether the drain under this witness may move `record`, a coin at the
+    /// Whether a drain of these may move `record`, a coin at the
     /// persona's address.
     fn covers(&self, record: &PFundingOutputRecord) -> bool {
-        match &self.owed {
-            OwedCoins::PersonasOwn { .. } => record.lineage.is_personas_own(),
-            OwedCoins::PlanFunding(gindexes) => gindexes.contains(&record.gindex),
+        match self {
+            Self::PersonasOwn => record.lineage.is_personas_own(),
+            Self::PlanFunding(gindexes) => gindexes.contains(&record.gindex),
         }
-    }
-
-    /// Whether the witness is of the persona at `p_slot`, whose id is
-    /// `p_canonical_id`: both the exit it saw and the claims it saw settled.
-    pub(crate) fn names(
-        &self,
-        p_slot: super::stake_engine::PSlot,
-        p_canonical_id: &PCanonicalId,
-    ) -> bool {
-        let claims_named = match &self.owed {
-            OwedCoins::PersonasOwn { claims } => claims.p_slot() == p_slot,
-            OwedCoins::PlanFunding(_) => true,
-        };
-        claims_named && self.p_canonical_id == *p_canonical_id
     }
 }
 
@@ -456,9 +495,11 @@ pub(super) fn sweep_payment(
 ///    snapshot ([`CurveTreeHandle::assemble_tx`]), zipped into
 ///    [`FundingInputContext`]s + a shared [`TreeContext`] (the exact
 ///    `sign_bond_at_due` shape).
-/// 4. **Hand off** — [`StakeEngineHandle::assemble_drain`]; derivation,
-///    proving, and signing stay inside the actor, and the reply returns
-///    unbroadcast.
+/// 4. **Hand off** — the actor's [`AssembleDrain`]; derivation, proving,
+///    and signing stay inside the actor, and the reply returns unbroadcast.
+///
+/// Steps 2 to 4 after the coins are chosen are [`assemble_drain_of`], which
+/// the stake lifecycle's drain round shares.
 ///
 /// `block_hash_at` resolves the reference-height block hash from the caller's
 /// ledger (this pipeline has no ledger access of its own; the engine owns the
@@ -501,6 +542,36 @@ pub(crate) async fn orchestrate_drain(
         ctx.reserved,
         SpendHorizon::anchored(tip, reference_height, ctx.reorg_depth),
     )?;
+    let assembled = assemble_drain_of(
+        &ctx.stake.actor,
+        ctx.tree,
+        p_slot,
+        coins,
+        (reference, tree_depth),
+        ctx.dest,
+        ctx.fee_estimates,
+    )
+    .await?;
+    Ok(OrchestratedDrain {
+        assembled,
+        reference_height,
+    })
+}
+
+/// Price, path and have the actor sign a drain of `coins` at `reference`
+/// (the reference block and the tree's depth there), and return it
+/// unbroadcast: steps 2 to 4 of [`orchestrate_drain`], and the drain round
+/// of the stake lifecycle's owner, which is handed its reference.
+#[allow(clippy::too_many_arguments)] // the drain's whole input
+pub(crate) async fn assemble_drain_of(
+    stake: &ActorRef<StakeEngine>,
+    tree: &CurveTreeHandle,
+    p_slot: PSlot,
+    coins: Vec<PFundingOutputRecord>,
+    (reference, tree_depth): (shekyl_curve_tree::ReferenceBlock, u8),
+    dest: DrainDestination,
+    fee_estimates: super::fee_policy::ValidatedFeeEstimates,
+) -> Result<AssembledDrain, DrainOrchestrationError> {
     let total = AtomicUnits::checked_sum(coins.iter().map(|r| r.amount))
         .ok_or(DrainError::AmountOverflow)?;
     // The drain at the count it spends: a transfer of two outputs at the
@@ -509,7 +580,7 @@ pub(crate) async fn orchestrate_drain(
     // fee is the one-layer formula, as the transfer quotes it.
     let layers = SpendLayers::new(tree_depth).map_or(ProofLayers::ONE, SpendLayers::as_proof);
     let priced = PLaneShape::new(PLaneLeg::Drain, InputCount::clamped(coins.len()), layers)
-        .price(ctx.fee_estimates)
+        .price(fee_estimates)
         .map_err(DrainOrchestrationError::Fee)?;
     // What is left past the fee must pay both outputs; the actor builds the
     // payment itself, so only the dust refusal is read here.
@@ -523,8 +594,7 @@ pub(crate) async fn orchestrate_drain(
         .iter()
         .map(crate::engine::ownership::p_assemble_input)
         .collect();
-    let paths = ctx
-        .tree
+    let paths = tree
         .assemble_tx(reference, assemble_inputs)
         .await
         .map_err(DrainOrchestrationError::Tree)?;
@@ -546,16 +616,16 @@ pub(crate) async fn orchestrate_drain(
 
     // 4. Hand the operands to the actor (derivation, proving, signing stay
     //    inside it) and return the reply unbroadcast (CB-3).
-    let assembled = ctx
-        .stake
-        .assemble_drain(AssembleDrain {
+    stake
+        .ask(AssembleDrain {
             p_slot,
             funding,
             tree_ctx,
-            dest: ctx.dest,
+            dest,
             priced,
         })
         .await
+        .map_err(collapse_send_error)
         .map_err(|e| {
             let sign_fault = e.sign_fault();
             super::signing_assembly::map_path_fault(
@@ -564,11 +634,7 @@ pub(crate) async fn orchestrate_drain(
                 &paths,
                 |fault| DrainOrchestrationError::Tree(CurveTreeHandleError::Client(fault)),
             )
-        })?;
-    Ok(OrchestratedDrain {
-        assembled,
-        reference_height,
-    })
+        })
 }
 
 #[cfg(test)]

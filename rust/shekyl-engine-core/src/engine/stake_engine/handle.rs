@@ -44,7 +44,6 @@ use super::release::{AssembleRelease, AssembledReleasePost, ReleaseOutputsHash};
 use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
 use super::types::*;
 use crate::engine::bond_orchestrator::StakeError;
-use crate::engine::drain_assembly::{AssembleDrain, AssembledDrain};
 use crate::engine::error::PersistenceError;
 use crate::engine::pscan::scan_step::{BlockRange, FundingOutputMatch, ScanStep, ScanStepResult};
 use crate::engine::stake_services::{StakeServices, WithdrawFailed};
@@ -424,22 +423,6 @@ impl StakeEngineHandle {
         &self,
         msg: AssembleEmissionClaimKeyed,
     ) -> Result<AssembledEmissionClaim, StakeEngineError> {
-        self.actor.ask(msg).await.map_err(collapse_send_error)
-    }
-
-    /// Assemble the full, broadcast-ready `P`→principal drain transaction
-    /// ([`AssembleDrain`], F-D2 DS-PR-1) — the value-out sibling of the bond
-    /// and emission assembly paths. Return-bytes-only: broadcast timing and
-    /// the pending-drain record are the orchestrator's (DS-PR-2), outside this
-    /// builder.
-    ///
-    /// The assembly is wired, so this carries no suppression; the Engine
-    /// orchestrator entry (DS-PR-2) and the RPC drain entry are the remaining
-    /// consumers (rule-21).
-    pub(crate) async fn assemble_drain(
-        &self,
-        msg: AssembleDrain,
-    ) -> Result<AssembledDrain, StakeEngineError> {
         self.actor.ask(msg).await.map_err(collapse_send_error)
     }
 
