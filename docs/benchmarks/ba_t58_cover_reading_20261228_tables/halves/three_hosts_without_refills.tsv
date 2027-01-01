@@ -1,0 +1,211 @@
+table	key	figure	first_paced	first_paced_hosts	first_unpaced	first_unpaced_hosts	first_difference	second_paced	second_paced_hosts	second_unpaced	second_unpaced_hosts	second_difference	average_difference
+block_cost.tsv	high|more	max_ms	201.341	1	4.0285	2	197.312	190.788	2	3.087	1	187.701	192.507
+block_cost.tsv	high|more	median_ms	62.907	1	0.107	2	62.8	62.7935	2	0.051	1	62.7425	62.7712
+block_cost.tsv	high|more	p90_ms	63.9467	1	0.2032	2	63.7435	63.4793	2	0.146	1	63.3333	63.5384
+block_cost.tsv	high|one	max_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	high|one	median_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	high|one	p90_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	idle|more	max_ms	180.084	1	9.797	2	170.287	141.506	2	5.379	1	136.127	153.207
+block_cost.tsv	idle|more	median_ms	63.018	1	0.1	2	62.918	62.7525	2	0.045	1	62.7075	62.8127
+block_cost.tsv	idle|more	p90_ms	63.8232	1	0.1785	2	63.6447	63.175	2	0.123	1	63.052	63.3483
+block_cost.tsv	idle|one	max_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	idle|one	median_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	idle|one	p90_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	low|more	max_ms	180.248	1	9.528	2	170.72	187.319	2	7.509	1	179.81	175.265
+block_cost.tsv	low|more	median_ms	62.99	1	0.0955	2	62.8945	62.7605	2	0.045	1	62.7155	62.805
+block_cost.tsv	low|more	p90_ms	64.333	1	0.1769	2	64.1561	63.2566	2	0.131	1	63.1256	63.6408
+block_cost.tsv	low|one	max_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	low|one	median_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	low|one	p90_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	start|more	max_ms	108.503	1	2.5845	2	105.918	88.402	2	0.911	1	87.491	96.7047
+block_cost.tsv	start|more	median_ms	62.981	1	0.112	2	62.869	62.7662	2	0.0525	1	62.7137	62.7914
+block_cost.tsv	start|more	p90_ms	63.692	1	0.1897	2	63.5023	63.2948	2	0.1581	1	63.1367	63.3195
+block_cost.tsv	start|one	max_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	start|one	median_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	start|one	p90_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	typical|more	max_ms	180.121	1	6.248	2	173.873	207.483	2	3.334	1	204.149	189.011
+block_cost.tsv	typical|more	median_ms	62.921	1	0.0995	2	62.8215	62.7578	2	0.047	1	62.7108	62.7661
+block_cost.tsv	typical|more	p90_ms	63.6624	1	0.176	2	63.4864	63.2257	2	0.146	1	63.0797	63.2831
+block_cost.tsv	typical|one	max_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	typical|one	median_ms	0	1	0	2	0	0	2	0	1	0	0
+block_cost.tsv	typical|one	p90_ms	0	1	0	2	0	0	2	0	1	0	0
+what.tsv	high|block|size	auc	0.41827	1	0.814669	2	-0.396399	0.647676	2	0.796802	1	-0.149126	-0.272763
+what.tsv	high|block|spacing	auc	0.325122	1	0.256807	2	0.0683154	0.456607	2	0.345272	1	0.111335	0.0898252
+what.tsv	high|sync|size	auc	0.629388	1	0.824554	2	-0.195166	0.727077	2	0.866656	1	-0.139579	-0.167373
+what.tsv	high|sync|spacing	auc	0.536952	1	0.66959	2	-0.132638	0.618442	2	0.681268	1	-0.062826	-0.0977318
+what.tsv	idle|block|size	auc	0.422907	1	0.31279	2	0.110117	0.666027	2	0.737155	1	-0.0711275	0.0194945
+what.tsv	idle|block|spacing	auc	0.424009	1	0.312496	2	0.111513	0.501158	2	0.292669	1	0.208489	0.160001
+what.tsv	idle|sync|size	auc	0.699793	1	0.808014	2	-0.108221	0.737639	2	0.808907	1	-0.071268	-0.0897445
+what.tsv	idle|sync|spacing	auc	0.612594	1	0.601214	2	0.01138	0.695356	2	0.705514	1	-0.010158	0.000611
+what.tsv	low|block|size	auc	0.449013	1	0.621484	2	-0.172471	0.66613	2	0.786496	1	-0.120366	-0.146419
+what.tsv	low|block|spacing	auc	0.138158	1	0.463934	2	-0.325776	0.508773	2	0.392457	1	0.116316	-0.10473
+what.tsv	low|sync|size	auc	0.700475	1	0.791189	2	-0.0907145	0.713369	2	0.858946	1	-0.145577	-0.118146
+what.tsv	low|sync|spacing	auc	0.658991	1	0.783584	2	-0.124593	0.750996	2	0.69457	1	0.056426	-0.0340835
+what.tsv	start|block|size	auc	0.642857	1		0			0	0.79	1		
+what.tsv	start|block|spacing	auc	0.428571	1		0			0	0.36	1		
+what.tsv	start|sync|size	auc		0		0		0.775518	2	0.8375	1	-0.061982	
+what.tsv	start|sync|spacing	auc		0		0		0.428792	2	0.51	1	-0.081208	
+what.tsv	typical|block|size	auc	0.403175	1	0.61729	2	-0.214115	0.65534	2	0.806779	1	-0.151439	-0.182777
+what.tsv	typical|block|spacing	auc	0.44246	1	0.535911	2	-0.0934515	0.431916	2	0.385719	1	0.0461975	-0.023627
+what.tsv	typical|sync|size	auc	0.6343	1	0.832272	2	-0.197972	0.722994	2	0.850735	1	-0.127741	-0.162856
+what.tsv	typical|sync|spacing	auc	0.690545	1	0.709076	2	-0.018531	0.644933	2	0.766383	1	-0.12145	-0.0699905
+whose.tsv	high|best:combined|hour	caught_any_burst_per_100		0	12.6126	1		4.46429	1	4.2735	1	0.19079	
+whose.tsv	high|best:combined|hour	caught_per_100		0	2.7027	1		1.78571	1	1.7094	1	0.07631	
+whose.tsv	high|best:order_any|hour	caught_any_burst_per_100	0.0651391	1		0			0		0		
+whose.tsv	high|best:order_any|hour	caught_per_100	0.0299527	1		0			0		0		
+whose.tsv	high|best:size|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|best:size|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|best:size|hour	caught_any_burst_per_100		0	1.53612	1		2.77376	1		0		
+whose.tsv	high|best:size|hour	caught_per_100		0	0.98271	1		1.34446	1		0		
+whose.tsv	high|combined|day	caught_any_burst_per_100	1.72414	1	0.454545	2	1.26959	0.434783	2	0	1	0.434783	0.852189
+whose.tsv	high|combined|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|combined|hour	caught_any_burst_per_100	30.1724	1	9.03358	2	21.1388	3.53649	2	4.2735	1	-0.737005	10.2009
+whose.tsv	high|combined|hour	caught_per_100	0	1	1.35135	2	-1.35135	0.892855	2	1.7094	1	-0.816545	-1.08395
+whose.tsv	high|mixed_only_sends|	caught_any_burst_per_100		0		0			0		0		
+whose.tsv	high|mixed_only_sends|	caught_per_100		0		0			0		0		
+whose.tsv	high|order|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|order|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|order|hour	caught_any_burst_per_100	0.862069	1	0	2	0.862069	0	2	0	1	0	0.431034
+whose.tsv	high|order|hour	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|order_any|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|order_any|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|order_any|hour	caught_any_burst_per_100	0.0651391	1	0.16626	2	-0.10112	0.0958659	2	0.101383	1	-0.0055171	-0.0533187
+whose.tsv	high|order_any|hour	caught_per_100	0.0299527	1	0.062037	2	-0.0320843	0.0544015	2	0.0641047	1	-0.00970315	-0.0208938
+whose.tsv	high|sends_in_no_burst|	caught_any_burst_per_100		0		0			0		0		
+whose.tsv	high|sends_in_no_burst|	caught_per_100		0		0			0		0		
+whose.tsv	high|size|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|size|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|size|hour	caught_any_burst_per_100	2.41379	1	1.45542	2	0.95837	2.48436	2	2.033	1	0.45136	0.704865
+whose.tsv	high|size|hour	caught_per_100	0	1	0.902961	2	-0.902961	1.07768	2	1.70623	1	-0.628545	-0.765753
+whose.tsv	high|spacing|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|spacing|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|spacing|hour	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	high|spacing|hour	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	idle|best:combined|hour	caught_any_burst_per_100		0		0		8.41121	1		0		
+whose.tsv	idle|best:combined|hour	caught_per_100		0		0		1.86916	1		0		
+whose.tsv	idle|best:size|day	caught_any_burst_per_100	0	1	0	2	0	0	1	0	1	0	0
+whose.tsv	idle|best:size|day	caught_per_100	0	1	0	2	0	0	1	0	1	0	0
+whose.tsv	idle|best:size|hour	caught_any_burst_per_100	2.23883	1	1.39417	2	0.844665	2.86856	1	2.07465	1	0.79391	0.819287
+whose.tsv	idle|best:size|hour	caught_per_100	1.2484	1	0.982873	2	0.265526	0.999596	1	1.37011	1	-0.370514	-0.0524937
+whose.tsv	idle|best:spacing|day	caught_any_burst_per_100		0		0		0.934579	1		0		
+whose.tsv	idle|best:spacing|day	caught_per_100		0		0		0.934579	1		0		
+whose.tsv	idle|combined|day	caught_any_burst_per_100	0	1	0	2	0	1.42963	2	0.934579	1	0.49505	0.247525
+whose.tsv	idle|combined|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	idle|combined|hour	caught_any_burst_per_100	1.81818	1	0.480769	2	1.33741	5.19571	2	1.86916	1	3.32655	2.33198
+whose.tsv	idle|combined|hour	caught_per_100	0	1	0	2	0	0.93458	2	0	1	0.93458	0.46729
+whose.tsv	idle|mixed_only_sends|	caught_any_burst_per_100		0		0			0		0		
+whose.tsv	idle|mixed_only_sends|	caught_per_100		0		0			0		0		
+whose.tsv	idle|order|day	caught_any_burst_per_100	0	1	0	2	0	0.495049	2	0	1	0.495049	0.247525
+whose.tsv	idle|order|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	idle|order|hour	caught_any_burst_per_100	0.909091	1	0	2	0.909091	0.553461	2	0	1	0.553461	0.731276
+whose.tsv	idle|order|hour	caught_per_100	0	1	0	2	0	0.058411	2	0	1	0.058411	0.0292055
+whose.tsv	idle|order_any|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	idle|order_any|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	idle|order_any|hour	caught_any_burst_per_100	0.0727535	1	0.0782971	2	-0.00554355	0.0879231	2	0.0886545	1	-0.00073145	-0.0031375
+whose.tsv	idle|order_any|hour	caught_per_100	0.0198022	1	0.034549	2	-0.0147468	0.0445978	2	0.0498162	1	-0.00521835	-0.00998255
+whose.tsv	idle|sends_in_no_burst|	caught_any_burst_per_100		0		0			0		0		
+whose.tsv	idle|sends_in_no_burst|	caught_per_100		0		0			0		0		
+whose.tsv	idle|size|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	idle|size|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	idle|size|hour	caught_any_burst_per_100	2.23883	1	1.39417	2	0.844665	2.89396	2	2.07465	1	0.81931	0.831987
+whose.tsv	idle|size|hour	caught_per_100	1.2484	1	0.982873	2	0.265526	1.26012	2	1.37011	1	-0.109992	0.0777673
+whose.tsv	idle|spacing|day	caught_any_burst_per_100	0	1	0	2	0	0.46729	2	0	1	0.46729	0.233645
+whose.tsv	idle|spacing|day	caught_per_100	0	1	0	2	0	0.46729	2	0	1	0.46729	0.233645
+whose.tsv	idle|spacing|hour	caught_any_burst_per_100	0	1	0	2	0	0.46729	2	0	1	0.46729	0.233645
+whose.tsv	idle|spacing|hour	caught_per_100	0	1	0	2	0	0.46729	2	0	1	0.46729	0.233645
+whose.tsv	low|best:combined|day	caught_any_burst_per_100		0		0		0.900901	1		0		
+whose.tsv	low|best:combined|day	caught_per_100		0		0		0.900901	1		0		
+whose.tsv	low|best:combined|hour	caught_any_burst_per_100		0		0		5.40541	1		0		
+whose.tsv	low|best:combined|hour	caught_per_100		0		0		3.6036	1		0		
+whose.tsv	low|best:size|day	caught_any_burst_per_100	0	1	0	2	0	0	1	0	1	0	0
+whose.tsv	low|best:size|day	caught_per_100	0	1	0	2	0	0	1	0	1	0	0
+whose.tsv	low|best:size|hour	caught_any_burst_per_100	2.99489	1	1.72077	2	1.27412	2.95889	1	2.01039	1	0.9485	1.11131
+whose.tsv	low|best:size|hour	caught_per_100	1.74516	1	1.04571	2	0.699454	1.47496	1	1.47516	1	-0.0002	0.349627
+whose.tsv	low|combined|day	caught_any_burst_per_100	0	1	0.892929	2	-0.892929	0.877801	2	0	1	0.877801	-0.00756375
+whose.tsv	low|combined|day	caught_per_100	0	1	0	2	0	0.45045	2	0	1	0.45045	0.225225
+whose.tsv	low|combined|hour	caught_any_burst_per_100	0.877193	1	2.69473	2	-1.81753	3.13006	2	0.826446	1	2.30361	0.243037
+whose.tsv	low|combined|hour	caught_per_100	0.877193	1	0	2	0.877193	1.8018	2	0	1	1.8018	1.3395
+whose.tsv	low|mixed_only_sends|	caught_any_burst_per_100		0		0			0		0		
+whose.tsv	low|mixed_only_sends|	caught_per_100		0		0			0		0		
+whose.tsv	low|order|day	caught_any_burst_per_100	0	1	0	2	0	0.45045	2	0	1	0.45045	0.225225
+whose.tsv	low|order|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	low|order|hour	caught_any_burst_per_100	0	1	0	2	0	0.9009	2	0	1	0.9009	0.45045
+whose.tsv	low|order|hour	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	low|order_any|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	low|order_any|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	low|order_any|hour	caught_any_burst_per_100	0.0698856	1	0.0765122	2	-0.0066266	0.0995064	2	0.0960846	1	0.0034218	-0.0016024
+whose.tsv	low|order_any|hour	caught_per_100	0.0210224	1	0.027847	2	-0.0068246	0.0437961	2	0.0524893	1	-0.00869315	-0.00775888
+whose.tsv	low|sends_in_no_burst|	caught_any_burst_per_100		0		0			0		0		
+whose.tsv	low|sends_in_no_burst|	caught_per_100		0		0			0		0		
+whose.tsv	low|size|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	low|size|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	low|size|hour	caught_any_burst_per_100	2.99489	1	1.72077	2	1.27412	2.61764	2	2.01039	1	0.60725	0.940687
+whose.tsv	low|size|hour	caught_per_100	1.74516	1	1.04571	2	0.699454	1.19357	2	1.47516	1	-0.281592	0.208931
+whose.tsv	low|spacing|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	low|spacing|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	low|spacing|hour	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	low|spacing|hour	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|best:combined|hour	caught_any_burst_per_100		0		0		44.4444	1		0		
+whose.tsv	start|best:combined|hour	caught_per_100		0		0		33.3333	1		0		
+whose.tsv	start|best:order_any|hour	caught_any_burst_per_100		0		0			0	0.126325	1		
+whose.tsv	start|best:order_any|hour	caught_per_100		0		0			0	0.0421083	1		
+whose.tsv	start|best:size|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|best:size|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|best:size|hour	caught_any_burst_per_100	4.16214	1	2.50203	2	1.66011	3.83333	1		0		
+whose.tsv	start|best:size|hour	caught_per_100	0.832429	1	1.59017	2	-0.757736	1.27778	1		0		
+whose.tsv	start|combined|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|combined|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|combined|hour	caught_any_burst_per_100	0	1	5	2	-5	22.2222	2	0	1	22.2222	8.6111
+whose.tsv	start|combined|hour	caught_per_100	0	1	0	2	0	16.6667	2	0	1	16.6667	8.33333
+whose.tsv	start|mixed_only_sends|	caught_any_burst_per_100		0		0			0		0		
+whose.tsv	start|mixed_only_sends|	caught_per_100		0		0			0		0		
+whose.tsv	start|order|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|order|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|order|hour	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|order|hour	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|order_any|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|order_any|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|order_any|hour	caught_any_burst_per_100	0.0757875	1	0.0906004	2	-0.014813	0.156583	2	0.126325	1	0.0302585	0.00772277
+whose.tsv	start|order_any|hour	caught_per_100	0.0378938	1	0.0541734	2	-0.0162796	0.0563395	2	0.0421083	1	0.0142312	-0.00102423
+whose.tsv	start|sends_in_no_burst|	caught_any_burst_per_100		0		0			0		0		
+whose.tsv	start|sends_in_no_burst|	caught_per_100		0		0			0		0		
+whose.tsv	start|size|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|size|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|size|hour	caught_any_burst_per_100	4.16214	1	2.50203	2	1.66011	3.42387	2	1.3415	1	2.08237	1.87124
+whose.tsv	start|size|hour	caught_per_100	0.832429	1	1.59017	2	-0.757736	1.64369	2	0	1	1.64369	0.442979
+whose.tsv	start|spacing|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|spacing|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|spacing|hour	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	start|spacing|hour	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	typical|best:combined|hour	caught_any_burst_per_100		0		0			0	6.72269	1		
+whose.tsv	typical|best:combined|hour	caught_per_100		0		0			0	3.36134	1		
+whose.tsv	typical|best:order|hour	caught_any_burst_per_100		0		0		0.909091	1		0		
+whose.tsv	typical|best:order|hour	caught_per_100		0		0		0.909091	1		0		
+whose.tsv	typical|best:size|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	typical|best:size|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	typical|best:size|hour	caught_any_burst_per_100	2.69878	1	1.30119	2	1.3976	2.7066	1		0		
+whose.tsv	typical|best:size|hour	caught_per_100	1.2165	1	0.908305	2	0.308195	1.26519	1		0		
+whose.tsv	typical|combined|day	caught_any_burst_per_100	0.877193	1	1.33929	2	-0.462092	0.45045	2	0.840336	1	-0.389885	-0.425989
+whose.tsv	typical|combined|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	typical|combined|hour	caught_any_burst_per_100	6.14035	1	9.00735	2	-2.867	4.06634	2	6.72269	1	-2.65635	-2.76167
+whose.tsv	typical|combined|hour	caught_per_100	0	1	0.420168	2	-0.420168	0	2	3.36134	1	-3.36134	-1.89075
+whose.tsv	typical|mixed_only_sends|	caught_any_burst_per_100		0		0			0		0		
+whose.tsv	typical|mixed_only_sends|	caught_per_100		0		0			0		0		
+whose.tsv	typical|order|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	typical|order|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	typical|order|hour	caught_any_burst_per_100	0.877193	1	0	2	0.877193	0.454545	2	0	1	0.454545	0.665869
+whose.tsv	typical|order|hour	caught_per_100	0	1	0	2	0	0.454545	2	0	1	0.454545	0.227273
+whose.tsv	typical|order_any|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	typical|order_any|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	typical|order_any|hour	caught_any_burst_per_100	0.096602	1	0.0795475	2	0.0170544	0.10417	2	0.111027	1	-0.0068565	0.00509897
+whose.tsv	typical|order_any|hour	caught_per_100	0.0216966	1	0.02623	2	-0.00453335	0.0387031	2	0.0771988	1	-0.0384957	-0.0215145
+whose.tsv	typical|sends_in_no_burst|	caught_any_burst_per_100		0		0			0		0		
+whose.tsv	typical|sends_in_no_burst|	caught_per_100		0		0			0		0		
+whose.tsv	typical|size|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	typical|size|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	typical|size|hour	caught_any_burst_per_100	2.69878	1	1.30119	2	1.3976	2.48079	2	1.10662	1	1.37417	1.38588
+whose.tsv	typical|size|hour	caught_per_100	1.2165	1	0.908305	2	0.308195	1.05441	2	0.577053	1	0.477356	0.392776
+whose.tsv	typical|spacing|day	caught_any_burst_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	typical|spacing|day	caught_per_100	0	1	0	2	0	0	2	0	1	0	0
+whose.tsv	typical|spacing|hour	caught_any_burst_per_100	1.75439	1	0	2	1.75439	0	2	0	1	0	0.877195
+whose.tsv	typical|spacing|hour	caught_per_100	0	1	0	2	0	0	2	0	1	0	0

@@ -1,6 +1,7 @@
 # `BA-T58` cover reading: what a watcher of a default node's line learns, with today's pace and with none. Registration, 2026-12-28
 
-**State of this record: REGISTERED 2026-12-28.** Nothing has been run.
+**State of this record: REGISTERED 2026-12-28; RUN 2026-12-30 to
+2027-01-01; RESULTS 2027-01-01, not yet accepted by Rick.**
 Everything under "Registered before the run" is fixed from the moment this
 record is pushed. A change after that is a dated amendment that says what
 had been read by then. Results are added below, in this record.
@@ -900,4 +901,291 @@ beside this record.
 
 ## Results
 
-Not yet run.
+**Run 2026-12-30T00:00Z to 2027-01-01T00:00Z; reduced 2027-01-01
+(`shekyl-dev` `da460663`: `watcher.py`, with `reduce.py`, `prepare.py`
+and `halves.py` of that commit).** Each measuring host ran `prepare.py`
+at 00:03Z to 00:08Z with its node still up, then `reduce.py` and the
+three readings of `watcher.py` (registered, `--without-refills`,
+`--leave-out-due` with its own window) at 00:10Z to 00:44Z, on the host.
+The reduced tables are beside this record in
+[`ba_t58_cover_reading_20261228_tables/`](ba_t58_cover_reading_20261228_tables/),
+one directory for each host by its role: `outside` (the host reachable
+from outside), `floor` (the floor device), `inside-1` and `inside-2` (the
+other two; `inside-1` is the one whose window runs to 08:46:40Z).
+`without_refills/` and `leave_out/` hold only the tables that differ from
+the registered reading. `halves/` holds `halves.py` on the three hosts and
+on the floor device alone, for each reading. The raw captures, node logs
+and send logs stay on the hosts until this record is accepted.
+
+- **The end.** Each host stopped its send loop, then `tcpdump`, then
+  `capture.py`, at 00:00:00Z to 00:00:02Z. Each last capture file is
+  whole, and each host's 23:59Z guard read was taken. `prepare.py` showed
+  every accepted send's size (883, 936, 900 and 906). On `inside-2` one
+  send, whose stem left at 23:57:47Z, was not shown on the first pass, and
+  was a few minutes later.
+- **Send groups.** Every accepted send stemmed; none was held at the end,
+  none was broadcast without a stem, none was rejected. 20 to 47 a host
+  failed before submit (the wallet), and are not judged.
+- **Cycles.** Three cycles of each step for each build and host. The
+  first build has a fourth `idle` cycle of under four minutes, at
+  2026-12-31T00:00Z before the swap, which holds the send loop's stop; it
+  is in the `idle` rows' pooled figures and cycle range.
+- **The load.** The harness's attempts over the four load hosts, from its
+  ledgers, counted on each load host (`load_attempts.tsv`). Each step is 6
+  hours a half. `low`: 145 and 117 submitted in the two halves, about 24
+  and 20 an hour against 24 planned. `typical`: 571 and 509, about 95 and
+  85 an hour against 120. `high`: 1,376 and 1,418, about 229 and 236 an
+  hour against 716, the rest skipped as unshapeable (2,933 and 2,819), as
+  expected before the run (about 60 an hour a load host). The measuring
+  hosts' own sends: about 19 an hour each, every step.
+
+**Whose (1).** At one false alarm an hour, per host, build and step: the
+best of the five scores, its catch of 100 own sends with the lowest and
+highest single cycle, the false alarms the held cycles saw an hour, and
+beside it the catch when any burst holding a send passes, for `combined`.
+A send whose only bursts are `mixed` is counted as not caught; their
+number is given. No send was in no burst.
+
+| host | half | build | step | own sends | mixed only | in no burst | best score | caught | cycle low–high | false alarms seen an hour | caught, any burst (combined) |
+|---|---|---|---|---:|---:|---:|---|---:|---|---:|---:|
+| outside | 1 | paced | start | 9 | 8 | 0 | size | 0.8 | 0.8–0.8 | 1.05 | 0.0 |
+| outside | 1 | paced | idle | 110 | 83 | 0 | size | 1.2 | 0.9–1.5 | 0.96 | 0.9 |
+| outside | 1 | paced | low | 114 | 83 | 0 | size | 1.7 | 1.0–2.5 | 1.01 | 0.9 |
+| outside | 1 | paced | typical | 114 | 90 | 0 | size | 1.2 | 0.3–1.8 | 1.04 | 7.0 |
+| outside | 1 | paced | high | 116 | 103 | 0 | order_any | 0.0 | 0.0–0.1 | 1.17 | 30.2 |
+| outside | 2 | unpaced | start | 9 | 5 | 0 | order_any | 0.0 | 0.0–0.0 | 0.99 | 0.0 |
+| outside | 2 | unpaced | idle | 107 | 61 | 0 | size | 1.4 | 1.1–1.6 | 0.91 | 1.9 |
+| outside | 2 | unpaced | low | 121 | 67 | 0 | size | 1.5 | 1.2–1.9 | 1.01 | 1.7 |
+| outside | 2 | unpaced | typical | 119 | 59 | 0 | combined | 3.4 | 2.5–4.9 | 1.67 | 6.7 |
+| outside | 2 | unpaced | high | 117 | 70 | 0 | combined | 1.7 | 0.0–2.6 | 0.67 | 3.4 |
+| floor | 1 | paced | start | 9 | 7 | 0 | size | 1.1 | 1.1–1.1 | 2.03 | 0.0 |
+| floor | 1 | paced | idle | 103 | 67 | 0 | order | 1.9 | 0.0–5.3 | 8.81 | 1.0 |
+| floor | 1 | paced | low | 116 | 85 | 0 | size | 1.2 | 0.7–1.8 | 1.01 | 6.0 |
+| floor | 1 | paced | typical | 110 | 75 | 0 | size | 2.1 | 1.6–2.4 | 1.03 | 4.5 |
+| floor | 1 | paced | high | 113 | 103 | 0 | size | 0.7 | 0.4–0.9 | 0.62 | 17.7 |
+| floor | 2 | unpaced | start | 6 | 2 | 0 | size | 0.5 | 0.5–0.5 | 0.68 | 0.0 |
+| floor | 2 | unpaced | idle | 103 | 47 | 0 | size | 1.2 | 0.9–1.5 | 0.91 | 1.0 |
+| floor | 2 | unpaced | low | 107 | 50 | 0 | combined | 1.9 | 0.0–5.7 | 1.17 | 1.9 |
+| floor | 2 | unpaced | typical | 110 | 60 | 0 | size | 0.8 | 0.7–0.8 | 1.02 | 0.0 |
+| floor | 2 | unpaced | high | 106 | 62 | 0 | spacing | 0.9 | 0.0–2.9 | 1.50 | 1.9 |
+| inside-1 | 1 | unpaced | start | 10 | 6 | 0 | size | 1.3 | 1.3–1.3 | 1.44 | 0.0 |
+| inside-1 | 1 | unpaced | idle | 107 | 70 | 0 | size | 0.9 | 0.0–1.1 | 0.89 | 0.0 |
+| inside-1 | 1 | unpaced | low | 111 | 80 | 0 | size | 1.0 | 0.6–1.2 | 1.00 | 4.5 |
+| inside-1 | 1 | unpaced | typical | 112 | 81 | 0 | size | 0.8 | 0.5–1.0 | 1.00 | 6.2 |
+| inside-1 | 1 | unpaced | high | 110 | 84 | 0 | size | 1.0 | 0.1–1.4 | 1.10 | 3.6 |
+| inside-1 | 2 | paced | start | 6 | 4 | 0 | size | 1.3 | 1.3–1.3 | 1.46 | 0.0 |
+| inside-1 | 2 | paced | idle | 101 | 63 | 0 | size | 1.0 | 0.8–1.6 | 0.91 | 2.0 |
+| inside-1 | 2 | paced | low | 117 | 66 | 0 | size | 1.5 | 1.4–1.5 | 1.03 | 0.9 |
+| inside-1 | 2 | paced | typical | 111 | 72 | 0 | size | 1.3 | 1.0–1.8 | 1.01 | 8.1 |
+| inside-1 | 2 | paced | high | 115 | 76 | 0 | size | 1.3 | 1.3–1.4 | 1.01 | 3.5 |
+| inside-2 | 1 | unpaced | start | 10 | 6 | 0 | combined | 10.0 | 10.0–10.0 | 4.00 | 20.0 |
+| inside-2 | 1 | unpaced | idle | 104 | 60 | 0 | size | 1.1 | 0.7–1.5 | 0.89 | 0.0 |
+| inside-2 | 1 | unpaced | low | 113 | 78 | 0 | size | 1.1 | 0.6–1.9 | 1.01 | 3.5 |
+| inside-2 | 1 | unpaced | typical | 119 | 78 | 0 | size | 1.1 | 0.9–1.3 | 1.01 | 1.7 |
+| inside-2 | 1 | unpaced | high | 111 | 84 | 0 | combined | 2.7 | 0.0–5.3 | 1.00 | 13.5 |
+| inside-2 | 2 | paced | start | 9 | 3 | 0 | combined | 22.2 | 22.2–22.2 | 4.00 | 33.3 |
+| inside-2 | 2 | paced | idle | 107 | 51 | 0 | combined | 1.9 | 0.0–5.0 | 6.81 | 5.6 |
+| inside-2 | 2 | paced | low | 111 | 66 | 0 | combined | 2.7 | 0.0–5.7 | 7.50 | 4.5 |
+| inside-2 | 2 | paced | typical | 110 | 69 | 0 | order | 0.9 | 0.0–2.8 | 1.50 | 2.7 |
+| inside-2 | 2 | paced | high | 112 | 82 | 0 | combined | 1.8 | 0.0–5.3 | 1.83 | 4.5 |
+
+Read across the table:
+
+- On bursts that hold an own send alone, no score catches more than about
+  3 in 100 with either build, in any load step. The exception is `start`,
+  one short span a build with no cycle to hold out: `inside-2` catches 1
+  of 10 unpaced and 2 of 9 paced there, at 4 false alarms an hour.
+- The threshold does not hold every cycle at one false alarm an hour. On
+  `floor` (paced, `idle`) and `inside-2` (paced, `idle` and `low`), the
+  held cycles saw 6.8 to 8.8 an hour.
+- Most own sends are only in `mixed` bursts: 46 % to 91 % of a step's
+  sends, more in the first half (7 Tor sessions out, 7 in, 21 peers) than
+  in the second (4, 4 and 15).
+- Counting a flagged `mixed` burst as a catch, `combined` catches 8.1 in
+  100 or fewer in every row but three, all in `high`: `outside` paced
+  30.2, `floor` paced 17.7 (both in the first half) and `inside-2`
+  unpaced 13.5 (also the first half). In the second half's `high` the two
+  paced hosts catch 3.5 and 4.5.
+
+**Paced against unpaced, inside each half (as ruled).** Three hosts
+(`floor` apart): in the first half `outside` is `paced` alone against the
+other two, in the second `unpaced` alone. The catch when any burst holding
+a send passes, at one false alarm an hour, for `size` (the score that
+catches most on own-alone bursts) and `combined`:
+
+| step | score | first half: paced | unpaced | paced less unpaced | second half: paced | unpaced | paced less unpaced | average |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| start | size | 4.2 | 2.5 | 1.7 | 3.4 | 1.3 | 2.1 | 1.9 |
+| start | combined | 0.0 | 10.0 | -10.0 | 16.7 | 0.0 | 16.7 | 3.3 |
+| idle | size | 2.2 | 1.4 | 0.8 | 2.9 | 2.1 | 0.8 | 0.8 |
+| idle | combined | 0.9 | 0.0 | 0.9 | 3.8 | 1.9 | 1.9 | 1.4 |
+| low | size | 3.0 | 1.7 | 1.3 | 2.6 | 2.0 | 0.6 | 0.9 |
+| low | combined | 0.9 | 4.0 | -3.1 | 2.7 | 1.7 | 1.0 | -1.1 |
+| typical | size | 2.7 | 1.3 | 1.4 | 2.5 | 1.1 | 1.4 | 1.4 |
+| typical | combined | 7.0 | 4.0 | 3.1 | 5.4 | 6.7 | -1.3 | 0.9 |
+| high | size | 2.4 | 1.5 | 1.0 | 2.5 | 2.0 | 0.5 | 0.7 |
+| high | combined | 30.2 | 8.6 | 21.6 | 4.0 | 3.4 | 0.6 | 11.1 |
+
+The only difference of more than 5 in 100 is `high`, `combined`, in the
+first half (21.6). In the second half the same difference is 0.6. So the
+average (11.1) is the first half's, and the first half's is mostly one
+host, `outside`, whose own difference from the other two enters each half
+with opposite signs. The record does not read it as the pace's effect: the
+two halves disagree, and `combined` moves by up to 5 in 100 between the
+two refill readings (below).
+
+**The floor device, on its own line.** `paced` in the first half, with 7
+Tor sessions out, 7 in and 21 peers; `unpaced` in the second, with 4, 4
+and 15. Its difference carries the change in peers as well as the build.
+
+| step | score | paced (first half) | unpaced (second half) | paced less unpaced |
+|---|---|---:|---:|---:|
+| start | size | 1.1 | 0.5 | 0.6 |
+| start | combined | 0.0 | 0.0 | 0.0 |
+| idle | size | 1.1 | 1.4 | -0.3 |
+| idle | combined | 1.0 | 1.0 | 0.0 |
+| low | size | 2.8 | 1.2 | 1.6 |
+| low | combined | 6.0 | 1.9 | 4.2 |
+| typical | size | 3.7 | 1.2 | 2.5 |
+| typical | combined | 4.5 | 0.0 | 4.5 |
+| high | size | 4.1 | 1.2 | 2.9 |
+| high | combined | 17.7 | 1.9 | 15.8 |
+
+**At one false alarm a day** (barely resolved: three cycles of 2 hours a
+step give a rate of one a day from the tail of their pooled scores, so
+each figure here rests on one or two bursts). The catch when any burst
+holding a send passes:
+
+| step | score | first half: paced | unpaced | paced less unpaced | second half: paced | unpaced | paced less unpaced | average |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| start | size | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| start | combined | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| idle | size | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| idle | combined | 0.0 | 0.0 | 0.0 | 1.9 | 1.9 | 0.0 | 0.0 |
+| low | size | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| low | combined | 0.0 | 0.9 | -0.9 | 0.9 | 0.0 | 0.9 | -0.0 |
+| typical | size | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| typical | combined | 0.9 | 1.3 | -0.5 | 0.9 | 0.8 | 0.1 | -0.2 |
+| high | size | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| high | combined | 0.9 | 0.5 | 0.4 | 0.4 | 0.0 | 0.4 | 0.4 |
+
+**What (2).** The Mann-Whitney AUC of own and relayed bursts against
+`block` bursts and against `sync` bursts, by size and by spacing; 0.5 is
+no separation, and a value below 0.5 separates as well as its distance
+from 0.5 says. A dash is a cell with too few bursts.
+
+| step | against | score | first half: paced | unpaced | second half: paced | unpaced | floor: paced | floor: unpaced |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| start | block | size | 0.64 | – | – | 0.79 | 0.12 | – |
+| start | block | spacing | 0.43 | – | – | 0.36 | 0.92 | – |
+| start | sync | size | – | – | 0.78 | 0.84 | – | 0.90 |
+| start | sync | spacing | – | – | 0.43 | 0.51 | – | 0.38 |
+| idle | block | size | 0.42 | 0.31 | 0.67 | 0.74 | 0.44 | 0.73 |
+| idle | block | spacing | 0.42 | 0.31 | 0.50 | 0.29 | 0.42 | 0.43 |
+| idle | sync | size | 0.70 | 0.81 | 0.74 | 0.81 | 0.66 | 0.80 |
+| idle | sync | spacing | 0.61 | 0.60 | 0.70 | 0.71 | 0.76 | 0.68 |
+| low | block | size | 0.45 | 0.62 | 0.67 | 0.79 | 0.60 | 0.69 |
+| low | block | spacing | 0.14 | 0.46 | 0.51 | 0.39 | 0.54 | 0.41 |
+| low | sync | size | 0.70 | 0.79 | 0.71 | 0.86 | 0.75 | 0.78 |
+| low | sync | spacing | 0.66 | 0.78 | 0.75 | 0.69 | 0.71 | 0.67 |
+| typical | block | size | 0.40 | 0.62 | 0.66 | 0.81 | 0.46 | 0.76 |
+| typical | block | spacing | 0.44 | 0.54 | 0.43 | 0.39 | 0.35 | 0.51 |
+| typical | sync | size | 0.63 | 0.83 | 0.72 | 0.85 | 0.63 | 0.83 |
+| typical | sync | spacing | 0.69 | 0.71 | 0.64 | 0.77 | 0.66 | 0.66 |
+| high | block | size | 0.42 | 0.81 | 0.65 | 0.80 | 0.43 | 0.78 |
+| high | block | spacing | 0.33 | 0.26 | 0.46 | 0.35 | 0.62 | 0.33 |
+| high | sync | size | 0.63 | 0.82 | 0.73 | 0.87 | 0.65 | 0.81 |
+| high | sync | spacing | 0.54 | 0.67 | 0.62 | 0.68 | 0.65 | 0.73 |
+
+By size, in every load step and in both halves, `paced` is closer to 0.5
+than `unpaced`: against `block` 0.05 to 0.17 from it paced, 0.12 to 0.31
+unpaced; against `sync` 0.13 to 0.24 paced, 0.29 to 0.37 unpaced. The
+floor device reads the same way. So with the pace a transaction's burst
+is harder to tell from a block's or sync's by its size. By spacing the
+builds do not differ the same way in both halves.
+
+**What gives it away (3).** The five scores side by side are in each
+host's `whose.tsv`; the table above gives the best. Before a burst, the
+share with no received byte on its own link in the 1, 5 and 30 s before,
+and with no received burst that can hold a transaction on any outside
+link, is in each host's `quiet.tsv`. Own bursts are few in it (most own
+sends are in `mixed` bursts only), and in the mean over hosts and load
+steps own and other bursts differ little: on the same link, 1 s quiet
+0.81 of own bursts against 0.55 of other bursts paced, 0.83 against 0.53
+unpaced; 5 s quiet 0.26 against 0.20 and 0.25 against 0.19; 30 s almost none
+for either. `order` and `order_any`, which read these, catch at most 1.9
+in 100.
+
+**What the pace costs (4).** A sent `block_relay` message that is not a
+reply, first cell to last, per host: messages of more than one cell (a
+one-cell message takes no time on this measure).
+
+| host | build | step | messages | median ms | 90th ms | max ms |
+|---|---|---|---:|---:|---:|---:|
+| outside | paced | high | 3210 | 62.9 | 63.9 | 201.3 |
+| outside | paced | idle | 3759 | 63.0 | 63.8 | 180.1 |
+| outside | unpaced | high | 2569 | 0.1 | 0.1 | 3.1 |
+| outside | unpaced | idle | 2223 | 0.0 | 0.1 | 5.4 |
+| floor | paced | high | 3217 | 63.6 | 68.8 | 201.4 |
+| floor | paced | idle | 3838 | 63.9 | 67.9 | 181.8 |
+| floor | unpaced | high | 2575 | 0.2 | 0.5 | 11.2 |
+| floor | unpaced | idle | 2227 | 0.2 | 0.3 | 15.3 |
+| inside-1 | paced | high | 2573 | 62.8 | 63.5 | 180.0 |
+| inside-1 | paced | idle | 2235 | 62.8 | 63.2 | 165.7 |
+| inside-1 | unpaced | high | 3217 | 0.1 | 0.2 | 4.1 |
+| inside-1 | unpaced | idle | 3832 | 0.1 | 0.2 | 7.7 |
+| inside-2 | paced | high | 2575 | 62.8 | 63.5 | 201.5 |
+| inside-2 | paced | idle | 2231 | 62.8 | 63.2 | 117.3 |
+| inside-2 | unpaced | high | 3219 | 0.1 | 0.2 | 4.0 |
+| inside-2 | unpaced | idle | 3833 | 0.1 | 0.2 | 11.9 |
+
+The paced median, 62.8 to 63.9 ms, is one cell's turn at 16 KiB/s: the
+announcement is two cells. The longest is about 200 ms. `low` and
+`typical` read the same (`block_cost.tsv`). With blocks about 1.7 minutes
+apart in this run, that is well under the 2 % goal for the announcement
+at each hop. **A
+limit:** the figure leaves out replies, and the reply to a request for a
+block's missing transactions, 16 to 73 KB on these hosts, is a
+`block_relay` reply. The pace's time on those is not in this figure, and
+it is what a peer that lacks the transactions waits for.
+
+**Coverage, the guard rule and the refills (5).**
+
+| host | attributed share | tor_other share of Tor's outside bytes | highest hour | refills in received bursts ≥ 13,198 B (Tor / clearnet) | stemmed | failed before submit | left out (Tor loss) |
+|---|---:|---:|---|---|---:|---:|---:|
+| outside | 99.994 % | 0.048 % | hour 24: 2.9 % | 1410 of 15645 / 598 of 19581 | 936 | 20 | 2 |
+| floor | 99.996 % | 0.048 % | hour 24: 2.9 % | 1321 of 17011 / 503 of 18947 | 883 | 47 | 1 |
+| inside-1 | 99.995 % | 0.051 % | hour 24: 3.1 % | 1357 of 16115 / 466 of 19096 | 900 | 38 | 4 |
+| inside-2 | 99.996 % | 0.025 % | hour 24: 3.2 % | 1469 of 16857 / 464 of 18653 | 906 | 39 | 1 |
+
+- **Coverage.** Over 99.99 % of the daemon's packet bytes are attributed
+  to a logged connection on every host.
+- **`tor_other`** (ruled 2026-12-30). Its share of Tor's outside bytes is
+  0.025 % to 0.051 % a host, under 1 %. By the hour it is above 1 % only
+  in the hours of Tor's starts, 2.4 % to 3.2 % (the go and the swap;
+  `inside-2` only the swap): about 1 MB each time, against about 2 MB in
+  all on three hosts and 1 MB on `inside-2`. Read 2026-12-30 for the
+  go: the socket Tor opens at its start to a relay outside the guard
+  sets, before the first guard read.
+- **Refills** (ruled 2026-12-30). Of the received bursts that can hold a
+  transaction, 1,321 to 1,469 a host on Tor (8 % to 9 %) and 464 to 598
+  on clearnet (2 % to 3 %) are pool refills.
+
+**The two further readings.**
+
+- **Without refills** (`watcher.py --without-refills`). In the three-host
+  figures at one false alarm an hour, only `combined` moves by half a
+  send in 100 or more, in both directions and by up to about 5.5 in 100. The largest changes in the three-host averages: `start` 3.3
+  to 8.6, `typical` 0.9 to -2.8, `idle` 1.4 to 2.3, `low` -1.1 to 0.2;
+  `high` 11.1 to 10.2. `size`, `spacing`, `order` and `order_any` do not
+  move by half a send in 100.
+- **Without the Tor loss's sends** (`--leave-out-due`, each host's
+  window as ruled). 2, 1, 4 and 1 sends are left out. One figure moves
+  by half a send in 100 or more: the second half's paced `idle`
+  `combined` catch, 3.8 to 2.9 in 100.
+
+**Not read by this run.** `LINK_FLOOR_RATE`'s reading, which the release
+checklist puts on this run, is not registered here; whether this run's
+lines can give it is with Rick (2027-01-01). Two builds, not five: the
+run reads the pace at 16 KiB/s and none; 32, 64 and 256 KiB/s, and any
+other `DOUBLING` or `SEND_CELL_LEN`, were not run.
