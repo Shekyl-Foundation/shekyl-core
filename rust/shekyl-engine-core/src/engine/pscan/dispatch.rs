@@ -98,7 +98,9 @@ use crate::engine::bond_assembly::{PBoundBytes, ReadSeal};
 // `pscan/pending_store.rs`; the driver is one of its writers.
 pub(crate) use super::pending_store::{PendingPostStore, PendingSealStore};
 // Selection (pure, gates 1 and 2): `pscan/dispatch_select.rs`.
-use super::dispatch_select::{held_for_onion, select_dispatch_candidate, unserved, OnionHolds};
+use super::dispatch_select::{
+    held_for_onion, onion_up, select_dispatch_candidate, unserved, OnionHolds,
+};
 // The plan half of the tick (BD-Q3): the signing seam, what to sign, the
 // endings decided from the scan's evidence.
 use super::plan_tick::{
@@ -612,7 +614,7 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
                 let seeded = false;
                 // Production: the onion is up. The measurement's own slots
                 // are the seeder's answer, not a hole in this gate.
-                let may_leave = |slot| {
+                let asked = |slot| {
                     #[cfg(all(test, feature = "gf7-hooks"))]
                     {
                         post_may_leave_measured(signer, seeder.as_deref(), slot)
@@ -621,6 +623,12 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
                     post_may_leave(signer, slot)
                 };
                 let covered_now = coverage == Coverage::Covered;
+                let up = if covered_now {
+                    onion_up(block.posts(), asked)
+                } else {
+                    BTreeSet::new()
+                };
+                let may_leave = |slot| up.contains(&slot);
                 let onion_held = covered_now.then(|| {
                     let posts = block.posts();
                     let waits = held_for_onion(posts, tip, &held, may_leave);

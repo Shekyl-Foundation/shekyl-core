@@ -76,6 +76,20 @@ pub(super) fn held_for_onion(
         .collect()
 }
 
+/// The slots among `posts` whose persona's onion `onion_confirmed` confirms,
+/// each asked once: one reading of the lane per tick, so the selection and
+/// the hold's log judge the same answer.
+pub(super) fn onion_up(
+    posts: &[PendingBondPost],
+    onion_confirmed: impl Fn(PSlot) -> bool,
+) -> BTreeSet<PSlot> {
+    let slots: BTreeSet<PSlot> = posts.iter().map(|p| p.p_slot).collect();
+    slots
+        .into_iter()
+        .filter(|slot| onion_confirmed(*slot))
+        .collect()
+}
+
 /// The slots of every live post whose persona's onion is not confirmed,
 /// whatever else holds it.
 pub(super) fn unserved(
