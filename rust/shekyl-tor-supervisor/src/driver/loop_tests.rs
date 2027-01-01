@@ -19,7 +19,7 @@ use shekyl_tor_control_client::supervisor::{Action, Input, Produced, Report};
 use shekyl_tor_status::TorState;
 
 use super::test_host::{on_the_loops_runtime, owned_drive, test_drive, Recorded, TestDrive};
-use crate::stand_in::{frozen_tor, nothing_outlives, quiet_tor, stand_in_if_requested};
+use crate::stand_in::{frozen_tor, launches, nothing_outlives, quiet_tor, stand_in_if_requested};
 use crate::{
     DaemonTorConfig, DaemonTorControl, DaemonTorStartError, DescriptorFetched, OnionSource,
     PinSource, RootRefused, Said, SpawnError,
@@ -305,11 +305,11 @@ fn a_launch_that_cannot_make_its_directory_says_why() {
 }
 
 /// **A fetch asked while no Tor runs is answered at once: nothing was
-/// asked** (§4.13). The stand-in never answers its launch, so no Tor is up
-/// while the loop runs; the host's ask, through the poster, hears
-/// `NotAsked` and does not wait for its own bound. Red edit: leave an ask
-/// with no Tor unanswered, or drop it (the host then hears only the loop's
-/// end, at the stop).
+/// asked** (§4.13). The stand-in is launched and never answers, so the
+/// launch is in flight and no Tor is up; the host asks only once the
+/// stand-in has started, hears `NotAsked`, and does not wait for its own
+/// bound. Red edit: drop an ask with no Tor unanswered (the host hears
+/// the channel close, not `NotAsked`).
 #[test]
 fn a_fetch_while_no_tor_runs_is_not_asked() {
     stand_in_if_requested();
@@ -329,6 +329,15 @@ fn a_fetch_while_no_tor_runs_is_not_asked() {
             .service_id()
             .clone();
         let run = tokio::spawn(drive.run());
+        // The launch is in flight once the stand-in has recorded itself.
+        let started = tokio::time::Instant::now();
+        while launches(dir.path()).is_empty() {
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "the stand-in is launched"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         let (done, fetched) = tokio::sync::oneshot::channel();
         poster.fetch_descriptor(holder, done);
         let fetched = tokio::time::timeout(Duration::from_secs(30), fetched)
