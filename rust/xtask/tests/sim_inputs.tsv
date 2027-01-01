@@ -99,6 +99,7 @@ diagnostics	E/distribution.rs::credited_work_milli	total:0u64 >:0
 diagnostics	E/distribution.rs::max_share_divergence	0.0_f64
 diagnostics	E/distribution.rs::oq1_probe_report	naive:1.0 rational:0.0 deleted:0.0 writeln!:0 deleted:0 deleted:0.0 0 5 f./:5.0 mixed:0
 pins	E/distribution.rs::tests::R_SHALLOW	6
+lag	E/draw_capacity.rs::FILINGS	5 0 0
 draws	E/draw_capacity.rs::Sections::begin_block	self.charge:0 self.market_issued:0 self.bytes:0
 draws	E/draw_capacity.rs::Sections::new	members.==:0 members.key:0x61 members.key:32 members.key:0x62 members.key:32 members.members:0 roster:0 charge:0 market_issued:0 bytes:0
 draws	E/draw_capacity.rs::Sections::try_add	+=:1 all:0 reference.seed:0 reference.seed:32 reference:0 reference:32 ==:0
@@ -430,6 +431,8 @@ mechanics	E/rng.rs::POISSON_TRACE_SEED	0x5EED_F1FE_ED1E_5EED
 mechanics	E/rng.rs::PTRS_MEAN	10.0
 mechanics	E/rng.rs::PoissonTrace::next	>>:12 <<:25 >>:27
 mechanics	E/rng.rs::PoissonTrace::unit	>>:11 1u64 <<:53
+mechanics	E/rng.rs::RandStream::fill_bytes	8
+mechanics	E/rng.rs::RandStream::next_u32	>>:32
 mechanics	E/rng.rs::SEED_SPREAD	0x9E37_79B9
 mechanics	E/rng.rs::STAFFORD_MIX_1	0xBF58_476D_1CE4_E5B9
 mechanics	E/rng.rs::STAFFORD_MIX_2	0x94D0_49BB_1331_11EB
@@ -502,9 +505,13 @@ draws	E/secret_draw_production.rs::MINIMAL_MARGIN_BLOCKS	3
 draws	E/secret_draw_production.rs::ProductionRun	4 4 4
 draws	E/secret_draw_production.rs::ProductionRun::short_pairs	0 1 2
 draws	E/secret_draw_production.rs::ProductionRun::short_permille	*:1000.0
+lag	E/secret_draw_production.rs::READ_CEILING_BLOCKS	19
 draws	E/secret_draw_production.rs::Timing::esr11	margin:0 latency:0 latency:0 reorg_permille:0
+lag	E/secret_draw_production.rs::Timing::settled	reorg_permille:0
 draws	E/secret_draw_production.rs::Visible::issue	-=:1 *seen:1
 draws	E/secret_draw_production.rs::Visible::new	count.vec!:0 issued:0
+mechanics	E/secret_draw_production.rs::Waits	10
+mechanics	E/secret_draw_production.rs::Waits::read	epoch_last.-:1 hist.vec!:0u64 hist.vec!:1 0u64 0u64 0u64 0u64 0u64 0i64 0u64 assert!:1 +=:1 +=:1 +=:1 >:0 median.half:2 median.seen:0 median.>:0 median:0 short_by_last_draw_tenth:0u32 short_by_last_draw_tenth:10 0u32 0u32 +=:1 *:10 +=:1 min.>:0 min:0 max.>:0 max:0 filed_at_last_chance.-:1 tail_landing_mean.==:0 tail_landing_mean:0.0 tail_landing_max.==:0 tail_landing_max:0
 draws	E/secret_draw_production.rs::bar_holds	maturity.-:1 2
 draws	E/secret_draw_production.rs::bar_timing	0
 draws	E/secret_draw_production.rs::bar_timing_phrase	format!:1000.0
@@ -512,11 +519,13 @@ draws	E/secret_draw_production.rs::bar_timings	2
 draws	E/secret_draw_production.rs::cell	runs.handles:1 fate_permille:0.0 fate_permille:4 *share.*:1000.0 max_per_block:0 attempts_per_draw.==:0 attempts_per_draw:0.0 max_attempts:0
 draws	E/secret_draw_production.rs::evidence_specs	0 0
 draws	E/secret_draw_production.rs::fate	at:1
+mechanics	E/secret_draw_production.rs::ratio	==:0 0.0
 draws	E/secret_draw_production.rs::render_row	w:0 writeln!:10 writeln!:0 writeln!:1 writeln!:1000.0 writeln!:0 writeln!:10.0 writeln!:1 writeln!:10.0 writeln!:2 writeln!:10.0 writeln!:0 writeln!:10.0 writeln!:1 writeln!:10.0 writeln!:2 writeln!:10.0 writeln!:3 writeln!:10.0
 draws	E/secret_draw_production.rs::render_summary	writeln!:1 line.writeln!:10.0 line.writeln!:10 line.writeln!:-1
 draws	E/secret_draw_production.rs::run_epoch_observed	1
-draws	E/secret_draw_production.rs::run_epochs_observed	assert!:1 assert!:0 assert!:1000 assert!:1000 assert!:0 assert!:1 landing.vec!:1 in_flight:0 carry:0 run.drawn:0 run.issued:0 run.issued_hist:0 run.issued_hist:4 run.max_per_block:0 run.blocks_at_cap:0 run.unpaid_reads:0 run.blocks_by_fate:0 run.blocks_by_fate:4 run.drawn_by_fate:0 run.drawn_by_fate:4 run.attempts:0 run.max_attempts:0 run.last_attempt_draws:0 0 >:0 arriving.-:1 -=:1 +=:1 old.-:1 >:0 ==:0 in_flight:0 carry:0 rolls.dropout:1000 rolls.lag.+:1 rolls.latency.+:1 rolls.loss:1000 0 has_support.closed.+:1 block_fate.==:0 +=:1 ==:1 assert_eq!:0 assert_eq!:0 ==:1 +=:1
-draws	E/secret_draw_production.rs::run_packed_epoch	1 0
+draws	E/secret_draw_production.rs::run_epochs_traced	assert!:1 assert!:0 assert!:1000 assert!:1000 assert!:0 assert!:1 landing.vec!:1 in_flight:0 carry:0 run.drawn:0 run.issued:0 run.issued_hist:0 run.issued_hist:4 run.max_per_block:0 run.blocks_at_cap:0 run.unpaid_reads:0 run.blocks_by_fate:0 run.blocks_by_fate:4 run.drawn_by_fate:0 run.drawn_by_fate:4 run.attempts:0 run.max_attempts:0 run.last_attempt_draws:0 0 >:0 arriving.-:1 -=:1 +=:1 old.-:1 >:0 ==:0 in_flight:0 carry:0 rolls.dropout:1000 rolls.lag.+:1 rolls.latency.+:1 rolls.loss:1000 0 support.closed.+:1 rolls.lag:0 block_fate.==:0 block_fate:0 +=:1 ==:1 assert_eq!:0 assert_eq!:0 ==:1 +=:1
+draws	E/secret_draw_production.rs::run_packed_epoch_timed	1 0
+lag	E/secret_draw_production.rs::settled_lag	last_chance.-:1 0 attempts:1
 pins	E/secret_draw_production.rs::tests::D	512
 pins	E/secret_draw_production.rs::tests::Kept	32
 pins	E/secret_draw_production.rs::tests::rolls	dropout:999
