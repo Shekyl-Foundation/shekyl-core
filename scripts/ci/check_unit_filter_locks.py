@@ -21,14 +21,24 @@ dumps and wiped in a forked child (`madvise` `MADV_DONTDUMP`,
 `MADV_WIPEONFORK`), then reads its own `/proc/self/smaps` back: the page
 must show `Locked: 4 kB` (the page size) and the `dd` and `wf` flags.
 
+An empty `SystemCallFilter=` clears the list before it, as systemd reads
+it, so a unit's filter is the assignments after its last empty one; a unit
+whose filter is empty that way is not filtered.
+
 Runs when a file under `contrib/packaging/` changes, or this file (so a
 change to the check runs it); otherwise it says so and passes. A range it
-cannot read runs it.
+cannot read runs it. On a push to `dev` the range starts at the last
+commit this workflow passed on (`push_scope_base.sh`), not at the push's
+`before`: a newer push replaces a waiting run, and measured from `before`
+the packaging change that run carried would go unchecked.
 
-Rule 47: the tunnel's unit must be among the units read, with a filter.
-Each unit's probe is also run with `@memlock` taken out of its filter
-(`~@memlock`), and that run must fail: a probe that cannot see a refusal
-fails the check.
+Rule 47: the tunnel's unit must be among the units read, with a filter
+that is not empty. Each unit's probe must print its read-back line and
+exit 0. It is also run with `@memlock` taken out of its filter
+(`~@memlock`) and filtered calls answered with EPERM
+(`SystemCallErrorNumber=EPERM`), and that run must print the probe's own
+`mlock refused: errno 1` and exit 1: any other failure, a launch that
+never reached `mlock` among them, fails the check.
 """
 
 from __future__ import annotations
@@ -43,6 +53,10 @@ UNIT_DIR = "contrib/packaging/linux"
 TUNNEL = "shekyl-rpc-tunnel.service"
 SETTINGS = ("SystemCallFilter", "SystemCallErrorNumber", "SystemCallArchitectures")
 TRIGGERS = ("contrib/packaging/", "scripts/ci/check_unit_filter_locks.py")
+# The negative run: @memlock out of the filter, filtered calls answered EPERM.
+NEGATIVE = ["SystemCallFilter=~@memlock", "SystemCallErrorNumber=EPERM"]
+LOCKED = "VmFlags has dd and wf"
+REFUSED = "mlock refused: errno 1"
 
 # The probe runs under the unit's filter, so it is passed inline (`-c`) and
 # reads nothing from the checkout. Its exit: 0 read back locked, 1 not.
@@ -106,9 +120,13 @@ def changed(base: str | None, head: str) -> list[str] | None:
 
 
 def filter_settings(unit: Path) -> list[str]:
-    """The unit's [Service] SystemCall* assignments, in order."""
+    """The unit's [Service] SystemCall* assignments in effect, in order.
+
+    An empty assignment clears that setting's list, as systemd reads it, so
+    only what follows a setting's last empty assignment is kept.
+    """
     section = ""
-    found: list[str] = []
+    found: list[tuple[str, str]] = []
     for raw in unit.read_text().splitlines():
         line = raw.strip()
         if not line or line.startswith(("#", ";")):
@@ -116,10 +134,15 @@ def filter_settings(unit: Path) -> list[str]:
         if line.startswith("[") and line.endswith("]"):
             section = line
             continue
-        key, sep, _ = line.partition("=")
-        if sep and section == "[Service]" and key.strip() in SETTINGS:
-            found.append(line)
-    return found
+        key, sep, value = line.partition("=")
+        key = key.strip()
+        if not (sep and section == "[Service]" and key in SETTINGS):
+            continue
+        if not value.strip():
+            found = [(k, v) for k, v in found if k != key]
+            continue
+        found.append((key, f"{key}={value.strip()}"))
+    return [v for _, v in found]
 
 
 def run_probe(label: str, settings: list[str]) -> tuple[int, str, float]:
@@ -162,16 +185,20 @@ def main() -> int:
     for name, settings in filtered.items():
         code, out, took = run_probe(name, settings)
         total += took
-        verdict = "locked" if code == 0 else f"FAIL (exit {code})"
+        ok = code == 0 and LOCKED in out
+        verdict = "locked" if ok else f"FAIL (exit {code})"
         print(f"{name} [{'; '.join(settings)}]: {verdict} in {took:.2f} s: {out}")
-        if code != 0:
+        if not ok:
             failures += 1
-        # Bitten red: the same filter without @memlock must refuse mlock.
-        code, out, took = run_probe(name, settings + ["SystemCallFilter=~@memlock"])
+        # Bitten red: the same filter without @memlock, its calls answered
+        # with EPERM, must reach mlock and see it refused, and nothing else.
+        code, out, took = run_probe(name, settings + NEGATIVE)
         total += took
-        print(f"{name} with ~@memlock: {'refused, as it must be' if code != 0 else 'FAIL: locked anyway'}"
-              f" in {took:.2f} s: {out}")
-        if code == 0:
+        ok = code == 1 and REFUSED in out
+        verdict = "refused, as it must be" if ok else (
+            "FAIL: locked anyway" if code == 0 else f"FAIL: exit {code} without {REFUSED!r}")
+        print(f"{name} with ~@memlock: {verdict} in {took:.2f} s: {out}")
+        if not ok:
             failures += 1
     print(f"unit filter locks: {len(filtered)} filtered unit(s), {total:.2f} s in systemd-run")
     return 1 if failures else 0

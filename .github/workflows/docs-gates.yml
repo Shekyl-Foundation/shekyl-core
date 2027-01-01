@@ -86,6 +86,10 @@ jobs:
   check-doc-links:
     name: "Docs structural gates (links, banners, fossils, FOLLOWUPS, index)"
     runs-on: ubuntu-latest
+    # actions: read for push_scope_base.sh (the unit-lock step's push base).
+    permissions:
+      contents: read
+      actions: read
     # Both checks are pure-Python over a checkout; a minute is generous.
     # Bounded per 47-gate-subject-assertion.mdc so an infrastructure stall
     # cannot present as a docs failure.
@@ -327,12 +331,25 @@ jobs:
         # real SystemCallFilter, read from its unit file, a process locks a
         # page and reads it back as locked, and without @memlock it cannot.
         # Runs only when contrib/packaging/ or the check changes; the real
-        # systemd 251 run is the install run owed on #2111.
+        # systemd 251 run is the install run owed on #2111. A push to dev is
+        # measured from the last commit this workflow passed on, not from
+        # `before` (scripts/ci/push_scope_base.sh): a newer push replaces a
+        # waiting run, and the packaging change it carried must still count.
+        # No base prints nothing, and the check then runs.
         if: '!cancelled()'
+        shell: bash
         env:
-          RANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          RANGE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 scripts/ci/check_unit_filter_locks.py --base "$RANGE_BASE" --head "$RANGE_HEAD"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -u
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+          else
+            head="${{ github.sha }}"
+            base=$(scripts/ci/push_scope_base.sh docs-gates.yml "${{ github.ref_name }}" "$head")
+          fi
+          python3 scripts/ci/check_unit_filter_locks.py --base "$base" --head "$head"
 
       - name: Run code-citation resolver
         # Every code citation in the pinned review documents must resolve to
