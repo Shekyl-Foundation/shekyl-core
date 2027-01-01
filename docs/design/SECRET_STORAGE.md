@@ -1016,14 +1016,19 @@ dispositions after this brief:
     - `take_heap` (`archival_p_halves.rs:229`) makes the same 10 when a
       seed set is read back.
 
-  Of the 24, 6 make a secret that lives only for one computation:
+  Of the 24, 4 make a secret that lives only for one computation:
   - `shekyl-onion-key/src/lib.rs:167`, the seed of an ephemeral onion key;
-  - `tx_key.rs:285`, a `StoredTxKey` on its way to the seal;
   - `shekyl-crypto-pq/src/tx_key_store.rs:172`, `:224` and `:245`, the lookup tag's input and
-    the seal and open buffers;
-  - `archival_p_halves.rs:910`, the release seed.
+    the seal and open buffers.
 
-  The other 18 make a secret something keeps.
+  The other 20 make a secret something keeps or carries past one
+  computation. Two of them look like one-computation secrets and are not:
+  - `tx_key.rs:285`, a `StoredTxKey` on its way to the seal, crosses the
+    KeyActor's mailbox (`StoreTxKey`,
+    `shekyl-engine-core/src/engine/key_actor/tx_keys.rs:451`) and lives
+    until its record is sealed, on another task;
+  - `archival_p_halves.rs:910`, the release seed, is kept as
+    `PersonaCustodyKeys`'s `release_tx` (`:931`).
   `shekyl-crypto-pq/src/account.rs:225` is among them: it is the one place a `SaltForKey` is
   derived, and the key is kept.
 - **`HeapSecret` is not most of the inventory.** Of the 60 `long` rows in
@@ -1347,11 +1352,12 @@ admission, with the message `LS-Q3` already ruled.
 **What each of the 24 sites becomes.** Their cost is most of this
 question's cost.
 
-- **The 18 that make a kept secret** take the reservation of the unit
-  that keeps it: `zeroed_in(&mut Reservation)` and
+- **The 20 that make a kept or handed-off secret** take the reservation
+  of the unit that keeps it (for a `StoredTxKey`, the send that makes
+  it): `zeroed_in(&mut Reservation)` and
   `copied_from_in(&mut Reservation, …)`. The macro (10 per persona)
   draws from the persona's reservation.
-- **The 6 that make a one-computation secret** run on `LS-Q14`'s stack
+- **The 4 that make a one-computation secret** run on `LS-Q14`'s stack
   if it is ruled, and draw nothing from the arena. Otherwise they draw
   from the reservation of the unit whose work they are.
 - **Four sites have nowhere to carry a reservation:**
@@ -1372,8 +1378,12 @@ question's cost.
 - Only a holder of that capability can call
   `Reservation::unprotected(&Need, &Unprotected)`. It returns a
   reservation backed by ordinary heap memory and adds the need's types
-  and counts to the crate's record (A3: a call on the crate). The status
-  read shows that record for as long as any such reservation lives
+  and counts to the crate's record (A3: a call on the crate).
+- The record is held by each handle drawn from that reservation, not by
+  the reservation: a reservation can be dropped while what it drew
+  lives. A handle takes its share of the record when it is drawn and
+  gives it back when it is wiped and dropped, so the status read shows
+  the record for as long as any secret in ordinary memory lives
   (`LS-Q3`).
 - A service never holds the capability, so it has no call that yields
   ordinary memory.
@@ -1539,6 +1549,16 @@ stacks are sized when the jobs are measured, in the crate's PR.
 | desk wallet or wallet-rpc, no persona | a persona derivation, 313,744 B | 371 KiB | at least 93 | 11 |
 | `shekyld`, one handshake thread | ML-KEM key generation and encapsulation, 41,632 B | 105 KiB | at least 27 | 2,048 |
 | the tunnel | the same | 105 KiB | at least 27 | — |
+
+`shekyld`'s arena is sized to its lock limit (§4): the fixed secrets
+first, then the inbound sessions in what remains. A locked stack is
+fixed, so its pages are taken before the session region is sized, and
+the daemon still starts under the default limit. What the stack costs
+is inbound sessions, 32 to a page: at the Linux unit's default 8 MiB,
+its at least 27 pages leave at most 2,018 of the 2,045 for sessions, and
+the arena's bound falls from 65,440 to at most 64,576. Where the
+constant of 65,536 sessions binds instead (§4), the stack's pages are
+added to the arena's.
 
 A desk wallet's arena goes from 11–65 pages to at least about 104–170,
 which is within an 8 MiB Linux login limit (2,048 pages) unless the jobs
