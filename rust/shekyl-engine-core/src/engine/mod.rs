@@ -308,8 +308,8 @@ pub mod message_signing;
 pub mod network;
 pub mod output_selector;
 pub(crate) mod owner_home;
-// A claim round, as the stake lifecycle's owner runs it.
-mod owner_claim;
+// What the stake lifecycle's owner reaches outside the stake engine.
+mod owner_world;
 pub(crate) mod ownership;
 pub(crate) mod prover_owner;
 // The `P` lane's fees: one tier's rate on a transaction's own weight and each

@@ -25,11 +25,6 @@
 //! admit is a failed round, never that reading, so a release never takes
 //! claims first on a read that did not happen.
 
-#![expect(
-    dead_code,
-    reason = "the stake engine carries the claim round in a later commit of this change"
-)]
-
 use std::collections::BTreeSet;
 
 use kameo::actor::ActorRef;
@@ -37,16 +32,16 @@ use shekyl_curve_tree::BlockHash;
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot};
 
-use super::backing_set::PersonaPairError;
-use super::bond_assembly::SpentRecordsDurablyPruned;
-use super::claim_orchestrator::{
+use super::super::backing_set::PersonaPairError;
+use super::super::bond_assembly::SpentRecordsDurablyPruned;
+use super::super::claim_orchestrator::{
     claim_at_reference, ClaimAssemblyContext, ClaimOrchestrationError,
 };
-use super::emission_claim::EmissionClaimError;
-use super::prpc::WalletChainReader;
-use super::stake_engine::{StakeEngine, StakeEngineError};
-use super::stake_lifecycle::ProofResult;
-use super::traits::FeeEstimates;
+use super::super::emission_claim::EmissionClaimError;
+use super::super::prpc::WalletChainReader;
+use super::super::stake_engine::{StakeEngine, StakeEngineError};
+use super::super::stake_lifecycle::ProofResult;
+use super::super::traits::FeeEstimates;
 
 /// What a claim round came to: its answer to the owner, and whether a
 /// failure is one the operator should hear about.
@@ -68,7 +63,7 @@ pub(crate) struct ClaimRoundParts<'a, R> {
     /// The stake actor, which builds and signs the claim.
     pub(crate) stake: &'a ActorRef<StakeEngine>,
     /// The curve tree: the reference's root and the membership paths.
-    pub(crate) tree: &'a super::curve_tree_actor::CurveTreeHandle,
+    pub(crate) tree: &'a super::super::curve_tree_actor::CurveTreeHandle,
     /// The persona scan's sealed funding records.
     pub(crate) funding_records: &'a [PFundingOutputRecord],
     /// The session's reorg depth.
