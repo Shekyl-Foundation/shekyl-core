@@ -234,7 +234,6 @@ pub fn plan(config: &DaemonConfig, network_id: [u8; 16]) -> NetworkPlan {
             upload: config.p2p.upload_max,
             download: config.p2p.download_max,
         },
-        relay_noise: config.dev.relay_cover,
         clearnet,
         tor,
         peers: PeerPlan {

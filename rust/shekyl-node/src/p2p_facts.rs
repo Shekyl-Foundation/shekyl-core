@@ -282,7 +282,6 @@ mod tests {
         let mut second = [0u8; 16];
         second[15] = 1;
         let snapshot = RelaySnapshot {
-            noise: false,
             live_stems: 0,
             stem_in_flight: 0,
             tallies: vec![

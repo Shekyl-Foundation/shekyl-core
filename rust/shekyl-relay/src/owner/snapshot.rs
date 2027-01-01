@@ -16,8 +16,6 @@ use shekyl_relay_privacy::stem_map::ConnectionId;
 /// The relay zone's published reads.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RelaySnapshot {
-    /// Whether the zone runs the covert carrier.
-    pub noise: bool,
     /// Stem slots backed by a live peer.
     pub live_stems: usize,
     /// Stem observations whose embargo has not resolved.

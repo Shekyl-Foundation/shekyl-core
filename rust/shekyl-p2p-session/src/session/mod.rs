@@ -21,7 +21,7 @@
 //! failure and closes the session.
 //!
 //! Owners reach the session through its inbox: a hand-over, an answer,
-//! the window token, a stem given up, a lease's end. The task serves the
+//! a lease's end. The task serves the
 //! inbox at every wait, so a hand-over or an answer is served while an
 //! owner holds a delivered message (`LO-4`).
 //!
@@ -356,9 +356,9 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
         link::at(self.deadlines.now())
     }
 
-    /// Move the cells that are due into the connector's queue, give back
-    /// what came back, and arm the wakes for the link's first deadline
-    /// and the send scheduler's next instant as they stand.
+    /// Move the held cells into the connector's queue, give back what
+    /// came back, and arm the wakes for the link's first deadline and the
+    /// send scheduler's as they stand.
     fn arm_link(&mut self) {
         let now = self.link_now();
         let pumped = self.link.pump(now);
@@ -367,11 +367,7 @@ impl<'a, C: Clock + Clone + Send + Sync + 'static, A: Asks> Task<'a, C, A> {
         }
         let next = self.link.receiver.next_deadline();
         self.deadlines.set_link(next.map(link::tick));
-        #[cfg(feature = "harness")]
-        self.shared
-            .note_send_due(self.id, pumped.due.map(link::tick));
-        let send = [pumped.due, pumped.deadline].into_iter().flatten().min();
-        self.deadlines.set_send(send.map(link::tick));
+        self.deadlines.set_send(pumped.deadline.map(link::tick));
     }
 
     /// Arm the opening deadline and send the opening request, then read

@@ -15,7 +15,7 @@
 //! owners' tests drive it; nothing in production reaches it.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -28,7 +28,7 @@ use shekyl_levin::{
 };
 use shekyl_link::{decode, CellBody, Decoded, Flags, MessageHeader, MessageId, Outgoing};
 use shekyl_peer_policy::InboundCeiling;
-use shekyl_timing_engine::{Clock, ManualClock, OwnerHandle, Tick};
+use shekyl_timing_engine::Tick;
 use shekyl_transport_layer::{
     CloseCause, CloseKind, ConnectorId, DialEnd, DialFailure, Direction, NetworkAddress, OpenError,
     OpenSocket, Reached, Retry, SocketId, Sockets, StreamEnd,
@@ -37,7 +37,6 @@ use tokio::sync::mpsc;
 
 use crate::dial::{Channel, ConnectFuture, Dial};
 use crate::endpoint::Endpoint;
-use crate::layer::SessionLayer;
 use crate::Command;
 
 /// How long a test waits for anything before it fails.
@@ -74,14 +73,19 @@ pub struct Heard {
 #[derive(Default)]
 pub struct Reassembly {
     bytes: Vec<u8>,
+    /// Where the unread bytes start: what was read stays in `bytes` until
+    /// it is half of them, so a long stream is not moved once a cell.
+    read: usize,
     open: BTreeMap<(u32, bool), (MessageHeader, Vec<u8>)>,
-    /// Dummy cells read, by the whole cell's length.
-    dummies: Vec<usize>,
 }
 
 impl Reassembly {
     /// More of the stream.
     pub fn feed(&mut self, bytes: &[u8]) {
+        if self.read > self.bytes.len() / 2 {
+            self.bytes.drain(..self.read);
+            self.read = 0;
+        }
         self.bytes.extend_from_slice(bytes);
     }
 
@@ -104,18 +108,18 @@ impl Reassembly {
     /// which.
     pub fn try_next(&mut self) -> Result<Option<Heard>, String> {
         loop {
-            let (consumed, done) = match decode(&self.bytes) {
+            let unread = &self.bytes[self.read..];
+            let (consumed, done) = match decode(unread) {
                 Ok(Decoded::Incomplete) => return Ok(None),
                 Err(refusal) => return Err(format!("a cell a reader refuses: {refusal}")),
                 Ok(Decoded::Cell { cell, rest }) => {
-                    let consumed = self.bytes.len().saturating_sub(rest.len());
+                    let consumed = unread.len().saturating_sub(rest.len());
                     let header = cell.header();
                     let key = (header.id().get(), header.flags().contains(Flags::REPLY));
                     let last = header.flags().contains(Flags::LAST);
                     match cell.body() {
-                        CellBody::Dummy => {
-                            self.dummies.push(consumed);
-                        }
+                        // This node sends none; a dummy carries nothing.
+                        CellBody::Dummy => {}
                         CellBody::Opening { message, payload } => {
                             if self.open.insert(key, (message, payload.to_vec())).is_some() {
                                 return Err(format!("{key:?} opened twice"));
@@ -132,7 +136,7 @@ impl Reassembly {
                     (consumed, last.then_some(key))
                 }
             };
-            self.bytes.drain(..consumed);
+            self.read += consumed;
             if let Some(key) = done {
                 let (message, mut payload) = self
                     .open
@@ -181,22 +185,15 @@ pub struct Wire {
 
 impl Wire {
     /// The length of each piece the session has queued and the far side
-    /// has read so far, in order. One message sent whole is one piece, and
-    /// so is one window of the relay's carrier.
+    /// has read so far, in order. Each cell is one piece.
     #[must_use]
     pub fn pushes(&self) -> &[usize] {
         &self.pushes
     }
 
-    /// The whole length of each dummy cell read so far, in order.
-    #[must_use]
-    pub fn dummies(&self) -> &[usize] {
-        &self.reader.dummies
-    }
-
     /// The commands of the messages the session has opened and not yet
-    /// finished, as read so far: a message sent one window at a time shows
-    /// here between its first window and its last.
+    /// finished, as read so far: a message whose cells take turns with
+    /// another's shows here between its first cell and its last.
     ///
     /// # Panics
     /// The session opened a message of a command outside the set.
@@ -272,8 +269,8 @@ impl Wire {
         moved.notify_all();
     }
 
-    /// A stalled far side takes `pieces` more, then none: a link slower
-    /// than the session's pace, a piece at a time.
+    /// A stalled far side takes `pieces` more, then none: a slow link, a
+    /// piece at a time.
     ///
     /// # Panics
     /// The writer thread panicked.
@@ -382,18 +379,6 @@ impl Wire {
             self.pushes.push(bytes.len());
             self.reader.feed(&bytes);
         }
-    }
-
-    /// Read whatever the session has queued by now, after [`SETTLE`], and
-    /// return the whole messages in it. For a test that counts windows, or
-    /// that expects dummies and no message.
-    pub async fn read_settled(&mut self) -> Vec<Heard> {
-        tokio::time::sleep(SETTLE).await;
-        while let Ok(bytes) = self.out.try_recv() {
-            self.pushes.push(bytes.len());
-            self.reader.feed(&bytes);
-        }
-        std::iter::from_fn(|| self.reader.next()).collect()
     }
 
     /// `true` once the session's queue closed with nothing more to read.
@@ -523,66 +508,6 @@ impl Dial for Loopback {
         match end {
             StreamEnd::PeerClosed => DialFailure::uncertain(Retry::Again, Reached::StreamOpened),
             StreamEnd::IoError => DialFailure::local(Retry::Again, Reached::StreamOpened),
-        }
-    }
-}
-
-/// Moves a hand clock to the instant the next paced cell is due, for as
-/// long as it lives.
-///
-/// A session paces its cells on the engine's clock. On a clock a test
-/// moves by hand, only a message's first cell would leave: the next is due
-/// an interval later, and that instant never comes. A rig whose sessions
-/// exchange more than one cell starts a driver: whenever a session holds a
-/// cell that waits only for its instant, the clock moves to that instant
-/// and the engine is woken. The clock moves by what the pace asks and no
-/// more, so a deadline the test steps to is still the test's to reach.
-///
-/// A test that reads the pace itself runs without one, and steps.
-pub struct PaceDriver {
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl PaceDriver {
-    /// How long the driver sleeps between looks.
-    const LOOK: Duration = Duration::from_micros(100);
-
-    /// Drive `clock` for `layer`'s sessions. `nudge` is an owner of the
-    /// engine that reads the clock: clearing it wakes the engine.
-    #[must_use]
-    pub fn start(
-        layer: SessionLayer<ManualClock>,
-        clock: ManualClock,
-        nudge: OwnerHandle<ManualClock>,
-    ) -> Self {
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopped = Arc::clone(&stop);
-        let thread = thread::spawn(move || {
-            while !stopped.load(Ordering::Relaxed) {
-                if let Some(due) = layer.next_send_due() {
-                    if due > clock.now() {
-                        clock.advance_to(due);
-                        if nudge.clear().is_err() {
-                            return;
-                        }
-                    }
-                }
-                thread::sleep(Self::LOOK);
-            }
-        });
-        Self {
-            stop,
-            thread: Some(thread),
-        }
-    }
-}
-
-impl Drop for PaceDriver {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take() {
-            let _joined = thread.join();
         }
     }
 }

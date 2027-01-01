@@ -296,9 +296,7 @@ impl RelayOwner for Recorder {
         };
         match place {
             RelayPlace::Fluff(place, _) => places.fluff.push(place),
-            RelayPlace::Stem { places: back, .. } => places.stems.extend(back),
-            // The rig never spends its token, so none comes back.
-            RelayPlace::Window { token, .. } => places.window = token,
+            RelayPlace::Stem { place, .. } => places.stems.push(place),
         }
     }
 

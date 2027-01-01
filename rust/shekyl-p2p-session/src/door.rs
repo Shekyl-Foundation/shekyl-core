@@ -7,7 +7,7 @@
 //! (`SESSION_OWNER_ROUND.md`, `LO-3`).
 //!
 //! An owner never touches a session's state. It holds tokens the session
-//! gave it (a place, the window token, a request to answer, a lease) and
+//! gave it (a place, a request to answer, a lease) and
 //! each token's one verb posts a message to the session's inbox, which the
 //! session's task serves. Every message spends or returns a token, so the
 //! inbox holds one message for each token there can be ([`SESSION_INBOX`])
@@ -137,12 +137,6 @@ pub(crate) enum Hand {
         notice: HeldNotice,
         payload: Arc<[u8]>,
     },
-    /// A stem for the carrier to send by windows, in both of 2019's places.
-    Carry {
-        places: [Place; 2],
-        payload: Arc<[u8]>,
-        key: StemKey,
-    },
     /// An answer to a peer's request, into the place it took.
     Answer {
         owed: Owed,
@@ -150,11 +144,6 @@ pub(crate) enum Hand {
         payload: Arc<[u8]>,
         under: Under,
     },
-    /// The relay's window token, spent at its tick: the window carries the
-    /// stem `stem`, or dummies.
-    Window { stem: Option<StemKey> },
-    /// The relay gives up the carried stem `key`.
-    GiveUp(StemKey),
     /// An owner let a delivered message go at `at`.
     LeaseEnd { at: Duration },
 }
@@ -229,13 +218,13 @@ const fn owner_answers() -> usize {
 }
 
 /// How many messages a session's inbox holds (Rick, 2026-12-26, `LO-3`):
-/// each owner hand-over, each owner answer, the one window token, the one
-/// lease's end, and one carried stem given up, which can cross with its
-/// places coming back. Every message spends or returns one of these.
-pub const SESSION_INBOX: usize = owner_hand_overs() + owner_answers() + 1 + 1 + 1;
+/// each owner hand-over, each owner answer, and the one lease's end
+/// (amended 2026-12-31, the carrier's window token and give-up gone).
+/// Every message spends or returns one of these.
+pub const SESSION_INBOX: usize = owner_hand_overs() + owner_answers() + 1;
 const _: () = assert!(owner_hand_overs() == 18);
 const _: () = assert!(owner_answers() == 10);
-const _: () = assert!(SESSION_INBOX == 31);
+const _: () = assert!(SESSION_INBOX == 29);
 
 /// What an owner's token reaches its session through. A door erases the
 /// session's key types.

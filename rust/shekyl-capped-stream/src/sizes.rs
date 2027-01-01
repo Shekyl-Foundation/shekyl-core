@@ -432,12 +432,11 @@ mod present {
     #[cfg(test)]
     pub(crate) mod tests {
         use std::sync::{Arc, Mutex, PoisonError};
-        use std::time::Duration;
 
         use super::*;
         use crate::test_sockets::name;
         use shekyl_link::{
-            Outgoing, Sender, CELL_HEADER_LEN, SEND_CELL_LEN, WINDOW_CELLS, WINDOW_LEN,
+            CellHeader, Flags, Outgoing, CELL_HEADER_LEN, SEND_CELL_BODY, SEND_CELL_LEN,
         };
         use shekyl_transport_layer::ConnectorId;
 
@@ -595,35 +594,36 @@ mod present {
             );
         }
 
-        /// A carrier window is twenty cells in one piece, and the record
-        /// holds twenty lines for it. The window here is the scheduler's
-        /// own, of dummies: each is a dummy's line, with no id and no class.
-        ///
-        /// Red edit: in `feed_into`, return after the first cell of a
-        /// piece. The window is then one line.
-        /// A window of dummies, as a sender cuts it and its queue opens it.
-        fn dummy_window(now: Duration) -> Vec<u8> {
-            let mut opened = Sender::open(1, &[], now);
-            let cut = opened.sender.window(now, None).expect("an empty lane");
-            cut.cut.open(&opened.key).0
+        /// A peer's dummy cell at the send length.
+        fn dummy_cell() -> Vec<u8> {
+            let header = CellHeader::for_body(Flags::DUMMY, MessageId::DUMMY, SEND_CELL_BODY)
+                .expect("a dummy a reader takes");
+            let mut cell = header.encode().to_vec();
+            cell.resize(SEND_CELL_LEN, 0);
+            cell
         }
 
+        /// Cells that arrive in one piece are a line each. The cells here
+        /// are a peer's dummies, three in one piece: each is a dummy's
+        /// line, with no id and no class.
+        ///
+        /// Red edit: in `feed_into`, return after the first cell of a
+        /// piece. The piece is then one line.
         #[test]
-        fn a_carrier_windows_twenty_cells_are_twenty_lines() {
-            let now = Duration::from_secs(1);
-            let window = dummy_window(now);
-            assert_eq!(window.len(), WINDOW_LEN);
+        fn three_cells_in_one_piece_are_three_lines() {
+            let piece = [dummy_cell(), dummy_cell(), dummy_cell()].concat();
+            assert_eq!(piece.len(), 3 * SEND_CELL_LEN);
             let socket = name(ConnectorId::Clearnet);
-            let mut tap = SizeTap::new(Way::Sent, socket);
-            let lines = lines_of(&mut tap, &window, window.len());
-            assert_eq!(lines.len(), WINDOW_CELLS);
+            let mut tap = SizeTap::new(Way::Received, socket);
+            let lines = lines_of(&mut tap, &piece, piece.len());
+            assert_eq!(lines.len(), 3);
             let cell = u64::try_from(SEND_CELL_LEN).expect("small");
             for line in lines {
                 assert_eq!(
                     line,
                     Line {
                         socket,
-                        way: Way::Sent,
+                        way: Way::Received,
                         bytes: cell,
                         kind: Kind::Dummy,
                     }
@@ -657,9 +657,7 @@ mod present {
         fn a_walk_that_ends_on_a_bad_header_is_noted_once() {
             let good = message(1, false, Command::TimedSync, 4);
             // A dummy that names a message is a header the decoder refuses.
-            let now = Duration::from_secs(1);
-            let mut bad = dummy_window(now);
-            bad.truncate(SEND_CELL_LEN);
+            let mut bad = dummy_cell();
             bad[CELL_HEADER_LEN - 1] = 1;
             let mut tap = SizeTap::new(Way::Received, name(ConnectorId::Clearnet));
             let mut records = Vec::new();

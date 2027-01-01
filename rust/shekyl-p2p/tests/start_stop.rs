@@ -99,7 +99,6 @@ fn plan(dir: &std::path::Path, clearnet: Option<ClearnetPlan>) -> NetworkPlan {
             upload: None,
             download: None,
         },
-        relay_noise: false,
         clearnet,
         tor: TorPlan::None,
         peers: PeerPlan {

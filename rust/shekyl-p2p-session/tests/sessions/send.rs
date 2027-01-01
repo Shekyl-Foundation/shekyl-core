@@ -144,6 +144,32 @@ session_test!(
     }
 );
 
+// Nothing waits while the socket can take a cell (Rick, 2026-12-31,
+// `BA-T58`): on a clock that does not move, a notice of twenty cells
+// leaves whole. The session pumps again each time the connector's writer
+// reports a cell taken, and no cell waits for an instant.
+//
+// Red edit: put a pace back. In `Sender::poll`, give `Poll::Untaken` when
+// a cell was already given at this same `now` (a field holding the
+// instant of the last cell given). Only the first cell leaves, and the
+// read gives up.
+session_test!(a_message_leaves_whole_while_the_clock_stands_still, async {
+    let mut rig = Rig::manual(no_sync());
+    let (mut wire, _gap) = rig.accept(inbound_clearnet(45));
+    let session = rig.establish_inbound(&mut wire).await;
+    rig.step(Duration::from_secs(1));
+    let notice = notice(20_000, 5);
+    let (_, len) = send_deadline(&notice);
+    assert!(wire.read_now().is_empty());
+    let before = wire.pushes().len();
+    send(&rig, session.id(), &notice);
+    let heard = wire.read().await;
+    assert_eq!(heard.command, Command::NewTransactions);
+    assert_eq!(heard.payload.len(), len);
+    assert_eq!(wire.pushes().len() - before, cells_for(len));
+    assert_eq!(rig.layer.len(), 1);
+});
+
 // A peer that takes bytes more slowly than the floor, and answers every
 // timed sync: the session still closes at the message's deadline. The
 // far side takes one cell every six seconds, a sixth of what the deadline
@@ -245,14 +271,16 @@ session_test!(bytes_held_by_this_nodes_own_limiter_are_not_late, async {
 // Two nodes on cells: a transaction relayed while a block and a reply
 // are both part sent arrives without waiting for either to finish
 // (`WSZ-7`: open messages take turns, a cell each). The block and the
-// reply are 60 kB each, about sixty cells; the transaction is one cell,
-// and the far side has it whole within a few cells of its hand-over,
-// with most of both large messages still to come. Both then arrive
-// whole.
+// reply are 60 kB each, about sixty cells; the transaction is one cell.
+// The far side takes a few pieces at a time, so both large messages are
+// part sent when the transaction is handed over, and it has the
+// transaction whole within a few cells of that, with most of both large
+// messages still to come. Both then arrive whole.
 //
-// Red edit: send whole. In `Sender::poll`, give the next cell to the
-// message that had the last one until it has ended. The transaction
-// arrives after the block and the reply.
+// Red edit: send whole. In `Sender::poll`, drop
+// `self.round.rotate_left(1)`: the message that had the last cell has the
+// next until it has ended. The transaction arrives after the block and
+// the reply.
 session_test!(
     a_transaction_does_not_wait_for_a_block_or_a_reply_to_finish,
     async {
@@ -260,6 +288,7 @@ session_test!(
         let mut rig = Rig::new(Settings::default());
         let (mut wire, _gap) = rig.accept(inbound_clearnet(45));
         let session = rig.establish_inbound(&mut wire).await;
+        wire.stall(true);
 
         announce(&rig, session.id(), &block(LARGE));
         let (id, cells) = request_headers();
@@ -277,16 +306,20 @@ session_test!(
         asked.reply(&answer).expect("taken");
         drop(taken);
         // Both are open and part sent.
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        assert!(wire.read_now().is_empty(), "neither is whole yet");
+        let start = wire.pushes().len();
+        wire.let_through(6);
+        assert!(
+            pieces(&mut wire, start + 6).await.is_empty(),
+            "neither is whole yet"
+        );
         let before = wire.pushes().len();
-        assert!(before >= 2, "cells of both have left: {before}");
 
         send(&rig, session.id(), &notice(8, 1));
-        let heard = wire.read().await;
+        wire.let_through(4);
+        let heard = pieces(&mut wire, before + 4).await;
         assert_eq!(
-            heard.command,
-            Command::NewTransactions,
+            heard.iter().map(|heard| heard.command).collect::<Vec<_>>(),
+            [Command::NewTransactions],
             "the transaction is the first whole message"
         );
         let waited = wire.pushes().len() - before;
@@ -295,6 +328,7 @@ session_test!(
             "the transaction waited {waited} cells of {} a large message",
             cells_for(LARGE)
         );
+        wire.stall(false);
 
         let mut rest = [wire.read().await, wire.read().await];
         rest.sort_by_key(|heard| heard.reply);
@@ -314,6 +348,22 @@ session_test!(
         assert_eq!(rig.layer.len(), 1);
     }
 );
+
+/// Read what the far side takes until it has taken `count` pieces in all;
+/// the messages made whole meanwhile.
+async fn pieces(
+    wire: &mut crate::common::Wire,
+    count: usize,
+) -> Vec<shekyl_p2p_session::harness::Heard> {
+    let from = std::time::Instant::now();
+    let mut heard = Vec::new();
+    while wire.pushes().len() < count {
+        assert!(from.elapsed() < Duration::from_secs(5), "never taken");
+        heard.extend(wire.read_now());
+        tokio::task::yield_now().await;
+    }
+    heard
+}
 
 /// A block announcement whose block blob is `bytes` long.
 fn block(bytes: usize) -> Encoded<CompactBlock> {
@@ -386,17 +436,17 @@ fn full_block_ids_only() -> usize {
 
 // One hop of a block announcement, from its hand-over to the next node
 // holding it whole (Rick, 2026-12-24: no exemption for blocks, and the
-// delay is measured). The pace is there for shape, and what it adds to a
-// block is a cost: the goal is the least it can add. A typical compact
-// block is a few kilobytes; a full block's announcement names 303
-// transactions and attaches none; the largest is one at the tip's cap.
-// The figures are printed and are a reading, not a pass mark. What is
-// asserted is only that the pace speeds up with a backlog: the largest
+// delay is measured). There is no pace (Rick, 2026-12-31): a cell leaves
+// when the socket takes it. A typical compact block is a few kilobytes;
+// a full block's announcement names 303 transactions and attaches none;
+// the largest is one at the tip's cap. The figures are printed and are a
+// reading, not a pass mark. What is asserted is only that the largest
 // crosses long before its send deadline.
 //
-// Red edit: in `pace::cell_interval`, ignore the age (send at
-// `START_RATE` whatever the backlog). The largest block takes over four
-// minutes, and the wait for it gives up at two.
+// Red edit: put a pace back. In `Sender::poll`, give `Poll::Untaken` until
+// 60 ms have passed since the last cell given. Nothing wakes the pump for
+// that instant, so a block's later cells never leave and the wait gives
+// up at two minutes.
 session_test!(a_block_announcement_crosses_a_hop_in_these_times, async {
     let largest = usize::try_from(shekyl_levin::TipCaps::of_empty_sections().compact_block)
         .expect("fits")
@@ -439,15 +489,17 @@ fn spread(mut took: Vec<Duration>) -> (u128, u128, u128) {
 }
 
 /// How long until `seen` holds on what the far side has read, polling.
+/// What is heard is kept in `heard`, so a later wait sees what an earlier
+/// one read.
 async fn until(
     wire: &mut crate::common::Wire,
+    heard: &mut Vec<shekyl_p2p_session::harness::Heard>,
     from: std::time::Instant,
     mut seen: impl FnMut(&mut crate::common::Wire, &[shekyl_p2p_session::harness::Heard]) -> bool,
 ) -> Duration {
-    let mut heard = Vec::new();
     loop {
         heard.extend(wire.read_now());
-        if seen(wire, &heard) {
+        if seen(wire, heard) {
             return from.elapsed();
         }
         assert!(from.elapsed() < Duration::from_secs(5), "never arrived");
@@ -457,75 +509,56 @@ async fn until(
 
 // The session's own delay, read in the in-memory harness before and after
 // the session became an owner (`SESSION_OWNER_ROUND.md` §5): from a
-// block announcement's hand-over to its first cell on the wire, and from a
-// carrier's tick to its window on the wire, on an idle link and on a busy
-// one (`hop`'s load). The spread is printed and is a reading, not a pass
-// mark; what is asserted is only that each arrives within a second.
+// block announcement's hand-over to its first cell on the wire, on an idle
+// link and on a busy one (`hop`'s load). The spread is printed and is a
+// reading, not a pass mark; what is asserted is only that it arrives
+// within a second.
 //
-// Red edit: in `LinkState::window`, cut the window and do not push it (the
-// window never arrives), or in `Task::serve_inbox`, take a notice's
-// hand-over and drop it (its first cell never arrives).
-session_test!(
-    a_hand_over_and_a_window_reach_the_wire_in_these_times,
-    async {
-        const READINGS: usize = 20;
-        let mut port = 80;
-        for busy in [false, true] {
-            port += 1;
-            let mut rig = Rig::new(no_sync());
-            let (mut wire, _gap) = rig.accept(inbound_clearnet(port));
-            let session = rig.establish_inbound(&mut wire).await;
-            tokio::time::sleep(Duration::from_secs(2)).await;
-            if busy {
-                load(&mut rig, &mut wire, &session).await;
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            let mut first = Vec::with_capacity(READINGS);
-            let mut windows = Vec::with_capacity(READINGS);
-            let id = session.id();
-            let announcement = block(4_000);
-            for _ in 0..READINGS {
-                let from = std::time::Instant::now();
-                announce(&rig, id, &announcement);
-                first.push(
-                    until(&mut wire, from, |wire, heard| {
-                        heard.iter().any(|m| m.command == Command::NewCompactBlock)
-                            || wire.unfinished().contains(&Command::NewCompactBlock)
-                    })
-                    .await,
-                );
-                until(&mut wire, from, |_, heard| {
-                    heard.iter().any(|m| m.command == Command::NewCompactBlock)
-                })
-                .await;
-                assert_eq!(rig.returned(Command::NewCompactBlock).await, Handed::Sent);
-                let pushed = wire.pushes().len();
-                let token = rig.take(id, |p| p.window.take());
-                let from = std::time::Instant::now();
-                token.send(None);
-                windows.push(
-                    until(&mut wire, from, |wire, _| {
-                        wire.pushes()[pushed..].contains(&shekyl_link::WINDOW_LEN)
-                    })
-                    .await,
-                );
-                assert!(rig.window_back().await, "the window was cut");
-            }
-            let link = if busy { "busy" } else { "idle" };
-            for (what, took) in [
-                ("hand-over to first cell", first),
-                ("tick to window", windows),
-            ] {
-                assert!(
-                    took.iter().all(|t| *t < Duration::from_secs(1)),
-                    "{what}: {took:?}"
-                );
-                let (median, p99, most) = spread(took);
-                println!("delay: {what}, {link} link: median {median} us, p99 {p99} us, most {most} us ({READINGS} readings)");
-            }
+// Red edit: in `Task::serve_inbox`, take a notice's hand-over and drop it
+// (its first cell never arrives).
+session_test!(a_hand_over_reaches_the_wire_in_these_times, async {
+    const READINGS: usize = 20;
+    let mut port = 80;
+    for busy in [false, true] {
+        port += 1;
+        let mut rig = Rig::new(no_sync());
+        let (mut wire, _gap) = rig.accept(inbound_clearnet(port));
+        let session = rig.establish_inbound(&mut wire).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if busy {
+            load(&mut rig, &mut wire, &session).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        let mut first = Vec::with_capacity(READINGS);
+        let id = session.id();
+        let announcement = block(4_000);
+        for _ in 0..READINGS {
+            let from = std::time::Instant::now();
+            let mut heard = Vec::new();
+            announce(&rig, id, &announcement);
+            first.push(
+                until(&mut wire, &mut heard, from, |wire, heard| {
+                    heard.iter().any(|m| m.command == Command::NewCompactBlock)
+                        || wire.unfinished().contains(&Command::NewCompactBlock)
+                })
+                .await,
+            );
+            until(&mut wire, &mut heard, from, |_, heard| {
+                heard.iter().any(|m| m.command == Command::NewCompactBlock)
+            })
+            .await;
+            assert_eq!(rig.returned(Command::NewCompactBlock).await, Handed::Sent);
+        }
+        let link = if busy { "busy" } else { "idle" };
+        let what = "hand-over to first cell";
+        assert!(
+            first.iter().all(|t| *t < Duration::from_secs(1)),
+            "{what}: {first:?}"
+        );
+        let (median, p99, most) = spread(first);
+        println!("delay: {what}, {link} link: median {median} us, p99 {p99} us, most {most} us ({READINGS} readings)");
     }
-);
+});
 
 /// A header reply of `bytes` bytes of blob.
 fn headers_reply(bytes: usize) -> shekyl_p2p_session::EncodedReply {

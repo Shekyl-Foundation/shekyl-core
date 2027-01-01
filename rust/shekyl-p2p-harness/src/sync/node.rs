@@ -46,7 +46,7 @@ use shekyl_p2p_session::{
     RelayPlaces, Reply, RequestPlace, SessionConfig, SessionFacts, SessionLayer, SocketId, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
-use shekyl_timing_engine::{EngineService, ManualClock, OwnerClass, OwnerHandle, Tick};
+use shekyl_timing_engine::{EngineService, ManualClock, OwnerClass, Tick};
 use shekyl_transport_layer::{CloseKind, ConnectorId, DialEnd, Direction, Sockets};
 
 use super::chain::{own_hasher, Chain};
@@ -180,8 +180,7 @@ impl RelayOwner for Recorder {
         };
         match place {
             RelayPlace::Fluff(place, _) => places.fluff.push(place),
-            RelayPlace::Stem { places: back, .. } => places.stems.extend(back),
-            RelayPlace::Window { token, .. } => places.window = token,
+            RelayPlace::Stem { place, .. } => places.stems.push(place),
         }
     }
     fn on_closed(&self, facts: &SessionFacts, _end: DialEnd) {
@@ -224,9 +223,6 @@ pub struct Node {
     /// the service, whose tip follower reads it.
     pool: Option<shekyl_mempool::owner::OwnerThread>,
     recorder: Arc<Recorder>,
-    /// Moves the clock to each paced cell's instant: a body of many cells
-    /// leaves without the test stepping for it.
-    _pace: Box<dyn Send + Sync>,
     engine: EngineService<ManualClock>,
     running: Option<Running>,
     /// What this node claims to its peers, as the layer sends it; the
@@ -235,21 +231,11 @@ pub struct Node {
     next_ip: u8,
 }
 
-/// Starts what moves a node's hand clock to the instant each paced cell is
-/// due, and returns it to be held for the node's life. A session paces its
-/// cells on the engine's clock, and on a hand clock only a message's first
-/// cell would leave. The caller builds it from the session crate's rig
-/// (`shekyl_p2p_session::harness::PaceDriver`), which is test-only and so
-/// is not this library's to name.
-pub type Pace =
-    fn(SessionLayer<ManualClock>, ManualClock, OwnerHandle<ManualClock>) -> Box<dyn Send + Sync>;
-
 impl Node {
     /// Start a node over a fresh store under `rules`, holding the `before`
     /// steps first. `rng` is the sync owner's draw; `session_rng` is the
     /// session layer's, for its nonces and timed-sync jitter. They are two
-    /// sequences: the layer's is not the owner's. `pace` keeps the hand
-    /// clock at the send pace ([`Pace`]). Call from inside a
+    /// sequences: the layer's is not the owner's. Call from inside a
     /// multi-thread runtime.
     ///
     /// # Panics
@@ -262,7 +248,6 @@ impl Node {
         permits: usize,
         rng: R,
         session_rng: S,
-        pace: Pace,
     ) -> Self
     where
         R: RelayRng + Send + 'static,
@@ -275,7 +260,6 @@ impl Node {
             permits,
             rng,
             session_rng,
-            pace,
             None,
             None,
             false,
@@ -297,7 +281,6 @@ impl Node {
         permits: usize,
         rng: R,
         session_rng: S,
-        pace: Pace,
     ) -> Self
     where
         R: RelayRng + Send + 'static,
@@ -310,7 +293,6 @@ impl Node {
             permits,
             rng,
             session_rng,
-            pace,
             None,
             None,
             true,
@@ -324,10 +306,6 @@ impl Node {
     /// # Panics
     ///
     /// A part does not start.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a node's parts, each its own: none is another's default"
-    )]
     pub async fn start_mining<R, S>(
         tag: &str,
         rules: shekyl_chain_ingest::ChainRules,
@@ -335,7 +313,6 @@ impl Node {
         permits: usize,
         rng: R,
         session_rng: S,
-        pace: Pace,
         keys: MinerKeys,
     ) -> Self
     where
@@ -349,7 +326,6 @@ impl Node {
             permits,
             rng,
             session_rng,
-            pace,
             Some(keys),
             None,
             false,
@@ -359,21 +335,14 @@ impl Node {
 
     /// Stop this node and start it again over the same store, as a daemon
     /// restarts: the store holds what it held, and the sync owner, the
-    /// session layer and every session start empty. `rng`, `session_rng`
-    /// and `pace` are the new run's. A node started with
+    /// session layer and every session start empty. `rng` and
+    /// `session_rng` are the new run's. A node started with
     /// [`Node::start_mining`] restarts without its miner.
     ///
     /// # Panics
     ///
     /// A part does not stop, or does not start again.
-    pub async fn restart<R, S>(
-        self,
-        tag: &str,
-        permits: usize,
-        rng: R,
-        session_rng: S,
-        pace: Pace,
-    ) -> Self
+    pub async fn restart<R, S>(self, tag: &str, permits: usize, rng: R, session_rng: S) -> Self
     where
         R: RelayRng + Send + 'static,
         S: RelayRng + Send + 'static,
@@ -387,7 +356,6 @@ impl Node {
             permits,
             rng,
             session_rng,
-            pace,
             None,
             Some(dir),
             false,
@@ -406,7 +374,6 @@ impl Node {
         permits: usize,
         rng: R,
         session_rng: S,
-        pace: Pace,
         keys: Option<MinerKeys>,
         reopen: Option<tempfile::TempDir>,
         pooled: bool,
@@ -549,19 +516,11 @@ impl Node {
         let running = span
             .in_scope(|| owner::spawn(parts))
             .expect("the owner row");
-        let pace = pace(
-            layer.clone(),
-            clock.clone(),
-            timing
-                .register(OwnerClass::Sync)
-                .expect("the pace driver registers"),
-        );
         Self {
             chain,
             layer,
             dial,
             clock,
-            _pace: pace,
             state,
             metrics,
             miner,

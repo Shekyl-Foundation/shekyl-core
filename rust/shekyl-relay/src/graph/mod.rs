@@ -6,17 +6,12 @@
 //! One Dandelion++ relay: every established session, and the steps that
 //! schedule them.
 //!
-//! The network is a property of a session's connector, read at hop 0, at the
-//! stem embargo, and at cover. It is not a property of this type. The type
-//! owns the state §18.5 assigned to Rust: peer fluff queues, the stem map,
-//! the epoch role, and the noise **schedule** (enable bit, cadence,
-//! per-channel deadlines). Noise **buffers** live in [`crate::NoiseQueues`]
-//! (`COVER_TRAFFIC_RESTORATION.md` §2.9 step 2). C++ is transport. The
-//! development opt-in can ask for cover; Rust refuses that ask unless a
-//! configured connector is an open link, and it sends cover only to a
-//! session on such a connector. Tor is volume cover and takes no envelope.
-//! A transaction body is still an opaque blob here. See
-//! `DAEMON_RELAY_PRIVACY.md` criterion 4 and `TOR_COVER_POSTURE.md`.
+//! The network is a property of a session's connector, read at hop 0 and at
+//! the stem embargo. It is not a property of this type. The type owns the
+//! state §18.5 assigned to Rust: peer fluff queues, the stem map, and the
+//! epoch role. There is no cover carrier: it was deleted whole (Rick,
+//! 2026-12-31, `BA-T58`; `COVER_BY_SHAPE.md`). A transaction body is an
+//! opaque blob here. See `DAEMON_RELAY_PRIVACY.md` criterion 4.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -25,24 +20,23 @@ use std::sync::{Arc, Mutex, OnceLock};
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::{NewTransactionsSize, CAP_NEW_TRANSACTIONS};
 use shekyl_relay_privacy::basis::DerivationMs;
-use shekyl_relay_privacy::params::{carrier, inherited, DandelionParams};
+use shekyl_relay_privacy::params::DandelionParams;
 use shekyl_relay_privacy::schedule::{
-    DelayFamily, EmbargoTimer, EpochScheduler, FluffScheduler, Millis, NoiseCadence, PeerDirection,
+    DelayFamily, EmbargoTimer, EpochScheduler, FluffScheduler, Millis, PeerDirection,
 };
-use shekyl_relay_privacy::stem_map::{ConnectionId, SlotIndex};
+use shekyl_relay_privacy::stem_map::ConnectionId;
+pub use shekyl_transport_layer::ConnectorId;
 use shekyl_transport_layer::{declaration, Assessment, Declaration, NativeEncryption, YesNo};
-pub use shekyl_transport_layer::{ConnectorId, CoverClass};
 use shekyl_types::relay::RelayMethod;
 
-use crate::noise_queue::NOISE_EPOCH_WINDOWS;
 use crate::stem_watch::{StemTally, StemTallySnapshot, StemWatch, TxId};
 
-mod cover;
 mod embargo;
 mod epoch_map;
 mod hidden_slot;
 mod lane;
 mod origin;
+mod transit;
 
 pub use embargo::{
     embargo_fire_wait_secs, embargo_quiet_wait_secs, origin_publication_budget_ms, EmbargoWork,
@@ -52,7 +46,7 @@ pub use origin::OriginVerdict;
 
 use epoch_map::EpochMap;
 
-pub use cover::{any_open_link, cover_class, transit_ms};
+pub use transit::transit_ms;
 
 /// One opaque transaction blob shared across every peer that accepted a fluff
 /// batch.
@@ -152,9 +146,7 @@ pub fn link_encrypted(connector: ConnectorId) -> bool {
 
 /// True when any configured connector's link is encrypted.
 ///
-/// The encryption cell. Cover eligibility is [`cover_class`], which
-/// disagrees with this on Tor: the link is encrypted and still takes no
-/// envelope.
+/// The encryption cell.
 #[must_use]
 pub fn any_link_encrypted(configured: &[ConnectorId]) -> bool {
     configured.iter().copied().any(link_encrypted)
@@ -311,17 +303,13 @@ pub enum RelayPlan {
     /// Locally originated while this node is unsynchronised. Send nothing
     /// and record nothing.
     ///
-    /// The plan is the refusal. [`Relay::carrier_for`] still names an ordinary
-    /// carrier so the match stays total, and the caller must not read it:
-    /// there is no send.
+    /// The plan is the refusal: there is no send.
     AwaitSync,
     /// First hop of a local origin whose address a peer must not learn.
     ///
     /// Not a stem-map slot. The caller sends once, on the ordinary
     /// connection, and records `relay_method::local`. A failed write returns
-    /// without a refresh and without a fluff. No cover on Tor by ruling; on
-    /// a cover-bearing link the own-edge is [`RelayPlan::Stem`], and that
-    /// slot is the channel.
+    /// without a refresh and without a fluff.
     OwnEdge(ConnectionId),
     /// No address-hiding session is slotted, or the origin's pin is
     /// exhausted for the epoch.
@@ -336,39 +324,9 @@ pub enum RelayPlan {
 
 /// Why [`Relay::new`] refused a configuration.
 ///
-/// Three refusals, three variants — collapsing them to `None` would be the
-/// same axis-merge this type exists to prevent. The FFI maps every variant
-/// to a null handle; a future in-process caller matches.
+/// One refusal, named, so a caller matches it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelayNewError {
-    /// The carrier was requested and no configured connector is an open link.
-    ///
-    /// Tor is volume cover: an envelope there buys nothing the network does
-    /// not already provide, and a Tor-only node has nowhere to put one.
-    /// Requesting the carrier is the NNhfs pipe on an open link, not padding
-    /// on a volume-cover connector.
-    NoiseWithoutOpenLink,
-    /// `stems` doubles as the channel count. Noise is
-    /// [`inherited::NOISE_CHANNELS`] wide; a mismatch sizes the schedule
-    /// against a width the rest of the stack does not share.
-    NoiseChannelCount {
-        /// The stem/channel count that was requested.
-        got: usize,
-    },
-    /// The epoch cannot carry a full-size message after a rebind. A roll
-    /// that moves a channel's slot spends the grace on the peer it was
-    /// bound to, and no message starts until it is over, so an epoch
-    /// shorter than the grace and one longest run could start none.
-    ///
-    /// Budget is [`carrier::noise_windows_in_epoch`] against
-    /// [`crate::REBIND_GRACE`] plus [`crate::LONGEST_RUN`]. Runtime, not
-    /// `const`, because the epoch crosses as `min_epoch_secs`.
-    NoiseCannotCrossOneEpoch {
-        /// Windows the grace and a full-size message need.
-        needs: u32,
-        /// Windows the epoch affords.
-        affords: u32,
-    },
     /// A configured connector hides this node's address and `stems < 2`.
     /// Slot 0 is reserved for the sessions that hide it (§95.3), so the
     /// origin's pin needs one alternate and relayed traffic needs a slot of
@@ -382,101 +340,11 @@ pub enum RelayNewError {
 impl fmt::Display for RelayNewError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoiseWithoutOpenLink => {
-                write!(f, "noise carrier requires an open link")
-            }
-            Self::NoiseChannelCount { got } => write!(
-                f,
-                "noise channel count must equal inherited::NOISE_CHANNELS (got {got})"
-            ),
-            Self::NoiseCannotCrossOneEpoch { needs, affords } => write!(
-                f,
-                "noise epoch carries {affords} windows but a rebind's grace and a \
-                 full message need {needs}; no message could start in an epoch \
-                 that began with a rebind"
-            ),
             Self::HiddenSlotWidth { got } => write!(
                 f,
                 "a connector that hides this node's address reserves stem slot 0 and \
                  needs a stem width of at least 2 (got {got})"
             ),
-        }
-    }
-}
-
-/// Noise-channel schedule for a zone — or its deliberate absence.
-///
-/// One type so "enabled" and "has deadlines" cannot disagree: a disabled zone
-/// has no schedule; an enabled zone always has one deadline per stem slot.
-/// Channel `i` is bound to stem slot `i` (§20.3), so the deadline vector's
-/// length is the stem width, which production pins to
-/// [`inherited::NOISE_CHANNELS`].
-///
-/// **CV-3 lives in how deadlines are mutated.** Each entry is drawn once and
-/// re-drawn only when *that* channel fires. A wake caused by the fluff
-/// scheduler, an epoch rollover, or another channel coming due must leave every
-/// other entry untouched. Re-drawing on a foreign wake resamples
-/// `min + U(0, jitter)` and keeps the minimum, which biases the effective
-/// noise interval **short** — a privacy defect no count assertion and no
-/// goodness-of-fit grade can see (§20.2a).
-#[derive(Debug)]
-enum NoiseSchedule {
-    Off,
-    On {
-        cadence: NoiseCadence,
-        /// Next send deadline per channel, indexed by channel.
-        deadlines: Vec<Millis>,
-    },
-}
-
-impl NoiseSchedule {
-    fn on<R: RelayRng + ?Sized>(channels: usize, now: Millis, rng: &mut R) -> Self {
-        let cadence = NoiseCadence::shipped();
-        let deadlines = (0..channels).map(|_| cadence.next_send(now, rng)).collect();
-        Self::On { cadence, deadlines }
-    }
-
-    fn enabled(&self) -> bool {
-        matches!(self, Self::On { .. })
-    }
-
-    fn earliest(&self) -> Option<Millis> {
-        match self {
-            Self::Off => None,
-            Self::On { deadlines, .. } => deadlines.iter().copied().min(),
-        }
-    }
-
-    /// The single earliest channel due at `now`, re-armed from **`now`**.
-    ///
-    /// At most one channel per call: multi-channel emission in one poll is a
-    /// synchronized burst — the soundness defect constant-rate cover exists to
-    /// deny. A late poll that finds several deadlines past still surfaces them
-    /// one wake at a time (`next_wake` re-arms immediately for the remainder).
-    ///
-    /// Re-armed from `now`, not the old deadline: arming from a past deadline
-    /// catch-up-bursts after a stall; arming from `now` preserves inter-send
-    /// spacing under load (phase may lag; rate does not). Only the fired entry
-    /// is touched — CV-3.
-    fn due_one<R: RelayRng + ?Sized>(&mut self, now: Millis, rng: &mut R) -> Option<usize> {
-        let Self::On { cadence, deadlines } = self else {
-            return None;
-        };
-        let (idx, _) = deadlines
-            .iter()
-            .copied()
-            .enumerate()
-            .filter(|&(_, d)| d <= now)
-            .min_by_key(|&(_, d)| d)?;
-        deadlines[idx] = cadence.next_send(now, rng);
-        Some(idx)
-    }
-
-    #[cfg(test)]
-    fn deadline_at(&self, channel: usize) -> Option<Millis> {
-        match self {
-            Self::Off => None,
-            Self::On { deadlines, .. } => deadlines.get(channel).copied(),
         }
     }
 }
@@ -509,19 +377,9 @@ pub struct Relay {
     epoch_ends_at: Millis,
     /// Frozen relay parameters (`q`, epoch length, jitter).
     params: DandelionParams,
-    /// Configured stem width — how many slots the map keeps.
-    ///
-    /// When noise is enabled this is also the noise channel count (channel
-    /// `i` ↔ slot `i`). Production pins it to [`inherited::NOISE_CHANNELS`].
+    /// Configured stem width — how many slots the map keeps. Production
+    /// pins it to [`shekyl_relay_privacy::params::inherited::NOISE_CHANNELS`].
     stems: usize,
-    /// Noise schedule (enable + cadence + per-channel deadlines), or off.
-    ///
-    /// **Single owner of the enable fact** (§20.4). Before RP-3b it lived only
-    /// in C++, encoded as `!zone::noise.empty()` — the byte payload doing
-    /// double duty as its own enable flag. The payload buffers moved to
-    /// [`crate::NoiseQueues`] with the executor port, as this module's own
-    /// header says; Rust owns the buffers, *whether* and *when*.
-    noise: NoiseSchedule,
     /// Per-successor stem outcomes — §12.11's signal, **derived here rather
     /// than imported from `tx_pool`** (§38.1). Records; never judges.
     stem_watch: StemWatch,
@@ -544,74 +402,24 @@ impl Relay {
     ///
     /// # Refusals
     ///
-    /// **Cover traffic requires a configured connector whose [`CoverClass`]
-    /// is [`CoverClass::OpenLink`].** Tor is volume cover: no envelope, and
-    /// a Tor-only ask has nowhere to put one. Clearnet with the carrier
-    /// requested is the NNhfs pipe, which encrypts the open link and is the
-    /// envelope. This is a refusal rather than a silent downgrade: a node
-    /// that asked for a protection it is not getting is the failure worth
-    /// being loud about.
-    ///
-    /// The predicate is [`any_open_link`]. It is not [`link_encrypted`] and
-    /// it is not hop 0. [`address_hidden_from_peer`] says whether the peer
-    /// learns this node's address. [`link_encrypted`] says whether a network
-    /// observer can read the byte stream. Cover is the ruling on top of
-    /// both, and it disagrees with both on the connectors that exist today.
-    ///
-    /// **A noise carrier's channel count must equal
-    /// [`inherited::NOISE_CHANNELS`].** `stems` is that width. This was a
-    /// `debug_assert!`, which compiles out in release.
-    ///
-    /// **A noise epoch must carry a rebind's grace and a full-size
-    /// message.** A roll that moves a slot spends the grace on the peer the
-    /// channel was bound to, and no message starts until it is over. The
-    /// budget is [`carrier::noise_windows_in_epoch`] against
-    /// [`NOISE_EPOCH_WINDOWS`].
-    ///
     /// **A hidden connector needs a stem width of at least two.** Slot 0 is
     /// then reserved for the sessions that hide this node's address, and the
     /// origin's pin needs `stems − 1 ≥ 1` alternates; at width one relayed
     /// traffic would have no slot of its own. Production width is
-    /// [`inherited::NOISE_CHANNELS`]; width one is reachable only from tests.
+    /// [`shekyl_relay_privacy::params::inherited::NOISE_CHANNELS`]; width one is reachable only from tests.
     ///
-    /// The four refusals are distinct [`RelayNewError`] variants. The FFI
-    /// maps every one to null. C++ passes the noise flag only behind the
-    /// development opt-in and does not pre-decide which connector can carry
-    /// it. The flag defaults off, so a shipped construction does not hit
-    /// the noise refusals.
     pub fn new<R: RelayRng + ?Sized>(
         params: DandelionParams,
         stems: usize,
-        noise_requested: bool,
         configured: &[ConnectorId],
         now: Millis,
         rng: &mut R,
     ) -> Result<Self, RelayNewError> {
-        if noise_requested {
-            if !any_open_link(configured) {
-                return Err(RelayNewError::NoiseWithoutOpenLink);
-            }
-            if stems != inherited::NOISE_CHANNELS {
-                return Err(RelayNewError::NoiseChannelCount { got: stems });
-            }
-            let affords = carrier::noise_windows_in_epoch(params.min_epoch_secs);
-            if affords < NOISE_EPOCH_WINDOWS {
-                return Err(RelayNewError::NoiseCannotCrossOneEpoch {
-                    needs: NOISE_EPOCH_WINDOWS,
-                    affords,
-                });
-            }
-        }
         let reserves_slot = any_hides_address_from_peer(configured);
         if reserves_slot && stems < 2 {
             return Err(RelayNewError::HiddenSlotWidth { got: stems });
         }
         let epoch = EpochScheduler::new(params).start(now, rng);
-        let noise = if noise_requested {
-            NoiseSchedule::on(stems, now, rng)
-        } else {
-            NoiseSchedule::Off
-        };
         // Built at full width with no peers rather than an empty map, so
         // `update_stems` can grow into it. An empty map has no slots to
         // fill, which is what forced the first-population special case that
@@ -631,70 +439,13 @@ impl Relay {
             epoch_ends_at: epoch.ends_at,
             params,
             stems,
-            noise,
             hidden_class_watch: hidden_slot::HiddenClassWatch::BeforeRebuild,
             embargoes: embargo::Embargoes::default(),
             node_sync: NodeSync::Unsynchronised,
         })
     }
 
-    /// The earliest noise send deadline, or `None` when noise is disabled.
-    pub fn noise_deadline(&self) -> Option<Millis> {
-        self.noise.earliest()
-    }
-
-    /// The single earliest channel due at `now`, re-armed from `now` (CV-3).
-    ///
-    /// See [`NoiseSchedule::due_one`]: at most one channel per call so a late
-    /// poll cannot emit a multi-channel burst.
-    pub fn due_noise_channel<R: RelayRng + ?Sized>(
-        &mut self,
-        now: Millis,
-        rng: &mut R,
-    ) -> Option<usize> {
-        self.noise.due_one(now, rng)
-    }
-
-    /// A channel's armed deadline, for CV-3's witness.
-    #[cfg(test)]
-    pub(crate) fn noise_deadline_at(&self, channel: usize) -> Option<Millis> {
-        self.noise.deadline_at(channel)
-    }
-
-    /// Whether a substitution envelope may be sent to `peer`.
-    ///
-    /// The destination's connector must be [`CoverClass::OpenLink`]. Tor is
-    /// volume cover: no envelope, including when the peer also occupies a
-    /// stem slot. A session that is gone is not a destination.
-    pub(crate) fn noise_destination(&self, peer: ConnectionId) -> bool {
-        self.contexts.get(&peer).is_some_and(|session| {
-            matches!(
-                session.declaration.cover_class(),
-                Assessment::Assessed(CoverClass::OpenLink)
-            )
-        })
-    }
-
-    /// Whether stems to `peer` go by the carrier: this zone runs noise
-    /// channels and `peer` is a destination of theirs.
-    #[must_use]
-    pub fn covered(&self, peer: ConnectionId) -> bool {
-        self.noise.enabled() && self.noise_destination(peer)
-    }
-
-    /// Whether this zone runs noise channels.
-    ///
-    /// The single owner of the fact (§20.4). C++ reads it back through
-    /// `shekyl_relay_zone_noise_enabled` rather than re-deriving it from the
-    /// payload it happens to hold, so there is exactly one place the answer
-    /// comes from.
-    #[must_use]
-    pub fn noise_enabled(&self) -> bool {
-        self.noise.enabled()
-    }
-
-    /// Configured stem width (slot count). When noise is on, also the channel
-    /// count — channel `i` follows slot `i`.
+    /// Configured stem width (slot count).
     #[must_use]
     pub fn stem_width(&self) -> usize {
         self.stems
@@ -1048,8 +799,8 @@ impl Relay {
             return self.hidden_slot_plan(rng);
         }
         // No hidden-address connector: the origin's first hop is an
-        // ordinary stem slot. On a cover-bearing link that is the channel's
-        // cadence. A node with a hidden connector does not take this path.
+        // ordinary stem slot. A node with a hidden connector does not take
+        // this path.
         // The inherited predicate, transcribed rather than restated:
         // `if (!zone_->fluffing || tx_relay == relay_method::local)`.
         if !self.fluffing || local_origin {
@@ -1215,10 +966,8 @@ impl Relay {
 
     /// The stem slots in index order, `None` for an emptied slot.
     ///
-    /// Owned here; never pushed as an array and never pulled by C++ on its own
-    /// schedule. Post-§20.3 the binding travels with each [`crate::Effect::NoiseSend`]
-    /// (or [`crate::Effect::NoiseUnbind`] when unbound). A caller-initiated
-    /// read would race this zone's mutations — §18.5 finding 3.
+    /// Owned here; never pushed as an array. A caller-initiated read would
+    /// race this zone's mutations — §18.5 finding 3.
     pub fn stem_slots(&self) -> &[Option<ConnectionId>] {
         self.map.slots()
     }
@@ -1241,139 +990,6 @@ impl Relay {
     /// A peer's pending batch, if the zone knows the peer.
     pub fn peer(&self, id: &ConnectionId) -> Option<&PeerFluff> {
         self.contexts.get(id)
-    }
-}
-
-/// Which wire carries a planned batch.
-///
-/// **§42.3's split, as a type.** Noise channels carry the **stem phase**;
-/// fluff takes the zone's ordinary connection. The inherited C++ chose a
-/// carrier *instead of* a phase — the covert branch sat above the phase switch
-/// and downgraded a stem to `local` (§42.5a) — so carrier and phase were
-/// mutually exclusive answers to the same question. Here the carrier is a
-/// **function of** the phase, which is what makes the two composable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RelayCarrier {
-    /// The zone's ordinary connection.
-    Ordinary,
-    /// A noise channel, bound to the stem slot the plan chose.
-    ///
-    /// `channel` **is** the slot index: `NoiseSchedule` binds channel `i` to
-    /// stem slot `i` (§20.3). Carried as [`SlotIndex`] so a crate-boundary
-    /// caller cannot swap it with a walk cursor — the property the newtype
-    /// exists for. The send loop must respect that binding rather than
-    /// broadcasting to every channel (§42.5a).
-    Noise { channel: SlotIndex },
-}
-
-/// A plan together with the wire that carries it — the whole answer in one
-/// value.
-///
-/// Returned as a unit so a caller cannot obtain a phase and then choose a
-/// carrier for it independently, which is the shape that let the covert branch
-/// substitute one for the other.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RelayDispatch {
-    /// Stem (with destination), no-route, or fluff epoch.
-    pub plan: RelayPlan,
-    /// The wire.
-    pub carrier: RelayCarrier,
-}
-
-impl Relay {
-    /// Attach a carrier to a plan, per §42.3.
-    ///
-    /// Noise carries a **stem** and only a stem, and only when noise is
-    /// enabled on this zone. A fluff epoch and a no-route both take the
-    /// ordinary connection: fluff by §42.3's design, no-route because there is
-    /// nothing to carry.
-    ///
-    /// [`RelayPlan::AwaitSync`] and [`RelayPlan::NoOwnEdge`] name
-    /// [`RelayCarrier::Ordinary`] so the match is total. That carrier is
-    /// unread: the plan is the refusal, and the caller returns before any
-    /// send.
-    ///
-    /// No cover on Tor by ruling; on cover-bearing links the own-edge is
-    /// slot-aligned. [`RelayPlan::OwnEdge`] is the volume path and always
-    /// leaves immediately. [`RelayPlan::Stem`] on an open link, while noise
-    /// is on, is that slot's channel — including a clearnet local origin,
-    /// whose first hop is the slot. A relayed stem with no slot is map
-    /// corruption. In release that arm still returns
-    /// [`RelayCarrier::Ordinary`]: the stem goes out. That is a cover
-    /// degradation, not a routing one.
-    fn carrier_for(&self, plan: RelayPlan) -> RelayCarrier {
-        match plan {
-            RelayPlan::Stem(destination) => {
-                debug_assert!(
-                    !self.noise.enabled() || self.map.slot_of(destination).is_some(),
-                    "planned a relayed stem to a peer with no slot: the destination came \
-                     from this map in this call, so this is map corruption, not a posture"
-                );
-                self.carrier_to(destination)
-            }
-            // No cover on Tor by ruling. OwnEdge leaves on the ordinary
-            // connection. On a cover-bearing link the own-edge is
-            // [`RelayPlan::Stem`] and the arm above is its channel. The
-            // other plans are a refusal or have nothing to carry.
-            RelayPlan::OwnEdge(_)
-            | RelayPlan::NoOwnEdge
-            | RelayPlan::AwaitSync
-            | RelayPlan::NoRoute
-            | RelayPlan::FluffEpoch => RelayCarrier::Ordinary,
-        }
-    }
-
-    /// The wire a stem to `peer` takes, whatever asked for it: a plan, a
-    /// reshape to the alternate, a held origin's first send.
-    ///
-    /// A peer the carrier sends to takes every stem on its slot's channel
-    /// and none whole: its session holds one unfinished stem notice, and
-    /// the channel is that lane. A covered peer with no slot has no lane
-    /// and is sent no stem ([`RelayCarrier::Ordinary`] names no wire for
-    /// it: the owner asks [`Self::covered`] first). Any other peer takes
-    /// the stem whole on its session.
-    #[must_use]
-    pub fn carrier_to(&self, peer: ConnectionId) -> RelayCarrier {
-        if !self.covered(peer) {
-            return RelayCarrier::Ordinary;
-        }
-        match self.map.slot_of(peer) {
-            Some(slot) => RelayCarrier::Noise { channel: slot },
-            None => RelayCarrier::Ordinary,
-        }
-    }
-
-    /// [`Self::plan_relay`] plus the carrier that serves it (§42.3).
-    pub fn plan_dispatch<R: RelayRng + ?Sized>(
-        &mut self,
-        source: Option<ConnectionId>,
-        local_origin: bool,
-        node_sync: NodeSync,
-        rng: &mut R,
-    ) -> RelayDispatch {
-        let plan = self.plan_relay(source, local_origin, node_sync, rng);
-        RelayDispatch {
-            carrier: self.carrier_for(plan),
-            plan,
-        }
-    }
-
-    /// [`Self::plan_relay_with_refresh`] plus the carrier that serves it.
-    ///
-    /// The production shape: **one** call yielding phase *and* carrier *and*
-    /// slot, so no caller assembles the three.
-    pub fn plan_dispatch_with_refresh<R: RelayRng + ?Sized>(
-        &mut self,
-        source: Option<ConnectionId>,
-        local_origin: bool,
-        node_sync: NodeSync,
-        rng: &mut R,
-    ) -> RelayDispatch {
-        let plan = self.plan_relay_with_refresh(source, local_origin, node_sync, rng);
-        RelayDispatch {
-            carrier: self.carrier_for(plan),
-            plan,
-        }
     }
 
     /// Admit a session whose declaration is not its connector's column.

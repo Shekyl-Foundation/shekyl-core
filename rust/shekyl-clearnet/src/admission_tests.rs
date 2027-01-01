@@ -53,10 +53,7 @@ fn dial_a_listener(sockets: Sockets) -> (Option<DialEnd>, bool) {
         on_end: Arc::new(move |end: DialEnd| {
             let _sent = end_tx.send(end);
         }),
-        send_queue: QueueRoom {
-            paced: 65_536,
-            window: 65_536,
-        },
+        send_queue: QueueRoom { bytes: 65_536 },
         admitted: super::super::publish_on(admitted_tx),
     };
     pool.spawn(super::super::dial_one(dial, engine.handle()));

@@ -29,7 +29,7 @@ use shekyl_p2p_session::{
     Established, Fluff, Handed, Headers, Intervals, MissingTxs, NoticePlace, Owners, Parts,
     PeerOwner, PerConnector, ProbeArrival, ProbeSink, RelayOwner, RelayPlace, RelayPlaces,
     RequestPlace, SessionConfig, SessionFacts, SessionLayer, SocketId, Stem, StemKey, StemVerdict,
-    SyncInbound, SyncOwner, SyncPlace, SyncPlaces, Taken, WindowOutcome, WindowToken,
+    SyncInbound, SyncOwner, SyncPlace, SyncPlaces, Taken,
 };
 use shekyl_peer_policy::InboundCeiling;
 use shekyl_timing_engine::{
@@ -171,7 +171,6 @@ pub struct Places {
     pub fluff: Vec<NoticePlace<Fluff>>,
     pub stems: Vec<NoticePlace<Stem>>,
     pub complement: Vec<RequestPlace<Complement, u32>>,
-    pub window: Option<WindowToken>,
 }
 
 /// What the owners were handed, in order.
@@ -193,10 +192,8 @@ pub enum Event {
     Refill(SocketId, usize, bool, Taken, u32),
     /// A notice's place came back, put back in the store.
     Returned(SocketId, Command, Handed),
-    /// A stem's verdict, and how many places came back with it.
-    Verdict(SocketId, StemKey, StemVerdict, usize),
-    /// The window token came back: whether the window was cut.
-    Window(SocketId, WindowOutcome),
+    /// A stem's verdict; its place came back with it.
+    Verdict(SocketId, StemKey, StemVerdict),
     Probe(ProbeArrival),
 }
 
@@ -362,7 +359,6 @@ impl RelayOwner for Recorder {
             held.fluff = places.fluff;
             held.stems = places.stems;
             held.complement = places.complement;
-            held.window = Some(places.window);
         });
     }
 
@@ -375,15 +371,10 @@ impl RelayOwner for Recorder {
             RelayPlace::Stem {
                 key,
                 verdict,
-                places,
+                place,
             } => {
-                let count = places.len();
-                held.stems.extend(places);
-                Event::Verdict(session.id(), key, verdict, count)
-            }
-            RelayPlace::Window { token, outcome } => {
-                held.window = Some(token);
-                Event::Window(session.id(), outcome)
+                held.stems.push(place);
+                Event::Verdict(session.id(), key, verdict)
             }
         });
         self.send(event);
@@ -623,7 +614,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Rig<C> {
         loop {
             match tokio::time::timeout(SETTLE, self.events.recv()).await {
                 Err(_quiet) => return true,
-                Ok(Some(Event::Returned(..) | Event::Window(..) | Event::Verdict(..))) => {}
+                Ok(Some(Event::Returned(..) | Event::Verdict(..))) => {}
                 Ok(_) => return false,
             }
         }
@@ -633,7 +624,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Rig<C> {
     pub async fn delivered(&mut self) -> Event {
         loop {
             match self.event().await {
-                Event::Returned(..) | Event::Window(..) | Event::Verdict(..) => {}
+                Event::Returned(..) | Event::Verdict(..) => {}
                 event => return event,
             }
         }
@@ -647,16 +638,6 @@ impl<C: Clock + Clone + Send + Sync + 'static> Rig<C> {
                 if back == command {
                     return handed;
                 }
-            }
-        }
-    }
-
-    /// Wait for the window token to come back: whether the window was
-    /// cut. Deliveries before it are dropped.
-    pub async fn window_back(&mut self) -> bool {
-        loop {
-            if let Event::Window(_, outcome) = self.event().await {
-                return matches!(outcome, WindowOutcome::Cut { .. });
             }
         }
     }

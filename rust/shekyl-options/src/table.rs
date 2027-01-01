@@ -8,7 +8,7 @@
 
 use crate::diagnostic::{Code, Diagnostic, Source};
 use crate::kind::Kind;
-use shekyl_network::{Lever, Network, Staging};
+use shekyl_network::{Lever, Network};
 
 /// Where a row may be given (IG-7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,15 +82,14 @@ pub enum Takes {
 }
 
 /// What admits a development row: a lever the network's row permits
-/// (`NETWORK_IDENTITY.md` NI-R6), or a staging flag it stages (NI-R9). The
+/// (`NETWORK_IDENTITY.md` NI-R6). The staging class (NI-R9) closed on
+/// 2026-12-31 with its only flag, the relay's cover carrier. The
 /// row is the one place that answers; mainnet's row admits nothing, which
 /// `shekyl-network`'s invariant tests hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DevGate {
     /// A test lever.
     Lever(Lever),
-    /// A candidate mainnet behaviour staged on the test networks.
-    Staging(Staging),
 }
 
 impl DevGate {
@@ -99,7 +98,6 @@ impl DevGate {
     pub fn admits(self, network: Network) -> bool {
         match self {
             Self::Lever(lever) => network.permits(lever),
-            Self::Staging(flag) => network.stages(flag),
         }
     }
 

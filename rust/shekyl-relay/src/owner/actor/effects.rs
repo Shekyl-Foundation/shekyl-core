@@ -3,22 +3,19 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! What a zone poll releases: fluff, stem, the carrier, and the sends.
+//! What a zone poll releases: fluff, stem, and the sends.
 //!
 //! The task decides when. This is the work of one effect.
 
-use std::collections::HashMap;
-
 use shekyl_levin::{NewTransactions, StemTransaction};
-use shekyl_p2p_session::{Carried, Encoded, Fluff, Stem, StemKey, StemVerdict};
+use shekyl_p2p_session::{Encoded, Fluff, Stem, StemKey, StemVerdict};
 use shekyl_relay_privacy::schedule::Millis;
 use shekyl_relay_privacy::stem_map::ConnectionId;
 use shekyl_timing_engine::Clock;
 
-use super::{millis, Actor, Out, Seat, SeatWindow, StemKeys};
+use super::{millis, Actor, Out};
 use crate::driver::Effect;
-use crate::graph::{EmbargoWork, OriginVerdict, Relay, RelayDispatch, RelayPlan, StemWork, TxBlob};
-use crate::noise_queue::{CarrierLink, CarrierToken, Unsent, LONGEST_RUN};
+use crate::graph::{EmbargoWork, OriginVerdict, RelayPlan, StemWork, TxBlob};
 use crate::stem_watch::TxId;
 
 /// One stem notice (2019) for `blob`, encoded. `None` when it does not
@@ -30,106 +27,6 @@ fn stem_notice(blob: &TxBlob) -> Option<Encoded<Stem>> {
             tracing::debug!(%err, "a stem notice did not encode");
             None
         }
-    }
-}
-
-/// The lane token a stem's key stands for: a carried stem's verdict frees
-/// its lane by it.
-const fn lane_token(key: StemKey) -> CarrierToken {
-    CarrierToken(key.get())
-}
-
-/// The sessions and the zone's waiting stems as the carrier's lanes reach
-/// them: the next stem waiting for a lane's peer, in the zone's order,
-/// handed to the session in both of its 2019 places, and the session's
-/// window token spent at each tick.
-struct Wire<'a> {
-    seats: &'a mut HashMap<ConnectionId, Seat>,
-    zone: &'a mut Relay,
-    /// The stems out on sessions, by key.
-    out: &'a mut HashMap<StemKey, Out>,
-    keys: &'a mut StemKeys,
-    channel: usize,
-    /// The tick's instant: a stem a lane takes is out from then.
-    now: Millis,
-}
-
-impl Wire<'_> {
-    /// Spend `peer`'s window token on one window: the cells of `stem`, or
-    /// dummies. The token comes back with the window's outcome, and the
-    /// window's line is written then (`window_line`), under this channel.
-    fn spend(&mut self, peer: ConnectionId, stem: Option<StemKey>) -> Result<(), Unsent> {
-        let seat = self.seats.get_mut(&peer).ok_or(Unsent)?;
-        let spent = SeatWindow::Spent {
-            channel: self.channel,
-        };
-        match std::mem::replace(&mut seat.window, spent) {
-            SeatWindow::Home(token) => {
-                token.send(stem);
-                Ok(())
-            }
-            out @ SeatWindow::Spent { .. } => {
-                seat.window = out;
-                Err(Unsent)
-            }
-        }
-    }
-}
-
-impl CarrierLink for Wire<'_> {
-    type Flight = Carried;
-
-    fn open(&mut self, peer: ConnectionId) -> Option<(Carried, CarrierToken)> {
-        let stem = self.zone.next_waiting(peer)?;
-        // A notice the lane cannot carry at all leaves the queue, so it
-        // does not stand in front of the others. It waits under its
-        // embargo alone.
-        let carried = stem_notice(&stem.blob)
-            .filter(|encoded| shekyl_link::windows_for(encoded.len()) <= LONGEST_RUN);
-        let Some(encoded) = carried else {
-            self.zone.leave_lane(&stem.tx);
-            return None;
-        };
-        // A carried stem holds both of the session's 2019 places, so
-        // nothing else of 2019 starts on it while it is out. With one of
-        // them still out, the session takes it at a later tick.
-        let seat = self.seats.get_mut(&peer)?;
-        if seat.stems.len() < 2 {
-            return None;
-        }
-        let first = seat.stems.pop()?;
-        let second = seat.stems.pop()?;
-        let key = self.keys.mint();
-        match first.carry(second, &encoded, key) {
-            Ok(carried) => {
-                self.zone.lane_took(peer, &stem.tx, self.now);
-                self.out.insert(
-                    key,
-                    Out {
-                        stem,
-                        session: peer,
-                    },
-                );
-                Some((carried, lane_token(key)))
-            }
-            Err((first, second)) => {
-                seat.stems.push(first);
-                seat.stems.push(second);
-                None
-            }
-        }
-    }
-
-    fn send_next(&mut self, peer: ConnectionId, flight: &Carried) -> Result<(), Unsent> {
-        self.spend(peer, Some(flight.key()))
-    }
-
-    fn send_dummy(&mut self, peer: ConnectionId) -> Result<(), Unsent> {
-        self.spend(peer, None)
-    }
-
-    fn give_up(&mut self, flight: Carried) {
-        flight.give_up();
     }
 }
 
@@ -180,35 +77,11 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 self.send_stem(&stem, now);
             }
             Effect::Published { txs } => self.published(&txs),
-            Effect::NoiseSend { channel, peer } => self.carrier_due(channel, Some(peer)),
-            Effect::NoiseUnbind { channel } => self.carrier_due(channel, None),
         }
     }
 
-    /// One scheduled tick of a carrier channel: the lane sends a window to
-    /// the peer the channel is bound to, which during a grace is not the
-    /// peer its slot names. A free lane takes the next stem waiting for
-    /// its peer, in the zone's order.
-    fn carrier_due(&mut self, channel: usize, slot: Option<ConnectionId>) {
-        let now = self.now();
-        let Some(lanes) = self.noise.as_mut() else {
-            debug_assert!(false, "a carrier tick on a zone with no carrier");
-            return;
-        };
-        let mut wire = Wire {
-            seats: &mut self.sessions,
-            zone: self.driver.zone_mut(),
-            out: &mut self.out,
-            keys: &mut self.keys,
-            channel,
-            now,
-        };
-        lanes.due(channel, slot, &mut wire);
-    }
-
     /// The zone published `txs`: the pool shows them, and a stem of one
-    /// still out on a session has nothing left to record. Its verdict
-    /// still frees its lane.
+    /// still out on a session has nothing left to record.
     fn published(&mut self, txs: &[TxId]) {
         for tx in txs {
             self.pool.shown(tx);
@@ -217,7 +90,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     }
 
     /// A stem's verdict, the session's (`LO-5`). **Every stem handed to a
-    /// session ends here**, plain or carried, once: with the verdict the
+    /// session ends here**, once: with the verdict the
     /// session gave, or as not sent when its session closed first
     /// ([`Self::session_ended`]).
     ///
@@ -225,11 +98,8 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     /// to have been made (§3.1d), and its embargo is drawn from the instant
     /// the session cut the last cell, not from when the verdict reached
     /// this task. Not sent is the zone's wait, as for every stem that was
-    /// not sent. A carried stem's verdict frees its lane either way.
+    /// not sent.
     pub(super) fn verdict(&mut self, key: StemKey, verdict: StemVerdict) {
-        if let Some(lanes) = self.noise.as_mut() {
-            lanes.settled(lane_token(key));
-        }
         let Some(Out { stem, .. }) = self.out.remove(&key) else {
             // The zone moved the transaction on while it was out.
             tracing::debug!("a stem's verdict named a stem nothing holds");
@@ -280,9 +150,9 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     /// it: a dispatch, a reshape, a held origin's first send.
     ///
     /// A handed stem is committed to that session until its verdict, and
-    /// the zone holds that ([`Relay::stem_out`]): its fire asks for no stem
+    /// the zone holds that ([`crate::graph::Relay::stem_out`]): its fire asks for no stem
     /// of it, and a second offer of it is not queued again
-    /// ([`Relay::wait_stem`]). A transaction a session holds now is not
+    /// ([`crate::graph::Relay::wait_stem`]). A transaction a session holds now is not
     /// handed to another: its verdict decides what becomes of it.
     fn send_stem(&mut self, stem: &StemWork, now: Millis) {
         if self.driver.zone().in_flight(&stem.tx) {
@@ -305,15 +175,10 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
 
     /// A place for a stem notice came back on `peer`'s session: it takes
     /// the stems waiting for `peer`, each in its source's turn
-    /// ([`Relay::next_waiting`]), while the session has a place for one
+    /// ([`crate::graph::Relay::next_waiting`]), while the session has a place for one
     /// (§12.12, item 5). A waiting stem so goes at the first place free in
-    /// its turn, not at its timer, and nothing here reads whose it is. A
-    /// covered successor's lane is served by the carrier, a window at a
-    /// time, and not here.
+    /// its turn, not at its timer, and nothing here reads whose it is.
     pub(super) fn serve_waiting(&mut self, peer: ConnectionId) {
-        if self.driver.zone().covered(peer) {
-            return;
-        }
         let now = self.now();
         while let Some(stem) = self.driver.zone().next_waiting(peer) {
             let has_place = self
@@ -343,7 +208,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
 
     /// `stem` was not sent. **The one place a stem that was not sent
     /// goes**, whatever the cause: the zone holds it under its embargo
-    /// ([`Relay::wait_stem`]). What the zone hands back is the step a full
+    /// ([`crate::graph::Relay::wait_stem`]). What the zone hands back is the step a full
     /// lane's newcomer takes at once.
     fn not_sent(&mut self, stem: &StemWork, now: Millis) {
         let work = self.driver.zone_mut().wait_stem(stem, now, &mut *self.rng);
@@ -403,7 +268,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         now: Millis,
     ) {
         let node_sync = *self.node_sync.borrow();
-        let RelayDispatch { plan, .. } = self.driver.zone_mut().plan_dispatch_with_refresh(
+        let plan = self.driver.zone_mut().plan_relay_with_refresh(
             source,
             local,
             node_sync,
@@ -475,15 +340,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
 
     /// Hand one stem notice (2019) whole to `stem.peer`'s session, in one
     /// of its 2019 places, under a new key. `None` when it was not handed.
-    ///
-    /// A peer the carrier sends to takes no stem here: its session holds
-    /// one unfinished stem notice, sent a window at a time by its lane, and
-    /// nothing carrying a transaction leaves a covered session outside a
-    /// window. Such a stem is not sent now, with or without a lane.
     fn write_stem(&mut self, stem: &StemWork) -> Option<StemKey> {
-        if self.driver.zone().covered(stem.peer) {
-            return None;
-        }
         let encoded = stem_notice(&stem.blob)?;
         let seat = self.sessions.get_mut(&stem.peer)?;
         // A stem's successor is not named (§6.4).

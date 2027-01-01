@@ -189,7 +189,7 @@ pub struct VerifyCell {
     /// than left for someone to rediscover.
     ///
     /// Pinned against `predict_size_and_weight` + a real stem notice in
-    /// `tests/carrier_window.rs`; nothing here is a literal that check could
+    /// `tests/verify_cell_sizes.rs`; nothing here is a literal that check could
     /// agree with by construction.
     pub msg_bytes: u32,
 }

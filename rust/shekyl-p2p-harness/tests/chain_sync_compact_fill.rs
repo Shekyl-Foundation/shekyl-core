@@ -61,7 +61,6 @@ async fn measure_a_full_block_in_the_pool_connects() {
         2,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let (count, work, top) = node.chain.tip().expect("a chain");
@@ -168,7 +167,6 @@ async fn a_compact_block_is_filled_from_the_pool_and_its_announcers() {
         2,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let (count, work, top) = node.chain.tip().expect("a chain");

@@ -49,7 +49,7 @@ pub use drive::{
     accept_inbound, accept_one, dial_one, publish_on, Accept, Admitted, Dial, Inbound, Publish,
 };
 
-pub use shekyl_capped_stream::{Lane, PushError, QueueRoom};
+pub use shekyl_capped_stream::{PushError, QueueRoom};
 
 /// Caller inputs. The dial span, the gap span, and the send queue's room
 /// are unmeasured until a measurement names them.
@@ -155,18 +155,18 @@ impl Session {
         self.bytes.close_cause()
     }
 
-    /// Queue bytes in `lane`, up to the caller's room for that lane. A
-    /// buffer that does not fit its lane is refused: it is not stored,
+    /// Queue bytes, up to the caller's room. A buffer that does not fit
+    /// is refused: it is not stored,
     /// nothing closes, and the stream keeps what it held. The room is
     /// unmeasured until PWD-T6's session-established limit plus measurement
     /// names it.
     ///
     /// # Errors
     ///
-    /// [`PushError::Full`]: the lane has no room for `bytes`.
+    /// [`PushError::Full`]: the queue has no room for `bytes`.
     /// [`PushError::Closed`]: the stream's queue is closed.
-    pub fn try_send(&self, lane: Lane, bytes: Vec<u8>) -> Result<(), PushError> {
-        self.bytes.try_send(lane, bytes)
+    pub fn try_send(&self, bytes: Vec<u8>) -> Result<(), PushError> {
+        self.bytes.try_send(bytes)
     }
 
     /// The Levin handshake is done. The gap arm is disarmed.

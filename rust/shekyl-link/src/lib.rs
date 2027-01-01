@@ -34,8 +34,8 @@
 //! The send side (slice 4):
 //!
 //! - [`sender`]: [`Sender`], the scheduler: one cell size, turns, the
-//!   carrier's windows, the room and the deadlines;
-//! - [`pace`]: the rate a backlog's age gives, in integers.
+//!   room and the deadlines;
+//! - [`send_cell`]: the size of the cells this node sends.
 //!
 //! Every refusal a cell shows on its own is one variant of [`CellRefusal`]
 //! (the layout's §5, transition 1). A short non-final cell is reported by
@@ -52,7 +52,7 @@
 //!
 //! The session (`shekyl-p2p-session`) reads and sends through this crate:
 //! [`Receiver`] admits and assembles, and [`Sender`] says which cell
-//! leaves next, and when (`WSZ-7`). `shekyl-levin` holds the one command
+//! leaves next (`WSZ-7`). `shekyl-levin` holds the one command
 //! table, whose caps it derives, and reads [`MAX_ONE_CELL_PAYLOAD`], which
 //! sizes the requests that must fit one cell.
 
@@ -60,8 +60,8 @@ pub mod budget;
 pub mod cell;
 pub mod clock;
 pub mod message;
-pub mod pace;
 pub mod receive;
+pub mod send_cell;
 pub mod sender;
 pub mod table;
 
@@ -75,13 +75,10 @@ pub use clock::{
     second_cell_deadline, total_deadline, RunningTime, DEADLINE_ALLOWANCE, LINK_FLOOR_RATE,
 };
 pub use message::{Command, Declared, MessageHeader, MESSAGE_HEADER_LEN};
-pub use pace::{
-    cell_interval, A_MAX, DOUBLING, SEND_CELL_BODY, SEND_CELL_LEN, SEND_OPENING_ROOM, START_RATE,
-};
 pub use receive::{Charged, Close, Entitlement, Event, Message, Received, Receiver};
+pub use send_cell::{SEND_CELL_BODY, SEND_CELL_LEN, SEND_OPENING_ROOM};
 pub use sender::{
-    cells_for, windows_for, CellLane, Class, Cut, CutError, Finished, Fresh, Ids, Late, Name,
-    Opened, Outgoing, Place, Placed, Poll, QueueKey, Sender, Spent, Took, Window, WindowCut,
-    WindowLane, WINDOW_CELLS, WINDOW_LEN,
+    cells_for, CellLane, Class, Cut, CutError, Finished, Fresh, Ids, Late, Name, Opened, Outgoing,
+    Place, Placed, Poll, QueueKey, Sender, Took,
 };
 pub use table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind, Request, PLACES_A_NOTICE};
