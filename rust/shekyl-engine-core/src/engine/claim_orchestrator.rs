@@ -96,8 +96,8 @@ use super::tx_fee_model::InputCount;
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_curve_generators::SpendLayers;
 use shekyl_curve_tree::{
-    two_sided_reference_height, AssembleInput, BlockHash, CurveTreeRoot, ReferenceBlock,
-    TwoSidedRefusal, WidePath,
+    should_reanchor, two_sided_reference_height, AssembleInput, BlockHash, CurveTreeRoot,
+    ReferenceBlock, TwoSidedRefusal, WidePath,
 };
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_engine_state::SpendHorizon;
@@ -247,12 +247,91 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     block_hash_at: impl Fn(BlockHeight) -> Option<BlockHash>,
 ) -> Result<OrchestratedClaim, ClaimOrchestrationError> {
     let estimates = p_lane_estimates(estimates).map_err(ClaimOrchestrationError::Fee)?;
-    let anchored = anchor_claim(rpc, &ctx, p_slot, &block_hash_at).await?;
+    let anchored = anchor_claim(rpc, &ctx, p_slot, Anchor::Derived(&block_hash_at)).await?;
     let assembled = build_claim(&anchored, p_slot, &ctx, estimates).await?;
     Ok(OrchestratedClaim {
         assembled,
         reference_height: anchored.reference.height,
     })
+}
+
+/// [`orchestrate_emission_claim`] against the reference block the claim's
+/// round was handed (`STAKE_LIFECYCLE.md` `D4`), in place of one it chooses.
+///
+/// The round's reference is used only if the two-sided gate over the
+/// fetched source's gather tip admits it: at or below the reference that
+/// gate would choose, and not past the re-anchor threshold. Otherwise the
+/// claim refuses [`ClaimOrchestrationError::ReferenceUnanchorable`] and
+/// nothing is proved; the next tick starts a round with a newer reference.
+#[expect(
+    dead_code,
+    reason = "the stake engine's claim round carries it in a later commit of this change"
+)]
+pub(crate) async fn claim_at_reference<R: WalletChainReader>(
+    rpc: &R,
+    p_slot: PSlot,
+    ctx: ClaimAssemblyContext<'_>,
+    estimates: FeeEstimates,
+    reference: (BlockHeight, BlockHash),
+) -> Result<OrchestratedClaim, ClaimOrchestrationError> {
+    let estimates = p_lane_estimates(estimates).map_err(ClaimOrchestrationError::Fee)?;
+    let anchored = anchor_claim(
+        rpc,
+        &ctx,
+        p_slot,
+        Anchor::<fn(BlockHeight) -> Option<BlockHash>>::Given(reference),
+    )
+    .await?;
+    let assembled = build_claim(&anchored, p_slot, &ctx, estimates).await?;
+    Ok(OrchestratedClaim {
+        assembled,
+        reference_height: anchored.reference.height,
+    })
+}
+
+/// Where a claim's reference block comes from.
+enum Anchor<'f, F> {
+    /// Chosen by the two-sided gate over the gather tip and the tree's
+    /// ingested tip; its hash from the caller's ledger.
+    Derived(&'f F),
+    /// Handed to the claim's round (`D4`): its height and hash.
+    Given((BlockHeight, BlockHash)),
+}
+
+impl<F: Fn(BlockHeight) -> Option<BlockHash>> Anchor<'_, F> {
+    /// The reference height, at a gather tip whose two-sided gate chose
+    /// `gated`. A handed reference above `gated`, or past the re-anchor
+    /// threshold at `gather_tip`, is not submittable there.
+    fn height(
+        &self,
+        gather_tip: BlockHeight,
+        gated: BlockHeight,
+    ) -> Result<BlockHeight, ClaimOrchestrationError> {
+        match self {
+            Self::Derived(_) => Ok(gated),
+            Self::Given((height, _)) => {
+                if *height > gated || should_reanchor(gather_tip, *height) {
+                    return Err(ClaimOrchestrationError::ReferenceUnanchorable {
+                        detail:
+                            "the round's reference is not submittable at the claim's gather tip",
+                    });
+                }
+                Ok(*height)
+            }
+        }
+    }
+
+    /// The hash of the block at `height`, the height [`Self::height`] chose.
+    fn hash(&self, height: BlockHeight) -> Result<BlockHash, ClaimOrchestrationError> {
+        match self {
+            Self::Derived(block_hash_at) => {
+                block_hash_at(height).ok_or(ClaimOrchestrationError::MissingBlockHash {
+                    height: height.to_raw(),
+                })
+            }
+            Self::Given((_, hash)) => Ok(*hash),
+        }
+    }
 }
 
 /// What a claim is built on, read once per request: the vouched source, its
@@ -268,11 +347,11 @@ struct AnchoredClaim {
 /// Steps 1–2 and the reference snapshot of step 5: fetch the vouched claim
 /// source, anchor the gather tip and the reference height, and read the
 /// reference's root, depth and block hash.
-async fn anchor_claim<R: WalletChainReader>(
+async fn anchor_claim<R: WalletChainReader, F: Fn(BlockHeight) -> Option<BlockHash>>(
     rpc: &R,
     ctx: &ClaimAssemblyContext<'_>,
     p_slot: PSlot,
-    block_hash_at: &impl Fn(BlockHeight) -> Option<BlockHash>,
+    anchor: Anchor<'_, F>,
 ) -> Result<AnchoredClaim, ClaimOrchestrationError> {
     // 1+2a. Fetch the claim source (single-field query over the wallet's
     //    daemon, re-bounded for the read. The `WalletChainReader` bound is
@@ -322,7 +401,8 @@ async fn anchor_claim<R: WalletChainReader>(
     //    cannot be laundered into a height) and the reference height (the
     //    shared two-sided gate over gather tip × ingested tip), from one
     //    derivation.
-    let (gather_tip, reference_height) = claim_reference_height(source.chain_height, ingested)?;
+    let (gather_tip, gated) = claim_reference_height(source.chain_height, ingested)?;
+    let reference_height = anchor.height(gather_tip, gated)?;
 
     // 3, refused early. A persona without its two coins is refused here,
     // before any tree or ledger read; each build designates its own (the
@@ -341,10 +421,7 @@ async fn anchor_claim<R: WalletChainReader>(
         .reference_root_and_depth(reference_height)
         .await
         .map_err(ClaimOrchestrationError::Tree)?;
-    let block_hash =
-        block_hash_at(reference_height).ok_or(ClaimOrchestrationError::MissingBlockHash {
-            height: reference_height.to_raw(),
-        })?;
+    let block_hash = anchor.hash(reference_height)?;
     Ok(AnchoredClaim {
         source,
         gather_tip,
