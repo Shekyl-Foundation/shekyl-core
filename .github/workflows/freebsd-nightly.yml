@@ -22,6 +22,17 @@
 #   Once the test user's home is found, the VM step succeeds whatever the
 #   phases do, so the action copies the results back; the verdict step
 #   reads the statuses they record.
+# - The tests run in two shards, one VM and runner each: nextest's
+#   `--partition hash:N/2` over the same list. Each shard builds the
+#   workspace; the `shards` job holds that the two ran, between them,
+#   every test the unpartitioned list selects. The access-list tests and
+#   the doctests run in shard 1. One job had grown to 197 of its 210
+#   minutes (2026-12-31), and the hosted runner's own disk filled in two
+#   of #2181's runs on 2027-01-01, the second with the tests on the VM
+#   root's /tmp. The cause was not found: a file-backed UFS reuses the
+#   blocks it frees (20 rounds of a 480 MB file, each deleted, grew a
+#   64 GB image to 634 MB on FreeBSD 15.1). The runner's free disk is
+#   recorded before and after the VM.
 # - Memory headroom is held to at least 1 GB: free + inactive + laundry
 #   pages (on UFS the page cache is in the inactive queue and reclaimable),
 #   sampled every 30 s. A run that dips under it is red even if every test
@@ -39,7 +50,8 @@
 #   <job>` and closes it when the job is next green.
 #
 # Cost, measured on the scratch runs of this job at dev 46f266ac08
-# (2026-11-22): about 115 runner-minutes a night, one leg. As the
+# (2026-11-22), before the split into shards: about 115 runner-minutes a
+# night, one leg. As the
 # unprivileged user: VM boot and packages about 1.5 min, toolchain under 1
 # min, cold build 16.7 min, tests 93 min, doctests 0.5 min; 9564 tests
 # passed (one flaky, routed to its owner), the least memory available 5.8
@@ -67,9 +79,17 @@ permissions:
 
 jobs:
   freebsd:
-    name: FreeBSD 14.4, workspace tests
+    name: FreeBSD 14.4, workspace tests, shard ${{ matrix.shard }} of 2
     runs-on: ubuntu-latest
-    timeout-minutes: 210  # green scratch runs 91 and 111 min (cold build, 4 vCPU), plus nextest's install; about 1.8 times the slower
+    # Green scratch runs of the whole set, one job, took 91 and 111 min (cold
+    # build, 4 vCPU), plus nextest's install: 210 was about 1.8 times the
+    # slower. The whole set grew to 197 min by 2026-12-31; each shard runs
+    # half its tests.
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -116,9 +136,8 @@ jobs:
             # FreeBSD's ZFS does: a small file-backed UFS with them on, its
             # tmp made as /tmp is (root:wheel, 1777). Every other test keeps
             # the root's /tmp, where the same check meets a file system with
-            # no lists. (A run with the whole suite on this scratch ended
-            # with the hosted runner's disk full, 2027-01-01, run
-            # 53132197522; the cause was not found.)
+            # no lists. The 1 GB bounds what the scratch can take of the
+            # runner's disk, whatever the tests write.
             truncate -s 1g /var/acl-scratch.img
             md=$(mdconfig -a -t vnode -f /var/acl-scratch.img)
             newfs -U "/dev/$md" > /dev/null
@@ -175,6 +194,7 @@ jobs:
             export CARGO_TARGET_DIR="$HOME/target"
             # The tests that set an access list with setfacl, run apart with
             # their scratch directories on the file system that keeps lists.
+            shard=${{ matrix.shard }}
             lists='(package(shekyl-os-account) & test(=tests::an_access_list_entry_beyond_the_mode_is_read)) | (package(shekyl-tor-control-client) & test(=binary::system::tests::on_disk::a_component_with_an_extra_write_entry_is_refused_and_named))'
             export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
             export PATH="$CARGO_HOME/bin:$PATH"
@@ -203,11 +223,32 @@ jobs:
 
             stamp test-start
             test_rc=0
-            cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential -E "not ($lists)" > "$R/test.log" 2>&1 || test_rc=$?
+            cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential --partition "hash:$shard/2" -E "not ($lists)" > "$R/test.log" 2>&1 || test_rc=$?
             # The `ci` profile's one report (rust/.config/nextest.toml), the
-            # file the Linux Rust job uploads, kept before the second run
+            # file the Linux Rust job uploads, kept before another run
             # writes its own.
             cp "$CARGO_TARGET_DIR/nextest/ci/junit.xml" "$R/junit.xml" || echo "no nextest junit.xml written"
+            # How many tests this shard ran, and how many the unpartitioned
+            # list selects: the `shards` job holds the two shards' runs to
+            # the list. A count nextest did not print is left out, never 0.
+            ran=$(sed -n 's/^ *Summary \[[^]]*\] \([0-9][0-9]*\) tests\{0,1\} run:.*/\1/p' "$R/test.log")
+            if [ -n "$ran" ]; then echo "tests run $ran" >> "$R/timings.txt"; fi
+            list_rc=0
+            cargo nextest list --locked --profile ci --workspace --exclude shekyl-randomx-differential -E "not ($lists)" --message-format json > "$R/list.json" 2> "$R/list.log" || list_rc=$?
+            if [ "$list_rc" -eq 0 ]; then
+              listed=$(python3 -c 'import json, sys; print(sum(1 for suite in json.load(open(sys.argv[1]))["rust-suites"].values() for case in suite["testcases"].values() if case["filter-match"]["status"] == "matches"))' "$R/list.json") || listed=
+              if [ -n "$listed" ]; then echo "tests listed $listed" >> "$R/timings.txt"; fi
+            else
+              tail -n 20 "$R/list.log"
+            fi
+            stamp test-end
+            # nextest's final status lines, into the job log, where
+            # report-dev-red's failed_tests.py names the failing tests.
+            sed -n '/^ *Summary \[/,$p' "$R/test.log"
+            echo "test rc=$test_rc" >> "$R/timings.txt"
+            if [ "$shard" -ne 1 ]; then exit 0; fi
+
+            # Shard 1 alone: the access-list tests, then the doctests.
             lists_rc=0
             TMPDIR=/acl-scratch/tmp cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential --no-tests=fail -E "$lists" > "$R/test-lists.log" 2>&1 || lists_rc=$?
             cp "$CARGO_TARGET_DIR/nextest/ci/junit.xml" "$R/junit-lists.xml" || echo "no nextest junit.xml written for the access-list tests"
@@ -216,19 +257,14 @@ jobs:
               echo "the access-list run did not run both tests"
               lists_rc=1
             fi
-            echo "access-list tests rc=$lists_rc" >> "$R/timings.txt"
-            if [ "$test_rc" -eq 0 ]; then test_rc=$lists_rc; fi
-            stamp test-end
-            # nextest's final status lines, into the job log, where
-            # report-dev-red's failed_tests.py names the failing tests.
-            sed -n '/^ *Summary \[/,$p' "$R/test.log"
             sed -n '/^ *Summary \[/,$p' "$R/test-lists.log"
+            echo "access-list tests rc=$lists_rc" >> "$R/timings.txt"
             stamp doctest-start
             doc_rc=0
             RUST_TESTS=all bash ../scripts/ci/rust_scoped_tests.sh doctests > "$R/doctest.log" 2>&1 || doc_rc=$?
             stamp doctest-end
             grep -E '^test .* \.\.\. FAILED$' "$R/doctest.log"
-            echo "test rc=$test_rc doctest rc=$doc_rc" >> "$R/timings.txt"
+            echo "doctest rc=$doc_rc" >> "$R/timings.txt"
             PHASES
             stamp user-phases-start
             su -l shekyltest -c "sh $T/phases.sh" || echo "phases rc=$?" >> "$R/timings.txt"
@@ -243,19 +279,35 @@ jobs:
             awk '{ split($6, a, "="); if (a[2] + 0 > max) max = a[2] + 0 } END { print "most swap used KB " max + 0 }' "$R/memory.log" >> "$R/timings.txt"
             cat "$R/timings.txt"
 
+      - name: the runner's free disk, after the VM
+        # The VM's root and its scratch are files on this runner, so the
+        # margin left is read here, as a number, on every run the runner
+        # survives.
+        if: ${{ !cancelled() }}
+        run: |
+          df -h
+          echo "::notice::the runner's free disk after the VM: $(df -h --output=avail / | tail -n 1 | tr -d ' ') on /"
+
       - name: verdict
-        # Each phase passed, and the VM kept at least 1 GB available.
+        # Each phase passed, and the VM kept at least 1 GB available. Shard
+        # 1 also ran the access-list tests and the doctests.
         run: |
           set -u
           t=fbsd-results/timings.txt
           cat "$t"
           rc=0
-          for want in 'toolchain rc=0' 'build rc=0' 'test rc=0 doctest rc=0'; do
+          wants='toolchain rc=0|build rc=0|test rc=0'
+          if [ "${{ matrix.shard }}" = 1 ]; then
+            wants="$wants|access-list tests rc=0|doctest rc=0"
+          fi
+          IFS='|'
+          for want in $wants; do
             if ! grep -qx "$want" "$t"; then
               echo "::error::FreeBSD: '$want' not recorded"
               rc=1
             fi
           done
+          unset IFS
           least=$(sed -n 's/^least available MB \([0-9][0-9]*\)$/\1/p' "$t")
           if [ -z "$least" ]; then
             echo "::error::FreeBSD: no memory sample recorded"
@@ -270,12 +322,65 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
-          name: freebsd-nightly
+          name: freebsd-nightly-shard-${{ matrix.shard }}
           path: fbsd-results/
           retention-days: 14
 
-  report-dev-red:
+  shards:
+    # The two shards ran, between them, every test the unpartitioned list
+    # selects: each ran some, both read the same list, and their counts add
+    # up to it. A shard that ran nothing, or a partition that lost a test,
+    # is red here even when both shards are green.
+    name: FreeBSD 14.4, the shards cover the list
     needs: [freebsd]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: freebsd-nightly-shard-1
+          path: shard-1
+      - uses: actions/download-artifact@v7
+        with:
+          name: freebsd-nightly-shard-2
+          path: shard-2
+      - name: the two shards' counts against the list
+        run: |
+          set -u
+          rc=0
+          total=0
+          list=
+          for n in 1 2; do
+            t="shard-$n/timings.txt"
+            ran=$(sed -n 's/^tests run \([0-9][0-9]*\)$/\1/p' "$t")
+            listed=$(sed -n 's/^tests listed \([0-9][0-9]*\)$/\1/p' "$t")
+            echo "shard $n: ran '$ran', listed '$listed'"
+            if [ -z "$ran" ] || [ "$ran" -eq 0 ]; then
+              echo "::error::FreeBSD: shard $n recorded no tests run"
+              rc=1
+              continue
+            fi
+            total=$((total + ran))
+            if [ -z "$listed" ]; then
+              echo "::error::FreeBSD: shard $n recorded no list count"
+              rc=1
+            elif [ -z "$list" ]; then
+              list=$listed
+            elif [ "$listed" -ne "$list" ]; then
+              echo "::error::FreeBSD: the shards read different lists, $list and $listed tests"
+              rc=1
+            fi
+          done
+          if [ "$rc" -eq 0 ] && [ "$total" -ne "$list" ]; then
+            echo "::error::FreeBSD: the shards ran $total tests; the list selects $list"
+            rc=1
+          fi
+          echo "the shards ran $total of the $list tests the list selects"
+          exit "$rc"
+
+  report-dev-red:
+    needs: [freebsd, shards]
     if: ${{ !cancelled() && github.event_name == 'schedule' }}
     permissions:
       actions: read
