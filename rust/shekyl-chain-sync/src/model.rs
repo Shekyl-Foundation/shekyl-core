@@ -25,7 +25,7 @@ use crate::peer::{Dispute, FollowFrom, HeaderPlace, HeaderRequest, Peer};
 
 use crate::claim::{self, PayloadRefused, PeerClaim};
 use crate::locator::{locator, locator_heights};
-use crate::state::{Declaration, SyncState};
+use crate::state::{AtCheckpoint, Declaration, SyncState};
 use crate::tree::{HeaderTree, Star};
 
 /// How many body spans may be outstanding at once, over every session:
@@ -434,9 +434,19 @@ where
 
     /// The state with `local` as the local tip, in the ruled order: with no
     /// session, the declaration; verified headers heavier than `local`,
-    /// `Behind`; an unresolved opening, `NoView`; a run whose proven headers
-    /// end at `local` and whose next are being proved, `Behind`; otherwise
+    /// `Arriving` when they are one block (below), and `Behind` otherwise;
+    /// an unresolved opening, `NoView`; a run whose proven headers end at
+    /// `local` and whose next are being proved, `Behind`; otherwise
     /// `Following` or `Synced`. No network type enters (rule 171).
+    ///
+    /// One block is the line (Rick 2026-12-31): `H*`'s parent is `local`,
+    /// the opening is resolved, and no run is proving above `H*`. Anything
+    /// else heavier is a catch-up. A run still proving above `H*` is a long
+    /// sync whose proof job has reached only the next block; an `H*` the
+    /// tree does not hold has no parent to read, and is `Behind`. While the
+    /// fill is short of its checkpoint the node is `Following`, carrying
+    /// [`AtCheckpoint::Arriving`] or [`AtCheckpoint::Synced`] for the state
+    /// the fill stands in front of.
     ///
     /// The run is compared with `local`, not with `H*`: a block that
     /// outweighs `H*`, such as one this node mined, is judged before `H*`
@@ -450,27 +460,34 @@ where
             best: self.star.work,
             target: self.star_count(),
         };
-        if self.star.work > local.work {
-            return behind();
-        }
-        if self.opening != Opening::Resolved {
+        let at_checkpoint = if self.star.work > local.work {
+            let one_block = self.opening == Opening::Resolved
+                && self.tree.parent(self.star.hash) == Some(local.hash)
+                && !self.proving_above(self.star.hash);
+            if !one_block {
+                return behind();
+            }
+            AtCheckpoint::Arriving
+        } else if self.opening != Opening::Resolved {
             return SyncState::NoView;
-        }
-        // `local` has connected every header proven so far, and the run
-        // that proved them is still being proved: a sync between two proof
-        // jobs, not at its end.
-        if self
-            .peers
+        } else if self.proving_above(local.hash) {
+            // `local` has connected every header proven so far, and the run
+            // that proved them is still being proved: a sync between two proof
+            // jobs, not at its end.
+            return behind();
+        } else {
+            AtCheckpoint::Synced
+        };
+        at_checkpoint.with_fill(self.following())
+    }
+
+    /// Whether a run's proven headers end at `tip` and its next are being
+    /// proved.
+    fn proving_above(&self, tip: BlockHash) -> bool {
+        self.peers
             .values()
             .filter_map(|peer| peer.run.as_ref())
-            .any(|run| run.proving_above(local.hash))
-        {
-            return behind();
-        }
-        match self.following() {
-            Some(verified_to) => SyncState::Following { verified_to },
-            None => SyncState::Synced,
-        }
+            .any(|run| run.proving_above(tip))
     }
 
     /// The fill's frontier while it is short of its checkpoint.
@@ -520,12 +537,16 @@ where
     /// Whether a block that connected at `height` with `work` is relayed
     /// (CS-Q2 step 7, amended 2026-10-24). It is when it connected as the
     /// new tip, not beneath the local tip this model has seen, and when
-    /// this node, with it as the local tip, is not `Behind`. How the block
-    /// arrived does not enter: an announcement and a block fetched by sync
-    /// are relayed alike, and nothing is relayed while the node is behind.
+    /// this node, with it as the local tip, is [`SyncState::Synced`] or
+    /// [`SyncState::Following`] in front of [`AtCheckpoint::Synced`]. How
+    /// the block arrived does not enter: an announcement and a block
+    /// fetched by sync are relayed alike. Nothing is relayed while the
+    /// node is [`SyncState::Behind`], [`SyncState::NoView`] or
+    /// [`SyncState::Arriving`], nor while the fill stands in front of
+    /// [`AtCheckpoint::Arriving`]: a heavier header already proven stays
+    /// unrelayed, as it did when that state was `Behind` (Rick 2026-12-31).
     /// The state is judged as of the connect, so a synced node that fetches
-    /// the next block, and is behind by that block until it connects,
-    /// relays it.
+    /// the next block relays it when it connects.
     ///
     /// Beneath is a lower height that also has less work than the tip
     /// already seen: an ancestor, or a lighter fork. Work that meets or
@@ -548,10 +569,14 @@ where
             work,
         };
         !beneath
-            && matches!(
-                self.state_at(with_it),
-                SyncState::Synced | SyncState::Following { .. }
-            )
+            && match self.state_at(with_it) {
+                SyncState::Synced => true,
+                SyncState::Following { at_checkpoint, .. } => match at_checkpoint {
+                    AtCheckpoint::Synced => true,
+                    AtCheckpoint::Arriving => false,
+                },
+                SyncState::NoView | SyncState::Behind { .. } | SyncState::Arriving => false,
+            }
     }
 
     /// Whether a new tip relays from the tip event (CS-Q2 step 7). A tip
@@ -599,14 +624,16 @@ where
         self.alarm
     }
 
-    /// Whether sync is stalled (CS-5 F5): the node is `Behind`, and nothing
-    /// is moving toward `H*`. No header or body request is in flight, no
-    /// proof is running, and the entry holds and awaits nothing. Planning
-    /// ran at the end of the last event and issued nothing, so no
+    /// Whether sync is stalled (CS-5 F5): the node wants `H*` (it is
+    /// `Behind`, `Arriving`, or `Following` below a heavier `H*`), and
+    /// nothing is moving toward it. No header or body request is in flight,
+    /// no 2009 for a block's missing transactions, no proof is running, the
+    /// entry holds nothing, and no block waits for its bundle bodies.
+    /// Planning ran at the end of the last event and issued nothing, so no
     /// session's claim or frontier covers what is wanted.
     ///
     /// A stall is a scheduling fact beside the state, not a state: the
-    /// state stays `Behind`, which is what the miner and the relay read.
+    /// state stays what it was, which is what the miner and the relay read.
     /// The entry's own refusals are not a stall: an unreadable store, and
     /// seats not yet reported or spent, stop planning for the node's own
     /// reason. A new claim or frontier clears it on its next event. A
@@ -614,12 +641,31 @@ where
     /// span is not planned, so nothing is in flight.
     #[must_use]
     pub fn stalled(&self) -> bool {
-        matches!(self.state(), SyncState::Behind { .. })
+        // `Arriving` still wants `H*`, and so does a fill standing in front
+        // of it. A fill standing in front of `Synced` does not.
+        let wanting = match self.state() {
+            SyncState::Behind { .. } | SyncState::Arriving => true,
+            SyncState::Following { at_checkpoint, .. } => match at_checkpoint {
+                AtCheckpoint::Arriving => true,
+                AtCheckpoint::Synced => false,
+            },
+            SyncState::NoView | SyncState::Synced => false,
+        };
+        wanting
             && !self.unreadable
             && self.seats.is_some_and(|seats| seats > 0)
             && self.header_request.is_none()
             && self.held.is_empty()
             && self.outstanding.is_empty()
+            // A block waiting for its bundle bodies moves toward `H*`: its
+            // 2016 is out. The wait, not the ask, is what counts: a wait
+            // ends at `AWAITING_AGE`, while a silent peer's ask can stay
+            // out far longer and would hide a real stall.
+            && self.awaiting.is_empty()
+            // A 2009 out for a block's missing transactions moves toward
+            // `H*` as a span does. A fill with none out, waiting on its
+            // reach, moves nothing and stays a stall.
+            && self.fills.values().all(|fill| fill.out.is_empty())
             && self.peers.values().all(|peer| {
                 peer.follow_up.is_none()
                     && peer.spans.is_empty()
@@ -822,8 +868,14 @@ where
             Event::SessionClosed { session } => self.release_session(session),
             Event::Tip { tip } => {
                 let relay = self.relays_tip(main, tip)?;
-                self.observe(main, Some(tip.height))?;
+                // The connected headers leave `T` first, so a branch is
+                // rebased above the new tip before `H*` is selected. Selected
+                // first, a tip event that covers more than the reorg cap of
+                // a branch's blocks finds that branch's fork below the cap,
+                // and `H*` falls to the local tip until the next event: a
+                // catch-up read as on the best chain.
                 self.tree.connected(main, tip.height)?;
+                self.observe(main, Some(tip.height))?;
                 self.prune_served();
                 if relay {
                     out.push(Command::Relay {

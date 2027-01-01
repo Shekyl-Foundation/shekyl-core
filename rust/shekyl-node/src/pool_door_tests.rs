@@ -7,6 +7,7 @@
 //! is charged for it (`POOL_OWNER_ROUND.md` §5g), and that a session's blob
 //! is charged before it is parsed (F-A, §5h).
 
+use shekyl_types::SyncPosition;
 use std::mem::size_of;
 use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc};
@@ -402,7 +403,7 @@ impl HeldBehind {
             budget: permits,
         })
         .expect("the owner starts");
-        owner.node().set_behind(true);
+        owner.node().set_position(SyncPosition::Behind);
         Self { owner, _dir: dir }
     }
 

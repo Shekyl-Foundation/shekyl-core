@@ -8,7 +8,37 @@
 //! replaces one of these.
 
 use shekyl_difficulty::CumulativeDifficulty;
-use shekyl_types::{BlockHeight, ChainCount};
+use shekyl_types::{BlockHeight, ChainCount, SyncPosition};
+
+/// The state published once the backward fill is at its checkpoint.
+/// [`SyncState::Following`] carries it, so a fill standing in front of
+/// [`SyncState::Arriving`] is a different state from a fill standing in
+/// front of [`SyncState::Synced`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtCheckpoint {
+    /// The local tip is the best verified header, with nothing left to
+    /// prove above it.
+    Synced,
+    /// The best verified header is the local tip's child (Rick 2026-12-31).
+    Arriving,
+}
+
+impl AtCheckpoint {
+    /// `self` when `frontier` has reached the checkpoint, and
+    /// [`SyncState::Following`] while it is still short.
+    pub(crate) const fn with_fill(self, frontier: Option<BlockHeight>) -> SyncState {
+        match frontier {
+            Some(verified_to) => SyncState::Following {
+                verified_to,
+                at_checkpoint: self,
+            },
+            None => match self {
+                Self::Synced => SyncState::Synced,
+                Self::Arriving => SyncState::Arriving,
+            },
+        }
+    }
+}
 
 /// What sync publishes. Derived on every change from verified work, the
 /// sessions, the operator's [`Declaration`], the opening and the fill. A
@@ -33,11 +63,25 @@ pub enum SyncState {
         /// The best verified chain's block count: what sync works towards.
         target: ChainCount,
     },
-    /// On the best verified chain, while the backward fill is short of
-    /// its checkpoint. `verified_to` is the fill's descending frontier.
+    /// On the best verified chain but for its next block (Rick
+    /// 2026-12-31): the best verified header is the local tip's child,
+    /// the opening is resolved, and no run is proving above that header.
+    /// A synced node passes through it at every block: it is not a
+    /// catch-up, the wire reads it as `synced`, and the miner keeps its
+    /// job. While the fill is short of its checkpoint the node is
+    /// [`Self::Following`] in front of [`AtCheckpoint::Arriving`] instead.
+    Arriving,
+    /// The backward fill is short of its checkpoint. `at_checkpoint` is
+    /// the state published when the fill arrives there. `verified_to` is
+    /// the fill's descending frontier. The wire, the miner, the pool and
+    /// the relay read every `Following` alike. A stall, and the relay of
+    /// a connected block, read `at_checkpoint`.
     Following {
         /// The fill's frontier.
         verified_to: BlockHeight,
+        /// [`SyncState::Synced`] or [`SyncState::Arriving`], once the fill
+        /// reaches its checkpoint.
+        at_checkpoint: AtCheckpoint,
     },
     /// On the best verified chain, with no more of the run that proved it
     /// being proved, and the fill has reached its checkpoint.
@@ -48,14 +92,29 @@ impl SyncState {
     /// The RPC `sync` parameter under `mine.syncing`.
     ///
     /// The spelling is the contract. The work and frontier payloads stay
-    /// off the wire.
+    /// off the wire. [`Self::Arriving`] has no spelling of its own: the
+    /// wire reads it as `synced` (Rick 2026-12-31).
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::NoView => "no_view",
             Self::Behind { .. } => "behind",
             Self::Following { .. } => "following",
-            Self::Synced => "synced",
+            Self::Arriving | Self::Synced => "synced",
+        }
+    }
+
+    /// The state without its payloads. The pool and the relay read
+    /// [`SyncPosition::stance`]; a reader whose table differs matches the
+    /// position.
+    #[must_use]
+    pub const fn position(self) -> SyncPosition {
+        match self {
+            Self::NoView => SyncPosition::NoView,
+            Self::Behind { .. } => SyncPosition::Behind,
+            Self::Following { .. } => SyncPosition::Following,
+            Self::Arriving => SyncPosition::Arriving,
+            Self::Synced => SyncPosition::Synced,
         }
     }
 
@@ -64,11 +123,13 @@ impl SyncState {
     /// Every other state has no chain ahead of this node: it is on the best
     /// verified chain, or it has no view of one. Callers that ask a holder
     /// for a shard read this before they anchor a request at their own tip.
+    /// [`Self::Arriving`] is on the best chain: the one block arriving is
+    /// not a chain to catch up to, and the facts read it as `Synced` does.
     #[must_use]
     pub const fn chain_ahead(self) -> Option<ChainCount> {
         match self {
             Self::Behind { target, .. } => Some(target),
-            Self::NoView | Self::Following { .. } | Self::Synced => None,
+            Self::NoView | Self::Following { .. } | Self::Arriving | Self::Synced => None,
         }
     }
 }
@@ -95,10 +156,7 @@ impl Declaration {
     pub const fn state_without_sessions(self, following: Option<BlockHeight>) -> SyncState {
         match self {
             Self::Open => SyncState::NoView,
-            Self::Offline | Self::Closed => match following {
-                Some(verified_to) => SyncState::Following { verified_to },
-                None => SyncState::Synced,
-            },
+            Self::Offline | Self::Closed => AtCheckpoint::Synced.with_fill(following),
         }
     }
 
@@ -127,9 +185,11 @@ mod tests {
         assert_eq!(behind.chain_ahead(), Some(target));
         assert_eq!(SyncState::NoView.chain_ahead(), None);
         assert_eq!(SyncState::Synced.chain_ahead(), None);
+        assert_eq!(SyncState::Arriving.chain_ahead(), None);
         assert_eq!(
             SyncState::Following {
                 verified_to: BlockHeight::from_raw(40),
+                at_checkpoint: AtCheckpoint::Synced,
             }
             .chain_ahead(),
             None

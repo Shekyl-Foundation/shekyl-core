@@ -280,15 +280,15 @@ where
             .or_else(|| self.tree.placement(parent).map(|placed| placed.height))
     }
 
-    fn note_frontier(&mut self, session: K, height: BlockHeight, hash: BlockHash) {
-        let Some(state) = self.peers.get_mut(&session) else {
-            return;
-        };
-        let higher = state
-            .frontier
-            .is_none_or(|(have, _)| height.to_raw() >= have.to_raw());
-        if higher {
-            state.frontier = Some((height, hash));
+    /// Raise `session`'s served frontier to `(height, hash)`.
+    pub(in crate::runs) fn note_frontier(
+        &mut self,
+        session: K,
+        height: BlockHeight,
+        hash: BlockHash,
+    ) {
+        if let Some(state) = self.peers.get_mut(&session) {
+            state.raise_frontier(height, hash);
         }
     }
 

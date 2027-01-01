@@ -9,7 +9,9 @@ a draft. The daemon's inbound bound was ruled the same day (§4), and later
 that day, after a wargame of growth, Rick amended `LS-Q2` and `LS-Q3`: the
 arena does not grow, a custody half's slots are planned with spares, the
 sent transactions' keys leave memory, and a full arena is a path of its
-own (§4, §5).
+own (§4, §5). On 2027-01-01 Rick ruled the spare count (32) and what a custody
+half that lost its state plans for (§4), and where the tunnel's lock check
+runs (§8).
 The earlier round's ids stay here (§14): `SSR-R1` is retired into `LS-R2`,
 `SSR-R2` (rule 44's decoder gate) follows this work, `SSR-Q3` is answered
 and built, `SSR-Q4` stays open.
@@ -294,13 +296,25 @@ memory nor planned at start.
 **A custody half's slots. RULED (Rick, 2026-12-29):** planned with
 headroom, the slots it holds at start plus a spare count. A handoff past
 the spares is refused, and the message says that a restart plans for it.
-**Proposed spare count: 32**, the bond watch's adoption step at each open
-and rescan (`STAKING_SERVICE.md` §4.9), so one open's adoptions fit
-without a restart. At about 2.6 arena pages a slot (the 1,000-slot row
-above), 32 spares cost about 83 pages, 332 KiB with 4 KiB pages. Open for
-Rick: a custody half whose own state was lost starts holding no slots and
-is handed every slot again (`STAKING_SERVICE.md` §4.9), so with spares
-alone it takes a restart for each 32 slots.
+**The spare count is 32. RULED (Rick, 2027-01-01).** It is the bond
+watch's adoption step at each open and rescan (`STAKING_SERVICE.md` §4.9),
+so one open's adoptions fit without a restart. At about 2.6 arena pages a
+slot (the 1,000-slot row above), 32 spares cost about 83 pages, 332 KiB
+with 4 KiB pages.
+
+**A custody half that lost its own state. RULED (Rick, 2027-01-01), built
+in slice 5 (`STAKING_SERVICE.md` §8).** It starts holding no slots and is
+handed every slot again (`STAKING_SERVICE.md` §4.9), and the install knows
+no count that survives, so with spares alone it would take a restart for
+each 32 slots. Instead:
+- the wallet states its slot count each time it opens the channel;
+- the half keeps that count as a record of its own (rule 48) and plans for
+  the larger of it and the slots it holds, plus 32;
+- a stated count above the current plan is recorded, and the half exits
+  with a code its service manager restarts on, so it takes one restart, not
+  one for each 32 slots;
+- a stated count the half could not lock is refused when it is stated, and
+  the plan it has stands.
 
 **The stored transaction keys, a choice of their own.** The ledger's
 `tx_meta.tx_keys` is held in memory while the wallet is open
@@ -481,6 +495,15 @@ it.
   `@system-service` already includes `@memlock`. In its place: where the
   tunnel's unit is exercised, a process under the unit's real
   `SystemCallFilter` locks a page and reads it back as locked.
+  **Where that runs. RULED (Rick, 2027-01-01): both places.** On systemd
+  251, in the real-systemd install run owed on #2111. And in CI, a step of
+  an existing Linux job, run when `contrib/packaging/` changes:
+  `scripts/ci/check_unit_filter_locks.py` in docs-gates. It reads each
+  filtered unit's `SystemCall*` settings from its file, runs a probe under
+  them as a dynamic user (`systemd-run`) that makes the arena's calls
+  (`mmap`, `mprotect`, `mlock`, `madvise`) and reads its page back from
+  `/proc/self/smaps` as locked, out of core dumps and wiped on fork, and
+  runs it again without `@memlock`, which must fail.
 - **wallet-rpc: yes**, once the setting is read back in a user unit on
   systemd 255 (the floor). If it needs the memory controller delegated to
   the user's manager, the docs say so.

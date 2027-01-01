@@ -15,10 +15,8 @@
 //!
 //! [`WalletFile`](super::WalletFile) refuses this capability, and this
 //! handle refuses every other, so neither reads the other's content. This
-//! handle deliberately has no seed accessor, no `.wallet.pscan` or
-//! `.wallet.pending` (a group wallet does not stake, R-32), and no
-//! `save_as`, which would leave `.wallet.multisig` and its input
-//! reservations behind at the old path.
+//! handle deliberately has no seed accessor, and no `.wallet.pscan` or
+//! `.wallet.pending` (a group wallet does not stake, R-32).
 //!
 //! The member file is opaque here: this crate does not depend on
 //! `shekyl-multisig`. The layer that parses it recomputes the binding from

@@ -12,6 +12,7 @@
 //! ([`OnCopy::proofs_run`]); an answer comes after its proofs, so a count
 //! read after the answer includes them.
 
+use shekyl_types::SyncPosition;
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Arc, Mutex};
 
@@ -268,7 +269,7 @@ async fn a_malformed_offer_takes_its_peers_waiting_offers() {
     let node = pool.owner.node();
     let operator = pool.owner.operator();
     let peer = pool.owner.outside(Outside::Peer(1));
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let bad_answer = offer_through(&peer, bad, Carriage::Stem);
     let waiting: Vec<_> = good
         .iter()
@@ -279,7 +280,7 @@ async fn a_malformed_offer_takes_its_peers_waiting_offers() {
     for answer in waiting.iter().chain([&bad_answer]) {
         assert_eq!(answer.try_recv().err(), Some(TryRecvError::Empty), "queued");
     }
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     let bad_answer = bad_answer.recv_timeout(WAIT).expect("answered");
     let waited: Vec<Answer> = waiting
         .iter()
@@ -346,7 +347,7 @@ async fn a_malformed_underpaying_offer_is_refused_on_its_form_and_takes_its_peer
         pool.owner.outside(Outside::Peer(1)),
         pool.owner.outside(Outside::Peer(2)),
     );
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let heavy_answer = offer_through(&one, heavy, Carriage::Stem);
     let behind_heavy: Vec<_> = spends[..2]
         .iter()
@@ -357,7 +358,7 @@ async fn a_malformed_underpaying_offer_is_refused_on_its_form_and_takes_its_peer
     let rows = held(&operator);
     assert!(rows.is_empty(), "nothing judged while behind");
     let proofs_before = pool.proofs_run();
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     let heavy_answer = heavy_answer.recv_timeout(WAIT).expect("answered");
     let behind_heavy: Vec<Answer> = behind_heavy
         .iter()
@@ -414,7 +415,7 @@ struct ReadAndPause {
 impl OfferReply for ReadAndPause {
     fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
         let read = self.operator.read_held().expect("the owner runs");
-        self.node.set_behind(true);
+        self.node.set_position(SyncPosition::Behind);
         *self.read.lock().expect("the read slot") = Some(read);
         let _gone = self.answer.send(answer);
     }
@@ -453,7 +454,7 @@ async fn a_run_of_offers_answered_before_the_proofs_yields_to_the_inbox() {
         })
         .collect();
     let asked = Arc::new(Mutex::new(None));
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let (sent, first) = mpsc::channel();
     peers[0].offer(
         cheap.clone(),
@@ -470,7 +471,7 @@ async fn a_run_of_offers_answered_before_the_proofs_yields_to_the_inbox() {
         .collect();
     let rows = held(&operator);
     assert!(rows.is_empty(), "nothing judged while behind");
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     let first = first.recv_timeout(WAIT).expect("the run starts");
     let read = asked
         .lock()
@@ -484,7 +485,7 @@ async fn a_run_of_offers_answered_before_the_proofs_yields_to_the_inbox() {
         .map(|answer| answer.try_recv().ok())
         .collect();
     let in_the_pass = 1 + early.iter().flatten().count();
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     let rest: Vec<Answer> = answers
         .iter()
         .zip(early)
@@ -531,7 +532,7 @@ async fn a_held_relayed_lane_still_serves_reads_and_takes_offers() {
     let operator = pool.owner.operator();
     let held_peer = pool.owner.outside(Outside::Peer(1));
     let other = pool.owner.outside(Outside::Peer(2));
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let waiting = offer_through(&held_peer, first, Carriage::Stem);
     let shown = other
         .read_shown()
@@ -541,7 +542,7 @@ async fn a_held_relayed_lane_still_serves_reads_and_takes_offers() {
     let taken = offer_through(&other, second, Carriage::Stem);
     let rows = held(&operator);
     let still = (waiting.try_recv().err(), taken.try_recv().err());
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     let answers = (
         waiting.recv_timeout(WAIT).expect("answered"),
         taken.recv_timeout(WAIT).expect("answered"),
@@ -872,7 +873,7 @@ async fn an_offer_on_a_worker_finishes_when_the_node_falls_behind_and_the_rest_w
     await_runs(&pool, relayed);
     let waiting = offer_through(&b, second, Carriage::Stem);
     let _round_trip = held(&operator);
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let _round_trip = held(&operator);
     pool.probe.release();
     let finished: Vec<_> = on_workers
@@ -885,7 +886,7 @@ async fn an_offer_on_a_worker_finishes_when_the_node_falls_behind_and_the_rest_w
         .collect();
     let while_behind = waiting.recv_timeout(std::time::Duration::from_millis(500));
     let runs_behind = pool.probe.runs();
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     let served = waiting
         .recv_timeout(WAIT)
         .expect("served once synchronised");

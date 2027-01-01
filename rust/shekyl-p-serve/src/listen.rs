@@ -14,6 +14,12 @@
 //! constructor of the [`ServeTarget`] it returns, so a Unix build holds no
 //! TCP target it could fall back to (`SH-9`).
 //!
+//! On Windows the loopback port is reachable by every local process, so a
+//! connection is served only when its other end belongs to the Tor the
+//! host launched (`SH-14`, `shekyl_win_sec::ServedTor`). The accept loop
+//! admits each connection before it takes a served slot. One that fails
+//! the check is closed before anything is read or written.
+//!
 //! Every accepted connection gets the effective send buffer of
 //! [`crate::serve::EffectiveSendBuffer::ruled`] before its first write
 //! (§5.2): the size is set on each socket and does not rest on whether a
@@ -166,7 +172,8 @@ impl ServeSocketDir {
 /// Where a bound endpoint listens: the onion's port target.
 ///
 /// The bind is its only constructor. On a Unix system its only form is the
-/// socket path the bind returned; on Windows, the loopback address.
+/// socket path the bind returned; on Windows, the loopback address and the
+/// record of the one Tor the endpoint serves there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServeTarget(Target);
 
@@ -175,7 +182,10 @@ enum Target {
     #[cfg(unix)]
     Socket(PathBuf),
     #[cfg(windows)]
-    Loopback(SocketAddr),
+    Loopback {
+        addr: SocketAddr,
+        tor: shekyl_win_sec::ServedTor,
+    },
 }
 
 impl ServeTarget {
@@ -192,8 +202,19 @@ impl ServeTarget {
     #[cfg(windows)]
     #[must_use]
     pub fn addr(&self) -> SocketAddr {
-        match self.0 {
-            Target::Loopback(addr) => addr,
+        match &self.0 {
+            Target::Loopback { addr, .. } => *addr,
+        }
+    }
+
+    /// The Tor the endpoint serves (`SH-14`). It holds none until the
+    /// spawn of the Tor this target is forwarded to holds that Tor in it,
+    /// and until then every connection is closed unread.
+    #[cfg(windows)]
+    #[must_use]
+    pub fn served_tor(&self) -> &shekyl_win_sec::ServedTor {
+        match &self.0 {
+            Target::Loopback { tor, .. } => tor,
         }
     }
 }
@@ -317,11 +338,27 @@ impl std::fmt::Display for SocketRefusalWords<'_> {
 
 /// A listener the accept loop takes connections from.
 pub(crate) trait Accepting: Send + Sync + 'static {
-    /// One accepted connection.
+    /// One accepted connection, not yet admitted. Nothing reads or writes
+    /// it: only [`Self::admit`] turns it into a [`Self::Stream`].
+    type Accepted: Send + 'static;
+
+    /// One admitted connection.
     type Stream: AsyncRead + AsyncWrite + Unpin + Send + 'static;
 
     /// The next connection.
-    fn accept(&self) -> impl std::future::Future<Output = io::Result<Self::Stream>> + Send;
+    fn accept(&self) -> impl std::future::Future<Output = io::Result<Self::Accepted>> + Send;
+
+    /// Admit `accepted` before it is served: the stream to serve, or
+    /// `None` for one this listener does not serve. The caller drops that
+    /// one, closed with nothing read and nothing written, and does not
+    /// give it a served slot.
+    ///
+    /// # Errors
+    ///
+    /// The check itself failed; the connection is not served.
+    fn admit(
+        accepted: Self::Accepted,
+    ) -> impl std::future::Future<Output = io::Result<Option<Self::Stream>>> + Send;
 
     /// Set the effective send buffer on `stream` before its first write.
     ///
@@ -332,12 +369,19 @@ pub(crate) trait Accepting: Send + Sync + 'static {
 
 #[cfg(unix)]
 impl Accepting for tokio::net::UnixListener {
+    type Accepted = tokio::net::UnixStream;
     type Stream = tokio::net::UnixStream;
 
-    async fn accept(&self) -> io::Result<Self::Stream> {
+    async fn accept(&self) -> io::Result<Self::Accepted> {
         tokio::net::UnixListener::accept(self)
             .await
             .map(|(stream, _peer)| stream)
+    }
+
+    /// Every connection: only this account's processes can reach the
+    /// socket (`SH-4`).
+    async fn admit(accepted: Self::Accepted) -> io::Result<Option<Self::Stream>> {
+        Ok(Some(accepted))
     }
 
     fn install_send_buffer(stream: &Self::Stream) -> Result<(), InstalledSendBufferError> {
@@ -347,16 +391,54 @@ impl Accepting for tokio::net::UnixListener {
     }
 }
 
+/// The Windows listener: a loopback port, and the Tor it serves (`SH-14`).
 #[cfg(windows)]
-impl Accepting for tokio::net::TcpListener {
+pub(crate) struct TorOnlyListener {
+    listener: tokio::net::TcpListener,
+    tor: shekyl_win_sec::ServedTor,
+}
+
+/// A connection the Windows listener accepted and has not admitted. It is
+/// not a stream: nothing can read or write it before [`Accepting::admit`].
+#[cfg(windows)]
+pub(crate) struct Unadmitted {
+    stream: tokio::net::TcpStream,
+    tor: shekyl_win_sec::ServedTor,
+}
+
+#[cfg(windows)]
+impl Accepting for TorOnlyListener {
+    type Accepted = Unadmitted;
     type Stream = tokio::net::TcpStream;
 
-    async fn accept(&self) -> io::Result<Self::Stream> {
+    async fn accept(&self) -> io::Result<Self::Accepted> {
         // The peer address is dropped here: it is a forensic surface and
-        // nothing in the endpoint may record it.
-        tokio::net::TcpListener::accept(self)
+        // nothing in the endpoint may record it. The admission reads it
+        // from the socket again, and drops it.
+        self.listener
+            .accept()
             .await
-            .map(|(stream, _peer)| stream)
+            .map(|(stream, _peer)| Unadmitted {
+                stream,
+                tor: self.tor.clone(),
+            })
+    }
+
+    /// Served only when the other end is the held Tor (`SH-14`): exactly
+    /// one row in the system's connection table, owned by that Tor, alive.
+    /// The lookup blocks for a millisecond or two, so it runs on the
+    /// blocking pool.
+    async fn admit(accepted: Self::Accepted) -> io::Result<Option<Self::Stream>> {
+        let Unadmitted { stream, tor } = accepted;
+        // A connection whose ends cannot be read is one whose peer has
+        // gone: not served, and not the listener failing.
+        let (Ok(peer), Ok(listener)) = (stream.peer_addr(), stream.local_addr()) else {
+            return Ok(None);
+        };
+        let admission = tokio::task::spawn_blocking(move || tor.admits(peer, listener))
+            .await
+            .map_err(io::Error::other)??;
+        Ok((admission == shekyl_win_sec::Admission::Tor).then_some(stream))
     }
 
     fn install_send_buffer(stream: &Self::Stream) -> Result<(), InstalledSendBufferError> {
@@ -390,17 +472,22 @@ pub(crate) fn bind_socket(
 }
 
 /// Bind an ephemeral loopback port (`SH-5`): `127.0.0.1:0`, never a
-/// routable interface and never a wildcard.
+/// routable interface and never a wildcard. The listener serves only the
+/// Tor its target's record holds, and the record holds none yet (`SH-14`).
 #[cfg(windows)]
-pub(crate) async fn bind_loopback() -> Result<(tokio::net::TcpListener, Bound), BindRefused> {
+pub(crate) async fn bind_loopback() -> Result<(TorOnlyListener, Bound), BindRefused> {
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .await
         .map_err(BindRefused::Io)?;
     let addr = listener.local_addr().map_err(BindRefused::Io)?;
+    let tor = shekyl_win_sec::ServedTor::empty();
     Ok((
-        listener,
+        TorOnlyListener {
+            listener,
+            tor: tor.clone(),
+        },
         Bound {
-            target: ServeTarget(Target::Loopback(addr)),
+            target: ServeTarget(Target::Loopback { addr, tor }),
         },
     ))
 }

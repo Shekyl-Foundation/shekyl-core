@@ -48,7 +48,7 @@ use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
 #[cfg(unix)]
 use shekyl_tor_control_client::control::PortLinePath;
 use shekyl_tor_control_client::control::{
-    BootstrapState, ControlReply, EventSink, Fed, EVENT_QUEUE_EVENTS,
+    BootstrapState, ControlReply, EventSink, Fed, ServingListener, EVENT_QUEUE_EVENTS,
 };
 use shekyl_tor_control_client::supervisor::{Input, SayAsk};
 use shekyl_tor_status::ManagedTor;
@@ -106,17 +106,43 @@ pub(super) enum Left {
 /// (`SERVE_TARGET_SOCKET.md` §4.7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Forward {
-    /// A loopback TCP listener: the daemon's P2P onion, and the serving
-    /// host on Windows. [`OnionPort::loopback`] still refuses any other
-    /// address at the publish.
+    /// A loopback TCP listener.
     ///
+    /// `listener` is [`ServingListener::none`] when the listener serves
+    /// whoever reaches it: the daemon's P2P onion. It is the serving
+    /// host's record when the listener serves only the Tor a launch holds
+    /// there (`SH-14`). Each launch reads `listener`. The publish uses
+    /// `at`. [`OnionPort::loopback`] still refuses any other address.
+    ///
+    /// [`ServingListener::none`]: shekyl_tor_control_client::control::ServingListener::none
     /// [`OnionPort::loopback`]: shekyl_tor_control_client::control::OnionPort::loopback
-    Loopback(SocketAddr),
+    Loopback {
+        /// The listener's address.
+        at: SocketAddr,
+        /// The record a launch holds its Tor in, or none when the
+        /// listener serves whoever reaches it.
+        listener: ServingListener,
+    },
     /// The serving host's Unix socket on Linux, macOS and FreeBSD
     /// (`SH-4`). The host keeps the socket and its path for as long as it
     /// serves; a respawned Tor reads the same path back from the driver.
     #[cfg(unix)]
     Unix(PortLinePath),
+}
+
+impl Forward {
+    /// The listener a launch holds its Tor in. [`ServingListener::none`]
+    /// when this forward's listener serves whoever reaches it.
+    ///
+    /// [`ServingListener::none`]: shekyl_tor_control_client::control::ServingListener::none
+    #[must_use]
+    pub fn listener(&self) -> ServingListener {
+        match self {
+            Self::Loopback { listener, .. } => listener.clone(),
+            #[cfg(unix)]
+            Self::Unix(_) => ServingListener::none(),
+        }
+    }
 }
 
 /// The cell: the value the loop has not taken yet, or nothing.

@@ -106,6 +106,7 @@ fn an_abandoned_launch_is_not_logged_as_a_panic() {
         reply_deadline: Duration::from_secs(2),
         socks_timeout: SocksTimeout::TorDefault,
         guard_state: None,
+        listener: shekyl_tor_control_client::control::ServingListener::none(),
     };
 
     let runtime = tokio::runtime::Builder::new_multi_thread()

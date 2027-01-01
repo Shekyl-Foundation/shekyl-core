@@ -10,6 +10,7 @@
 
 use shekyl_rpc_types::method::RpcMethod;
 use shekyl_rpc_types::wire;
+use shekyl_types::SyncPosition;
 
 use super::{client, code, json, CeilingWord, Duration, Served, StaticKeypair, Value};
 use crate::installed_pool_tests::{submit_fixtures, InstalledPool};
@@ -121,7 +122,7 @@ async fn four_sends_leave_the_wallet_its_sessions(hold: impl FnOnce(&InstalledPo
 async fn four_sends_to_a_node_behind_leave_the_wallet_its_sessions() {
     four_sends_leave_the_wallet_its_sessions(|pool| {
         let node = pool.owner.as_ref().expect("running").doors().node();
-        node.set_behind(true);
+        node.set_position(SyncPosition::Behind);
         Box::new(Caught(node))
     })
     .await;
@@ -154,7 +155,7 @@ async fn a_queued_send_outlives_its_session_and_a_reconnect_collects_its_verdict
     const FEE: u64 = 1_000_000;
     let pool = InstalledPool::start();
     let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let caught_up = Caught(node);
     let served = Served::start(false).await;
     let (target, fingerprint) = enrolled(&served);
@@ -212,7 +213,7 @@ async fn a_queued_send_outlives_its_session_and_a_reconnect_collects_its_verdict
 async fn a_reconnected_wallet_is_still_at_its_bound_and_another_wallet_is_not() {
     let pool = InstalledPool::bounding(1);
     let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let _caught_up = Caught(node);
     let served = Served::start(false).await;
     let (target, _) = enrolled(&served);
@@ -236,6 +237,6 @@ struct Caught(shekyl_mempool::owner::NodeDoor);
 
 impl Drop for Caught {
     fn drop(&mut self) {
-        self.0.set_behind(false);
+        self.0.set_position(SyncPosition::Synced);
     }
 }
