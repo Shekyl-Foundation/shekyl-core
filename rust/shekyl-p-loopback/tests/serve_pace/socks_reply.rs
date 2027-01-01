@@ -175,7 +175,7 @@ fn connect_head_byte(
 }
 
 /// A persona reply whose bind address is IPv4, then `response`.
-fn persona_v4_reply(response: &[u8]) -> Vec<u8> {
+pub(crate) fn persona_v4_reply(response: &[u8]) -> Vec<u8> {
     let mut bytes = vec![
         SOCKS_VERSION,
         METHOD_USERPASS,
