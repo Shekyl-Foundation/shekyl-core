@@ -1063,3 +1063,34 @@ fn a_funding_settlement_after_its_output_was_found_is_dropped() {
         );
     }
 }
+
+/// `D3` after `F3`: while the funding's submit runs, a tick asks nothing;
+/// once the send settles sent or in flight, the send journal holds it and
+/// the next tick asks its fate. Red edit: leave the round's `funding` in
+/// the stage on `F3` sent in `persona::bonding::unresolved`, and no tick of
+/// the session ever asks.
+#[test]
+fn a_settled_funding_send_is_asked_its_fate_on_the_next_tick() {
+    for fate in [event::FundingSent::Sent, event::FundingSent::InFlight] {
+        let mut lifecycle = empty();
+        let (_, seq) = funded(&mut lifecycle);
+        lifecycle.handle(WorldEvent::Saved {
+            seq,
+            outcome: SaveOutcome::Confirmed,
+        });
+        let asks_fates = |effects: &[Effect]| {
+            effects
+                .iter()
+                .any(|e| matches!(e, Effect::AskFates { sends } if sends.iter().any(|(s, _)| *s == SLOT)))
+        };
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(100, &[]))));
+        assert!(
+            !asks_fates(&effects),
+            "{fate:?}: submit in flight: {effects:?}"
+        );
+
+        lifecycle.handle(WorldEvent::FundingSettled { slot: SLOT, fate });
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(101, &[]))));
+        assert!(asks_fates(&effects), "{fate:?}: {effects:?}");
+    }
+}

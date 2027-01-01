@@ -70,7 +70,20 @@ pub(super) fn unresolved(
         }
         PersonaEvent::FundingSettled { fate, at } => match fate {
             // `C4` may already have moved it to `P2`; this does not move it.
-            FundingSent::Sent | FundingSent::InFlight => Step::none(),
+            // Still at `P1`, the submit is no longer in flight: the send
+            // journal holds the send, and the next `fates` asks (`D3`).
+            FundingSent::Sent | FundingSent::InFlight => {
+                set_stage(
+                    state,
+                    slot,
+                    Stage::Unresolved {
+                        plan,
+                        funding: None,
+                        resent,
+                    },
+                );
+                Step::none()
+            }
             FundingSent::NotSent | FundingSent::NotFollowed => end_plan(
                 state,
                 slot,

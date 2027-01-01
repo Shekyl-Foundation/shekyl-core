@@ -93,7 +93,7 @@ file-save slot.
 | `fates` | No submit in flight: ask the funding fates (`D3`). A submit still in flight: ask nothing; its funding has no journal row yet, and its settlement (`F3`) is its fate. |
 | `C4` | Reserve the output the funding paid (`resolve_funding`), save, `P2`. |
 | `F4` | Save the plan's new funding transaction (`rebind_funding_tx`). The submit waits for that save's commit. The undo is `F3` not sent. |
-| `F3` sent, or in flight | Answer the gather. Leave the persona where it is. `C4` may already have moved it to `P2`, and this event does not move it back. |
+| `F3` sent, or in flight | Answer the gather. Leave the persona where it is, its submit no longer in flight: the send journal holds the send, and the next `fates` asks (`D3`). `C4` may already have moved it to `P2`, and this event does not move it back. |
 | `F3` not sent, or not followed | End the plan `Unfunded`, save, `P12`. The save's commit answers the gather. |
 | `D3` | Pending: resend the saved funding once a session (`resend_funding`; its bytes are the journal's). Landed: stay; `C4` is what finds it. Unfunded, and no output is reserved: end `Unfunded`, save, `P12`. Unfunded after `C4`: cannot arise. |
 | `C5`, `C6`, `C7`, `C9`, `C11`, `E1` | Stay: none can name a persona with no reserved funding. |
