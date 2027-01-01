@@ -302,7 +302,7 @@ const fn chain_sync_state(state: SyncState) -> WireSyncState {
 const fn sync_mode(mode: SessionMode) -> SyncMode {
     match mode {
         SessionMode::Idle => SyncMode::Idle,
-        SessionMode::Reachable => SyncMode::Reachable,
+        SessionMode::InCap => SyncMode::InCap,
         SessionMode::Slot => SyncMode::Slot,
         SessionMode::Challenging => SyncMode::Challenging,
         SessionMode::PastCap => SyncMode::PastCap,

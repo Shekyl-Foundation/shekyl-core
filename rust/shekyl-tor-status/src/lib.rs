@@ -379,8 +379,10 @@ keywords! {
         Slow = "slow",
         /// A full window in which nothing arrived.
         Stalled = "stalled",
-        /// The percent held, and the bytes cannot be read.
-        Held = "held",
+        /// The percent did not move, and the window cannot call the pace: no
+        /// byte count was reported, or nothing arrived over a window shorter
+        /// than the policy's. `download` and `window` say which.
+        Unread = "unread",
     }
 }
 

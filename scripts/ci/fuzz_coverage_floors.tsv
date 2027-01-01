@@ -41,7 +41,7 @@ shekyl-crypto-pq/fuzz_bech32m_address_decode	243	44010428882	298205388b5baf413b1
 shekyl-crypto-pq/fuzz_construct_output	3768	44010428882	298205388b5baf413b15e5cc056f67ef5de48ce4	3768	44010502027	90
 shekyl-crypto-pq/fuzz_construct_output_malformed_kem	3332	44010428882	298205388b5baf413b15e5cc056f67ef5de48ce4	3332	44010502027	90
 shekyl-crypto-pq/fuzz_derive_output_key	1051	44010428882	298205388b5baf413b15e5cc056f67ef5de48ce4	1051	44010502027	90
-shekyl-crypto-pq/fuzz_derive_output_secrets	534	44010428882	298205388b5baf413b15e5cc056f67ef5de48ce4	534	44010502027	90
+shekyl-crypto-pq/fuzz_derive_output_secrets	477	53130973835	dd4f6a116c1371ae0906333aaec31fefd051c0b8	477	53132307554	90
 shekyl-crypto-pq/fuzz_kem_decapsulate	1014	44010428882	298205388b5baf413b15e5cc056f67ef5de48ce4	1014	44010502027	90
 shekyl-crypto-pq/fuzz_multisig_blob_roundtrip	753	45666003340	1ed5bdaa3c10a4b309062f57cb7b51455c8aefda	753	45668943560	90
 shekyl-crypto-pq/fuzz_multisig_key_blob	230	44010428882	298205388b5baf413b15e5cc056f67ef5de48ce4	231	44010502027	90

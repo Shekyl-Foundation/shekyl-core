@@ -18,7 +18,7 @@
     "fix": [],
     "onion": null,
     "bootstrap": {
-      "pace": "held",
+      "pace": "unread",
       "unchanged": 120,
       "download": null,
       "window": 60

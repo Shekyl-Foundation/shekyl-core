@@ -77,7 +77,7 @@ pub fn managed(status: &Status, now: u64, asleep: Asleep) -> wire::ManagedTor {
                 Some(BootstrapPace::Advancing) => wire::Pace::Advancing,
                 Some(BootstrapPace::SlowButNormal) => wire::Pace::Slow,
                 Some(BootstrapPace::Stalled) => wire::Pace::Stalled,
-                None => wire::Pace::Held,
+                None => wire::Pace::Unread,
             },
             unchanged: line.held_for.as_secs(),
             download: line.received,
