@@ -2003,10 +2003,11 @@ written by `shekyl-dev` `scripts/texture/clearnet_halves.py`.
   - counts of how much of each broadcast the truth covers (**not
     registered**).
 
-  On the floor device the 16:28Z run was stopped at 16:34Z. Another
-  lane had claimed the device quiet in the same minute, so the floor
-  device's tables are the 16:07Z run's: they have no per-picker rows and
-  no coverage counts.
+  On the floor device the 16:28Z run was stopped at 16:34Z: another
+  lane had claimed the device quiet in the same minute.
+- **20:08Z** (`0dc5d583`, the 16:36Z script), on the floor device once
+  it was free. Every figure of its 16:07Z run was written again byte for
+  byte, with the same two additions.
 
 The reducer's tests and their red edits, each run red, are listed in
 `test_clearnet_read.py` and `test_clearnet_halves.py`.
@@ -2023,8 +2024,8 @@ The reducer's tests and their red edits, each run red, are listed in
 | arrivals with no burst (gap 0.1 s) | 11 | 11 | 13 | 22 |
 | batches agreeing with the queue | 94.2 % | 92.2 % | 93.2 % | 92.6 % |
 | broadcasts with a disagreeing batch | 1,955 | 2,307 | 2,334 | 2,370 |
-| the same, batches within 30 s of the queue only | 1,948 | 2,299 | 2,327 | not counted |
-| first batches within 30 s of the queue on a mapped peer id | 85.2 % of 56,167 | 96.4 % of 52,980 | 96.4 % of 54,358 | not counted |
+| the same, batches within 30 s of the queue only | 1,948 | 2,299 | 2,327 | 2,364 |
+| first batches within 30 s of the queue on a mapped peer id | 85.2 % of 56,167 | 96.4 % of 52,980 | 96.4 % of 54,358 | 96.4 % of 54,240 |
 | arrivals from an unpaced measuring node / on a shared address | 0 / 2,057 | 636 / 0 | 352 / 0 | 458 / 0 |
 
 - **Not joined.** About a fifth of the admitted arrivals on every host
@@ -2307,34 +2308,39 @@ here are the receiving node's build:
 | high | 2 | 0.928, 0.368, 0.559 (0.432 to 0.619) | 284 | thin | 0 | – | unpaced: 0.985, 0.373, 0.612 (67) |
 
 **Each picker, step `high`**, each at its own best chosen on the other
-cycles (the three hosts; the floor device's run has no per-picker rows,
-and its rerun is owed once the device is free). `time_and_size` with and without the arrivals
+cycles. `time_and_size` with and without the arrivals
 whose pick rests on an unseen bin reads the same: at the settings chosen,
 no pick rested on one.
 
 | group | picker | half 1 paced | half 1 unpaced | half 2 paced | half 2 unpaced | paced less unpaced, mean of halves | floor, half 1 paced | floor, half 2 unpaced |
 |---|---|---|---|---|---|---:|---|---|
-| `stem_from_clearnet` | size | 0.289 (0.477, 0.188) | 0.557 (0.633, 0.076) | 0.552 (0.648, 0.097) | 0.633 (0.753, 0.119) | -0.175 | – | – |
-| `stem_from_clearnet` | time | 0.610 (0.826, 0.215) | 0.726 (0.962, 0.236) | 0.595 (0.842, 0.247) | 0.523 (0.897, 0.373) | -0.022 | – | – |
-| `stem_from_clearnet` | time_and_size | 0.805 (0.860, 0.056) | 0.864 (0.911, 0.048) | 0.781 (0.828, 0.048) | 0.880 (0.938, 0.058) | -0.080 | – | – |
-| `stem_from_clearnet` | time_and_size_without_unseen | 0.805 (0.860, 0.056) | 0.864 (0.911, 0.048) | 0.781 (0.828, 0.048) | 0.880 (0.938, 0.058) | -0.080 | – | – |
-| `stem_from_tor` | size | 0.112 (0.138, 0.026) | 0.065 (0.075, 0.010) | 0.159 (0.190, 0.031) | 0.057 (0.067, 0.010) | 0.075 | – | – |
-| `stem_from_tor` | time | 0.105 (0.150, 0.045) | 0.093 (0.135, 0.042) | 0.170 (0.283, 0.113) | 0.056 (0.078, 0.022) | 0.063 | – | – |
-| `stem_from_tor` | time_and_size | 0.337 (0.362, 0.026) | 0.198 (0.209, 0.011) | 0.371 (0.404, 0.033) | 0.079 (0.086, 0.008) | 0.216 | – | – |
-| `stem_from_tor` | time_and_size_without_unseen | 0.337 (0.362, 0.026) | 0.198 (0.209, 0.011) | 0.371 (0.404, 0.033) | 0.079 (0.086, 0.008) | 0.216 | – | – |
-| `broadcast_from_clearnet` | size | 0.439 (0.723, 0.283) | 0.573 (0.902, 0.329) | 0.512 (0.869, 0.357) | 0.516 (0.814, 0.299) | -0.069 | – | – |
-| `broadcast_from_clearnet` | time | 0.299 (0.795, 0.496) | 0.405 (0.923, 0.518) | 0.315 (0.884, 0.569) | 0.336 (0.863, 0.527) | -0.064 | – | – |
-| `broadcast_from_clearnet` | time_and_size | 0.510 (0.835, 0.325) | 0.615 (0.943, 0.328) | 0.557 (0.904, 0.346) | 0.572 (0.870, 0.299) | -0.060 | – | – |
-| `broadcast_from_clearnet` | time_and_size_without_unseen | 0.510 (0.835, 0.325) | 0.615 (0.943, 0.328) | 0.557 (0.904, 0.346) | 0.572 (0.870, 0.299) | -0.060 | – | – |
-| `broadcast_from_tor` | size | 0.266 (0.557, 0.290) | 0.320 (0.669, 0.348) | 0.357 (0.676, 0.318) | 0.225 (0.461, 0.235) | 0.039 | – | – |
-| `broadcast_from_tor` | time | 0.305 (0.724, 0.419) | 0.423 (0.906, 0.483) | 0.351 (0.834, 0.482) | 0.315 (0.834, 0.519) | -0.040 | – | – |
-| `broadcast_from_tor` | time_and_size | 0.455 (0.667, 0.212) | 0.564 (0.867, 0.303) | 0.542 (0.832, 0.290) | 0.464 (0.731, 0.267) | -0.015 | – | – |
-| `broadcast_from_tor` | time_and_size_without_unseen | 0.455 (0.667, 0.212) | 0.564 (0.867, 0.303) | 0.542 (0.832, 0.290) | 0.464 (0.731, 0.267) | -0.015 | – | – |
+| `stem_from_clearnet` | size | 0.289 (0.477, 0.188) | 0.557 (0.633, 0.076) | 0.552 (0.648, 0.097) | 0.633 (0.753, 0.119) | -0.175 | 0.405 (0.604, 0.199) | 0.702 (0.760, 0.058) |
+| `stem_from_clearnet` | time | 0.610 (0.826, 0.215) | 0.726 (0.962, 0.236) | 0.595 (0.842, 0.247) | 0.523 (0.897, 0.373) | -0.022 | 0.633 (0.875, 0.242) | 0.636 (0.958, 0.323) |
+| `stem_from_clearnet` | time_and_size | 0.805 (0.860, 0.056) | 0.864 (0.911, 0.048) | 0.781 (0.828, 0.048) | 0.880 (0.938, 0.058) | -0.080 | 0.875 (0.938, 0.062) | 0.860 (0.906, 0.046) |
+| `stem_from_clearnet` | time_and_size_without_unseen | 0.805 (0.860, 0.056) | 0.864 (0.911, 0.048) | 0.781 (0.828, 0.048) | 0.880 (0.938, 0.058) | -0.080 | 0.875 (0.938, 0.062) | 0.860 (0.906, 0.046) |
+| `stem_from_tor` | size | 0.112 (0.138, 0.026) | 0.065 (0.075, 0.010) | 0.159 (0.190, 0.031) | 0.057 (0.067, 0.010) | 0.075 | 0.159 (0.187, 0.028) | 0.111 (0.134, 0.023) |
+| `stem_from_tor` | time | 0.105 (0.150, 0.045) | 0.093 (0.135, 0.042) | 0.170 (0.283, 0.113) | 0.056 (0.078, 0.022) | 0.063 | 0.180 (0.248, 0.068) | 0.205 (0.323, 0.118) |
+| `stem_from_tor` | time_and_size | 0.337 (0.362, 0.026) | 0.198 (0.209, 0.011) | 0.371 (0.404, 0.033) | 0.079 (0.086, 0.008) | 0.216 | 0.389 (0.417, 0.028) | 0.274 (0.297, 0.023) |
+| `stem_from_tor` | time_and_size_without_unseen | 0.337 (0.362, 0.026) | 0.198 (0.209, 0.011) | 0.371 (0.404, 0.033) | 0.079 (0.086, 0.008) | 0.216 | 0.389 (0.417, 0.028) | 0.274 (0.297, 0.023) |
+| `broadcast_from_clearnet` | size | 0.439 (0.723, 0.283) | 0.573 (0.902, 0.329) | 0.512 (0.869, 0.357) | 0.516 (0.814, 0.299) | -0.069 | 0.559 (0.875, 0.316) | 0.501 (0.850, 0.349) |
+| `broadcast_from_clearnet` | time | 0.299 (0.795, 0.496) | 0.405 (0.923, 0.518) | 0.315 (0.884, 0.569) | 0.336 (0.863, 0.527) | -0.064 | 0.404 (0.891, 0.487) | 0.365 (0.897, 0.532) |
+| `broadcast_from_clearnet` | time_and_size | 0.510 (0.835, 0.325) | 0.615 (0.943, 0.328) | 0.557 (0.904, 0.346) | 0.572 (0.870, 0.299) | -0.060 | 0.566 (0.881, 0.315) | 0.588 (0.921, 0.333) |
+| `broadcast_from_clearnet` | time_and_size_without_unseen | 0.510 (0.835, 0.325) | 0.615 (0.943, 0.328) | 0.557 (0.904, 0.346) | 0.572 (0.870, 0.299) | -0.060 | 0.566 (0.881, 0.315) | 0.588 (0.921, 0.333) |
+| `broadcast_from_tor` | size | 0.266 (0.557, 0.290) | 0.320 (0.669, 0.348) | 0.357 (0.676, 0.318) | 0.225 (0.461, 0.235) | 0.039 | 0.252 (0.552, 0.301) | 0.293 (0.618, 0.325) |
+| `broadcast_from_tor` | time | 0.305 (0.724, 0.419) | 0.423 (0.906, 0.483) | 0.351 (0.834, 0.482) | 0.315 (0.834, 0.519) | -0.040 | 0.421 (0.913, 0.492) | 0.447 (0.944, 0.497) |
+| `broadcast_from_tor` | time_and_size | 0.455 (0.667, 0.212) | 0.564 (0.867, 0.303) | 0.542 (0.832, 0.290) | 0.464 (0.731, 0.267) | -0.015 | 0.589 (0.831, 0.242) | 0.609 (0.854, 0.244) |
+| `broadcast_from_tor` | time_and_size_without_unseen | 0.455 (0.667, 0.212) | 0.564 (0.867, 0.303) | 0.542 (0.832, 0.290) | 0.464 (0.731, 0.267) | -0.015 | 0.589 (0.831, 0.242) | 0.609 (0.854, 0.244) |
 
-The floor device at a fixed setting, since its picker rows were not
-written: each picker at gap 0.1 s and W = 30 s (the setting most held
-cycles chose), from `relay.tsv`. The three-host columns are the same
-fixed setting, for comparison; this is not the held-out best.
+On the floor device, on stems from clearnet `size` is lower paced (0.405 against 0.702) and `time_and_size`
+is about level (0.875 against 0.860, the floor reading the other way to
+the hosts' mean, as in the best over the three pickers); on stems from
+Tor `size` and `time_and_size` are higher paced (0.159 against 0.111,
+0.389 against 0.274) and `time` a little lower (0.180 against 0.205).
+
+Each picker at one fixed setting, gap 0.1 s and W = 30 s (the setting
+most held cycles chose), from `relay.tsv`, written while the floor
+device's own picker rows were owed and kept as a comparison at one
+setting; this is not the held-out best.
 
 | group | picker | half 1 paced | half 1 unpaced | half 2 paced | half 2 unpaced | paced less unpaced, mean of halves | floor, half 1 paced | floor, half 2 unpaced |
 |---|---|---|---|---|---|---:|---|---|
@@ -2626,7 +2632,3 @@ test names its red edits in its docstring, and each was run red:
 - `test_an_upper_row_keeps_its_key_but_not_its_setting`: the key left at
   the gap.
 - `test_a_key_met_twice_is_an_error`: the duplicate check removed.
-
-**Owed.** The floor device's rerun (per-picker rows and the coverage
-counts), once the device is free. Until then its tables are the 16:07Z
-run's.
