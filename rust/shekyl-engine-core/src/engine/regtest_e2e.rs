@@ -5618,7 +5618,12 @@ async fn plan_persona_stake(
                 FixtureStake::Stake => {
                     let mut filled = false;
                     for _ in 0..MAX_MINE_BATCHES {
-                        match super::Engine::fill_complete_tree(arc.clone(), holdings.clone()).await
+                        match super::Engine::fill_complete_tree(
+                            arc.clone(),
+                            holdings.clone(),
+                            daemon.chain_count().await,
+                        )
+                        .await
                         {
                             Ok(_) => {
                                 filled = true;
@@ -5642,7 +5647,13 @@ async fn plan_persona_stake(
                 FixtureStake::Market { .. } => {
                     let mut filled = false;
                     for _ in 0..MAX_MINE_BATCHES {
-                        match super::Engine::fill_market(arc.clone(), holdings.clone()).await {
+                        match super::Engine::fill_market(
+                            arc.clone(),
+                            holdings.clone(),
+                            daemon.chain_count().await,
+                        )
+                        .await
+                        {
                             Ok(_) => {
                                 filled = true;
                                 break;
@@ -9370,6 +9381,9 @@ mod sync;
 
 #[path = "regtest_e2e_tip_gate.rs"]
 mod tip_gate;
+
+#[path = "regtest_e2e_onion_hold.rs"]
+mod onion_hold;
 
 // Unix only: the walk launches a second Tor as a plain process, with the
 // pinned bundle's libraries found the way a Unix loader finds them.
