@@ -395,6 +395,21 @@ fn building(
                     Vec::new(),
                     None,
                 ),
+                // As a refused bond park: the round ends and the gather
+                // prices the stake again. No limit: nothing is reserved
+                // while it gathers, and the owner can cancel.
+                FundingBuild::Failed { wait } => {
+                    let stake = open.stake.clone();
+                    state.open = Open::Gathering(open);
+                    Step::effects(vec![
+                        Effect::EndFunding { funding },
+                        Effect::GatherShows {
+                            opening,
+                            shows: GatherShows::Waiting(wait),
+                        },
+                        Effect::StartGather { opening, stake },
+                    ])
+                }
             }
         }
         OpenEvent::Ledger { ok } => {

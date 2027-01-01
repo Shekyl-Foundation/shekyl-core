@@ -178,6 +178,9 @@ pub(crate) enum GatherShows {
     NeedsAgreement { need: AtomicUnits },
     /// An earlier stake's coins are still returning.
     FundsReturning,
+    /// The last funding build failed for this reason; the stake gathers
+    /// again.
+    Waiting(super::event::FundingWait),
 }
 
 /// A proof round's subject.

@@ -513,6 +513,7 @@ the owner answers asks from its last state.
 | `F2` | funding short: the balance cannot fund it | `FundingBuilt` with `InsufficientFunds` |
 | `F3` | funding settled: sent, in flight, not sent, or not followed | `FundingSettled` |
 | `F4` | funding re-anchored before its submit | `rebind_funding_tx` |
+| `F5` | funding failed for a reason that lifts: the node, the wallet's sync or storage, or a balance not yet spendable; a closed set, never a string | `FundingBuilt` with another error (`wait_on_error`) |
 | `K1` | a round proved | `Proved` |
 | `K2` | a round failed | `Proved(Err)` |
 
@@ -551,7 +552,7 @@ one due delivery per plan that `C5` did not end.
 
 | Event | Reaches |
 | --- | --- |
-| `U1`–`U3`, `G1`, `G2`, `F1`, `F2` | `O` |
+| `U1`–`U3`, `G1`, `G2`, `F1`, `F2`, `F5` | `O` |
 | `F3`, `F4` | the persona at `P1`. No such persona: dropped (`SLO-C4`) |
 | `U4`, `E1`, `C4`, `C5`, `C6`, `C7`, `C9`, `C11`, `D3` | the named persona's `P`. `U4` for a persona that does not exist yet reaches `O` |
 | `U5` | no machine. The exit-key sweep (§6.0) |

@@ -153,6 +153,21 @@ pub(crate) enum FundingBuild {
     Built { plan: PendingBondPlan },
     /// `F2`: the balance cannot fund it.
     Short,
+    /// `F5`: the build failed for a reason that lifts, which the open stake
+    /// shows while it gathers again.
+    Failed { wait: FundingWait },
+}
+
+/// Why a funding build failed other than for a short balance: the closed
+/// set of reasons the open stake shows (`stake_engine::open_stake`'s
+/// `wait_for`). Never a string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FundingWait {
+    /// The balance covers the stake, and part of it cannot be spent yet.
+    BalanceNotReady,
+    /// The node, the wallet's sync or its storage was not ready, for this
+    /// reason.
+    Blocked(PlanWait),
 }
 
 /// `F3`'s closed set.

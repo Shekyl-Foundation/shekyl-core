@@ -45,6 +45,8 @@ mod wallet;
 #[cfg(test)]
 mod edge_tests;
 #[cfg(test)]
+mod funding_tests;
+#[cfg(test)]
 mod save_tests;
 #[cfg(test)]
 mod tests;
@@ -61,9 +63,9 @@ use self::state::{SaveSlot, State};
 
 pub(crate) use self::effect::{Answer, Done, Effect, GatherShows, LedgerAsk, Refusal, RoundKind};
 pub(crate) use self::event::{
-    AskId, FundingBuild, FundingFateSeen, FundingFound, FundingId, FundingSent, GatherResult,
-    NodeAnswer, OpeningId, PlanTime, ProofResult, ReferenceBlock, RoundId, SaveOutcome, SaveSeq,
-    Tick, WorldEvent,
+    AskId, FundingBuild, FundingFateSeen, FundingFound, FundingId, FundingSent, FundingWait,
+    GatherResult, NodeAnswer, OpeningId, PlanTime, ProofResult, ReferenceBlock, RoundId,
+    SaveOutcome, SaveSeq, Tick, WorldEvent,
 };
 pub(crate) use self::host::{
     spawn, write, Host, LoadSources, Reply, SaveCause, SaveReport, SpawnError,

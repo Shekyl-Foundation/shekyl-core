@@ -42,7 +42,7 @@ do not depend on the state.
 | `L1` | The file holds an unfunded stake: start its gather round, `O1{approved: false}` (approval is not saved, `SL-D19`). Otherwise stay. |
 | `L2`, `L3` | Stay. |
 | `G1`, `G2` | Drop: a late result of an ended opening (`SLO-C4`). |
-| `F1`, `F2` | Discard the built funding (its inputs go back to the pending-tx owner) and drop. |
+| `F1`, `F2`, `F5` | Discard the built funding (its inputs go back to the pending-tx owner) and drop. |
 | `S1`, `S2` | Cannot arise: `O0` saves nothing. |
 
 **`O1 Gathering{approved}`**
@@ -73,6 +73,7 @@ do not depend on the state.
 | `G1`, `G2` | Cannot arise for this opening: its gather waits for the funding's answer. |
 | `F1` | Ask the ledger owner to record the bond (`record_bond`). The draws ride on the event. Park that ask (§6.0). Its commit starts the plan's file save; its undo returns here to `O1{approved}`. |
 | `F2` | Save the ending (`BalanceShort`). The save's commit is `O0`. |
+| `F5` | As the bond park refused (`D2`): end the funding round, show the build's reason (`GatherShows::Waiting`), and start the gather again, `O1{approved}`, so the next funding is priced anew. Nothing is saved. No limit: nothing is reserved while it gathers, and the owner can cancel (Rick, 2027-01-01). |
 
 `F3` and `F4` are not delivered to `O`. The plan's save has already
 returned the open stake to `O0`.
@@ -80,7 +81,7 @@ returned the open stake to `O0`.
 ### 6.2 A persona's stake (`P`)
 
 An event §5.6 does not deliver to `P` is not a cell. That includes `U5`,
-`U6`, `G*`, `F1`, `F2`, and the service exchanges. `L1` is the
+`U6`, `G*`, `F1`, `F2`, `F5`, and the service exchanges. `L1` is the
 reconstruction in §6.0. `L2` and `L3` end the persona's rounds, and the
 stage falls back to the saved stage §5.2 names. `S1` and `S2` go to the
 file-save slot.

@@ -75,6 +75,7 @@ use crate::engine::bond_orchestrator::{funds_still_returning, StakeError};
 use crate::engine::error::{PersistenceError, SendError};
 use crate::engine::ledger_owner::LedgerStopped;
 use crate::engine::pscan::start::DEFAULT_PSCAN_CADENCE;
+use crate::engine::stake_lifecycle::FundingWait;
 use crate::engine::stake_services::{
     FundingTerms, SavedStake, ShardProgress, StakeServices, StoppedRecords, UnfundedEnd,
     WithdrawFailed,
@@ -384,12 +385,18 @@ impl StakeEngine {
 
 /// What a stake waits for after `error`.
 fn wait_for(error: &StakeError) -> GatherWait {
+    GatherWait::from(funding_wait(error))
+}
+
+/// Why an open stake's funding failed, other than for a short balance: the
+/// closed set it shows while it gathers again (`F5`).
+pub(crate) fn funding_wait(error: &StakeError) -> FundingWait {
     let blocked = match error {
         StakeError::FundingBuild(
             SendError::SpendUnavailableRebuilding { .. }
             | SendError::OutputNotYetSpendable { .. }
             | SendError::WalletTooYoungToSpend { .. },
-        ) => return GatherWait::BalanceNotReady,
+        ) => return FundingWait::BalanceNotReady,
         StakeError::NotSynced
         | StakeError::BehindTheNode
         | StakeError::FundingBuild(SendError::NotSynced) => PlanWait::WalletBehind,
@@ -401,7 +408,16 @@ fn wait_for(error: &StakeError) -> GatherWait {
         StakeError::Persist(_) | StakeError::SealNotSaved(_) => PlanWait::StoreFailed,
         _ => PlanWait::AssemblyFailed,
     };
-    GatherWait::Blocked(blocked)
+    FundingWait::Blocked(blocked)
+}
+
+impl From<FundingWait> for GatherWait {
+    fn from(wait: FundingWait) -> Self {
+        match wait {
+            FundingWait::BalanceNotReady => Self::BalanceNotReady,
+            FundingWait::Blocked(blocked) => Self::Blocked(blocked),
+        }
+    }
 }
 
 /// Gather the shards `posture` owes, then hand the result to the owner, until
