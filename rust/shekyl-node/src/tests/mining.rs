@@ -664,6 +664,45 @@ fn a_node_on_an_open_network_posts_nothing_until_chain_sync_says_synced() {
     assert!(node.mining.board.posted().is_some());
     node.stop();
 }
+/// **The miner keeps its job while the next block is arriving** (Rick
+/// 2026-12-31). A synced node posts; chain sync then publishes
+/// `Arriving`, as it does each time a peer announces a block. The job
+/// stays posted and `synchronized` stays `true`: a block arriving is not a
+/// catch-up, and withdrawing for it would stop the miner once a block.
+/// Red edit: withdraw the job while `Arriving`.
+#[test]
+fn the_job_stays_posted_while_a_block_arrives() {
+    let dir = tempfile::tempdir().expect("temp");
+    let node = open_mining_open(dir.path(), "testnet", shekyl_address::Network::Testnet);
+    let mut posting = node.posting();
+    node.publish_sync_for_test(SyncState::Synced);
+    let started = std::time::Instant::now();
+    while !matches!(*posting.borrow_and_update(), Posting::Posted(_)) {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "Synced did not post: {:?}",
+            *posting.borrow()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    node.publish_sync_for_test(SyncState::Arriving);
+    let watched = std::time::Instant::now();
+    while watched.elapsed() < Duration::from_secs(2) {
+        assert!(
+            matches!(*posting.borrow(), Posting::Posted(_)),
+            "a block arriving withdrew the job: {:?}",
+            *posting.borrow()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(node.mining.board.posted().is_some());
+    assert!(node
+        .handles()
+        .chain
+        .chain_tip()
+        .is_ok_and(|tip| tip.synchronized));
+    node.stop();
+}
 /// Stopping the miner from a tokio task completes, and the node is still
 /// up after it: mining control never stops or drops the node (`stop`'s
 /// `# Panics`). Red edit: have `MiningControl::stop` stop the node.

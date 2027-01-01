@@ -20,12 +20,13 @@
 //! ([`Actor::release_held`]). The two are steps of one task, so a batch
 //! cannot be listed holding a permit after the sweep that should have taken
 //! it: either it was offered before the task heard of the turn, and the
-//! sweep takes its permit, or after, and it reads "behind" and keeps none.
+//! sweep takes its permit, or after, and the stance is unsynchronised so it keeps none.
 //! The task hears the turn before anything else it has waiting
 //! (`Actor::run`), so a busy inbox does not delay it. The permit travels
 //! with the batch, so a session has at most one batch in the inbox or with
-//! the pool while the node is synchronised; while it is behind, the session
-//! gets its permit back when the task takes its batch.
+//! the pool while the stance is synchronised (`Arriving` included); while
+//! it is unsynchronised, the session gets its permit back when the task
+//! takes its batch.
 
 use std::collections::HashMap;
 
@@ -35,7 +36,7 @@ use shekyl_timing_engine::Clock;
 
 use super::super::pool::{Admit, Arrival, Charged};
 use super::{connection_id, Actor, Cmd};
-use crate::graph::{NodeSync, TxBlob};
+use crate::graph::{SyncStance, TxBlob};
 use crate::stem_watch::TxId;
 
 /// A batch's name while the pool answers it. Minted by the task, never
@@ -111,10 +112,14 @@ impl Kind {
 }
 
 impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
-    /// Hand what one notice carried to the pool. The permit is kept while
-    /// the node is synchronised, as the sync watch reads now, and given
-    /// back at once while it is behind: the block the node waits for may
-    /// be this session's next frame.
+    /// Hand what one notice carried to the pool. The permit stays with the
+    /// batch only while the stance this task has accepted is
+    /// [`SyncStance::Synchronised`]; otherwise it goes back before the
+    /// hand-over, so the session reads on while the pool takes the batch.
+    /// The live watch is not read here: a command runs after the sync turn
+    /// (`Actor::run`'s biased select), and a watch that moves during the
+    /// command is applied on the next turn. `Arriving` is synchronised
+    /// (Rick 2026-12-31).
     pub(super) fn offer(
         &mut self,
         session: &Established,
@@ -123,7 +128,16 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         taken: Taken,
     ) {
         let id = session.id();
-        let taken = (*self.node_sync.borrow() == NodeSync::Synchronised).then_some(taken);
+        let taken = match self.last_sync.stance() {
+            SyncStance::Synchronised => Some(taken),
+            SyncStance::Unsynchronised => {
+                // Moved here, not left to the end of the call: a permit
+                // not moved lives until `offer` returns, after the pool
+                // has taken the batch.
+                drop(taken);
+                None
+            }
+        };
         let handed = received
             .into_iter()
             .map(|one| one.map(|(charged, relayed)| (charged, Some(relayed))))

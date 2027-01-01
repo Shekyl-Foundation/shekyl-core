@@ -7,6 +7,7 @@
 //! client key's bound, and a key's removal. Split out of `rpc_tests` so that
 //! file stays the envelope and the method table.
 
+use shekyl_types::SyncPosition;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -98,7 +99,7 @@ fn soon(mut done: impl FnMut() -> bool) -> bool {
 fn submissions_to_a_node_behind_are_queued_and_a_status_read_answers() {
     let pool = InstalledPool::start();
     let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let (server, state) = (server(), state());
     let submits: Vec<_> = (0..=crate::run::daemon_rpc_budget().blocking.get())
         .map(|nth| {
@@ -128,7 +129,7 @@ fn submissions_to_a_node_behind_are_queued_and_a_status_read_answers() {
             (read, answered.is_ok(), asked.elapsed())
         })
         .collect();
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     server.shutdown(SOON);
 
     for reply in replies {
@@ -154,7 +155,7 @@ fn submissions_to_a_node_behind_are_queued_and_a_status_read_answers() {
 fn a_caller_at_its_bound_is_refused_by_its_own_code() {
     let pool = InstalledPool::bounding(1);
     let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let (server, state) = (server(), state());
     let submit = |fee| {
         let reply = server.block_on(async {
@@ -165,7 +166,7 @@ fn a_caller_at_its_bound_is_refused_by_its_own_code() {
     let first = submit(1_000_000);
     let second = submit(2_000_000);
     let again = submit(1_000_000);
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     server.shutdown(SOON);
 
     assert_eq!(verdict_of(&first), Some("queued"), "{first}");
@@ -191,7 +192,7 @@ fn a_caller_at_its_bound_is_refused_by_its_own_code() {
 fn a_reoffer_collects_the_verdict_once_judged() {
     let pool = InstalledPool::start();
     let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let (server, state) = (server(), state());
     let submit = || {
         let reply = server.block_on(async {
@@ -210,7 +211,7 @@ fn a_reoffer_collects_the_verdict_once_judged() {
     };
     let queued = submit();
     let again = submit();
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     let judged = soon(|| !crate::submit::pending(&txid_paying(1_000_000)));
     let verdict = submit();
     server.shutdown(SOON);
@@ -238,7 +239,7 @@ fn a_reconnected_client_is_still_at_its_bound_and_another_key_is_not() {
     const OTHER: [u8; 32] = [2; 32];
     let pool = InstalledPool::bounding(1);
     let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let (server, state) = (server(), state());
     // Each call is a session of its own, closed as the call ends.
     let submit = |client, fee| {
@@ -255,7 +256,7 @@ fn a_reconnected_client_is_still_at_its_bound_and_another_key_is_not() {
     let first = submit(CLIENT, 1_000_000);
     let reconnected = submit(CLIENT, 2_000_000);
     let other = submit(OTHER, 3_000_000);
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     server.shutdown(SOON);
 
     assert_eq!(verdict_of(&first), Some("queued"), "{first}");
@@ -281,7 +282,7 @@ fn a_reconnected_client_is_still_at_its_bound_and_another_key_is_not() {
 fn a_removed_keys_queued_offers_go_with_it() {
     let pool = InstalledPool::start();
     let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let (server, state) = (server(), state());
     let reply = server.block_on(async {
         tokio::time::timeout(
@@ -304,7 +305,7 @@ fn a_removed_keys_queued_offers_go_with_it() {
     let held = crate::submit::pending(&txid);
     crate::submit::forget_client(&CLIENT);
     let gone = soon(|| !crate::submit::pending(&txid));
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     server.shutdown(SOON);
 
     assert_eq!(verdict_of(&reply), Some("queued"), "{reply}");
@@ -434,7 +435,7 @@ fn a_submission_being_judged_does_not_hold_the_owners_next_ones() {
 fn a_submission_outlives_its_dropped_call() {
     let pool = InstalledPool::start();
     let node = pool.owner.as_ref().expect("running").doors().node();
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let (server, state) = (server(), state());
     let client = session_of(CLIENT);
     let turn = client.hold_turn();
@@ -447,7 +448,7 @@ fn a_submission_outlives_its_dropped_call() {
     let dropped = server.block_on(call).is_err_and(|e| e.is_cancelled());
     drop(turn);
     let offered = soon(|| crate::submit::pending(&txid_paying(1_000_000)));
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     server.shutdown(SOON);
     assert!(dropped, "the call was dropped while it waited for its turn");
     assert!(offered, "the submission went on without its call");

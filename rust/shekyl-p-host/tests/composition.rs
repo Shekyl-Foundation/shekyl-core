@@ -484,8 +484,12 @@ fn is_refused(response: &[u8]) -> bool {
 }
 
 /// One request as a daemon at `own_height` sends it: the ruled route plus
-/// the 73-byte request header the countersignature binds.
+/// the 73-byte request header the countersignature binds. On Windows the
+/// host serves only the Tor it holds (`SH-14`), and no Tor runs here, so
+/// the request holds this process as that Tor while it is served.
 async fn fetch(target: &ServeTarget, path: &str, own_height: u64) -> Vec<u8> {
+    #[cfg(windows)]
+    let _tor = shekyl_p_serve::test_support::hold_this_process(target);
     let header = pass_request_header_bytes(
         shekyl_archival_retention::PassStream::Economy,
         &NONCE,

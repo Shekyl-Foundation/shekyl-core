@@ -24,6 +24,8 @@ mod announce_connected_tests;
 #[cfg(test)]
 mod announce_tests;
 #[cfg(test)]
+mod arriving_tests;
+#[cfg(test)]
 mod clock_refusal_tests;
 #[cfg(test)]
 mod continuation_tests;
@@ -88,5 +90,5 @@ pub use model::{
 pub use runs::awaiting::{AWAITING_AGE, AWAITING_PER_SESSION, AWAITING_TOTAL};
 pub use runs::fill::{ASKED_INBOUND_MOST, ASKED_MOST, ASK_ANOTHER_AFTER, MAX_ROUNDS};
 pub use shekyl_chain_rules::HeaderView;
-pub use state::{Declaration, SyncState};
+pub use state::{AtCheckpoint, Declaration, SyncState};
 pub use view::{BodiesInFlight, HeaderInFlight, SessionMode, SessionView, SyncView};

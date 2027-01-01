@@ -819,11 +819,86 @@ pub struct ManagedTor {
     pub exit_observer: Option<oneshot::Sender<TorExit>>,
     /// How long the launch waits for tor's first reply.
     pub handshake: HandshakeWait,
+    /// The listener this Tor's onion forwards to, when it serves only the
+    /// Tor it is told of (`SERVE_TARGET_SOCKET.md` §4.2, `SH-14`). The spawn
+    /// holds the child in its record, and the hold ends once the child is
+    /// reaped. [`ServingListener::none`] for every other Tor.
+    pub listener: ServingListener,
     /// Test builds only: leak a copy of tor's end of the control connection into a
     /// sleeper process, the residual `TSR-F16` guards against (case C6b). Dependents
     /// never see this field.
     #[cfg(test)]
     pub(crate) leak: Option<launch::LeakTorEnd>,
+}
+
+/// The listener a managed Tor's onion forwards to, when that listener
+/// serves only the Tor held in its record (`SERVE_TARGET_SOCKET.md` §4.2,
+/// `SH-14`): the serving host on Windows, whose loopback port any local
+/// process can reach. The spawn holds the Tor it launched there, and the
+/// hold ends when that Tor is reaped; a respawned Tor is held anew.
+///
+/// It holds nothing off Windows, where the serving host's target is a Unix
+/// socket only its own account can reach (`SH-4`), and nothing for a Tor
+/// whose onion forwards to a listener that serves whoever reaches it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServingListener {
+    #[cfg(windows)]
+    tor: Option<shekyl_win_sec::ServedTor>,
+}
+
+impl ServingListener {
+    /// No listener is told of this Tor.
+    #[must_use]
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// The listener whose record is `tor`.
+    #[cfg(windows)]
+    #[must_use]
+    pub fn serving(tor: shekyl_win_sec::ServedTor) -> Self {
+        Self { tor: Some(tor) }
+    }
+
+    /// Hold `child` in the listener's record, while the spawn still holds
+    /// the child, so its process ID is that child's.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::Spawn`]: the child's process could not be held. The
+    /// listener's record is left as it was, and a Tor its listener would
+    /// refuse is not launched.
+    #[cfg_attr(not(windows), allow(clippy::unused_self, clippy::unnecessary_wraps))]
+    fn hold(&self, child: &Child) -> Result<ListenerHold, ControlError> {
+        #[cfg(windows)]
+        let hold = match &self.tor {
+            Some(tor) => {
+                let pid = child.id().ok_or(ControlError::Spawn)?;
+                Some(tor.hold(pid).map_err(|_| ControlError::Spawn)?)
+            }
+            None => None,
+        };
+        #[cfg(not(windows))]
+        let _child = child;
+        Ok(ListenerHold {
+            #[cfg(windows)]
+            _hold: hold,
+        })
+    }
+}
+
+/// A managed child's place in its listener's record, ended when dropped.
+#[derive(Default)]
+struct ListenerHold {
+    #[cfg(windows)]
+    _hold: Option<shekyl_win_sec::TorHold>,
+}
+
+impl ListenerHold {
+    /// End the hold now: the record holds no Tor after it, unless a later
+    /// spawn's hold has replaced this one.
+    #[allow(clippy::unused_self, reason = "taking it by value ends the hold")]
+    fn end(self) {}
 }
 
 /// How long a managed launch waits for tor's first reply (`GETINFO version`).
@@ -920,6 +995,8 @@ pub struct TorControlClient {
 struct TorChild {
     child: Child,
     exit_observer: Option<oneshot::Sender<TorExit>>,
+    /// Ends the child's hold in its listener's record, once it is reaped.
+    listener: ListenerHold,
 }
 
 /// How a managed `tor` child ended (observed via [`ManagedTor::exit_observer`]).
@@ -1021,6 +1098,7 @@ async fn watch_child<N, F>(
     let TorChild {
         mut child,
         exit_observer,
+        listener,
     } = child;
     let mut notify = Some(notify);
     let mut exited: Option<Option<std::process::ExitStatus>> = None;
@@ -1066,6 +1144,9 @@ async fn watch_child<N, F>(
             TorExit::Killed
         }
     };
+    // Reaped: the listener serves this Tor no more, before anyone hears it
+    // has ended.
+    listener.end();
     if let Some(tx) = exit_observer {
         tx.send(exit).ok();
     }
@@ -1463,10 +1544,14 @@ async fn spawn_managed_tor(
     let (child, read, write) = pair.spawn(&mut cmd, managed.leak.take())?;
     #[cfg(not(test))]
     let (child, read, write) = pair.spawn(&mut cmd)?;
+    // Held while this spawn holds the child, so the ID is the child's. A
+    // failure drops the child, which kills it.
+    let listener = managed.listener.hold(&child)?;
     Ok((
         TorChild {
             child,
             exit_observer: managed.exit_observer,
+            listener,
         },
         read,
         write,
@@ -2020,6 +2105,7 @@ mod tests {
             TorChild {
                 child,
                 exit_observer: Some(exit_tx),
+                listener: ListenerHold::default(),
             },
             || async {},
             requested,
@@ -2564,6 +2650,7 @@ mod live_tests {
                 disk_writes: DiskWrites::Deferred,
                 exit_observer: Some(exit_tx),
                 handshake: crate::control::HandshakeWait::Bounded,
+                listener: crate::control::ServingListener::none(),
                 leak: None,
             }),
             events,
@@ -2838,6 +2925,7 @@ mod live_tests {
                         disk_writes,
                         exit_observer: Some(exit_tx),
                         handshake: crate::control::HandshakeWait::Bounded,
+                        listener: crate::control::ServingListener::none(),
                         leak: None,
                     }),
                     events,
@@ -2940,6 +3028,7 @@ mod live_tests {
                 disk_writes: DiskWrites::Deferred,
                 exit_observer: Some(exit_tx),
                 handshake: crate::control::HandshakeWait::Bounded,
+                listener: crate::control::ServingListener::none(),
                 leak: None,
             }),
             events,
@@ -3017,6 +3106,7 @@ mod live_tests {
                 disk_writes: DiskWrites::Deferred,
                 exit_observer: Some(exit_tx),
                 handshake: crate::control::HandshakeWait::Bounded,
+                listener: crate::control::ServingListener::none(),
                 leak: None,
             }),
             events,
@@ -3095,6 +3185,7 @@ mod live_tests {
                 disk_writes: DiskWrites::Deferred,
                 exit_observer: Some(exit_tx),
                 handshake: crate::control::HandshakeWait::Bounded,
+                listener: crate::control::ServingListener::none(),
                 leak: None,
             }),
             events,
@@ -3176,6 +3267,7 @@ mod live_tests {
                 disk_writes: DiskWrites::Deferred,
                 exit_observer: Some(exit_tx),
                 handshake: crate::control::HandshakeWait::Bounded,
+                listener: crate::control::ServingListener::none(),
                 leak: None,
             }),
             events,
@@ -3307,6 +3399,7 @@ mod live_tests {
                 disk_writes: DiskWrites::Deferred,
                 exit_observer: Some(exit_tx),
                 handshake: crate::control::HandshakeWait::Bounded,
+                listener: crate::control::ServingListener::none(),
                 leak: Some(super::super::launch::LeakTorEnd {
                     lives: LEAK_LIVES,
                     sleeper: sleeper_tx,
@@ -3392,6 +3485,71 @@ mod live_tests {
             .expect("the actor reports the reap");
     }
 
+    /// `SH-14` at the spawn (`SERVE_TARGET_SOCKET.md` §4.2): a managed Tor
+    /// launched with a serving listener is held in the listener's record from
+    /// its spawn until it is reaped, and a second launch on the same record is
+    /// held anew. Held, the record refuses a connection from this test's own
+    /// process as another process's, which it does only while it holds a
+    /// running Tor; reaped, it holds no Tor before the exit is reported. The
+    /// live Windows run is what shows the held process is the Tor that
+    /// connects. Red edit: drop the `hold` in `spawn_managed_tor`, and the
+    /// first assertion inside the loop reads `NoTorHeld`.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires a Tor binary via SHEKYL_TEST_TOR_BINARY"]
+    async fn the_spawn_holds_its_tor_in_the_listener_record_until_reaped() {
+        use shekyl_win_sec::{Admission, ServedTor};
+        use std::net::Ipv4Addr;
+
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        let at = listener.local_addr().expect("listener address");
+        let _client = std::net::TcpStream::connect(at).expect("connect");
+        let (_accepted, peer) = listener.accept().expect("accept");
+        let served = ServedTor::empty();
+        assert_eq!(
+            served.admits(peer, at).expect("lookup"),
+            Admission::NoTorHeld
+        );
+
+        for incarnation in ["first", "second"] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let (events, _events) = EventSink::bounded();
+            let (readiness, _ready_rx) = BootstrapReadiness::new();
+            let (exit_tx, exit_rx) = oneshot::channel();
+            let actor = TorControlClient::launch(TorControlClientConfig {
+                launch: TorLaunch::Managed(ManagedTor {
+                    tor_binary: crate::test_support::launch_binary(),
+                    data_dir: dir.path().join("data"),
+                    socks_port: super::SocksPort::Fixed(free_port()),
+                    socks_timeout: super::SocksTimeout::TorDefault,
+                    disable_network: true,
+                    disk_writes: DiskWrites::Deferred,
+                    exit_observer: Some(exit_tx),
+                    handshake: crate::control::HandshakeWait::Bounded,
+                    listener: crate::control::ServingListener::serving(served.clone()),
+                    leak: None,
+                }),
+                events,
+                readiness,
+            })
+            .await
+            .expect("the control connection comes up");
+            assert_eq!(
+                served.admits(peer, at).expect("lookup"),
+                Admission::OtherProcess,
+                "{incarnation}: the record holds the running Tor, not this process"
+            );
+            actor.stop_gracefully().await.expect("graceful stop");
+            actor.wait_for_shutdown().await;
+            await_reap_before_drop(exit_rx).await;
+            assert_eq!(
+                served.admits(peer, at).expect("lookup"),
+                Admission::NoTorHeld,
+                "{incarnation}: reaped, the record holds no Tor"
+            );
+        }
+    }
+
     /// Reserve a free loopback port (bind `:0`, read it, drop). A small TOCTOU window
     /// before `tor` binds it remains — acceptable on a test box.
     fn free_port() -> u16 {
@@ -3429,6 +3587,7 @@ mod live_tests {
                 disk_writes: DiskWrites::Deferred,
                 exit_observer: Some(exit_tx),
                 handshake: crate::control::HandshakeWait::Bounded,
+                listener: crate::control::ServingListener::none(),
                 leak: None,
             }),
             events,

@@ -1368,3 +1368,36 @@ fn a_filled_block_is_offered_again_with_the_bundle_body_it_waited_for() {
     assert_eq!(carried, vec![bundle]);
     assert!(closed(&out).is_empty(), "{out:?}");
 }
+
+/// A block waiting for its bundle bodies is movement toward `H*`, not a
+/// stall (Rick's review, 2026-12-31). The block is announced on main's
+/// tip, so the node is `Arriving` and wants it; its 2016 is out, nothing
+/// else is in flight, and the entry has seats. `stalled` is false while
+/// the wait lasts.
+///
+/// Red edit: in `Sync::stalled`, leave out the `awaiting` check. The
+/// waiting block is read as a stall.
+#[test]
+fn a_block_waiting_for_its_bundle_bodies_is_not_a_stall() {
+    let mut world = World::new();
+    let block = world.block_with_section(900);
+    let out = world.announce(&block);
+    assert!(
+        world.sync.awaiting.contains_key(&block.hash),
+        "the block waits for its bundle body: {out:?}"
+    );
+    assert_eq!(
+        world.sync.state(),
+        crate::SyncState::Arriving,
+        "the node wants the block"
+    );
+    assert_eq!(world.sync.seats, Some(4), "the entry has room");
+    assert!(
+        world.sync.held.is_empty() && world.sync.outstanding.is_empty(),
+        "the entry holds nothing: only the wait moves"
+    );
+    assert!(
+        !world.sync.stalled(),
+        "a block waiting for its bundle bodies is movement: {out:?}"
+    );
+}

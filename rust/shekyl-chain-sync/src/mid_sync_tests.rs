@@ -99,13 +99,18 @@ impl Node {
     }
 
     /// Session `session`'s page, and the proof jobs it starts.
-    fn serve(&mut self, session: u8, pows: Vec<Vec<u8>>, more: bool) -> Vec<(Job, Vec<ProveItem>)> {
+    pub(crate) fn serve(
+        &mut self,
+        session: u8,
+        pows: Vec<Vec<u8>>,
+        more: bool,
+    ) -> Vec<(Job, Vec<ProveItem>)> {
         let bytes = page(pows, more);
         jobs(&self.step(Event::Headers { session, bytes }))
     }
 
     /// The headers' blocks connect, and the store reports the last.
-    fn connect(&mut self, pows: &[Vec<u8>]) -> Vec<Command<u8>> {
+    pub(crate) fn connect(&mut self, pows: &[Vec<u8>]) -> Vec<Command<u8>> {
         for pow in pows {
             let pow = PowBlob::read(pow).expect("preimage");
             let work = self.main.last().expect("a tip").cumulative_difficulty;
@@ -118,7 +123,7 @@ impl Node {
         self.tip()
     }
 
-    fn proven(&mut self, job: Job, items: &[ProveItem]) -> Vec<Command<u8>> {
+    pub(crate) fn proven(&mut self, job: Job, items: &[ProveItem]) -> Vec<Command<u8>> {
         let results = answer(items);
         self.step(Event::Proven { job, results })
     }

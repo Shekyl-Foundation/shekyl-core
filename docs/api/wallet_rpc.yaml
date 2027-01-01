@@ -1160,6 +1160,9 @@ info:
   # ones with this version. The notes above name the methods as they were
   # at their version. api_version stays 1.
   #
+  # 0.69.0 (follows 0.68.0): -29002's data.file is one of keys, tx-keys;
+  # wallet went with save_as (Rick, 2026-12-31). api_version stays 1.
+  #
   # 0.70.0 (follows 0.69.0): staking_info's in_flight state gains
   # confirming, with funds_return_at: the wallet's ledger has reached a
   # record's end date and the staking scan has not. It covers every kind,
@@ -1673,8 +1676,8 @@ components:
           -29001 WALLET_CLOSED            lifecycle: no wallet open
           -29002 WALLET_FILE_EXISTS       create, restore: refusing to
                                           overwrite. data: {"file": "..."},
-                                          the file in the way: wallet,
-                                          keys, or tx-keys, a .txkeys file
+                                          the file in the way: keys, or
+                                          tx-keys, a .txkeys file
                                           under the new wallet's name that
                                           is not that wallet's (another
                                           seed's, no store, or a version

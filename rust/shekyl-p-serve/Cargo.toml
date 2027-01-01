@@ -52,6 +52,12 @@ shekyl-network = { path = "../shekyl-network" }
 shekyl-owner-socket = { path = "../shekyl-owner-socket" }
 shekyl-os-account = { path = "../shekyl-os-account" }
 
+[target.'cfg(windows)'.dependencies]
+# The loopback listener serves only the Tor the host launched (`SH-14`):
+# the owning process of a connection's other end is a Win32 call, and
+# `unsafe` stays in the crate that carries the Windows process calls.
+shekyl-win-sec = { path = "../shekyl-win-sec" }
+
 [features]
 # Exposes `TestReceiptKeySigner` — a `PassSigner` over an ephemeral, non-derived
 # keypair — to this crate's integration tests and to `shekyl-p-fetch`'s

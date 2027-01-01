@@ -200,6 +200,7 @@ async fn bring_up(
             disk_writes: DiskWrites::Deferred,
             exit_observer: None,
             handshake: shekyl_tor_control_client::control::HandshakeWait::Bounded,
+            listener: shekyl_tor_control_client::control::ServingListener::none(),
         }),
         // No `SETEVENTS` is ever issued here, so the sink receives nothing;
         // `unsubscribed()` is the crate's named form of that fact, and it

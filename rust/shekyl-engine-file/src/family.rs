@@ -76,14 +76,11 @@ use shekyl_os_account::private_file::{keep_private, KeepError, Kept};
 use shekyl_os_account::private_file::{CREATING_SUFFIX, REPLACING_SUFFIX};
 
 use crate::error::WalletFileError;
-use crate::paths::{
-    CURVE_TREE_STORE_SUFFIX, KEYS_FILE_SUFFIX, MULTISIG_STATE_SUFFIX, PENDING_POST_SUFFIX,
-    PSCAN_STATE_SUFFIX, P_STORE_SUFFIX, STAKING_OUTCOMES_SUFFIX, TX_KEYS_SUFFIX,
-};
+use crate::paths::{CompanionShape, COMPANIONS};
 
 /// One of the files a wallet is made of, by what it holds. A staged sibling
 /// (`<file>.new`, `<file>.creating`) is its file's kind: it holds the same
-/// bytes.
+/// bytes. Each kind is one [`CompanionShape::File`] row of [`COMPANIONS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FamilyFile {
     /// The wallet file itself: the sealed ledger.
@@ -107,19 +104,6 @@ pub enum FamilyFile {
 }
 
 impl FamilyFile {
-    /// Every kind, with the suffix that follows the wallet file's name.
-    const SUFFIXES: [(Self, &'static str); 9] = [
-        (Self::Wallet, ""),
-        (Self::Keys, KEYS_FILE_SUFFIX),
-        (Self::CurveTree, CURVE_TREE_STORE_SUFFIX),
-        (Self::PStore, P_STORE_SUFFIX),
-        (Self::PScan, PSCAN_STATE_SUFFIX),
-        (Self::Pending, PENDING_POST_SUFFIX),
-        (Self::Outcomes, STAKING_OUTCOMES_SUFFIX),
-        (Self::Multisig, MULTISIG_STATE_SUFFIX),
-        (Self::TxKeys, TX_KEYS_SUFFIX),
-    ];
-
     /// The kind's one-word name, for a log line and a wire's `data.file`:
     /// the file's suffix without its dot, and `wallet` for the wallet file.
     #[must_use]
@@ -136,19 +120,6 @@ impl FamilyFile {
             Self::TxKeys => "txkeys",
         }
     }
-
-    /// The kind of the file whose name is the wallet file's name followed
-    /// by `rest`, or `None` for a name this crate does not derive.
-    fn of_suffix(rest: &[u8]) -> Option<Self> {
-        let live = [REPLACING_SUFFIX, CREATING_SUFFIX]
-            .iter()
-            .find_map(|staged| rest.strip_suffix(staged.as_bytes()))
-            .unwrap_or(rest);
-        Self::SUFFIXES
-            .iter()
-            .find(|(_, suffix)| suffix.as_bytes() == live)
-            .map(|(kind, _)| *kind)
-    }
 }
 
 impl std::fmt::Display for FamilyFile {
@@ -161,9 +132,42 @@ impl std::fmt::Display for FamilyFile {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Member {
     /// One of the wallet's own files.
-    Known(FamilyFile),
+    File(FamilyFile),
+    /// The wallet's directory (its Tor data directory). The sweep does not
+    /// tighten a directory here: the staking engine refuses one another
+    /// account can write, and tightening it first would hide that.
+    Directory,
     /// Another file under the wallet's name. The wallet never reads it.
     Beside,
+}
+
+/// The companion whose suffix is `suffix`, if it is one of the wallet's names.
+fn shape_of(suffix: &[u8]) -> Option<CompanionShape> {
+    COMPANIONS
+        .iter()
+        .find(|companion| companion.suffix.as_bytes() == suffix)
+        .map(|companion| companion.shape)
+}
+
+/// What `rest` (the bytes of a name after the wallet file's name) is.
+///
+/// A staged sibling (`.new`, `.creating`) is its file's kind. A directory
+/// is not staged, so those endings never turn another name into the
+/// directory.
+fn classify(rest: &[u8]) -> Member {
+    if let Some(shape) = shape_of(rest) {
+        return match shape {
+            CompanionShape::File(file) => Member::File(file),
+            CompanionShape::Directory => Member::Directory,
+        };
+    }
+    let staged = [REPLACING_SUFFIX, CREATING_SUFFIX]
+        .iter()
+        .find_map(|ending| rest.strip_suffix(ending.as_bytes()));
+    if let Some(CompanionShape::File(file)) = staged.and_then(shape_of) {
+        return Member::File(file);
+    }
+    Member::Beside
 }
 
 /// Whether `name` belongs to the wallet whose file is named `base_name`,
@@ -175,7 +179,7 @@ fn member(base_name: &OsStr, name: &OsStr) -> Option<Member> {
     if !(rest.is_empty() || rest.starts_with(b".")) {
         return None;
     }
-    Some(FamilyFile::of_suffix(rest).map_or(Member::Beside, Member::Known))
+    Some(classify(rest))
 }
 
 /// Say that a file other accounts could read was tightened. Tightening
@@ -251,14 +255,21 @@ pub(crate) fn keep_family_private(base: &Path) -> Result<(), WalletFileError> {
         let Some(member) = member(base_name, &entry.file_name()) else {
             continue;
         };
-        // The entry's own type, a link's included: a directory keeps its
-        // own rule (the module's text).
-        if entry.file_type()?.is_dir() {
+        let file_type = entry.file_type()?;
+        // A directory keeps its own rule, the Tor directory included.
+        // Tightening it here would hide a loose one from the staking
+        // engine's check.
+        if file_type.is_dir() {
             continue;
         }
-        let kind = match member {
-            Member::Known(file) => file.name(),
-            Member::Beside => "beside",
+        let (kind, known) = match member {
+            Member::File(file) => (file.name(), Some(file)),
+            // The directory's name, and not a directory. A link is left
+            // and never followed. A plain file at the name is a file under
+            // the wallet's name: the wallet does not read it as one of its
+            // files, so it is tightened the way a file beside it is.
+            Member::Directory if !file_type.is_file() => continue,
+            Member::Directory | Member::Beside => ("beside", None),
         };
         match keep_private(&entry.path()) {
             Ok(Kept::AlreadyPrivate | Kept::FolderProtected) => {}
@@ -266,9 +277,9 @@ pub(crate) fn keep_family_private(base: &Path) -> Result<(), WalletFileError> {
             Ok(Kept::ModeNotTaken { .. }) => not_taken += 1,
             // A staged file its writer removed since the listing.
             Err(KeepError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(cause) => match member {
-                Member::Known(file) => return Err(WalletFileError::NotPrivate { file, cause }),
-                Member::Beside => tracing::warn!(
+            Err(cause) => match known {
+                Some(file) => return Err(WalletFileError::NotPrivate { file, cause }),
+                None => tracing::warn!(
                     file = kind,
                     cause = %cause,
                     "a file beside the wallet, under its name, can be read by other \
@@ -297,37 +308,53 @@ mod tests {
         member(OsStr::new(base), OsStr::new(name))
     }
 
+    /// Every file the list derives is its own kind, and the Tor directory's
+    /// name is the wallet's directory.
     #[test]
     fn every_derived_path_is_a_known_member() {
         let base = Path::new("primary.wallet");
-        let derived = [
-            (crate::paths::state_path_from(base), FamilyFile::Wallet),
-            (crate::paths::keys_path_from(base), FamilyFile::Keys),
-            (
-                crate::paths::curve_tree_store_path_from(base),
-                FamilyFile::CurveTree,
-            ),
-            (crate::paths::p_store_path_from(base), FamilyFile::PStore),
-            (crate::paths::pscan_state_path_from(base), FamilyFile::PScan),
-            (
-                crate::paths::pending_post_path_from(base),
-                FamilyFile::Pending,
-            ),
-            (
-                crate::paths::staking_outcomes_path_from(base),
-                FamilyFile::Outcomes,
-            ),
-            (
-                crate::paths::multisig_state_path_from(base),
-                FamilyFile::Multisig,
-            ),
-            (crate::paths::txkeys_path_from(base), FamilyFile::TxKeys),
-        ];
-        assert_eq!(derived.len(), FamilyFile::SUFFIXES.len());
-        for (path, file) in derived {
+        for companion in COMPANIONS {
+            let path = companion.path(base);
+            let expected = match companion.shape {
+                CompanionShape::File(file) => Member::File(file),
+                CompanionShape::Directory => Member::Directory,
+            };
             assert_eq!(
                 member(base.as_os_str(), path.as_os_str()),
-                Some(Member::Known(file)),
+                Some(expected),
+                "{companion:?}"
+            );
+        }
+    }
+
+    /// Every kind is in the list. `next` is exhaustive, so a new kind does not
+    /// compile until it is placed in the walk. Red edit: drop a kind's entry
+    /// from `COMPANIONS`.
+    #[test]
+    fn every_kind_is_a_listed_companion() {
+        fn next(file: Option<FamilyFile>) -> Option<FamilyFile> {
+            match file {
+                None => Some(FamilyFile::Wallet),
+                Some(FamilyFile::Wallet) => Some(FamilyFile::Keys),
+                Some(FamilyFile::Keys) => Some(FamilyFile::CurveTree),
+                Some(FamilyFile::CurveTree) => Some(FamilyFile::PStore),
+                Some(FamilyFile::PStore) => Some(FamilyFile::PScan),
+                Some(FamilyFile::PScan) => Some(FamilyFile::Pending),
+                Some(FamilyFile::Pending) => Some(FamilyFile::Outcomes),
+                Some(FamilyFile::Outcomes) => Some(FamilyFile::Multisig),
+                Some(FamilyFile::Multisig) => Some(FamilyFile::TxKeys),
+                Some(FamilyFile::TxKeys) => None,
+            }
+        }
+        let kinds: Vec<_> = std::iter::successors(next(None), |file| next(Some(*file))).collect();
+        assert!(!kinds.is_empty());
+        for file in &kinds {
+            assert_eq!(
+                COMPANIONS
+                    .iter()
+                    .filter(|c| c.shape == CompanionShape::File(*file))
+                    .count(),
+                1,
                 "{file}"
             );
         }
@@ -344,10 +371,27 @@ mod tests {
         ] {
             assert_eq!(
                 kind("primary.wallet", name),
-                Some(Member::Known(file)),
+                Some(Member::File(file)),
                 "{name}"
             );
         }
+    }
+
+    /// `.tor.creating` is not the Tor directory: a directory is not staged.
+    #[test]
+    fn a_staged_ending_does_not_make_the_directory() {
+        assert_eq!(
+            kind("primary.wallet", "primary.wallet.tor"),
+            Some(Member::Directory)
+        );
+        assert_eq!(
+            kind("primary.wallet", "primary.wallet.tor.creating"),
+            Some(Member::Beside)
+        );
+        assert_eq!(
+            kind("primary.wallet", "primary.wallet.tor.new"),
+            Some(Member::Beside)
+        );
     }
 
     #[test]
@@ -377,13 +421,17 @@ mod tests {
 
     #[test]
     fn every_kind_has_its_own_name() {
-        let mut names: Vec<_> = FamilyFile::SUFFIXES
+        let mut names: Vec<_> = COMPANIONS
             .iter()
-            .map(|(file, _)| file.name())
+            .filter_map(|c| match c.shape {
+                CompanionShape::File(file) => Some(file.name()),
+                CompanionShape::Directory => None,
+            })
             .collect();
+        let listed = names.len();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), FamilyFile::SUFFIXES.len());
+        assert_eq!(names.len(), listed);
     }
 
     #[cfg(unix)]
@@ -439,6 +487,41 @@ mod tests {
             }
             assert_eq!(mode(&tor), 0o775, "the Tor directory keeps its own rule");
             assert_eq!(mode(&other), 0o664, "another wallet's file is not touched");
+        }
+
+        /// A link at the Tor directory's name is left, and what it names is
+        /// not changed. The sweep does not follow it and does not refuse the
+        /// open: that name is the directory's, and a directory is not tightened
+        /// here.
+        #[test]
+        fn a_link_at_the_tor_directorys_name_is_left() {
+            let dir = tempfile::tempdir().expect("a folder");
+            let base = dir.path().join("primary.wallet");
+            let elsewhere = dir.path().join("somebody-elses");
+            std::fs::create_dir(&elsewhere).expect("mkdir");
+            std::fs::write(elsewhere.join("kept"), b"x").expect("write");
+            loose(&elsewhere.join("kept"), 0o644);
+            std::os::unix::fs::symlink(&elsewhere, dir.path().join("primary.wallet.tor"))
+                .expect("a link");
+
+            keep_family_private(&base).expect("the directory's name does not refuse");
+
+            assert_eq!(mode(&elsewhere.join("kept")), 0o644);
+        }
+
+        /// A plain file sitting on the Tor directory's name is a file under
+        /// the wallet's name, so it is made this account's alone.
+        #[test]
+        fn a_file_at_the_tor_directorys_name_is_tightened() {
+            let dir = tempfile::tempdir().expect("a folder");
+            let base = dir.path().join("primary.wallet");
+            let file = dir.path().join("primary.wallet.tor");
+            std::fs::write(&file, b"x").expect("write");
+            loose(&file, 0o664);
+
+            keep_family_private(&base).expect("the sweep");
+
+            assert_eq!(mode(&file), 0o600);
         }
 
         #[test]
