@@ -23,7 +23,7 @@ use tokio::io::AsyncWrite;
 use super::invariant::Requester;
 use super::{
     filler, good_get_shard_0, render_ok, request_head, resolve, write_response, Resolved,
-    StallBound, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
+    OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
 };
 use crate::countersign::{PassSigner, TestReceiptKeySigner};
 use crate::provider::{HeldShardSource, ProviderError, ShardProvider, StoreShardProvider};
@@ -115,7 +115,7 @@ async fn serve<W: AsyncWrite + Unpin>(
         matches!(resolved, Resolved::Held(_)),
         "a valid request for a held shard"
     );
-    let outcome = write_response(sink, resolved, signer, &writer, StallBound::Ruled)
+    let outcome = write_response(sink, resolved, signer, &writer)
         .await
         .map(|_| ());
     (source, counters, outcome)

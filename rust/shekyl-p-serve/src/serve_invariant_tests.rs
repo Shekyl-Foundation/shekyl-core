@@ -62,8 +62,8 @@ use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use super::send_buffer::SEND_BUFFER_BYTES;
 use super::{
     fetch, filler, good_get_shard_0, head_of, render_ok, request_head, resolve, write_response,
-    Resolved, ServeTarget, StallBound, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
-    WRITE_STALL_TIMEOUT, WRITE_TIMEOUT,
+    Resolved, ServeTarget, OWN_HEIGHT, PAUSE_LIMIT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
+    WRITE_TIMEOUT,
 };
 use crate::countersign::{PassKey, PassSigner, SignRefused, TestReceiptKeySigner};
 use crate::provider::{ProviderError, ShardBody, ShardProvider};
@@ -267,7 +267,6 @@ async fn serve_to_a_requester_that_accepts(
         resolved,
         Arc::clone(&signer) as Arc<dyn PassSigner>,
         &writer,
-        StallBound::Ruled,
     )
     .await;
     assert!(outcome.is_err(), "the refused write ends the response");
@@ -476,7 +475,7 @@ async fn serve_a_shard_to_a_requester_that_reads(
 
     // The response is over when the serve loop drops the body it was
     // streaming: a definite event. Bounded well under the endpoint's own
-    // stall timeout, so a serve that hangs fails here and says so.
+    // pause limit, so a serve that hangs fails here and says so.
     tokio::time::timeout(Duration::from_secs(10), async {
         while provider.bodies_open() > 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -543,24 +542,29 @@ async fn a_requester_that_reads_half_and_closes_costs_about_half_and_no_signatur
 }
 
 /// A requester that reads at the slowest pace the endpoint serves is seen to
-/// be reading inside one stall bound, so the stall clock never runs out on
+/// be reading inside one pause limit, so the pause clock never runs out on
 /// it. No clock here: what is checked is that the persona's next write goes
-/// through once the requester has taken what that pace takes in the bound.
+/// through once the requester has taken what that pace takes in the limit.
 /// The requester's receive buffer stays at a fixed size. Left to grow,
 /// as a reader that takes a great deal at once makes it, that buffer opens
 /// its window only after a share of its own size has been read, which this
 /// end neither sees nor sets.
 ///
-/// Red edit: make the listener's `install_send_buffer` return `Ok(())`
-/// without applying, which leaves the send buffer to the kernel. Linux then
-/// accepts most of the shard at once and reports no room until a large share
-/// of that has drained (`SERVE_TARGET_SOCKET.md` §5.2). The edit is red on
-/// Linux only: Windows gives a socket 64 KiB to begin with, and reports room
-/// as soon as any of it drains.
+/// No red edit reaches it since `SH-15`. Under the 30 s stall bound the
+/// edit was to make the listener's `install_send_buffer` return `Ok(())`
+/// without applying, leaving the send buffer to the kernel: Linux then
+/// accepted most of the shard at once and reported no room until more had
+/// drained than the slowest pace reads in 30 s (`SERVE_TARGET_SOCKET.md`
+/// §5.2). In the pause limit that pace reads 600,000 bytes, and the
+/// kernel's own buffer reports room well inside that, so the same edit
+/// passes (run 2027-01-01). What holds the buffer's size now is the
+/// assertion beside `SEND_BUFFER_BYTES` and the test that reads it back
+/// from an accepted socket
+/// (`listen.rs`, `an_accepted_unix_connection_reports_the_ruled_send_buffer`).
 #[tokio::test]
-async fn a_requester_at_the_slowest_pace_is_seen_to_read_inside_the_stall_bound() {
+async fn a_requester_at_the_slowest_pace_is_seen_to_read_inside_the_pause_limit() {
     let pace = SHARD_LENGTH.to_raw() / WRITE_TIMEOUT.as_secs();
-    let in_one_bound = pace * WRITE_STALL_TIMEOUT.as_secs();
+    let in_one_bound = pace * PAUSE_LIMIT.as_secs();
     let provider = CountingProvider::new(filler(full_body_bytes(), 0x66));
     let ep = crate::test_support::bind(
         Arc::clone(&provider) as Arc<dyn ShardProvider>,

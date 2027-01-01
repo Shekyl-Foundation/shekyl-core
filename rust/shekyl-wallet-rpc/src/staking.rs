@@ -191,7 +191,8 @@ pub(crate) fn serving_cuts_wire(status: Option<ServingStatus>) -> Option<Serving
     status
         .and_then(|status| status.cuts)
         .map(|cuts| ServingCutsView {
-            stall: cuts.stall,
+            pause: cuts.pause,
+            slow: cuts.slow,
             overrun: cuts.whole_response,
         })
 }
@@ -447,7 +448,8 @@ mod tests {
             posture: Some(ServingPosture::Market),
             priority_not_lowered: 0,
             cuts: Some(ServingCuts {
-                stall: 4,
+                pause: 4,
+                slow: 3,
                 whole_response: 1,
             }),
         });
@@ -456,7 +458,7 @@ mod tests {
             serde_json::to_value(staking_info_detail_result(&view, up)).expect("encodes");
         assert_eq!(
             detailed["serving_cuts"],
-            json!({ "stall": 4, "overrun": 1 })
+            json!({ "pause": 4, "slow": 3, "overrun": 1 })
         );
         assert_eq!(
             detailed["posture"], "market",
@@ -489,7 +491,8 @@ mod tests {
             posture: Some(ServingPosture::Market),
             priority_not_lowered: 0,
             cuts: Some(ServingCuts {
-                stall: 0,
+                pause: 0,
+                slow: 0,
                 whole_response: 0,
             }),
         });
@@ -497,7 +500,7 @@ mod tests {
             serde_json::to_value(staking_info_detail_result(&view, idle)).expect("encodes");
         assert_eq!(
             detailed["serving_cuts"],
-            json!({ "stall": 0, "overrun": 0 }),
+            json!({ "pause": 0, "slow": 0, "overrun": 0 }),
             "zero is a reading"
         );
     }

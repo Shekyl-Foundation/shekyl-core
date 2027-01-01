@@ -106,14 +106,15 @@
 //! # No request logging, at any level
 //!
 //! Not the path, not the peer, not the timing. The only observables are
-//! nine aggregate monotone counters with no per-request structure:
+//! ten aggregate monotone counters with no per-request structure:
 //! [`ServeCounterReader::served_count`], [`ServeCounterReader::refused_count`],
 //! [`ServeCounterReader::not_held_count`],
 //! [`ServeCounterReader::lookup_failure_count`],
 //! [`ServeCounterReader::sign_failure_count`],
 //! [`ServeCounterReader::late_sign_failure_count`],
 //! [`ServeCounterReader::accept_error_count`],
-//! [`ServeCounterReader::stall_cut_count`],
+//! [`ServeCounterReader::pause_cut_count`],
+//! [`ServeCounterReader::slow_cut_count`],
 //! [`ServeCounterReader::whole_response_cut_count`]. The fault report above
 //! is not one: it goes to the store's owner in this process, names the
 //! opened shard and nothing of the request, and is not logged.
@@ -200,57 +201,128 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// backstop against a peer that trickles forever, not a latency budget.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(600);
 
-/// How long one write may find the socket with no room.
+/// How long a response may go with the socket accepting none of it: `P`
+/// (`SERVE_TARGET_SOCKET.md` §5.5, `SH-15`, RULED: Rick, 2026-12-28).
 ///
 /// [`WRITE_TIMEOUT`] alone would let a peer that simply stops reading hold
 /// its in-flight slot for that whole bound: [`MAX_INFLIGHT`] such
 /// connections deny every witness the persona is bonded to answer, renewed
-/// indefinitely for nothing. A peer that stalls blocks the next chunk
-/// write, so this — not the total — is what a silent connection costs.
+/// indefinitely for nothing. A peer that stops reading blocks the next
+/// write, so this, or the pace line when it comes first, is what a silent
+/// connection costs.
 ///
 /// The clock runs only while [`write_bounded`] waits on a socket that
-/// accepted nothing. Bytes accepted start it over, so a peer that keeps
-/// draining is served until [`WRITE_TIMEOUT`]. A poll that finds the
+/// accepted nothing. Bytes accepted start it over. A poll that finds the
 /// socket writable writes, however late it is: the serving runtime runs
-/// below the daemon (`SH-3`), and that lateness is not a stall.
+/// below the daemon (`SH-3`), and that lateness is not a pause.
 ///
-/// The clock can only see what the kernel reports, so it measures the peer
-/// only while the send buffer is small: see [`send_buffer::SEND_BUFFER_BYTES`].
-const WRITE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// It is derived, not picked: the longest pause of a whole fetch through
+/// Tor that `BA-T65` measured, 81.57 s, and a margin of about half as long
+/// again, because that pause is one event seen by two of 52 fetches and the
+/// tail beyond it is not measured. An Assumption: its probe is the alpha.14
+/// testnet's cut counters ([`ServeCounterReader::pause_cut_count`]). The
+/// fetch client's own bound on a gap in the body is this figure
+/// (`shekyl-p-fetch`'s `Timeouts::body_stall`), so neither end cuts a pause
+/// the other allows.
+pub const PAUSE_LIMIT: Duration = Duration::from_secs(120);
 
-/// Whether a write that finds no room is bounded by [`WRITE_STALL_TIMEOUT`].
+/// The pace line's start allowance: `A` (`SERVE_TARGET_SOCKET.md` §5.5,
+/// `SH-15`, RULED: Rick, 2026-12-28).
 ///
-/// [`Self::Ruled`] is that bound. [`Self::Off`] leaves the write to
-/// [`WRITE_TIMEOUT`] alone, so the serve-pace probe can record a pause the
-/// ruled bound would cut (`SERVE_TARGET_SOCKET.md` §5.5, `BA-T65`).
+/// The line asks nothing of a response for this long after its first
+/// write, then rises to the whole shard at [`WRITE_TIMEOUT`]. It is at
+/// least [`PAUSE_LIMIT`], so a fetch with one pause of at most that length
+/// in its first seconds stays ahead of the line if it would be whole by
+/// [`WRITE_TIMEOUT`], the pause included.
+const START_ALLOWANCE: Duration = Duration::from_secs(120);
+
+const _: () = assert!(
+    START_ALLOWANCE.as_secs() >= PAUSE_LIMIT.as_secs(),
+    "the start allowance covers one pause of the pause limit's length"
+);
+const _: () = assert!(
+    START_ALLOWANCE.as_secs() < WRITE_TIMEOUT.as_secs(),
+    "the pace line rises before the whole-response bound"
+);
+
+/// One response's progress against the pace line and the pause limit.
 ///
-/// This type is public only in a test or `bench-internals` build. The
-/// shipped server's stall rule is private and has no `Off`. The accept
-/// loop passes [`Self::Ruled`]. Only [`serve_accepted`] takes a
-/// caller-chosen value, and that function exists in the same builds as
-/// `Off` (rule 125: a feature does not add a variant to a public enum
-/// that also exists without it).
-#[cfg(any(test, feature = "bench-internals"))]
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StallBound {
-    /// One write may find no room for [`WRITE_STALL_TIMEOUT`].
-    Ruled,
-    /// No per-write bound. [`WRITE_TIMEOUT`] alone.
-    Off,
+/// Both read the bytes the socket has accepted for this response, counted
+/// from its first write. The line: at `t` seconds after that write, at
+/// least `S × (t − A) / (W − A)` bytes accepted, where `S` is
+/// [`SHARD_LENGTH`](shekyl_types::SHARD_LENGTH), `A` is
+/// [`START_ALLOWANCE`] and `W` is [`WRITE_TIMEOUT`]. A response that falls
+/// behind it ends. The line never ends a response at `W` or after it: that
+/// is the whole-response bound's.
+#[derive(Debug, Default)]
+struct Pace {
+    /// When the response's first write was tried. `None` until then.
+    first_write: Option<tokio::time::Instant>,
+    /// Bytes the socket has accepted for this response.
+    accepted: u64,
 }
 
-/// The shipped stall rule.
-///
-/// One write that finds no room waits at most [`WRITE_STALL_TIMEOUT`].
-/// The accept loop is the only caller, and it passes [`Self::Ruled`].
-/// A test or `bench-internals` build replaces this type with a public one
-/// that also has `Off`.
-#[cfg(not(any(test, feature = "bench-internals")))]
+impl Pace {
+    /// When the pace line reaches the bytes accepted so far: the last
+    /// instant this response is not behind it. `None` when that is at the
+    /// whole-response bound or after it.
+    fn line_reaches(&self, first_write: tokio::time::Instant) -> Option<tokio::time::Instant> {
+        let rise = u128::from(WRITE_TIMEOUT.as_secs() - START_ALLOWANCE.as_secs());
+        let shard = u128::from(shekyl_types::SHARD_LENGTH.to_raw());
+        // Nanoseconds, so the cut is exact to the byte; `accepted` is at
+        // most a response's length, far inside `u128`.
+        let after_allowance = u128::from(self.accepted)
+            .saturating_mul(rise)
+            .saturating_mul(1_000_000_000)
+            / shard;
+        let at = u128::from(START_ALLOWANCE.as_secs())
+            .saturating_mul(1_000_000_000)
+            .saturating_add(after_allowance);
+        if at >= WRITE_TIMEOUT.as_nanos() {
+            return None;
+        }
+        let at = u64::try_from(at).ok()?;
+        Some(first_write + Duration::from_nanos(at))
+    }
+
+    /// Count bytes the socket accepted.
+    fn accept(&mut self, bytes: usize) {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        self.accepted = self.accepted.saturating_add(bytes);
+    }
+}
+
+/// Which of the two rules ended a response (`SERVE_TARGET_SOCKET.md`
+/// §5.5). Carried as the [`io::ErrorKind::TimedOut`] error's payload from
+/// [`write_bounded`], where it is decided and counted, to
+/// [`ConnectionDone`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StallBound {
-    /// One write may find no room for [`WRITE_STALL_TIMEOUT`].
-    Ruled,
+enum Cut {
+    /// [`PAUSE_LIMIT`] with the socket accepting nothing.
+    Pause,
+    /// Behind the pace line.
+    Slow,
+}
+
+impl std::fmt::Display for Cut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Pause => "response write paused past the pause limit",
+            Self::Slow => "response fell behind the pace line",
+        })
+    }
+}
+
+impl std::error::Error for Cut {}
+
+impl Cut {
+    /// The rule that ended `err`, when one did.
+    fn of(err: &io::Error) -> Option<Self> {
+        if err.kind() != io::ErrorKind::TimedOut {
+            return None;
+        }
+        err.get_ref()?.downcast_ref::<Self>().copied()
+    }
 }
 
 /// Internal read/write granularity for the shard body.
@@ -472,8 +544,8 @@ impl PServeEndpoint {
                 };
                 // The effective send buffer, before the first write
                 // (§5.2). A socket that will not report it is not
-                // served: the stall rule's reading of room rests on
-                // that size. Counted as an accept error — unless the
+                // served: the pause limit's and the pace line's reading of
+                // bytes accepted rests on that size. Counted as an accept error — unless the
                 // peer had already gone, which is a requester dropping
                 // its connection, not the listener failing.
                 match L::install_send_buffer(&stream) {
@@ -495,22 +567,15 @@ impl PServeEndpoint {
                     // must produce no log line and no differing response,
                     // or the failure itself becomes an observable. `.ok()`
                     // rather than `let _ =` so the discard is explicit.
-                    handle_connection(
-                        stream,
-                        provider,
-                        signer,
-                        probes,
-                        &connection_writer,
-                        StallBound::Ruled,
-                    )
-                    .await
-                    .discard();
+                    handle_connection(stream, provider, signer, probes, &connection_writer)
+                        .await
+                        .discard();
                     // Held for the whole connection, so the slot reopens
                     // only once the shard has finished sending. What bounds
-                    // that hold against a hostile peer is
-                    // WRITE_STALL_TIMEOUT, not WRITE_TIMEOUT: a connection
-                    // that stops making progress costs the cap 30 s, not
-                    // ten minutes.
+                    // that hold against a hostile peer is the pause limit
+                    // and the pace line, not WRITE_TIMEOUT: a connection
+                    // that stops making progress costs the cap at most
+                    // PAUSE_LIMIT, not ten minutes.
                     drop(permit);
                 });
             }
@@ -525,7 +590,7 @@ impl PServeEndpoint {
     /// The read side of the counters, detached from this endpoint.
     ///
     /// Clone it to sample the totals from a task that does not hold the
-    /// endpoint; the nine `*_count` getters below are the same reads, for a
+    /// endpoint; the ten `*_count` getters below are the same reads, for a
     /// caller that does.
     #[must_use]
     pub fn counters(&self) -> &ServeCounterReader {
@@ -584,10 +649,16 @@ impl PServeEndpoint {
         self.counters.accept_error_count()
     }
 
-    /// See [`ServeCounterReader::stall_cut_count`].
+    /// See [`ServeCounterReader::pause_cut_count`].
     #[must_use]
-    pub fn stall_cut_count(&self) -> u64 {
-        self.counters.stall_cut_count()
+    pub fn pause_cut_count(&self) -> u64 {
+        self.counters.pause_cut_count()
+    }
+
+    /// See [`ServeCounterReader::slow_cut_count`].
+    #[must_use]
+    pub fn slow_cut_count(&self) -> u64 {
+        self.counters.slow_cut_count()
     }
 
     /// See [`ServeCounterReader::whole_response_cut_count`].
@@ -670,7 +741,6 @@ async fn handle_connection<S>(
     signer: Arc<dyn PassSigner>,
     probes: Option<Probes>,
     counters: &ServeCounterWriter,
-    stall: StallBound,
 ) -> ConnectionDone
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -709,16 +779,17 @@ where
 
     // The two arms drain differently. A whole-response cut has already
     // dropped the write, so the connection returns the bound's error and
-    // skips the drain. A write that returned — a stall cut included — is
-    // drained, then propagated.
-    let written =
-        match write_whole_response_bounded(&mut stream, resolved, signer, counters, stall).await {
-            ResponseBound::WholeResponseCut(_) => return ConnectionDone::WholeResponseCut,
-            ResponseBound::Returned(written) => written,
-        };
+    // skips the drain. A write that returned — a pause or slow cut
+    // included — is drained, then propagated.
+    let written = match write_whole_response_bounded(&mut stream, resolved, signer, counters).await
+    {
+        ResponseBound::WholeResponseCut => return ConnectionDone::WholeResponseCut,
+        ResponseBound::Returned(written) => written,
+    };
     // Close cleanly whether or not the response completed: the drain is
     // what keeps a half-read request from turning the bytes already queued
-    // into an RST. A stall cut is a returned write, so it drains too.
+    // into an RST. A pause or slow cut is a returned write, so it drains
+    // too.
     close_gracefully(&mut stream).await;
     ConnectionDone::from_write(status, written)
 }
@@ -745,8 +816,11 @@ pub enum ConnectionDone {
     NoHead(HeadMiss),
     /// [`WRITE_TIMEOUT`] elapsed. Already counted. Not drained.
     WholeResponseCut,
-    /// One write found no room for [`WRITE_STALL_TIMEOUT`]. Counted, then drained.
-    StallCut,
+    /// The socket accepted nothing for [`PAUSE_LIMIT`]. Counted, then
+    /// drained.
+    PauseCut,
+    /// The response fell behind the pace line. Counted, then drained.
+    SlowCut,
     /// A write failed. Drained.
     WriteFailed(io::ErrorKind),
     /// A complete response was written and drained.
@@ -809,8 +883,9 @@ pub enum CompletedResponse {
 }
 
 /// Which complete body [`write_response`] produced. Errors stay `io::Error`:
-/// a stall is [`io::ErrorKind::TimedOut`], and that kind is the stall's alone
-/// on this path (`write` is not given `SO_SNDTIMEO`).
+/// a pause or slow cut is [`io::ErrorKind::TimedOut`] carrying its [`Cut`],
+/// and that kind is the cuts' alone on this path (`write` is not given
+/// `SO_SNDTIMEO`).
 enum WroteBody {
     /// The bare 400, 404 or 503.
     Status,
@@ -827,7 +902,8 @@ impl ConnectionDone {
         match self {
             Self::NoHead(_)
             | Self::WholeResponseCut
-            | Self::StallCut
+            | Self::PauseCut
+            | Self::SlowCut
             | Self::WriteFailed(_)
             | Self::Completed(_)
             | Self::Probe => {}
@@ -836,8 +912,11 @@ impl ConnectionDone {
 
     fn from_write(status: CompletedResponse, written: io::Result<WroteBody>) -> Self {
         match written {
-            Err(err) if err.kind() == io::ErrorKind::TimedOut => Self::StallCut,
-            Err(err) => Self::WriteFailed(err.kind()),
+            Err(err) => match Cut::of(&err) {
+                Some(Cut::Pause) => Self::PauseCut,
+                Some(Cut::Slow) => Self::SlowCut,
+                None => Self::WriteFailed(err.kind()),
+            },
             Ok(WroteBody::Served) => Self::Completed(CompletedResponse::Served),
             Ok(WroteBody::RefusalTrailer) => Self::Completed(CompletedResponse::LateRefusal),
             Ok(WroteBody::Status) => Self::Completed(status),
@@ -849,10 +928,9 @@ impl ConnectionDone {
 ///
 /// The serve-pace probe's socket holder (`SERVE_TARGET_SOCKET.md` §10 item 2).
 /// No reachability probe: the holder is not a persona dialling itself.
-/// `stall` is [`StallBound::Ruled`], the accept loop's rule, or
-/// [`StallBound::Off`], the pause measurement. This function and `Off`
-/// exist in the same builds: tests and `bench-internals`. The shipped
-/// server has neither.
+/// The response runs under the accept loop's rules: the pause limit, the
+/// pace line and the whole-response bound. Tests and `bench-internals`
+/// only; the shipped server has no such entry.
 #[cfg(any(test, feature = "bench-internals"))]
 #[doc(hidden)]
 pub async fn serve_accepted<S>(
@@ -860,64 +938,51 @@ pub async fn serve_accepted<S>(
     provider: Arc<dyn ShardProvider>,
     signer: Arc<dyn PassSigner>,
     counters: &ServeCounterReader,
-    stall: StallBound,
 ) -> ConnectionDone
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    handle_connection(stream, provider, signer, None, &counters.writer(), stall).await
+    handle_connection(stream, provider, signer, None, &counters.writer()).await
 }
 
 /// How [`write_whole_response_bounded`] left the response.
 ///
 /// The arms are exclusive. [`Self::WholeResponseCut`] drops the write and
-/// any stall clock still running. A write the stall rule has ended is
-/// [`Self::Returned`] before the whole-response bound elapses.
+/// any clock still running. A write the pause limit or the pace line has
+/// ended is [`Self::Returned`] before the whole-response bound elapses.
 #[must_use = "a whole-response cut skips the drain; a returned write does not"]
 enum ResponseBound {
-    /// [`write_response`] returned. A stall cut is an error here, already
-    /// counted by [`write_bounded`]. The caller drains, then propagates this.
+    /// [`write_response`] returned. A pause or slow cut is an error here,
+    /// already counted by [`write_bounded`]. The caller drains, then
+    /// propagates this.
     Returned(io::Result<WroteBody>),
     /// [`WRITE_TIMEOUT`] elapsed. Already counted in
     /// [`ServeCounterReader::whole_response_cut_count`]. The caller does
     /// not drain.
-    WholeResponseCut(
-        #[cfg_attr(
-            not(test),
-            allow(
-                dead_code,
-                reason = "serve_stall_tests reads the bound's error; the accept loop does not"
-            )
-        )]
-        io::Error,
-    ),
+    WholeResponseCut,
 }
 
 /// The response, under the whole-response bound ([`WRITE_TIMEOUT`]).
 ///
 /// [`ResponseBound::WholeResponseCut`] is that bound, counted where it is
-/// decided. [`ResponseBound::Returned`] is the write's own result, a stall
-/// cut included.
+/// decided. [`ResponseBound::Returned`] is the write's own result, a pause
+/// or slow cut included.
 async fn write_whole_response_bounded<S: AsyncWrite + Unpin>(
     stream: &mut S,
     resolved: Resolved,
     signer: Arc<dyn PassSigner>,
     counters: &ServeCounterWriter,
-    stall: StallBound,
 ) -> ResponseBound {
     match tokio::time::timeout(
         WRITE_TIMEOUT,
-        write_response(stream, resolved, signer, counters, stall),
+        write_response(stream, resolved, signer, counters),
     )
     .await
     {
         Ok(written) => ResponseBound::Returned(written),
         Err(_) => {
             counters.record_whole_response_cut();
-            ResponseBound::WholeResponseCut(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "response write",
-            ))
+            ResponseBound::WholeResponseCut
         }
     }
 }
@@ -1152,23 +1217,24 @@ async fn write_response<S: AsyncWrite + Unpin>(
     resolved: Resolved,
     signer: Arc<dyn PassSigner>,
     counters: &ServeCounterWriter,
-    stall: StallBound,
 ) -> io::Result<WroteBody> {
+    // One response, one pace: every write below counts against it.
+    let mut pace = Pace::default();
     let Held {
         mut body,
         shard_id,
         fields,
     } = match resolved {
         Resolved::Invalid => {
-            write_bounded(stream, render_bad_request().as_bytes(), counters, stall).await?;
+            write_bounded(stream, render_bad_request().as_bytes(), counters, &mut pace).await?;
             return Ok(WroteBody::Status);
         }
         Resolved::NotHeld => {
-            write_bounded(stream, render_not_found().as_bytes(), counters, stall).await?;
+            write_bounded(stream, render_not_found().as_bytes(), counters, &mut pace).await?;
             return Ok(WroteBody::Status);
         }
         Resolved::Unavailable => {
-            write_bounded(stream, render_unavailable().as_bytes(), counters, stall).await?;
+            write_bounded(stream, render_unavailable().as_bytes(), counters, &mut pace).await?;
             return Ok(WroteBody::Status);
         }
         Resolved::Held(held) => held,
@@ -1182,7 +1248,7 @@ async fn write_response<S: AsyncWrite + Unpin>(
     // the write count.)
     let (mut running, head) = response_head(body.len(), RECEIPT_ENVELOPE_LEN, fields.nonce())
         .ok_or_else(|| io::Error::other("response head"))?;
-    write_bounded(stream, &head, counters, stall).await?;
+    write_bounded(stream, &head, counters, &mut pace).await?;
     loop {
         // The store read is synchronous redb and the fold is a hash over
         // the chunk, so both cross to the blocking pool together: this
@@ -1199,7 +1265,7 @@ async fn write_response<S: AsyncWrite + Unpin>(
         body = returned;
         running = digest;
         match folded {
-            Folded::Bytes(bytes) => write_bounded(stream, &bytes, counters, stall).await?,
+            Folded::Bytes(bytes) => write_bounded(stream, &bytes, counters, &mut pace).await?,
             Folded::End => break,
             Folded::PastLength => {
                 // Do not write a byte the head did not declare, and sign
@@ -1233,12 +1299,12 @@ async fn write_response<S: AsyncWrite + Unpin>(
             stream,
             &[REFUSAL_TRAILER_BYTE; RECEIPT_ENVELOPE_LEN],
             counters,
-            stall,
+            &mut pace,
         )
         .await?;
         return Ok(WroteBody::RefusalTrailer);
     };
-    write_bounded(stream, &signature, counters, stall).await?;
+    write_bounded(stream, &signature, counters, &mut pace).await?;
     counters.record_served();
     Ok(WroteBody::Served)
 }
@@ -1417,53 +1483,52 @@ pub fn read_and_fold_in_memory(
     }
 }
 
-/// Write `bytes` to completion.
+/// Write `bytes` to completion, under the response's [`Pace`].
 ///
 /// Each attempt is one [`AsyncWriteExt::write`]: the bytes the socket will
-/// take. [`WRITE_STALL_TIMEOUT`] bounds that attempt, and bytes accepted
-/// start the bound over. See that constant for why the per-wait bound, not
-/// the total, is what a stalled peer costs.
+/// take. An attempt waits until the earlier of two instants: [`PAUSE_LIMIT`]
+/// after it began, and the moment the pace line reaches the bytes the
+/// response has had accepted. The first is a pause cut, the second a slow
+/// cut; when they fall together it is a pause cut. Bytes accepted start
+/// the pause over and move the line's instant later.
 ///
-/// [`tokio::time::timeout`] polls the write first, so a socket that has
-/// room completes even when the wait has already run out. A timeout around
+/// [`tokio::time::timeout_at`] polls the write first, so a socket that has
+/// room completes even when the instant has already passed: a late poll of
+/// a writable socket is neither cut. A timeout around
 /// [`AsyncWriteExt::write_all`] would stay pending until the whole slice
 /// was accepted and would charge that lateness to the peer.
 ///
-/// A stall is counted here, where it is decided
-/// ([`ServeCounterReader::stall_cut_count`]), so every response write is
-/// one the count sees: a write that does not go through this function is
-/// not bounded either.
-#[cfg_attr(
-    any(test, feature = "bench-internals"),
-    doc = "\n[`StallBound::Off`] drops the per-write bound for the pause measurement; the write is then bounded only by the caller's [`WRITE_TIMEOUT`]."
-)]
+/// A cut is counted here, where it is decided
+/// ([`ServeCounterReader::pause_cut_count`],
+/// [`ServeCounterReader::slow_cut_count`]), so every response write is one
+/// the counts see: a write that does not go through this function is not
+/// bounded either.
 async fn write_bounded<S: AsyncWrite + Unpin>(
     stream: &mut S,
     mut bytes: &[u8],
     counters: &ServeCounterWriter,
-    stall: StallBound,
+    pace: &mut Pace,
 ) -> io::Result<()> {
     while !bytes.is_empty() {
-        let written = match stall {
-            StallBound::Ruled => {
-                let Ok(written) =
-                    tokio::time::timeout(WRITE_STALL_TIMEOUT, stream.write(bytes)).await
-                else {
-                    counters.record_stall_cut();
-                    return Err(io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        "response write stalled",
-                    ));
-                };
-                written
+        let began = tokio::time::Instant::now();
+        let first_write = *pace.first_write.get_or_insert(began);
+        let pause_at = began + PAUSE_LIMIT;
+        let (deadline, cut) = match pace.line_reaches(first_write) {
+            Some(slow_at) if slow_at < pause_at => (slow_at, Cut::Slow),
+            _ => (pause_at, Cut::Pause),
+        };
+        let Ok(written) = tokio::time::timeout_at(deadline, stream.write(bytes)).await else {
+            match cut {
+                Cut::Pause => counters.record_pause_cut(),
+                Cut::Slow => counters.record_slow_cut(),
             }
-            #[cfg(any(test, feature = "bench-internals"))]
-            StallBound::Off => stream.write(bytes).await,
+            return Err(io::Error::new(io::ErrorKind::TimedOut, cut));
         };
         let accepted = written?;
         if accepted == 0 {
             return Err(io::Error::new(io::ErrorKind::WriteZero, "wrote nothing"));
         }
+        pace.accept(accepted);
         bytes = &bytes[accepted..];
     }
     Ok(())

@@ -1353,7 +1353,8 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | cooldown | quote | the wait before a released bond returns, from the start of the last epoch served | |
 | serving | stake | the persona's serving endpoint, which answers requesters for the shards it holds | |
 | cuts | serving | connections the serving endpoint ended because the requester read too slowly, a count since its host started (`REQUESTER_PROGRESS.md` §3.6) | |
-| stall | cuts | ended because the requester made no progress for 30 seconds | |
+| pause | cuts | ended because the requester read none of the response for the pause limit (`SERVE_TARGET_SOCKET.md` §5.5) | |
+| slow | cuts | ended because, after the start allowance, the requester fell behind the pace that finishes the response in time (§5.5) | |
 | overrun | cuts | ended because the response was not finished within 600 seconds | |
 | condition | alarm | one thing the wallet's alarm board watches, one keyword (IG-Q118) | |
 | arming | alarm | whether a condition is checked, one key: `armed` or `disarmed` (IG-Q117) | |
@@ -1454,7 +1455,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | unrecorded | cause | the store opens and holds no record for this send (IG-Q142) | |
 | unprovable | keys | the wallet's own sends whose key it cannot read, with `count`: the payments it cannot prove (IG-Q143) | |
 
-`serving`, `cuts`, `stall` and `overrun`, the rows `staking_info`'s `serving_cuts` walks under `stake` (`STAKING_SERVICE.md` STS-Q8): RULED 2026-12-25 (Rick). `serving` and `cuts` as proposed; `stall`'s meaning is stated by what the requester did, so the row holds once the requester-progress round is built (`REQUESTER_PROGRESS.md`); `overrun` names the second total.
+`serving`, `cuts`, `stall` and `overrun`, the rows `staking_info`'s `serving_cuts` walks under `stake` (`STAKING_SERVICE.md` STS-Q8): RULED 2026-12-25 (Rick). `serving` and `cuts` as proposed; `stall`'s meaning is stated by what the requester did, so the row holds once the requester-progress round is built (`REQUESTER_PROGRESS.md`); `overrun` names the second total. `pause` and `slow` replace `stall`, which is deleted with no alias: RULED 2026-12-28 (Rick, `SERVE_TARGET_SOCKET.md` §5.5, `SH-15`). The two meanings name the pause limit and the start allowance, not their figures, which stay in §5.5; `overrun` is unchanged.
 
 **Terms of §3, §11 and §14.2 that gain a parent:**
 

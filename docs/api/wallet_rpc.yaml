@@ -1162,7 +1162,13 @@ info:
   #
   # 0.69.0 (follows 0.68.0): -29002's data.file is one of keys, tx-keys;
   # wallet went with save_as (Rick, 2026-12-31). api_version stays 1.
-  version: 0.69.0
+  #
+  # 0.70.0 (follows 0.69.0): staking_info's serving_cuts loses stall and
+  # gains pause and slow. The serving endpoint's 30 s write-stall rule is
+  # gone; the pause limit and the pace line replace it
+  # (SERVE_TARGET_SOCKET.md §5.5, SH-15; Rick, 2026-12-28: stall deleted,
+  # no alias). overrun is unchanged. api_version stays 1.
+  version: 0.70.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -5030,21 +5036,30 @@ components:
     ServingCuts:
       type: object
       required:
-        - stall
+        - pause
+        - slow
         - overrun
       description: >
         Aggregate and monotone totals that name no peer, shard or time. A
-        connection is counted in one of the two only. They raise no alarm:
+        connection is counted in one of the three only. They raise no alarm:
         a requester that stops reading moves them as surely as a slow
         circuit does.
       properties:
-        stall:
+        pause:
           type: integer
           format: int64
           minimum: 0
           description: >
-            Connections ended because the requester made no progress for
-            30 seconds.
+            Connections ended because the requester read none of the
+            response for the pause limit.
+        slow:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >
+            Connections ended because, after the start allowance, the
+            requester fell behind the pace that finishes the response in
+            time.
         overrun:
           type: integer
           format: int64
