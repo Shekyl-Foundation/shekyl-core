@@ -310,13 +310,18 @@ configuration.
 - **For every caller.** This is the request layer's, under the
   one-machinery rule ([`ARCHIVAL_SERVE_CREDIT_SPEC.md`](ARCHIVAL_SERVE_CREDIT_SPEC.md) §5.1). A caller
   does not choose or see the credentials.
-- **Inside one read they do not change.** `SF-D6`'s stall retries repeat
-  the header and present the same pair; so does the retry after a 400,
-  which keeps the nonce.
+- **Inside one read the username does not change, and the password does
+  (AMENDED by `SF-D14`, Rick, 2027-01-01).** `SF-D6`'s stall retries
+  repeat the header, and the retry after a 400 keeps the nonce, so every
+  dial of a read presents the read's username. Each redial presents a new
+  password, and so takes a circuit of its own. Before the amendment a
+  retry presented the same pair and rode the same circuits.
 - **How it is held.** The credentials are a function of the read's nonce
-  (`RequestHeader::socks_credentials`, `shekyl-p-fetch`): the nonce in
-  hex as the username, and a fixed password. A new read has a new nonce
-  and so new credentials; a retried header has the same. The nonce is
+  and the dial's number (`RequestHeader::socks_credentials`,
+  `shekyl-p-fetch`): the nonce in hex as the username, and a password
+  that is `shekyl-fetch` on the first dial and `shekyl-fetch-1`,
+  `shekyl-fetch-2` on the redials. A new read has a new nonce and so a
+  new username; the caller counts dials and chooses neither field. The nonce is
   the username so that isolation does not depend on which of the two
   fields a given Tor compares.
 - **Where the credentials can be seen.** They go to the local Tor and no
@@ -1684,6 +1689,146 @@ distinction the mechanism deliberately ignores.
   *act* differently on an `R_k` mismatch than on a timeout (a
   mechanism-side distinction), rather than a log distinction. That
   reopens `SF-D10`'s "never a selection input" with it.
+
+### `SF-D14` — a read after the holder's Tor restarts — RULED 2027-01-01: (d)
+
+**The rule** (Rick, 2027-01-01). After a dial that failed, or a stall, the
+requester's Tor fetches the holder's descriptor again, then the requester
+redials with the read's username and a new password. No circuit is closed.
+
+- **Every redial presents a new password**, the retry after a 400 included
+  (`SF-D3`, amended). The username stays the read's nonce, so two reads
+  still never share a circuit; one read has at most one circuit a dial.
+- **What does not fetch.** The retry after a 400: the holder answered, so
+  the descriptor the dial used reached it. A stall because this node's own
+  Tor is down (`Stall::NoRoute`): that ends the need, and there is nothing
+  to fetch through.
+- **The fetch has its own time limit**, `DESCRIPTOR_FETCH_LIMIT` (60 s,
+  `shekyl-p-fetch`), and the redial goes ahead whatever the fetch
+  returns: a descriptor, none launched, a failure, or the limit. The
+  limit is counted once for each stall redial in a need's ceiling
+  (`NeedBudget::ceiling`) and in the challenge read's: `READ_CEILING` is
+  2,340 s, `READ_CEILING_BLOCKS` 20, against the filing margin's 30, and
+  the build still fails if it no longer fits.
+- **The cost to a slow holder is accepted.** A redial after a stall in the
+  body builds a new circuit and a new introduction, and under a flood
+  solves one more proof of work. A redial re-serves the whole response
+  today as well: neither the fetch client nor the serving endpoint has a
+  range request, so a stall retry repeats the header and the holder
+  serves the response again whichever circuit it arrives on.
+- **On an operator's own Tor** (`tor = operator`, reached by SOCKS alone)
+  the requester cannot ask for a fetch. It redials with a new password and
+  no fetch. Its limit: "after a holder's Tor dies, this node's reads of
+  that holder can fail until the old introduction points stop
+  acknowledging; at least 8 minutes measured, upper bound not known." It
+  applies to a crash only: a holder's Tor stopped cleanly was read at
+  once in the restart run below. The managed Tor does not have this limit.
+
+**Where the fetch is asked.** The scheduler's attempt loop
+(`shekyl-archival-fetch-sched`) asks it on a stall redial, through the
+fetch client (`PFetchClient::fetch_descriptor`), which a node with the
+managed Tor builds with that Tor's descriptor fetch
+(`PFetchClient::with_descriptor_fetch`). The managed Tor's supervisor
+sends `HSFETCH <onion>` on its own control connection and answers when
+that one fetch ends (`shekyl-tor-supervisor`, `Poster::fetch_descriptor`,
+built by the Tor lane):
+
+- `HSFETCH` with no `SERVER=` launches at most one fetch, from one
+  responsible directory (`fetch_v3_desc`, `hs_client.c:480-510`, the
+  pinned 0.4.9.18). Its end is that fetch's `HS_DESC` `RECEIVED` or
+  `FAILED`.
+- Tor launches none, and sends no event, when it has asked every
+  responsible directory for this onion in the last 15 minutes or has no
+  consensus (`hs_client.c:486-490`). A fence command sent after the
+  `HSFETCH` reply has been read tells that case apart: Tor sends the reply
+  before it launches the fetch, and queues the `REQUESTED` event ahead of
+  the fence's reply.
+- No running Tor, a refused command, or a supervisor that has ended answer
+  "not asked". The supervisor keeps no timer: the caller's limit bounds
+  the wait.
+
+**What was seen.** A holder's Tor that restarts publishes the same onion
+with new introduction points. A requester whose Tor still holds the old
+descriptor dials through it.
+
+- #2131's live test (`SERVE_TARGET_SOCKET.md` §5.4, 2026-12-29) saw reads
+  after a restart take 6.5 to 49.9 s, and in one run every dial time out
+  at 60 s.
+- Three captures (2026-12-29, the estate record): one requester Tor up
+  throughout with a fresh data directory, a holder Tor killed and started
+  again each cycle. The first two dialled with SOCKS no-auth, so their
+  reads shared circuits, which a shipped read does not (`SF-D3`). The
+  third presents credentials as the shipped client did. The second and
+  third held the requester's Tor at a 60 s circuit build timeout, which no
+  node ships: a shipped Tor learns its timeout after 100 circuits, so those
+  runs compare arms and give no rate for real nodes.
+
+**Why a stale requester waits.** Three ways:
+
+1. **An old introduction point acknowledges**, but no rendezvous follows,
+   because the holder it served is gone. The read's rendezvous circuit
+   waits until Tor abandons it at three build timeouts and a second
+   (about 181 s at a 60 s timeout, 2 to 3 s once learned). The point is
+   not marked failed, so the descriptor still looks usable and Tor does
+   not fetch by itself. In the third capture old points still acknowledged
+   8 min 19 s after their holder was killed.
+2. **An old introduction point never answers**, and the introduction
+   circuit holds the dial until Tor abandons it.
+3. **Old points refuse.** Tor marks them failed, fetches the descriptor by
+   itself and reads.
+
+**What Tor does** (0.4.9.18): an `HSFETCH` fetches even while the cached
+descriptor looks usable; storing a newer descriptor closes the old one's
+introduction circuits and leaves rendezvous circuits open; a stream
+attaches only to a circuit whose username and password both match its
+own, so a redial with a new password builds its own circuits and cannot
+join the one that waits. A client descriptor is otherwise kept until the
+next time period begins.
+
+**The arms, after a read's first failed dial** (third capture):
+
+- (a) the same credentials: the redial waits on the same circuit;
+- (b) a fetch and the same credentials: the fetch closes the old
+  introduction circuits but not the waiting rendezvous circuit, and the
+  redial attaches to it again;
+- (c) close the onion's circuits, fetch, redial: not chosen (Rick,
+  2026-12-29);
+- **(d) a fetch, then the read's username and a new password: the first
+  redial read in 3 of 3, in about 2 s, each through the new holder's
+  introduction point; nothing was closed, and each waiting circuit ended
+  by Tor's own timeout 184 to 198 s after it was built.** RULED;
+- (e) a new password and no fetch: no redial read in either run. After the
+  first run, no new read succeeded for the 9 minutes it lasted.
+
+**The restart run** (2027-01-01, the estate record): the (e) read, two
+crashes and two clean stops of the holder's Tor, a read every 10 minutes
+for at most 4 hours. Every cycle recovered on its first read: the crashes
+in 94.9 and 79.5 s from the stop (the second through its redial), the
+clean stops in 42.1 and 21.7 s. Both clean stops read at once, so the
+limit above applies to a crash only. The crashes did not show the
+8-minute case. The requester's Tor was held at a 60 s build timeout, and
+each read started once the new holder had published.
+
+**What a lost read costs the holder.** A read whose last dial stalled is
+read again at the plan's next height; a draw is a miss only when all its
+`CHALLENGE_READS` = 3 reads end stall-class, and they span at least 60
+blocks, about two hours at the target interval. With (d) on a managed
+Tor a restart costs a requester's read of that holder only when the
+redial fails too. On an operator's Tor the stale descriptor can outlast
+one read, for as long as old points acknowledge on the network.
+
+**Tests** (`shekyl-archival-fetch-sched` `tests/loopback.rs`; the client's
+own in `shekyl-p-fetch`):
+
+- a stall fetches the holder's descriptor, then redials with the read's
+  username and a new password, fetch before each redial;
+- a fetch that fails, launches nothing, is not asked, or never ends is
+  followed by the redial all the same;
+- a 400 redials with a new password and fetches nothing;
+- each dial of one read shares the username and not the password.
+
+**Still owed:** the live test (kill the holder's Tor, and the read
+recovers within its budget), with the supervisor's half.
 
 ## 7. Threat-model frame (rule 126 A3)
 

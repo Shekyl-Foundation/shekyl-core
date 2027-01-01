@@ -1766,8 +1766,9 @@ has (`READS_AT_ONCE`, nearest deadline first), so it never queues. It
 first waits a start delay drawn uniformly below one block interval from
 the daemon's RNG (`READ_START_SPREAD`; §5.3, reads at random times), and is
 then at most `NeedBudget::fetches_per_holder` fetches of the drawn persona,
-each within `Timeouts::fetch_ceiling`: `READ_CEILING`, 2,280 s or
-`READ_CEILING_BLOCKS` = 19 blocks at the 120 s target, which the build
+each within `Timeouts::fetch_ceiling`, with a descriptor fetch within
+`DESCRIPTOR_FETCH_LIMIT` before the stall redial (`SF-D14`): `READ_CEILING`,
+2,340 s or `READ_CEILING_BLOCKS` = 20 blocks at the 120 s target, which the build
 holds below `M − 1`. A read whose task panics or is cancelled reports a
 stall, logged at error, so its slot is freed and the draw is read again at
 its next attempt. So at the target interval the read ends before
