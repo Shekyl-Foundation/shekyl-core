@@ -625,8 +625,13 @@ One file save is in flight. The slot holds the sequence `n`, the commit
 and the undo. `S1(n)` runs the commit. `S2(n)` runs the undo and emits no
 act (`SLO-4`). A cell that says "on `S1`" is naming this commit, and
 `S2` beside it is the undo. A delivery that would start a second save while the slot
-is full is held by `admit` until the slot is empty. The next tick sees
-the committed state or the undone state.
+is full is held by `admit` until the slot is empty. So is a delivery to a
+machine the save's undo would put back (the open stake, the persona, the
+record): run at once, its change would be overwritten by the undo, and
+what it started would be left running. The next tick sees the committed
+state or the undone state. A close (`L2`, `L3`) drops the work queued
+behind the slot and runs its own deliveries first; an ask still queued is
+dropped unanswered, as one that arrives after the close is.
 
 | What is being saved | Commit | Undo | While the slot is full |
 | --- | --- | --- | --- |

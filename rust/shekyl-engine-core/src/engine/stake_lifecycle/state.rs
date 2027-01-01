@@ -282,6 +282,21 @@ pub(super) struct Wallet {
     pub(super) synced: Option<BlockHeight>,
     /// The daemon-claimed tip from the last tick, the spawn's snapshot first.
     pub(super) tip: ChainCount,
+    /// What the ledger held at the load for a persona the file still held a
+    /// post for: its stop, or its release. The post's confirmation (`C1`)
+    /// lands there, not at `P8`, so a persona the ledger stopped never
+    /// serves again.
+    pub(super) after_post: BTreeMap<PSlot, AfterPost>,
+}
+
+/// Where a loaded post's confirmation lands when the ledger holds more than
+/// its bond.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AfterPost {
+    /// `P9`: the ledger holds the persona's stop.
+    Stopped,
+    /// `P10`: the persona scan saw its release confirm.
+    Exited,
 }
 
 /// The one file save in flight (§6.0).

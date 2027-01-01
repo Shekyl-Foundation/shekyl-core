@@ -590,13 +590,13 @@ fn holds_no_coins(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> boo
     let no_coins = coins_of(tick, slot).is_empty();
     let no_drain = !rules::record_live(state, slot, Kind::Drain);
     match stage {
+        // Every coin at the slot, not only the plan's funding: a `P13`
+        // persona drains any coin it holds, and one that reached `P14` with
+        // a coin left could neither drain nor retire it.
         Stage::Ended(ended) => {
             ended.awaiting_funding.is_none()
                 && covered(ended.funded_through)
-                && !ended
-                    .funding_gindexes
-                    .iter()
-                    .any(|g| tick.scan.coin(g).is_some())
+                && no_coins
                 && no_drain
         }
         Stage::Slashed(exit) => covered(exit.noted_at) && no_coins && no_drain,
@@ -627,7 +627,7 @@ fn retirable(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> bool {
 
 /// After `C5`: each plan's `due`, each aged post's `aged`, the tick's one
 /// `select` among the posts, each live record's re-offer, and `fates` for
-/// every `P1` persona.
+/// every `P1` persona and every `P12` one awaiting its funding.
 fn plans(state: &State, tick: &Tick) -> Vec<Delivery> {
     let tip = tick.tip;
     let mut out = Vec::new();
@@ -636,6 +636,11 @@ fn plans(state: &State, tick: &Tick) -> Vec<Delivery> {
         let time = tick.plan_times.get(slot).copied();
         match &p.stage {
             Stage::Unresolved { .. } => out.push(Delivery::Persona(*slot, PersonaEvent::Fates)),
+            // An ended plan whose funding was never found asks its fate
+            // until it lands or is known unfunded.
+            Stage::Ended(ended) if ended.awaiting_funding.is_some() => {
+                out.push(Delivery::Persona(*slot, PersonaEvent::Fates));
+            }
             Stage::Planned(_) => {
                 if let Some(time) = time {
                     out.push(Delivery::Persona(*slot, PersonaEvent::Due { time, tip }));

@@ -600,6 +600,16 @@ pub(super) fn resigning(
 /// `C1`: the scan confirmed the post. Remove it, save; the commit is `P8`,
 /// and the persona serves.
 pub(super) fn confirmed(state: &mut State, slot: PSlot, persona: Persona) -> Step {
+    // A post the file kept past the ledger's stop or release lands there:
+    // the post is removed, and the persona does not serve.
+    if let Some(after) = state.wallet.after_post.get(&slot).copied() {
+        let stage = match after {
+            super::super::state::AfterPost::Stopped => Stage::Stopped,
+            super::super::state::AfterPost::Exited => Stage::Exited,
+        };
+        set_stage(state, slot, stage);
+        return Change::new(slot, persona).save();
+    }
     set_stage(state, slot, Stage::Bonded);
     let mut change = Change::new(slot, persona);
     if rules::serving_ok(state, slot) {

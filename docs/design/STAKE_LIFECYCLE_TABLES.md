@@ -166,7 +166,7 @@ is admitted while the slot holds this save. The next tick reads `P5` or
 | `N3` | Record the terminal cause, save. The post is held to its end date. |
 | `N4` | The node refused the post as another persona's. Nothing was admitted. The post is held to its end date, and `C3` ends it. This is the post's own cell. `SLO-C6` is the claim, the drain and the release. |
 | `N5` | The transport refused before the wire. The next `select` may offer it again, as `N2` does. |
-| `C1` | Remove the post and save. The save's commit is `P8`, and serving begins unless the persona is stopped. |
+| `C1` | Remove the post and save. The save's commit is `P8`, and serving begins unless the persona is stopped. A post the file kept past the ledger's stop, or past the release the scan saw, lands at `P9` or `P10` as the load read them, and does not serve. |
 | `C3` | By the end-date judge (`StakeScan`'s `Judge`, once the scan reaches the end date): every input spent, held, and no event (the scan has not matched the block yet); some spent, end `SpentElsewhere`; otherwise end `NeverLanded`, expired or rejected. The event carries the judge's outcome. Save. `P12` when it ends. |
 | `select` | Offered again, still unjudged: attempts + 1, then the re-offer save. Its commit submits. Its undo sends nothing and stays `P7`. |
 
@@ -207,9 +207,10 @@ release `R`, and claims-first (§6.6) is what keeps it from starting early.
 | --- | --- |
 | `U4` | Refuse `ExitInProgress`. |
 | `C4` | Resolve `awaiting_funding`. |
+| `fates` | `awaiting_funding` set: ask its fate (`D3`). None set: nothing. |
 | `D3` | Unfunded: clear `awaiting_funding`. |
 | `C10` | No drain record yet: start the background persona drain (`R`). This is the ended-plan witness #2126 keeps. |
-| `C7` | Nothing awaited and no coin of its own left: `P14`. |
+| `C7` | Nothing awaited and no coin left at its slot, its funding's or any other: `P14`. |
 
 **`P13 Slashed`**
 

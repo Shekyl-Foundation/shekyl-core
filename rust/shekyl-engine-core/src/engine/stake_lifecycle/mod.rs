@@ -174,7 +174,21 @@ impl Lifecycle {
             }
             event => {
                 let work = admit::admit(&self.state, event);
-                self.enqueue(work);
+                if closing {
+                    // Nothing queued runs after a close: a tick or a
+                    // delivery waiting on the save would start a round or
+                    // a save the closed owner never carries. The close's
+                    // own deliveries run first. An ask still queued is
+                    // dropped unanswered, as one that arrives after the
+                    // close is.
+                    self.queue
+                        .retain(|queued| matches!(queued, Work::Deliver(Delivery::Saved { .. })));
+                    for close in work.into_iter().rev() {
+                        self.queue.push_front(close);
+                    }
+                } else {
+                    self.enqueue(work);
+                }
                 let mut effects = self.run();
                 if closing {
                     self.state.closed = true;
@@ -231,6 +245,22 @@ impl Lifecycle {
         if let Delivery::Saved { seq, outcome } = delivery {
             effects.extend(self.saved(seq, outcome));
             return false;
+        }
+        if self
+            .state
+            .save
+            .as_ref()
+            .is_some_and(|slot| slot.subject.undo.covers(&delivery))
+        {
+            // The save in flight would put this machine back on its undo,
+            // over whatever this changed: the delivery waits for the
+            // outcome, and reads the state that outcome leaves.
+            self.queue.push_front(if staged {
+                Work::Staged(delivery)
+            } else {
+                Work::Deliver(delivery)
+            });
+            return true;
         }
         let mut next = self.state.clone();
         let step = deliver_to(&mut next, delivery.clone());

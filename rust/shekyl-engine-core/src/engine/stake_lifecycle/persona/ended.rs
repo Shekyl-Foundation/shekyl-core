@@ -159,8 +159,13 @@ pub(super) fn ended_plan(
             set_stage(state, slot, Stage::Drained(Drained::Plan(ended)));
             Step::none()
         }
+        PersonaEvent::Fates => match ended.awaiting_funding {
+            Some(tx) => Step::effects(vec![Effect::AskFates {
+                sends: vec![(slot, tx)],
+            }]),
+            None => Step::none(),
+        },
         PersonaEvent::Fate { .. }
-        | PersonaEvent::Fates
         | PersonaEvent::ServingDown { .. }
         | PersonaEvent::Close
         | PersonaEvent::Retired

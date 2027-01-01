@@ -20,8 +20,8 @@ use shekyl_types::{PCanonicalId, PSlot};
 
 use super::event::Tick;
 use super::state::{
-    Counters, Drained, Kind, Open, OpenStake, Persona, Record, Sealed, SentPost, Stage, State,
-    Wallet,
+    AfterPost, Counters, Drained, Kind, Open, OpenStake, Persona, Record, Sealed, SentPost, Stage,
+    State, Wallet,
 };
 
 /// What `L1` carries besides the file: the ledger's and the scan's facts
@@ -131,17 +131,27 @@ pub(super) fn decode(
         let (slot, id) = (exit.p_slot, exit.persona);
         put(&mut personas, slot, id, Stage::Slashed(exit))?;
     }
+    let mut after_post = BTreeMap::new();
     for (slot, id) in &facts.bonded {
+        let after = if facts.released.contains(id) {
+            Some(AfterPost::Exited)
+        } else if facts.stopped.contains(slot) {
+            Some(AfterPost::Stopped)
+        } else {
+            None
+        };
         if personas.contains_key(slot) {
-            // A post the scan has not matched yet: the snapshot pass moves it.
+            // A post the scan has not matched yet: the snapshot pass moves
+            // it, to where the ledger says.
+            if let Some(after) = after {
+                after_post.insert(*slot, after);
+            }
             continue;
         }
-        let stage = if facts.released.contains(id) {
-            Stage::Exited
-        } else if facts.stopped.contains(slot) {
-            Stage::Stopped
-        } else {
-            Stage::Bonded
+        let stage = match after {
+            Some(AfterPost::Exited) => Stage::Exited,
+            Some(AfterPost::Stopped) => Stage::Stopped,
+            None => Stage::Bonded,
         };
         put(&mut personas, *slot, *id, stage)?;
     }
@@ -179,6 +189,7 @@ pub(super) fn decode(
             outcomes,
             synced: snapshot.scan.frontier(),
             tip: snapshot.tip,
+            after_post,
         },
         save: None,
         next,

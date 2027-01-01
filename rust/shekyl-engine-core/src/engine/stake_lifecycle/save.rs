@@ -45,6 +45,25 @@ pub(super) struct Undo {
     pub(super) effects: Vec<Effect>,
 }
 
+impl Undo {
+    /// Whether `delivery` reaches a machine this undo would put back: run
+    /// while the save is in flight, a change to it would be overwritten
+    /// by the undo, and what the change started would be left running.
+    pub(super) fn covers(&self, delivery: &super::deliver::Delivery) -> bool {
+        use super::deliver::Delivery;
+        match delivery {
+            Delivery::Open(_) => self.open.is_some(),
+            Delivery::Persona(slot, _) => self.persona.as_ref().is_some_and(|(s, _)| s == slot),
+            Delivery::Record(slot, kind, _) => self
+                .record
+                .as_ref()
+                .is_some_and(|((s, k), _)| s == slot && k == kind),
+            Delivery::Wallet(_) => self.active.is_some() || self.outcomes.is_some(),
+            Delivery::Saved { .. } => false,
+        }
+    }
+}
+
 impl Subject {
     /// The write of the state as an undo left it, after a write the undo
     /// took back had applied: it changes nothing, so its commit and its
