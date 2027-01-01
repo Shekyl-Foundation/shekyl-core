@@ -672,22 +672,6 @@ impl Engine<SoloSigner> {
             })
         })?;
 
-        // The settlement-epoch schedule is consensus, and the wallet's epoch
-        // arithmetic (P-scan accrual join epochs, claim-window recomputes)
-        // runs on the genesis schedule unless this process explicitly armed
-        // the regtest override — which no production wallet ever does. A
-        // leaked SHEKYL_SETTLEMENT_EPOCH_BLOCKS (shared systemd template,
-        // container base layer) is therefore ignored, and this is the loud,
-        // once-per-open surface that names the ignored lever so the operator
-        // can clean the environment instead of guessing.
-        if shekyl_archival_retention::settlement_epoch_override_ignored() {
-            warn!(
-                "SHEKYL_SETTLEMENT_EPOCH_BLOCKS is set but this wallet is not an armed \
-                 regtest context; the override is IGNORED and the genesis settlement-epoch \
-                 schedule is in effect — unset the variable (it is a fakechain-only lever)"
-            );
-        }
-
         let mut bundles = std::collections::BTreeMap::new();
         let mut anchors_derived = 0usize;
         let rederivation = |e: shekyl_crypto_pq::CryptoError| {

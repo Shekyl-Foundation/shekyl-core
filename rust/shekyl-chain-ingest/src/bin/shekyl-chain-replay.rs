@@ -183,12 +183,12 @@ struct RunFlags {
     #[arg(long)]
     fixed_difficulty: Option<NonZeroU128>,
     /// Blocks per settlement epoch the corpus's daemon ran
-    /// (`SHEKYL_SETTLEMENT_EPOCH_BLOCKS`). Given with `--reorg-cap`, and
+    /// (`dev-settlement-epoch-blocks`). Given with `--reorg-cap`, and
     /// accepted with `--chain regtest` only; the production schedule when
     /// absent.
     #[arg(long, requires = "reorg_cap")]
     settlement_epoch_blocks: Option<NonZeroU64>,
-    /// The reorg cap that daemon ran (`SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS`),
+    /// The reorg cap that daemon ran (`dev-archival-reorg-depth`),
     /// strictly inside the epoch. Given with `--settlement-epoch-blocks`.
     #[arg(long, requires = "settlement_epoch_blocks")]
     reorg_cap: Option<NonZeroU64>,

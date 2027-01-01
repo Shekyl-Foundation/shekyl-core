@@ -457,6 +457,7 @@ ARMED_SLOW=(
   #   the chain and finds the payment of the next block. It shares the
   #   market walk's snapshot (CHAIN_L_WALKS) and mines one block.
   engine::regtest_e2e::genesis::a_wallet_created_on_a_long_chain_finds_its_first_payment
+  engine::regtest_e2e::chain_l::a_wallet_server_quotes_the_chain_l_epoch
   # RT-W12 acceptance 3: a wallet server holding another real node's
   # bundle, two daemons and two wallet servers. Every PR already runs the
   # wallet server's side against stand-in responders
@@ -775,10 +776,12 @@ CHAIN_L_WALKS=(
   engine::regtest_e2e::body_fill::e2e_complete_tree_bond_fills_serves_pulls_and_reconciles
   engine::regtest_e2e::body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
   engine::regtest_e2e::genesis::a_wallet_created_on_a_long_chain_finds_its_first_payment
+  engine::regtest_e2e::chain_l::a_wallet_server_quotes_the_chain_l_epoch
 )
 CHAIN_L_SNAPSHOTS=(
   chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
   chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
+  chain_l::the_body_fill_market_snapshot_builds_and_opens
   chain_l::the_body_fill_market_snapshot_builds_and_opens
   chain_l::the_body_fill_market_snapshot_builds_and_opens
 )

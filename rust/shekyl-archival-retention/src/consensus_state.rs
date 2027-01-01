@@ -353,11 +353,17 @@ pub struct SettledEpoch {
     pub sigma_work: SigmaWorkMilli,
 }
 
-/// Source row failure or a persona with more served rows than a holding permits.
+/// Source row failure, a persona with more served rows than a holding
+/// permits, or an epoch whose members' work does not sum to a `u64`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SettleError<E> {
     Close(E),
-    ServedPastHoldings { persona: PCanonicalId, served: u64 },
+    ServedPastHoldings {
+        persona: PCanonicalId,
+        served: u64,
+    },
+    /// `Σwork(E)` does not fit a `u64`: refused, never clamped.
+    SigmaWorkOverflow,
 }
 
 /// Classify the shard markets, resolve each priced shard's close once and
@@ -394,18 +400,31 @@ pub fn settle_epoch<E>(
         let close = close_of(shard).map_err(SettleError::Close)?;
         terms.insert(shard, PersonaShard::from_count(shard, count, close));
     }
-    let sigma = served.values().fold(0u64, |sum, shards| {
+    let sigma = sigma_work(served.values().map(|shards| {
         let member = shards.iter().map(|shard| &terms[shard]);
-        sum.saturating_add(clock.work(member).to_raw())
-    });
+        clock.work(member).to_raw()
+    }))
+    .ok_or(SettleError::SigmaWorkOverflow)?;
     Ok(SettledEpoch {
         prices: terms
             .into_iter()
             .map(|(shard, term)| (shard, term.r_market()))
             .collect(),
         members,
-        sigma_work: SigmaWorkMilli::from_raw(sigma),
+        sigma_work: sigma,
     })
+}
+
+/// `Σwork(E)`: the members' floored work, summed, or `None` when the sum
+/// does not fit a `u64`. A member's own sum is bounded (CVP-D1,
+/// [`WorkMilli`]), but no consensus constant bounds the number of members
+/// (personas are free, G-1), so the total is checked and never clamped: a
+/// clamped `Σwork(E)` is a smaller denominator, and every claim read
+/// against it would be paid more than its work's share of the budget.
+fn sigma_work(mut works: impl Iterator<Item = u64>) -> Option<SigmaWorkMilli> {
+    works
+        .try_fold(0, u64::checked_add)
+        .map(SigmaWorkMilli::from_raw)
 }
 
 /// Foundation excluded from market_R / Σwork (E-2 footnote).
@@ -645,6 +664,21 @@ mod tests {
         assert!(
             work_milli_from_micro(ten_shard_micro) < 10,
             "must not round up to 10"
+        );
+    }
+
+    #[test]
+    fn the_epochs_work_total_is_refused_past_u64_never_clamped() {
+        // CVP-D1: no constant bounds the members, so the total is checked.
+        assert_eq!(
+            sigma_work([u64::MAX - 1, 1].into_iter()),
+            Some(SigmaWorkMilli::from_raw(u64::MAX))
+        );
+        assert_eq!(sigma_work([u64::MAX, 1].into_iter()), None);
+        assert_eq!(sigma_work([u64::MAX / 2 + 1; 2].into_iter()), None);
+        assert_eq!(
+            sigma_work(core::iter::empty()),
+            Some(SigmaWorkMilli::from_raw(0))
         );
     }
 
