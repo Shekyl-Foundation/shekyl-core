@@ -6,20 +6,23 @@ error[E0599]: no associated function or constant named `from_bytes` found for st
    |
 note: if you're trying to build a new `TxKey` consider using one of the following associated functions:
       TxKey::random
+      TxKey::hedged
       TxKey::from_genesis_seed
       TxKey::from_intent_seed
-      TxKey::from_release_seed
       and $N others
   --> src/tx_key.rs
    |
-   |     pub fn random() -> Result<Self, RandomnessUnavailable> {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |       pub fn random() -> Result<Self, RandomnessUnavailable> {
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
-   |     pub fn from_genesis_seed(name: &NameId, recipients: &[u8]) -> Self {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   | /     pub fn hedged(
+   | |         hedge: &TxSeedHedgeKey,
+   | |         intent: &SpendIntent,
+   | |     ) -> Result<Self, RandomnessUnavailable> {
+   | |____________________________________________^
 ...
-   |     pub fn from_intent_seed(seed: &IntentSeed) -> Self {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |       pub fn from_genesis_seed(name: &NameId, recipients: &[u8]) -> Self {
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
-   |     pub fn from_release_seed(seed: &ReleaseTxKeySeed) -> Self {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |       pub fn from_intent_seed(seed: &IntentSeed) -> Self {
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

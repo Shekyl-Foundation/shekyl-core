@@ -142,9 +142,9 @@ methods! {
         -> GetStakedOutputsResult => AtTip,
     StakingInfo = "staking_info"(()) -> StakingInfoDetailResult => AtTip,
     ShardAlarm = "shard_alarm"(()) -> ShardAlarmResult => None,
-    OperatorAlarm = "operator_alarm"(()) -> OperatorAlarmResult => None,
-    OperatorAlarmAcknowledge = "operator_alarm_acknowledge"(OperatorAlarmAcknowledgeParams)
-        -> OperatorAlarmAcknowledgeResult => None,
+    WalletAlarm = "wallet_alarm"(()) -> WalletAlarmResult => None,
+    WalletAlarmAcknowledge = "wallet_alarm_acknowledge"(WalletAlarmAcknowledgeParams)
+        -> WalletAlarmAcknowledgeResult => None,
     Unstake = "unstake"(staking_actions::ExitParams) -> UnstakeResult => AtTip,
     CollectUnstaked = "collect_unstaked"(staking_actions::ExitParams)
         -> CollectUnstakedResult => AtTip,

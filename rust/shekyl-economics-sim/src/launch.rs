@@ -6,15 +6,18 @@
 //! K, §5.53. Replay production settlement boundaries on the honest
 //! block path. No placement, cross-year interpolation or price feedback.
 mod rewards;
+mod sweep;
 
 use crate::engine::SimParams;
+use crate::grouping::{sizes, Grouping, CONTROL};
 use crate::market_year::History;
 use crate::miner_stuffer::{envelope_at, shard_capacity, MinerShard, RelayPacking, SHARES_PCT};
 use crate::scenarios::{scenario_1_baseline, SCENARIO_9_TAIL_TX_PER_BLOCK};
-use crate::stage2::{a1_year_aggs_probed, BlockSeen, FoldProbe, LastBlock, A4_ATTACKER_HOLDINGS};
+use crate::stage2::{a1_year_aggs_probed, BlockSeen, FoldProbe, LastBlock};
 use rewards::{Bond, Campaign, Shard};
 use serde::Serialize;
 use shekyl_archival_retention::{g_age_milli, SettlementSchedule};
+use shekyl_staking_sim::FeePoint;
 use std::collections::BTreeMap;
 
 const LIMITS: &str = "Pending review. Fixed traffic from genesis, standard baseline or steady sensitivity, no forecast. No median, volume signal, emission or fee feedback. All eligible honest shards served without work rounding (minimum attacker income). Sole attacker on stuffed shards except holder sensitivity. Gross before bond, claim and release fees. A sole holder of a matching honest shard avoids stuffing cost.";
@@ -57,6 +60,8 @@ struct Period {
     cumulative_honest: u64,
     purse_atomic: u64,
     prices: Prices,
+    #[serde(skip)]
+    fee_point: FeePoint,
     // None on the open tail. Count its funding and costs, never pay it early.
     settlement: Option<Settlement>,
 }
@@ -127,6 +132,16 @@ impl FoldProbe for Launch<'_> {
             cumulative_honest: seen.closed_shards,
             purse_atomic: std::mem::take(&mut self.accrued),
             prices: Prices::at(&seen.last_block(), self.params),
+            fee_point: FeePoint {
+                epoch,
+                standard_rate_atomic: self.params.fee.standard_rate(&p.fee_point),
+                spend_layers: crate::calibration::spend_layers(
+                    crate::calibration::tree_depth_for_leaves(p.fee_point.chain_leaves),
+                )
+                .as_proof()
+                .get(),
+                shards: seen.closed_shards,
+            },
             settlement,
         });
     }
@@ -144,6 +159,7 @@ pub(crate) struct Report {
     periods: Vec<Period>,
     one_bond: Vec<Bond>,
     continuous: Vec<Campaign>,
+    sweep: Vec<sweep::Size>,
 }
 
 struct Rules {
@@ -151,7 +167,7 @@ struct Rules {
     age_weight: u64,
 }
 
-fn path(params: &SimParams, steady: Option<u64>) -> Report {
+fn path(params: &SimParams, steady: Option<u64>, groups: impl Iterator<Item = u64>) -> Report {
     let mut scenario = scenario_1_baseline(params);
     scenario.sim_years = 1;
     if let Some(load) = steady {
@@ -188,12 +204,24 @@ fn path(params: &SimParams, steady: Option<u64>) -> Report {
     };
     let one_bond = periods
         .iter()
-        .map(|p| Bond::read(p, &periods, &rules))
+        .map(|p| {
+            Bond::read(
+                p,
+                &periods,
+                &rules,
+                Grouping {
+                    shards: CONTROL,
+                    size: CONTROL,
+                },
+            )
+        })
         .collect();
     let mut continuous = Vec::new();
     for pct in SHARES_PCT {
         for enforced in [false, true] {
-            continuous.push(Campaign::read(&periods, &rules, annual, pct, enforced));
+            continuous.push(Campaign::read(
+                &periods, &rules, annual, pct, enforced, CONTROL,
+            ));
         }
     }
     Report {
@@ -214,7 +242,8 @@ fn path(params: &SimParams, steady: Option<u64>) -> Report {
                     .is_some_and(|s| s.honest_work_milli > 0)
             })
             .map(|p| p.epoch),
-        shards_per_bond: A4_ATTACKER_HOLDINGS,
+        shards_per_bond: CONTROL,
+        sweep: sweep::read(&periods, &rules, annual, groups),
         periods,
         one_bond,
         continuous,
@@ -222,10 +251,11 @@ fn path(params: &SimParams, steady: Option<u64>) -> Report {
 }
 
 pub(crate) fn run(params: &SimParams) -> Vec<Report> {
-    let mut reports = vec![path(params, None)];
+    let groups = || sizes(shekyl_types::MAX_HOLDINGS_SHARDS as u64);
+    let mut reports = vec![path(params, None, groups())];
     let steady = params.clone().on_steady();
     for load in [SCENARIO_9_TAIL_TX_PER_BLOCK, 5, 1] {
-        reports.push(path(&steady, Some(load)));
+        reports.push(path(&steady, Some(load), groups()));
     }
     reports
 }

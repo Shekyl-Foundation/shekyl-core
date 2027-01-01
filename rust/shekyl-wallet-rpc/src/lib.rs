@@ -33,7 +33,6 @@ pub mod message_signing;
 mod method;
 pub mod notes;
 pub mod open_at_start;
-pub mod operator_alarm;
 pub mod params;
 pub mod project;
 pub mod proofs;
@@ -48,6 +47,7 @@ pub mod sync;
 pub mod table;
 pub mod tenant;
 pub mod types;
+pub mod wallet_alarm;
 
 pub use auth::AuthConfig;
 pub use error::{WalletRpcError, WalletRpcErrorCode, FOUNDATION_POSTURE_WARNING};

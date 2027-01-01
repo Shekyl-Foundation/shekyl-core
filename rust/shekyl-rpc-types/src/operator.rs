@@ -148,8 +148,8 @@ pub enum Command<'a> {
         /// The send's id, or [`TXID`].
         txid: &'a str,
     },
-    /// `operator alarm acknowledge <incident>`.
-    OperatorAlarmAcknowledge {
+    /// `wallet alarm acknowledge <incident>`.
+    WalletAlarmAcknowledge {
         /// The incident's number.
         incident: u64,
     },
@@ -209,8 +209,8 @@ impl Command<'_> {
             Self::TxAlarm => "tx alarm".to_owned(),
             Self::TxResend { txid } => format!("tx resend {txid}"),
             Self::TxAbandon { txid } => format!("tx abandon {txid}"),
-            Self::OperatorAlarmAcknowledge { incident } => {
-                format!("operator alarm acknowledge {incident}")
+            Self::WalletAlarmAcknowledge { incident } => {
+                format!("wallet alarm acknowledge {incident}")
             }
         }
     }
@@ -280,7 +280,7 @@ impl Command<'_> {
             Command::TxAlarm,
             Command::TxResend { txid: TXID },
             Command::TxAbandon { txid: TXID },
-            Command::OperatorAlarmAcknowledge { incident: 1 },
+            Command::WalletAlarmAcknowledge { incident: 1 },
             Command::ClientSet {
                 fingerprint: FINGERPRINT,
                 ceiling: Ceiling::Grants(GrantSet::ALL),
@@ -305,7 +305,7 @@ impl Command<'_> {
             Self::TxAlarm => 9,
             Self::TxResend { .. } => 10,
             Self::TxAbandon { .. } => 11,
-            Self::OperatorAlarmAcknowledge { .. } => 12,
+            Self::WalletAlarmAcknowledge { .. } => 12,
             Self::OptionSet { .. } => 13,
             Self::ServiceTunnelRemove => 14,
             Self::ClientAddFor { .. } => 15,
@@ -365,8 +365,8 @@ mod tests {
             "rpc client add <fingerprint> --ceiling <grant>..."
         );
         assert_eq!(
-            Command::OperatorAlarmAcknowledge { incident: 2 }.words(),
-            "operator alarm acknowledge 2"
+            Command::WalletAlarmAcknowledge { incident: 2 }.words(),
+            "wallet alarm acknowledge 2"
         );
     }
 
