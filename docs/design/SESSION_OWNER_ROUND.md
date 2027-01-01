@@ -34,7 +34,7 @@ registers package D there (the link budget and the socket table, no build).
 ## 2. The code today
 
 - **The state.** `Link` holds `state: Mutex<LinkState>`, `rearm: Notify` and
-  the queue to the writer (`shekyl-p2p-session/src/link.rs:147-153`).
+  the queue to the writer (`shekyl-p2p-session/src/link.rs:142-148`).
   `LinkState` holds the receive side, the caps in force, the last id, the
   send scheduler, the time the session started and the upload limiter's
   state (`link.rs:183`). The module's own doc says it: "The session's task
@@ -300,7 +300,7 @@ session, and the session answers "finished" or "not sent".
 - When a carried message's last cell is cut, the session answers
   "finished", with the time of that cut. The relay draws the embargo at
   that time, not when it hears the answer
-  (`shekyl-relay/src/graph/embargo.rs:397`).
+  (`shekyl-relay/src/graph/embargo.rs:402`).
 - The case the test holds: a stem whose last window is the grace's last
   window. The relay's due step sends that window and releases the lane in
   one step. Today's shape then reports the stem `Discarded` and sends it to
@@ -376,7 +376,7 @@ even while the session is busy.
 - Places make `Full { held: 0 }` and `PastTable { owed: 0 }` unwritable, and
   `unmint` goes (`LO-1`, `LO-2`).
 - `decode` returns the bytes left over, not a count
-  (`shekyl-link/src/cell.rs:564`). Its callers stop re-slicing.
+  (`shekyl-link/src/cell.rs:554`). Its callers stop re-slicing.
 
 ## 5. Delay
 

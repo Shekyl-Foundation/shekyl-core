@@ -261,7 +261,7 @@ disposition:
 | `Network::engine()` | `mod.rs:807–810`: registers the driver's timing owner (`network.rs:606`) | **S**: a `Handle<MonotonicClock>` handed in |
 | `Network::probe_delay_draw()` | `probe.rs:122, 148, 165, 189`, `requests.rs:513, 558`, `mod.rs:662`. It is `SecureRelayRng.next_u64()` (`network.rs:729–737`) | **S**: each instance's own draw source (§5.3). The draw at `mod.rs:662` (a path want) is **N** |
 | `Network::managed_route(pair)` | `probe.rs:64`: the probe's SOCKS route, read back against the link (`network.rs:746–753`, `tor.rs:109–118`) | **H** `probe_route` |
-| `Network::mint_probe()` | `probe.rs:67`: a 1001 handshake frame and its nonce (`network.rs:695–700`, `shekyl-p2p-session/src/layer.rs:537–556`) | **H** `mint_probe` |
+| `Network::mint_probe()` | `probe.rs:67`: a 1001 handshake frame and its nonce (`network.rs:695–700`, `shekyl-p2p-session/src/layer.rs:609–640`) | **H** `mint_probe` |
 | `Network::publish_managed_running(socks)` | `mod.rs:1398` (`network.rs:704–722`) | **H** `route_up` |
 | `Network::publish_tor_down(id, cause)` | `mod.rs:1408` (`network.rs:762–767`) | **H** `route_down` |
 | `Network::publish_tor_inbound(id, facet)` | `probe.rs:171–181` (`network.rs:755–760`) | **H** `inbound` |
