@@ -38,6 +38,8 @@ use shekyl_tor_supervisor::{
 };
 use tokio::task::JoinHandle;
 
+#[cfg(all(test, unix))]
+mod fetch_live_tests;
 mod host;
 #[cfg(all(test, unix))]
 mod loop_tests;

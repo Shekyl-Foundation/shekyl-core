@@ -80,6 +80,12 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 shekyl-service-install = { path = "../shekyl-service-install" }
 
 [dev-dependencies]
+# SF-D14's live test (`src/tor/fetch_live_tests.rs`): a challenge read
+# through the daemon's managed Tor, of a holder serving the fixture shard.
+# `test-signer` and `test-support` stay on this dev edge (SF-D4).
+shekyl-archival-fetch-sched = { path = "../shekyl-archival-fetch-sched" }
+shekyl-p-serve = { path = "../shekyl-p-serve", features = ["test-signer", "test-support"] }
+shekyl-p-loopback = { path = "../shekyl-p-loopback" }
 # A test's log capture, whichever thread reaches a line first.
 shekyl-test-log = { path = "../shekyl-test-log" }
 # A test's data directory, where the daemon's real check passes it.
