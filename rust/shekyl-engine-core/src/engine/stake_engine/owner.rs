@@ -148,7 +148,9 @@ impl Owner {
 
     /// A task's answer: the effects the host's next step asks for. A
     /// round's answer ends the round and, for a claim, counts toward the
-    /// claims-behind alarm.
+    /// claims-behind alarm. An answer from a round the owner already ended
+    /// was in the mailbox before the end: it counts toward nothing, and the
+    /// host drops it (`SLO-C4`).
     pub(super) fn take(&mut self, answer: OwnerMsg) -> Vec<Effect> {
         match answer {
             OwnerMsg::Event(event) => self.host.event(event),
@@ -158,9 +160,10 @@ impl Owner {
                 result,
                 claim,
             } => {
-                self.round_answered(round);
-                if let Some(read) = claim {
-                    self.claim_read(read);
+                if self.round_answered(round) {
+                    if let Some(read) = claim {
+                        self.claim_read(read);
+                    }
                 }
                 self.host.event(WorldEvent::Proved { round, result })
             }
@@ -326,9 +329,9 @@ impl Owner {
         }
     }
 
-    /// A round answered: it no longer runs.
-    pub(super) fn round_answered(&mut self, round: RoundId) {
-        self.rounds.remove(&round);
+    /// A round answered: it no longer runs. Whether it was still running.
+    fn round_answered(&mut self, round: RoundId) -> bool {
+        self.rounds.remove(&round).is_some()
     }
 
     /// The claim round's work (`C8`, `R1`), which also keeps the
