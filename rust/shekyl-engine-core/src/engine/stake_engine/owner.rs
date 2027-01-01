@@ -32,7 +32,7 @@ use shekyl_engine_file::Durability;
 use shekyl_engine_state::pending_post_block::RecordKind;
 use shekyl_operator_alarm::cadence::{apply_claim, ClaimObservation};
 use shekyl_types::{ChainCount, PCanonicalId, PSlot, TxHash};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use super::super::cadence::CLAIM_FAULT_ALARM_THRESHOLD;
@@ -96,11 +96,20 @@ pub(crate) struct Owner {
     /// The other short tasks: parks, fates, resends. The stop ends them.
     tasks: Vec<JoinHandle<()>>,
     claims: ClaimsBehind,
+    /// What the pending file holds: the record each save wrote, published
+    /// when its write applied. The staking read takes it from here, never
+    /// from the file. `None` while no record has been written.
+    written: watch::Sender<Option<Arc<shekyl_engine_state::PendingPostBlock>>>,
 }
 
 impl Owner {
-    /// Host `host` over `world`.
-    pub(crate) fn new(host: Host, world: Arc<dyn OwnerWorld>) -> Self {
+    /// Host `host` over `world`; `loaded` is what the pending file held at
+    /// the spawn.
+    pub(crate) fn new(
+        host: Host,
+        world: Arc<dyn OwnerWorld>,
+        loaded: Option<shekyl_engine_state::PendingPostBlock>,
+    ) -> Self {
         Self {
             host,
             world,
@@ -109,7 +118,15 @@ impl Owner {
             saves: Vec::new(),
             tasks: Vec::new(),
             claims: ClaimsBehind::default(),
+            written: watch::Sender::new(loaded.map(Arc::new)),
         }
+    }
+
+    /// What the pending file holds, as each save writes it.
+    pub(crate) fn written(
+        &self,
+    ) -> watch::Receiver<Option<Arc<shekyl_engine_state::PendingPostBlock>>> {
+        self.written.subscribe()
     }
 
     /// The world the owner acts through.
@@ -188,7 +205,9 @@ impl Owner {
 
     /// `S1`, `S2`: write the owner's record in a task; the report comes
     /// back as [`OwnerMsg::Saved`]. The save slot holds one save at a time,
-    /// so writes reach the file in the order they were asked.
+    /// so writes reach the file in the order they were asked, and a write
+    /// that applied is published in that order. A write that failed left
+    /// the file as it was, and publishes nothing.
     pub(super) fn save(
         &mut self,
         actor: &Answers,
@@ -196,6 +215,7 @@ impl Owner {
         record: Box<shekyl_engine_state::PendingPostBlock>,
     ) {
         let world = Arc::clone(&self.world);
+        let written = self.written.clone();
         let failed = OwnerMsg::Saved(SaveReport {
             seq,
             outcome: SaveOutcome::Failed,
@@ -203,7 +223,14 @@ impl Owner {
         });
         let task = Self::run(
             actor,
-            async move { OwnerMsg::Saved(world.save(seq, record).await) },
+            async move {
+                let kept = Arc::new((*record).clone());
+                let report = world.save(seq, record).await;
+                if report.outcome != SaveOutcome::Failed {
+                    written.send_replace(Some(kept));
+                }
+                OwnerMsg::Saved(report)
+            },
             failed,
         );
         Self::keep(&mut self.saves, task);
