@@ -6167,6 +6167,22 @@ async fn start_driving_pscan(
     .expect("start pscan")
 }
 
+/// The refusal on the serving-socket row, if the persona's serving host
+/// refused its start: a walk that waits for the onion or the serve set
+/// fails on it at once, naming it, so a refused start never reads as the
+/// public Tor network publishing slowly (#2167).
+async fn serving_start_refused(
+    arc: &Arc<RwLock<super::Engine<super::signer::SoloSigner>>>,
+) -> Option<shekyl_operator_alarm::OperatorAlarm> {
+    arc.read()
+        .await
+        .operator_alarms()
+        .board()
+        .condition(shekyl_operator_alarm::AlarmCondition::ServeSocket)
+        .live()
+        .map(shekyl_operator_alarm::RaisedAlarm::alarm)
+}
+
 /// The FOLLOWUPS falsifier of the bond-post delay round
 /// (`ARCHIVAL_BOND_POST_DELAY.md` §5), on the real pathway: the stake is
 /// planned through the production entry, the production scan task's driver
@@ -6213,11 +6229,14 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     // A post goes out only while its persona's onion is up, and the onion
     // comes up at the due (`SINGLE_STAKE_ENTRY.md` SV-Q4): the cadence's
     // serving leg starts it, on the pinned Tor, as in the wallet server.
-    // The socket goes where a wallet run as a person puts it.
+    // The socket goes in a directory of the walk's own, named as an
+    // operator names one: the account running the walk may have no
+    // session directory (#2167). Held until the walk ends.
+    let sockets = super::test_support::TestServing::new();
     let options = crate::ServingOptions::new(
         crate::TorFile::from_option(Some(RegtestDaemon::live_tor_binary()))
             .expect("the pinned Tor is a file"),
-        crate::ServeSocketPlace::Session,
+        sockets.place(),
     );
     let cadence = super::Engine::start_cadence(&arc, &options).await;
 
@@ -6249,6 +6268,13 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     let mut onion_up_since: Option<std::time::Instant> = None;
     let mut mining_rounds = 0usize;
     let (at, reference) = loop {
+        if let Some(refused) = serving_start_refused(&arc).await {
+            daemon.panic_with_log(
+                "the persona's serving host refused its start, so its onion cannot come up \
+                 (a regression, not a rerun)",
+                format!("{refused:?}"),
+            );
+        }
         let block = pending_block(&arc).await;
         if let Some(post) = block.posts().iter().find(|p| p.persona == persona) {
             if let shekyl_engine_state::PendingPostState::Dispatched { at, .. } = post.state {
@@ -7177,9 +7203,12 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // Tor, from the bond on: its endpoint is the bond record's.
     // The binary reaches serving as the wallet server's does: the host's
     // `tor-file` option, resolved once, handed to the start.
+    // The socket goes in a directory of the walk's own (#2167). Held until
+    // the walk ends.
+    let sockets = super::test_support::TestServing::new();
     let options = crate::ServingOptions::new(
         crate::TorFile::from_option(Some(tor.clone())).expect("the pinned Tor is a file"),
-        crate::ServeSocketPlace::Session,
+        sockets.place(),
     );
     let serving = super::Engine::start_serving_if_staker(fixture.arc.clone(), &options)
         .await
@@ -7187,6 +7216,12 @@ async fn e2e_emission_claim_accepted_and_applied() {
         .expect("a staker with a confirmed bond starts a serving host");
     let serving_up = Instant::now() + SERVING_PINNED;
     while serving.posture().is_none() {
+        if let Some(refused) = serving_start_refused(&fixture.arc).await {
+            daemon.panic_with_log(
+                "the persona's serving host refused its start (a regression, not a rerun)",
+                format!("{refused:?}"),
+            );
+        }
         assert!(
             Instant::now() < serving_up,
             "the persona's serving host did not pin its serve set within {SERVING_PINNED:?} \

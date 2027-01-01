@@ -95,9 +95,9 @@
 #                                                   body store lost, and
 #                                                   their refill; Part C
 #                                                   name)
-#     operator_alarm,
-#     operator_alarm_acknowledge                   (OA-1 — the wallet's
-#                                                   operator alarm board,
+#     wallet_alarm,
+#     wallet_alarm_acknowledge                     (OA-1 — the wallet's
+#                                                   alarm board,
 #                                                   and acknowledging a
 #                                                   fault that cleared)
 #   SPECIFIED (WI-RPC-2a — CLI-off-wallet2 transport swap):
@@ -1130,7 +1130,8 @@ info:
   # data.cause keeps one word, pending; raced is retired. api_version
   # stays 1.
   #
-  # 0.67.0 (follows 0.66.0): the keys of the transactions a wallet sends
+  # 0.67.0 (follows 0.65.0; 0.66.0 is unused): the keys of the
+  # transactions a wallet sends
   # are in its own file, <name>.wallet.txkeys, written only by its key
   # actor (INPUT_GRAMMAR.md IG-Q141 to IG-Q143, ruled 2026-12-29).
   # get_tx_proof (outbound) gains -29307 PROOF_TX_KEYS_UNAVAILABLE,
@@ -1144,7 +1145,21 @@ info:
   # refusals are the save codes, and every other cause is -29143
   # TX_KEY_UNSTORED (data.cause damaged, torn, undrawn or capped;
   # INPUT_GRAMMAR.md IG-Q144). api_version stays 1.
-  version: 0.67.0
+  #
+  # 0.68.0 (follows 0.67.0): the alarm board's methods are the wallet's
+  # (INPUT_GRAMMAR.md Part M, IG-Q115; Rick, 2026-12-29: a name's subject
+  # is something the project runs, never the person). operator_alarm is
+  # wallet_alarm and operator_alarm_acknowledge is
+  # wallet_alarm_acknowledge; their schemas are WalletAlarmParams,
+  # WalletAlarmResult, WalletAlarmAcknowledgeParams and
+  # WalletAlarmAcknowledgeResult. The parameters and the replies are
+  # unchanged but for one key: in an AlarmIncident and an AlarmOutstanding
+  # the alarm key is problem, since an alarm inside the alarm board would
+  # need alarm under alarm in the glossary (Part M; Rick, 2026-12-29). No
+  # old name is accepted: a client that calls the old names calls the new
+  # ones with this version. The notes above name the methods as they were
+  # at their version. api_version stays 1.
+  version: 0.68.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1228,8 +1243,8 @@ x-shekyl-method-registry:
   get_staked_outputs: { status: SPECIFIED, gate: AT_TIP }
   staking_info: { status: SPECIFIED, gate: AT_TIP }
   shard_alarm: { status: SPECIFIED, gate: NONE }
-  operator_alarm: { status: SPECIFIED, gate: NONE }
-  operator_alarm_acknowledge: { status: SPECIFIED, gate: NONE }
+  wallet_alarm: { status: SPECIFIED, gate: NONE }
+  wallet_alarm_acknowledge: { status: SPECIFIED, gate: NONE }
   unstake: { status: SPECIFIED, gate: AT_TIP }
   collect_unstaked: { status: SPECIFIED, gate: AT_TIP }
   acknowledge_staking_outcome: { status: SPECIFIED, gate: NONE }
@@ -1375,8 +1390,8 @@ components:
             - get_staked_outputs
             - staking_info
             - shard_alarm
-            - operator_alarm
-            - operator_alarm_acknowledge
+            - wallet_alarm
+            - wallet_alarm_acknowledge
             - unstake
             - collect_unstaked
             - acknowledge_staking_outcome
@@ -3696,24 +3711,24 @@ components:
             the store). The pass at the next chain advance retries both
             unheld and failed.
 
-    # ── Operator alarm board — OA-1 ─────────────────────────────────────
+    # ── The wallet's alarm board — OA-1 ─────────────────────────────────
     # One board per open wallet (Engine::operator_alarms). Keyword spelling
     # and the one-key objects follow IG-Q86 and IG-Q70; every name here is
-    # proposed in INPUT_GRAMMAR.md Part M, IG-Q115 onward.
-    OperatorAlarmParams:
+    # ruled in INPUT_GRAMMAR.md Part M, IG-Q115 onward (Rick, 2026-12-29).
+    WalletAlarmParams:
       type: object
       additionalProperties: false
       description: >
-        `operator_alarm` (OA-1) takes no parameters. It is pull-only: there
+        `wallet_alarm` (OA-1) takes no parameters. It is pull-only: there
         is no subscription and no "changed since" form, so a reply's timing
         is the caller's, never the board's, and a read reaches no producer,
         no daemon and no Tor.
 
-    OperatorAlarmResult:
+    WalletAlarmResult:
       type: object
       required: [conditions, unacknowledged]
       description: >
-        The wallet's operator alarm board. Every reply has the same shape:
+        The wallet's alarm board. Every reply has the same shape:
         a row for every condition, in one fixed order. It carries no onion
         address, no service id and no clock reading but durations. Faults
         are numbered by incident, a counter each open session mints from 1;
@@ -3732,7 +3747,7 @@ components:
             Faults whose condition has cleared while the damage they did
             stands (a guard set drawn anew, shard bytes already pruned,
             reserved funds spent by another transaction), oldest incident
-            first. Each stays until operator_alarm_acknowledge names its
+            first. Each stays until wallet_alarm_acknowledge names its
             incident. A fault that is still happening is on its row, never
             here, so it cannot be acknowledged away.
           items:
@@ -3757,28 +3772,28 @@ components:
 
     AlarmIncident:
       type: object
-      required: [incident, alarm]
+      required: [incident, problem]
       properties:
         incident:
           type: integer
           format: int64
           minimum: 1
           description: The incident this fault belongs to.
-        alarm:
+        problem:
           $ref: "#/components/schemas/AlarmFault"
 
     AlarmOutstanding:
       type: object
-      required: [incident, condition, alarm]
+      required: [incident, condition, problem]
       properties:
         incident:
           type: integer
           format: int64
           minimum: 1
-          description: The incident to name in operator_alarm_acknowledge.
+          description: The incident to name in wallet_alarm_acknowledge.
         condition:
           $ref: "#/components/schemas/AlarmCondition"
-        alarm:
+        problem:
           $ref: "#/components/schemas/AlarmFault"
 
     AlarmCondition:
@@ -3849,7 +3864,8 @@ components:
       minProperties: 1
       maxProperties: 1
       description: >
-        One key, the alarm, its value the payload object or null. Counts,
+        The problem key's value: one key, the alarm, its value the payload
+        object or null. Counts,
         heights, epochs and amounts are integers; age is a duration in
         seconds. transport-degraded {cause}: the persona's Tor is held or
         runs with a fault named; cause is one key (value null), or null for
@@ -3926,13 +3942,13 @@ components:
         service id and no time but age.
       additionalProperties: true
 
-    OperatorAlarmAcknowledgeParams:
+    WalletAlarmAcknowledgeParams:
       type: object
       required: [incident]
       additionalProperties: false
       description: >
         Clear the fault waiting for acknowledgment whose incident is this
-        one, the number operator_alarm showed. Naming the incident is what
+        one, the number wallet_alarm showed. Naming the incident is what
         keeps a fault that arrived while the operator was reading from
         being cleared unseen.
       properties:
@@ -3941,7 +3957,7 @@ components:
           format: int64
           minimum: 0
 
-    OperatorAlarmAcknowledgeResult:
+    WalletAlarmAcknowledgeResult:
       type: object
       required: [acknowledged]
       properties:

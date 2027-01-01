@@ -554,9 +554,9 @@ evidence shows no bond and no pending record bridges it.
     outcome on every wallet start, and clears when the outcome is
     acknowledged.
   - An error log line is written on each start while the outcome stands.
-  - A person reads it through `operator_alarm` (`operator alarm` in the
+  - A person reads it through `wallet_alarm` (`wallet alarm` in the
     CLI), beside the log line and the `staking_info` outcome, and clears
-    it with `operator_alarm_acknowledge`.
+    it with `wallet_alarm_acknowledge`.
 
 **Invariant: the end date assumes the age limit never rises.** The end
 date is `reference_height + FCMP_REFERENCE_BLOCK_MAX_AGE` read now, while

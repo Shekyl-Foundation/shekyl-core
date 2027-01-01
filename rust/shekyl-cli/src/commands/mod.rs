@@ -20,12 +20,12 @@ mod daemon_view;
 mod fees;
 mod lifecycle;
 pub(crate) mod mine;
-mod operator;
 mod proofs;
 mod receiving;
 pub mod scripted;
 mod signing;
 mod staking;
+mod wallet_alarm;
 
 pub use staking::StakeTarget;
 mod transfers;
@@ -489,17 +489,17 @@ pub fn run(
                 chain::cmd_shard_alarm(&rpc),
                 chain::show_shard_alarm,
             ),
-            ResolvedCommand::OperatorAlarm => present(
+            ResolvedCommand::WalletAlarm => present(
                 &presentation,
-                "operator alarm",
-                operator::cmd_operator_alarm(&rpc),
-                |val| operator::show_operator_alarm(val, replies),
+                "wallet alarm",
+                wallet_alarm::cmd_wallet_alarm(&rpc),
+                |val| wallet_alarm::show_wallet_alarm(val, replies),
             ),
-            ResolvedCommand::OperatorAlarmAcknowledge { incident } => present(
+            ResolvedCommand::WalletAlarmAcknowledge { incident } => present(
                 &presentation,
-                "operator alarm acknowledge",
-                operator::cmd_operator_alarm_acknowledge(&rpc, incident),
-                operator::show_acknowledged,
+                "wallet alarm acknowledge",
+                wallet_alarm::cmd_wallet_alarm_acknowledge(&rpc, incident),
+                wallet_alarm::show_acknowledged,
             ),
             ResolvedCommand::ShardShow { shard_id } => present(
                 &presentation,

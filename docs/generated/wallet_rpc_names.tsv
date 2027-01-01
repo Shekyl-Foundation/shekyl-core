@@ -485,113 +485,113 @@ shard_alarm	keyword		pending
 shard_alarm	keyword		refilled
 shard_alarm	keyword		unheld
 shard_alarm	keyword		failed
-operator_alarm	method		operator_alarm
-operator_alarm	field	operator alarm	conditions
-operator_alarm	field	operator alarm	unacknowledged
-operator_alarm	field	operator alarm	condition
-operator_alarm	field	operator alarm	arming
-operator_alarm	field	operator alarm	fault
-operator_alarm	field	operator alarm	incident
-operator_alarm	field	operator alarm	alarm
-operator_alarm	field	operator alarm	cause
-operator_alarm	field	operator alarm	decoded
-operator_alarm	field	operator alarm	announced
-operator_alarm	field	operator alarm	block_count
-operator_alarm	field	operator alarm	count
-operator_alarm	field	operator alarm	dropped_count
-operator_alarm	field	operator alarm	member_count
-operator_alarm	field	operator alarm	frozen_count
-operator_alarm	field	operator alarm	minted_height
-operator_alarm	field	operator alarm	height
-operator_alarm	field	operator alarm	free
-operator_alarm	field	operator alarm	free_min
-operator_alarm	field	operator alarm	age
-operator_alarm	field	operator alarm	epoch
-operator_alarm	field	operator alarm	epoch_count
-operator_alarm	field	operator alarm	amount
-operator_alarm	field	operator alarm	record_count
-operator_alarm	field	operator alarm	held_count
-operator_alarm	field	operator alarm	pre_flight
-operator_alarm	field	operator alarm	late
-operator_alarm	field	operator alarm	persona_count
-operator_alarm	keyword		transport-liveness
-operator_alarm	keyword		onion-reachability
-operator_alarm	keyword		vanguard-integrity
-operator_alarm	keyword		serve-set-integrity
-operator_alarm	keyword		serve-disk-headroom
-operator_alarm	keyword		serve-health
-operator_alarm	keyword		chain-progress
-operator_alarm	keyword		epoch-claim
-operator_alarm	keyword		claim-forfeiture
-operator_alarm	keyword		pending-funds-integrity
-operator_alarm	keyword		serve-persona
-operator_alarm	keyword		serve-start
-operator_alarm	keyword		serve-awake
-operator_alarm	keyword		serve-socket
-operator_alarm	keyword		armed
-operator_alarm	keyword		disarmed
-operator_alarm	keyword		transport-unready
-operator_alarm	keyword		transport-stopped
-operator_alarm	keyword		catching-up
-operator_alarm	keyword		disk-unreadable
-operator_alarm	keyword		host-down
-operator_alarm	keyword		driver-leg-parked
-operator_alarm	keyword		unreported
-operator_alarm	keyword		check-stopped
-operator_alarm	keyword		first-check-pending
-operator_alarm	keyword		transport-degraded
-operator_alarm	keyword		vanguard-state-redrawn
-operator_alarm	keyword		vanguard-state-unpersisted
-operator_alarm	keyword		vanguard-view-incomplete
-operator_alarm	keyword		serve-set-stale
-operator_alarm	keyword		serve-set-refresh-failing
-operator_alarm	keyword		serve-set-pins-dropped
-operator_alarm	keyword		serve-set-posture-lost
-operator_alarm	keyword		serve-set-rolled-back
-operator_alarm	keyword		serve-set-bytes-pruned
-operator_alarm	keyword		serve-disk-low
-operator_alarm	keyword		chain-progress-stalled
-operator_alarm	keyword		epoch-unclaimed
-operator_alarm	keyword		claim-forfeited
-operator_alarm	keyword		reservation-spent-elsewhere
-operator_alarm	keyword		serve-signing-refused
-operator_alarm	keyword		serve-lookup-failing
-operator_alarm	keyword		serve-listener-failing
-operator_alarm	keyword		serve-capacity-full
-operator_alarm	keyword		onion-unreachable
-operator_alarm	keyword		serve-persona-ambiguous
-operator_alarm	keyword		serve-held
-operator_alarm	keyword		serve-slept
-operator_alarm	keyword		serve-socket-refused
-operator_alarm	keyword		outbound-blocked
-operator_alarm	keyword		directory-unreachable
-operator_alarm	keyword		clock-skew
-operator_alarm	keyword		descriptor-limit
-operator_alarm	keyword		exited
-operator_alarm	keyword		unanswered
-operator_alarm	keyword		launch-failed
-operator_alarm	keyword		install-defect
-operator_alarm	keyword		missing
-operator_alarm	keyword		unavailable
-operator_alarm	keyword		unusable
-operator_alarm	keyword		onion-refused
-operator_alarm	keyword		stranded
-operator_alarm	keyword		internal
-operator_alarm	keyword		held-elsewhere
-operator_alarm	keyword		exposed
-operator_alarm	keyword		unproven
-operator_alarm	keyword		offline
-operator_alarm	keyword		degraded
-operator_alarm	keyword		behind
-operator_alarm	keyword		peerless
-operator_alarm	keyword		unread
-operator_alarm	keyword		session-missing
-operator_alarm	keyword		path-long
-operator_alarm	keyword		path-byte
-operator_alarm	keyword		path-taken
-operator_alarm_acknowledge	method		operator_alarm_acknowledge
-operator_alarm_acknowledge	parameter	operator alarm	incident
-operator_alarm_acknowledge	field	operator alarm	acknowledged
+wallet_alarm	method		wallet_alarm
+wallet_alarm	field	wallet alarm	conditions
+wallet_alarm	field	wallet alarm	unacknowledged
+wallet_alarm	field	wallet alarm	condition
+wallet_alarm	field	wallet alarm	arming
+wallet_alarm	field	wallet alarm	fault
+wallet_alarm	field	wallet alarm	incident
+wallet_alarm	field	wallet alarm	problem
+wallet_alarm	field	wallet alarm	cause
+wallet_alarm	field	wallet alarm	decoded
+wallet_alarm	field	wallet alarm	announced
+wallet_alarm	field	wallet alarm	block_count
+wallet_alarm	field	wallet alarm	count
+wallet_alarm	field	wallet alarm	dropped_count
+wallet_alarm	field	wallet alarm	member_count
+wallet_alarm	field	wallet alarm	frozen_count
+wallet_alarm	field	wallet alarm	minted_height
+wallet_alarm	field	wallet alarm	height
+wallet_alarm	field	wallet alarm	free
+wallet_alarm	field	wallet alarm	free_min
+wallet_alarm	field	wallet alarm	age
+wallet_alarm	field	wallet alarm	epoch
+wallet_alarm	field	wallet alarm	epoch_count
+wallet_alarm	field	wallet alarm	amount
+wallet_alarm	field	wallet alarm	record_count
+wallet_alarm	field	wallet alarm	held_count
+wallet_alarm	field	wallet alarm	pre_flight
+wallet_alarm	field	wallet alarm	late
+wallet_alarm	field	wallet alarm	persona_count
+wallet_alarm	keyword		transport-liveness
+wallet_alarm	keyword		onion-reachability
+wallet_alarm	keyword		vanguard-integrity
+wallet_alarm	keyword		serve-set-integrity
+wallet_alarm	keyword		serve-disk-headroom
+wallet_alarm	keyword		serve-health
+wallet_alarm	keyword		chain-progress
+wallet_alarm	keyword		epoch-claim
+wallet_alarm	keyword		claim-forfeiture
+wallet_alarm	keyword		pending-funds-integrity
+wallet_alarm	keyword		serve-persona
+wallet_alarm	keyword		serve-start
+wallet_alarm	keyword		serve-awake
+wallet_alarm	keyword		serve-socket
+wallet_alarm	keyword		armed
+wallet_alarm	keyword		disarmed
+wallet_alarm	keyword		transport-unready
+wallet_alarm	keyword		transport-stopped
+wallet_alarm	keyword		catching-up
+wallet_alarm	keyword		disk-unreadable
+wallet_alarm	keyword		host-down
+wallet_alarm	keyword		driver-leg-parked
+wallet_alarm	keyword		unreported
+wallet_alarm	keyword		check-stopped
+wallet_alarm	keyword		first-check-pending
+wallet_alarm	keyword		transport-degraded
+wallet_alarm	keyword		vanguard-state-redrawn
+wallet_alarm	keyword		vanguard-state-unpersisted
+wallet_alarm	keyword		vanguard-view-incomplete
+wallet_alarm	keyword		serve-set-stale
+wallet_alarm	keyword		serve-set-refresh-failing
+wallet_alarm	keyword		serve-set-pins-dropped
+wallet_alarm	keyword		serve-set-posture-lost
+wallet_alarm	keyword		serve-set-rolled-back
+wallet_alarm	keyword		serve-set-bytes-pruned
+wallet_alarm	keyword		serve-disk-low
+wallet_alarm	keyword		chain-progress-stalled
+wallet_alarm	keyword		epoch-unclaimed
+wallet_alarm	keyword		claim-forfeited
+wallet_alarm	keyword		reservation-spent-elsewhere
+wallet_alarm	keyword		serve-signing-refused
+wallet_alarm	keyword		serve-lookup-failing
+wallet_alarm	keyword		serve-listener-failing
+wallet_alarm	keyword		serve-capacity-full
+wallet_alarm	keyword		onion-unreachable
+wallet_alarm	keyword		serve-persona-ambiguous
+wallet_alarm	keyword		serve-held
+wallet_alarm	keyword		serve-slept
+wallet_alarm	keyword		serve-socket-refused
+wallet_alarm	keyword		outbound-blocked
+wallet_alarm	keyword		directory-unreachable
+wallet_alarm	keyword		clock-skew
+wallet_alarm	keyword		descriptor-limit
+wallet_alarm	keyword		exited
+wallet_alarm	keyword		unanswered
+wallet_alarm	keyword		launch-failed
+wallet_alarm	keyword		install-defect
+wallet_alarm	keyword		missing
+wallet_alarm	keyword		unavailable
+wallet_alarm	keyword		unusable
+wallet_alarm	keyword		onion-refused
+wallet_alarm	keyword		stranded
+wallet_alarm	keyword		internal
+wallet_alarm	keyword		held-elsewhere
+wallet_alarm	keyword		exposed
+wallet_alarm	keyword		unproven
+wallet_alarm	keyword		offline
+wallet_alarm	keyword		degraded
+wallet_alarm	keyword		behind
+wallet_alarm	keyword		peerless
+wallet_alarm	keyword		unread
+wallet_alarm	keyword		session-missing
+wallet_alarm	keyword		path-long
+wallet_alarm	keyword		path-byte
+wallet_alarm	keyword		path-taken
+wallet_alarm_acknowledge	method		wallet_alarm_acknowledge
+wallet_alarm_acknowledge	parameter	wallet alarm	incident
+wallet_alarm_acknowledge	field	wallet alarm	acknowledged
 unstake	method		unstake
 unstake	field	stake	verdict
 unstake	field	stake	onion_down
