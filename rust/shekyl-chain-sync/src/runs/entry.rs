@@ -408,14 +408,7 @@ where
                         let body = announced.body;
                         self.tree.insert(main, header)?;
                         self.reselect(main)?;
-                        if let Some(peer) = self.peers.get_mut(&session) {
-                            let higher = peer
-                                .frontier
-                                .is_none_or(|(have, _)| height.to_raw() >= have.to_raw());
-                            if higher {
-                                peer.frontier = Some((height, hash));
-                            }
-                        }
+                        self.note_frontier(session, height, hash);
                         self.finish_announced(session, hash, &body, now, out);
                         Ok(())
                     }
@@ -452,14 +445,17 @@ where
         let Some(height) = self.tree.connecting(hash) else {
             return;
         };
-        if let Some(peer) = self.peers.get_mut(&session) {
-            let higher = peer
-                .frontier
-                .is_none_or(|(have, _)| height.to_raw() >= have.to_raw());
-            if higher {
-                peer.frontier = Some((height, hash));
-            }
-        }
+        self.note_frontier(session, height, hash);
+    }
+
+    /// Whether a short announce of `parent`'s child may start a fill.
+    ///
+    /// A parent absent from `T` is on main. The child was judged against
+    /// it, and `T` keeps only headers main does not hold. A parent still
+    /// in `T` counts when its body is with the entry. Otherwise the entry
+    /// cannot use the child yet, and the announce is only a source.
+    fn parent_is_usable(&self, parent: BlockHash) -> bool {
+        !self.tree.contains(parent) || self.body_with_the_entry(parent)
     }
 
     /// Bind an announced body to the header now in `T` and offer it to the
@@ -508,18 +504,11 @@ where
                 return;
             }
             // A fill starts only above a block the node has (Rick,
-            // 2026-12-31): the parent is connected (it is not in `T`, so
-            // main holds it) or its body is on the entry's side. Below
-            // that, in a catch-up, the entry could not use the block yet,
-            // and a silent announcer would hold it from the planner for
-            // `ASK_ANOTHER_AFTER` a block. The planner fetches it, and the
-            // announcer is a source for it.
-            let had = parent.is_some_and(|parent| {
-                !self.tree.contains(parent)
-                    || self.body_taken(parent)
-                    || self.awaiting.contains_key(&parent)
-            });
-            if !had {
+            // 2026-12-31). Below that, in a catch-up, the entry could not
+            // use the block yet, and a silent announcer would hold it
+            // from the planner for `ASK_ANOTHER_AFTER` a block. The
+            // planner fetches it, and the announcer is a source for it.
+            if parent.is_none_or(|parent| !self.parent_is_usable(parent)) {
                 self.announced_source(session, hash);
                 return;
             }

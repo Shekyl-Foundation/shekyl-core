@@ -992,9 +992,9 @@ fn two_silent_inbound_announcers_do_not_take_the_outbound_place() {
 /// 2013, and its whole copy is offered. No 2009 goes to the third
 /// announcer or to the holder, and nobody is closed.
 ///
-/// Red edit: in `Fill::may_widen`, widen only once every announcer left
-/// has a 2009 out (dev before this rule). Full places then never widen:
-/// no 2013 goes out and nothing is offered.
+/// Red edit: in `ask_for`, set the reach to holders only once every
+/// announcer left has a 2009 out. Full places then never widen: no
+/// 2013 goes out and nothing is offered.
 #[test]
 fn full_places_widen_the_reach_to_a_holder_that_did_not_announce() {
     let mut world = World::with_first(crate::Direction::Inbound);

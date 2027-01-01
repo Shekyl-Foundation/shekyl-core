@@ -185,15 +185,6 @@ impl<K: Copy + Ord> Fill<K> {
         self.out.iter().any(|request| request.session == session)
     }
 
-    /// Whether the reach may widen: it has not. It is read only where no
-    /// 2009 can be sent now, whether the announcers ran out or the places
-    /// did (Rick, 2026-12-31): an announcer the places keep waiting may
-    /// wait for a place that never frees, while a session that holds the
-    /// block and did not announce it is never asked.
-    const fn may_widen(&self) -> bool {
-        self.reserves()
-    }
-
     /// `session` announced the block too.
     pub(crate) fn announced_by(&mut self, session: K) {
         if !self.announcers.contains(&session) {
@@ -312,19 +303,15 @@ where
         fill.stage = Stage::Short { indices };
     }
 
-    /// The one place a body dropped from the entry's side (held, offered,
-    /// or awaiting its bundle bodies) is taken. A block being filled whose
-    /// body is no longer on that side under any copy passes its announcer
-    /// over, and [`Self::plan_fills`] offers it again under the next
-    /// within the same step. A block no fill holds is the body planner's,
-    /// as before.
+    /// The one place a body dropped from the entry's side is taken.
+    /// [`Self::body_with_the_entry`] still holding any copy means this
+    /// drop is not the last. A block being filled whose body is no longer
+    /// there passes its announcer over, and [`Self::plan_fills`] offers it
+    /// again under the next within the same step. A block no fill holds
+    /// is the body planner's, as before.
     pub(crate) fn bodies_dropped(&mut self, dropped: impl IntoIterator<Item = BlockHash>) {
         for hash in dropped {
-            if self.held.contains(hash)
-                || self.outstanding.contains(hash)
-                || self.awaiting.contains_key(&hash)
-                || self.accepted.contains(&hash)
-            {
+            if self.body_with_the_entry(hash) {
                 continue;
             }
             let Some(fill) = self.fills.get_mut(&hash) else {
@@ -414,10 +401,11 @@ where
                 } else {
                     self.fills.remove(&block);
                 }
-            } else if fill.may_widen() {
+            } else if fill.reserves() {
                 // The last 2009 has gone unanswered for the stagger and none
-                // can be sent now: a session that holds the block may
-                // deliver it, in a 2013 the planner sends this step.
+                // can be sent now, whether the announcers ran out or the
+                // places did: a session that holds the block may deliver
+                // it, in a 2013 the planner sends this step.
                 fill.reach = Reach::Holders;
             }
             return;
@@ -472,8 +460,9 @@ where
             .values()
             .filter_map(|fill| match &fill.stage {
                 Stage::Asked { last, .. } => {
-                    // Another announcer to ask, or the reach to widen.
-                    if fill.next_to_ask(peers).is_none() && !fill.may_widen() {
+                    // Another announcer to ask, or the reach still the
+                    // announcers', so this wake is what widens it.
+                    if fill.next_to_ask(peers).is_none() && !fill.reserves() {
                         return None;
                     }
                     let session = fill.out.first()?.session;

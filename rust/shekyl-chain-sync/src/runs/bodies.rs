@@ -578,6 +578,17 @@ where
         self.accepted.contains(&hash) || self.held.contains(hash) || self.outstanding.contains(hash)
     }
 
+    /// Held, offered, accepted, or awaiting its bundle bodies.
+    ///
+    /// [`Self::body_taken`] is the part another copy must not replace.
+    /// Awaiting is the rest of being with the entry: the body is here
+    /// and its bundle bodies are not. A child's short announce may still
+    /// be filled, and a dropped copy does not pass the fill's announcer
+    /// over while any of these holds.
+    pub(in crate::runs) fn body_with_the_entry(&self, hash: BlockHash) -> bool {
+        self.body_taken(hash) || self.awaiting.contains_key(&hash)
+    }
+
     /// Held, in flight, offered, or already accepted by the entry.
     ///
     /// A block being filled is counted for as long as the fill lasts, so
