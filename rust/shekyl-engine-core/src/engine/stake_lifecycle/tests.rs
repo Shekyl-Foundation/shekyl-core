@@ -1094,3 +1094,65 @@ fn a_settled_funding_send_is_asked_its_fate_on_the_next_tick() {
         assert!(asks_fates(&effects), "{fate:?}: {effects:?}");
     }
 }
+
+/// `N1` at `P7`: once the node admitted the post, a later answer is an
+/// older offer's, and neither un-admits it nor records a cause, so no tick
+/// offers it again. Red edit: drop the admitted guard in
+/// `persona::bonding::sent_post`, and the late unjudged answer makes the
+/// post offerable again.
+#[test]
+fn an_admitted_post_stays_admitted_after_a_late_answer() {
+    for late in [
+        NodeAnswer::Unjudged,
+        NodeAnswer::NotSent,
+        NodeAnswer::Refused(shekyl_engine_state::pending_post_block::TerminalCause::DoubleSpend),
+    ] {
+        let mut lifecycle = sent();
+        let answered = |answer| WorldEvent::Answered {
+            slot: SLOT,
+            kind: RecordKind::Post,
+            answer,
+        };
+        lifecycle.handle(answered(NodeAnswer::Admitted));
+        let effects = lifecycle.handle(answered(late));
+        assert!(
+            !effects.iter().any(|e| matches!(e, Effect::Save { .. })),
+            "{late:?}: {effects:?}"
+        );
+        let Stage::Sent(post) = &lifecycle.state.personas[&SLOT].stage else {
+            panic!("{late:?}: the post left P7");
+        };
+        assert_eq!(post.heard, Some(super::state::Heard::Admitted), "{late:?}");
+        assert_eq!(post.post.terminal, None, "{late:?}");
+    }
+}
+
+/// A save after a post's round answered, whose write failed, puts back the
+/// plan (`P2`), which the next due proves again; never `P3`, whose round is
+/// gone and which no tick restarts. Red edit: drop the predecessor's
+/// normalisation at the top of `persona::bonding::proving`, and the undone
+/// persona is left proving.
+#[test]
+fn a_failed_save_after_a_round_answered_puts_back_the_plan() {
+    for result in [
+        ProofResult::Failed,
+        ProofResult::Wait(shekyl_engine_state::pending_post_block::PlanWait::AssemblyFailed),
+        ProofResult::Gap(shekyl_types::BlockCount::from_raw(3)),
+    ] {
+        let (mut lifecycle, round) = proving_post();
+        let effects = lifecycle.handle(WorldEvent::Proved {
+            round,
+            result: result.clone(),
+        });
+        let seq = save_of(&effects);
+        lifecycle.handle(WorldEvent::Saved {
+            seq,
+            outcome: SaveOutcome::Failed,
+        });
+        assert!(
+            matches!(lifecycle.state.personas[&SLOT].stage, Stage::Planned(_)),
+            "{result:?}: {:?}",
+            lifecycle.state.personas[&SLOT].stage
+        );
+    }
+}

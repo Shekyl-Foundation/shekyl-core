@@ -161,7 +161,7 @@ is admitted while the slot holds this save. The next tick reads `P5` or
 | Event | Decision |
 | --- | --- |
 | `U4` | Refuse `BondConfirming`. |
-| `N1` | Note it admitted (session): no resend. |
+| `N1` | Note it admitted (session): no resend. Every later answer this session is an older offer's, and changes nothing. |
 | `N2` | Unjudged: the next `select` may offer it again. |
 | `N3` | Record the terminal cause, save. The post is held to its end date. |
 | `N4` | The node refused the post as another persona's. Nothing was admitted. The post is held to its end date, and `C3` ends it. This is the post's own cell. `SLO-C6` is the claim, the drain and the release. |

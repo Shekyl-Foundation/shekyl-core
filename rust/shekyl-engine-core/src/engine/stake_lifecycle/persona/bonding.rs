@@ -262,6 +262,11 @@ pub(super) fn proving(
     due_at: ChainCount,
     event: PersonaEvent,
 ) -> Step {
+    // A save here ends the round, or follows its answer: its undo puts back
+    // `P2`, which the next tick's `due` proves again, never `P3`, whose
+    // round is gone.
+    let mut persona = persona;
+    persona.stage = Stage::Planned(plan.clone());
     match event {
         PersonaEvent::Unstake { ask, at, .. } => {
             // The prover skips the proof if it has not started; a late answer
@@ -318,9 +323,7 @@ pub(super) fn proving(
                     };
                     set_stage(state, slot, Stage::Unsent(post));
                     // The undo is `P2`, the plan with its reservation.
-                    let mut prior = persona;
-                    prior.stage = Stage::Planned(plan);
-                    Change::new(slot, prior).save()
+                    Change::new(slot, persona).save()
                 }
                 ProofResult::Wait(wait) => {
                     plan.wait = Some(wait);
@@ -492,6 +495,10 @@ pub(super) fn resigning(
     started_at: ChainCount,
     event: PersonaEvent,
 ) -> Step {
+    // As at `P3`: the undo puts back `P5`, the post a tick re-signs, never
+    // `P6`, whose round is gone.
+    let mut persona = persona;
+    persona.stage = Stage::Unsent(post.clone());
     match event {
         PersonaEvent::Proved {
             round: seen,
@@ -619,6 +626,12 @@ pub(super) fn sent_post(
 ) -> Step {
     match event {
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::BondConfirming),
+        // Admitted this session: a later answer is an older offer's, and
+        // does not undo the admission (as a record's, `sealed_record`).
+        PersonaEvent::Answered { .. } if sent.heard == Some(Heard::Admitted) => {
+            set_stage(state, slot, Stage::Sent(sent));
+            Step::none()
+        }
         PersonaEvent::Answered { answer } => match answer {
             NodeAnswer::Admitted => {
                 sent.heard = Some(Heard::Admitted);
