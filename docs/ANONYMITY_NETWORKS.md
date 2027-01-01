@@ -277,9 +277,10 @@ is not a flag on this daemon.
 
 If a single Tor stream is used 2+ times for transmitting a transaction, the
 operator of the hidden service can conclude that both transactions came from the
-same source. If the subsequent transactions spend a change output from the
-earlier transactions, this will also reveal the "real" spend in the ring
-signature. This issue was (primarily) raised by @secparam on Twitter.
+same source. Each spend proves membership among all the chain's outputs
+(FCMP++), so this does not show which earlier output a later transaction
+spends; it ties the transactions to one source. This issue was (primarily)
+raised by @secparam on Twitter.
 
 #### Mitigation
 
