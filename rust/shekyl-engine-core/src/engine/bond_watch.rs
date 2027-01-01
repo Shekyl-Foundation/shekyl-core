@@ -111,7 +111,7 @@ pub(crate) fn match_watch<'a>(
 /// this is just the per-tx match.
 ///
 /// **JoinMarket posts only** — the same confirmation filter as
-/// [`PScanAccrual::confirmed_join_market_personas`](super::pscan::accrual::PScanAccrual::confirmed_join_market_personas),
+/// [`StakeScan::from_saved`](super::pscan::end_date::StakeScan::from_saved),
 /// so the two consumers agree on the post-kind byte as the module docs
 /// require. A sighting *adopts* the slot as live-bonded; only the
 /// bond-establishing kind is evidence of that. A future non-establishing

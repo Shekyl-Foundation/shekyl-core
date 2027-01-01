@@ -20,6 +20,7 @@ use shekyl_units::AtomicUnits;
 
 use super::state::{Kind, Open, Record, Stage};
 use super::*;
+use crate::engine::pscan::end_date::test_scan::scanned_through;
 
 pub(super) const SLOT: PSlot = PSlot::from_raw(3);
 
@@ -232,7 +233,7 @@ fn a_cancel_needs_a_synced_height_and_writes_its_ending_in_the_save() {
 
     lifecycle.handle(WorldEvent::Tick(Box::new(Tick {
         tip: ChainCount::from_raw(200),
-        scanned_through: Some(BlockHeight::from_raw(199)),
+        scan: scanned_through(199).evidence(),
         ..Tick::default()
     })));
     let effects = lifecycle.handle(WorldEvent::Cancel { ask: AskId(3) });
@@ -471,11 +472,7 @@ fn a_stop_parks_on_the_ledger_and_answers_on_its_commit() {
 fn release_tick(tip: u64) -> Tick {
     Tick {
         tip: ChainCount::from_raw(tip),
-        scanned_through: Some(BlockHeight::from_raw(tip - 1)),
-        coins: BTreeMap::from([(
-            SLOT,
-            BTreeMap::from([(GlobalOutputIndex::from_raw(7), AtomicUnits::from_raw(1))]),
-        )]),
+        scan: scanned_through(tip - 1).coin(7, SLOT, 1).evidence(),
         release_ready: BTreeSet::from([SLOT]),
         ..Tick::default()
     }
@@ -639,7 +636,7 @@ fn the_snapshot_tick_is_the_first_reading_of_the_chain() {
     let block = record::encode(&first.state);
     let snapshot = Tick {
         tip: ChainCount::from_raw(200),
-        scanned_through: Some(BlockHeight::from_raw(199)),
+        scan: scanned_through(199).evidence(),
         ..Tick::default()
     };
     let (mut lifecycle, _) = Lifecycle::load(block, &LoadFacts::default(), snapshot).expect("load");
@@ -701,8 +698,7 @@ fn sent() -> Lifecycle {
 fn a_confirmed_bond_serves_only_once_its_save_commits() {
     let confirm = Tick {
         tip: ChainCount::from_raw(170),
-        scanned_through: Some(BlockHeight::from_raw(169)),
-        confirmed_posts: BTreeSet::from([persona(3)]),
+        scan: scanned_through(169).confirmed(persona(3)).evidence(),
         ..Tick::default()
     };
     for ok in [true, false] {
@@ -731,14 +727,7 @@ fn a_confirmed_bond_serves_only_once_its_save_commits() {
 fn claim_tick(tip: u64, coins: &[u64]) -> Tick {
     Tick {
         tip: ChainCount::from_raw(tip),
-        scanned_through: Some(BlockHeight::from_raw(tip - 1)),
-        coins: BTreeMap::from([(
-            SLOT,
-            coins
-                .iter()
-                .map(|g| (GlobalOutputIndex::from_raw(*g), AtomicUnits::from_raw(1)))
-                .collect(),
-        )]),
+        scan: scanned_through(tip - 1).coins(coins, SLOT).evidence(),
         ..Tick::default()
     }
 }
@@ -889,14 +878,7 @@ pub(super) fn answer_save(lifecycle: &mut Lifecycle, effects: &[Effect], ok: boo
 pub(super) fn plan_tick(tip: u64, time: Option<PlanTime>) -> Tick {
     Tick {
         tip: ChainCount::from_raw(tip),
-        scanned_through: Some(BlockHeight::from_raw(tip - 1)),
-        coins: BTreeMap::from([(
-            SLOT,
-            BTreeMap::from([(
-                GlobalOutputIndex::from_raw(11),
-                AtomicUnits::from_raw(1_000),
-            )]),
-        )]),
+        scan: scanned_through(tip - 1).coin(11, SLOT, 1_000).evidence(),
         funding_found: BTreeMap::from([(
             SLOT,
             FundingFound {

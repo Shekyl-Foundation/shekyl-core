@@ -7,7 +7,7 @@
 //! §5.6, §6.0): each names one machine, and each machine's event type is the
 //! set §5.6 delivers to it, so an event that never arrives is not an arm.
 
-use shekyl_engine_state::pending_post_block::EndDateDisposition;
+use shekyl_engine_state::pending_post_block::OutcomeKind;
 use shekyl_engine_state::UnfundedStake;
 use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PSlot, TxHash};
 use shekyl_units::AtomicUnits;
@@ -92,9 +92,10 @@ pub(super) enum PersonaEvent {
     },
     /// `C1`: the scan confirmed the post.
     Confirmed,
-    /// `C3`: the post's end date passed, and how it ends there.
+    /// `C3`: the judge ended the post at its end date, with this outcome.
+    /// A held post takes no event: it stays as it is.
     EndDate {
-        disposition: EndDateDisposition,
+        outcome: OutcomeKind,
         at: BlockHeight,
     },
     /// `C4`: the funding's output found.
@@ -164,9 +165,9 @@ pub(super) enum RecordEvent {
     Answered { answer: NodeAnswer },
     /// `C2`: every reserved input is spent.
     Settled,
-    /// `C3`: the end date passed, and how the record ends there.
+    /// `C3`: the judge ended the record at its end date, with this outcome.
     EndDate {
-        disposition: EndDateDisposition,
+        outcome: OutcomeKind,
         at: BlockHeight,
     },
     /// `select`: offered again, after `delay`, at this tip.

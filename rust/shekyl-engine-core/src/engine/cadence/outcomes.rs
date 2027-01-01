@@ -127,14 +127,15 @@ where
             let Some(engine) = weak.upgrade() else {
                 return;
             };
-            // The daemon tip the cadence loop passed is not this clock.
-            // staking_info judges the end date on the wallet ledger, and
-            // the alarm has to name the same stakes that read reports held.
+            // The end-date judge's only clock is the saved scan's frontier,
+            // so the alarm names the stakes staking_info reads as held and
+            // the release keeps. The daemon tip the cadence loop passed is
+            // not that clock, and neither is the wallet ledger.
             let guard = engine.read().await;
             // A closing wallet raises no alarm.
-            let Ok(ledger_tip) = guard.ledger.synced_height().await else {
+            if guard.ledger.synced_height().await.is_err() {
                 return;
-            };
+            }
             let read = guard.sealed_staking_records();
             match read {
                 Ok((_, None)) if guard.stake_handle().is_none() => {}
@@ -142,10 +143,8 @@ where
                     let block = block.unwrap_or_else(PendingPostBlock::empty);
                     let now = IntegrityCounts {
                         spent_elsewhere: spent_elsewhere_count(&block),
-                        held_stakes: u64::try_from(
-                            held_spent_stakes(&block, pscan.as_ref(), ledger_tip).len(),
-                        )
-                        .unwrap_or(u64::MAX),
+                        held_stakes: u64::try_from(held_spent_stakes(&block, pscan.as_ref()).len())
+                            .unwrap_or(u64::MAX),
                     };
                     shekyl_operator_alarm::cadence::apply_pending_outcomes(
                         &alarms,
@@ -216,7 +215,7 @@ mod tests {
         use shekyl_engine_state::pending_post_block::{
             PendingDrain, PendingPostState, RecordKind, SealAdmission,
         };
-        use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId};
+        use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId};
 
         fn live(alarms: &OperatorAlarms) -> Option<OperatorAlarm> {
             alarms
@@ -270,12 +269,12 @@ mod tests {
                     block.seal_drain(drain, ChainCount::from_raw(100), g),
                     SealAdmission::Admit
                 );
-                let out = block.release_ended(
-                    BlockHeight::from_raw(194),
+                let scan = crate::engine::pscan::end_date::test_scan::scan_of(
+                    194,
                     &[GlobalOutputIndex::from_raw(2)].into(),
-                    BlockCount::from_raw(100),
-                    BlockHeight::from_raw(194),
+                    &std::collections::BTreeSet::new(),
                 );
+                let out = block.release_ended(&scan, BlockHeight::from_raw(194));
                 (true, out.released.len())
             })
             .await

@@ -6,13 +6,14 @@
 //! How a sealed staking record ends, and what the wallet reports before
 //! the release writes that ending (`WALLET_RPC_STAKING_OUTCOMES.md`).
 //!
-//! One classification, [`end_date_disposition`], names what the end date
-//! does with a record. The release applies it once the sealed scan has
-//! covered the end date. The read applies the same classification once
-//! the wallet ledger reaches the end date, which can be earlier: the
-//! scan frontier trails the tip. A stake the funding set already shows
-//! fully spent therefore reads held while the release is still waiting
-//! to keep the record.
+//! One judge names where a record stands: [`Judge::judge`] returns a
+//! [`Verdict`]. Its evidence is the saved staking scan, and its only clock
+//! is that scan's frontier (ruled 2026-12-31: one end-date judge). The
+//! release removes what the judge calls [`Verdict::Ended`], the held
+//! query names what it calls [`Verdict::Held`], and the read reports the
+//! same verdicts. The wallet ledger, which can be ahead of the scan, only
+//! tells a record still [`Verdict::Open`] past its end date (`confirming`)
+//! from one before it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -211,60 +212,76 @@ pub fn every_reserved_spent(reserved: &[GlobalOutputIndex], live: &impl LiveFund
     !reserved.is_empty() && reserved.iter().all(|g| !live.contains_output(g))
 }
 
-/// What the end date does with one sealed record, given the live funding
-/// set. The clock that says the end date has arrived is the caller's:
-/// the release uses the sealed frontier, the read uses the wallet ledger.
+/// Where one sealed record stands, as the end-date judge reads the saved
+/// staking scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EndDateDisposition {
-    /// A bond post whose every reserved input is gone. The release keeps
-    /// the record, because it is the bridge a landed-but-unmatched stake
-    /// needs. The read reports it held once the ledger is at the end date,
-    /// unless a JoinMarket match already names the post.
-    Hold,
-    /// A claim, drain, or exit whose every reserved input is gone. Settlement
-    /// retires it and writes no outcome. The release leaves it in place.
-    Settled,
-    /// The record did not land. The release writes this outcome and frees
-    /// the reservation. The read reports it expired until that release.
-    Release(OutcomeKind),
+pub enum Verdict {
+    /// Not shown to have landed, and the scan has not reached its end date,
+    /// or there is no scan yet: the transaction may still land, or may
+    /// already have landed in a block the scan has not reached. The read
+    /// calls it `confirming` once the wallet ledger is past the end date.
+    Open,
+    /// The scan shows it landed: a stake's post matched, or every input a
+    /// claim, drain, or exit reserved spent. This does not wait for the end
+    /// date. The record is retired, with no outcome.
+    Landed,
+    /// A stake whose every reserved input is spent with no match seen, and
+    /// the scan is past its end date. It is kept, so a stake that did land
+    /// keeps its slot, and the integrity alarm names it.
+    Held,
+    /// The scan is past its end date and the record did not land. The
+    /// release writes this outcome and frees the reservation.
+    Ended(OutcomeKind),
 }
 
-/// Classify `reserved` against `live`. See [`EndDateDisposition`].
-///
-/// Precedence: every reserved input gone is [`EndDateDisposition::Hold`] for
-/// a post and [`EndDateDisposition::Settled`] for every other kind; some
-/// gone is [`OutcomeKind::SpentElsewhere`]; an empty reservation on a post
-/// is [`OutcomeKind::Expired`], or [`OutcomeKind::Rejected`] when a verdict
-/// was recorded (a bond post spends its funding, so an empty one did not
-/// land and holds nothing); an empty reservation on any other kind is
-/// [`OutcomeKind::EndedUnconfirmed`] (the zero-fee claim, whose landing the
-/// scan cannot see); a recorded verdict is [`OutcomeKind::Rejected`];
-/// otherwise [`OutcomeKind::Expired`].
-#[must_use]
-pub fn end_date_disposition(
-    kind: RecordKind,
-    reserved: &[GlobalOutputIndex],
-    terminal: Option<TerminalCause>,
-    live: &impl LiveFunding,
-) -> EndDateDisposition {
-    if every_reserved_spent(reserved, live) {
-        return if kind == RecordKind::Post {
-            EndDateDisposition::Hold
-        } else {
-            EndDateDisposition::Settled
-        };
+/// One sealed record as the judge reads it. The owner's records and the
+/// pending block's are different structs; both become this.
+#[derive(Clone, Copy)]
+pub struct Judged<'a> {
+    /// Which staking action the record carries.
+    pub kind: RecordKind,
+    /// The persona it is bound to.
+    pub persona: &'a PCanonicalId,
+    /// The FCMP++ reference the bytes were proved against; the end date
+    /// follows from it.
+    pub reference_height: BlockHeight,
+    /// A terminal verdict's cause, once one has been recorded.
+    pub terminal: Option<TerminalCause>,
+    /// The inputs the record reserves.
+    pub reserved: &'a [GlobalOutputIndex],
+}
+
+impl<'a> From<SealedRecord<'a>> for Judged<'a> {
+    fn from(record: SealedRecord<'a>) -> Self {
+        Self {
+            kind: record.kind,
+            persona: record.persona,
+            reference_height: record.reference_height,
+            terminal: record.terminal,
+            reserved: record.reserved,
+        }
     }
-    let some_spent = reserved.iter().any(|g| !live.contains_output(g));
-    let outcome = if some_spent {
-        OutcomeKind::SpentElsewhere
-    } else if reserved.is_empty() && kind != RecordKind::Post {
-        OutcomeKind::EndedUnconfirmed(terminal)
-    } else if let Some(cause) = terminal {
-        OutcomeKind::Rejected(cause)
-    } else {
-        OutcomeKind::Expired
-    };
-    EndDateDisposition::Release(outcome)
+}
+
+impl std::fmt::Debug for Judged<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Judged")
+            .field("kind", &self.kind)
+            .field("persona", &"<redacted>")
+            .field("reference_height", &self.reference_height)
+            .field("terminal", &self.terminal)
+            .field("reserved", &self.reserved.len())
+            .finish()
+    }
+}
+
+/// The end-date judge: the saved staking scan, asked about one record.
+/// The wallet's one implementation lives with that scan's evidence in the
+/// engine, which knows the consensus reference age and which posts join
+/// the market. This crate only applies verdicts.
+pub trait Judge {
+    /// Where `record` stands.
+    fn judge(&self, record: Judged<'_>) -> Verdict;
 }
 
 /// Whether the record's bytes may have reached a daemon. `Dispatched` is
@@ -459,32 +476,26 @@ impl PendingPostBlock {
         }
     }
 
-    /// Release every record whose end date the sealed scan has covered,
-    /// writing its outcome in the same mutation (WR-Q3, WR-Q4).
+    /// Release every record `judge` calls [`Verdict::Ended`], writing its
+    /// outcome in the same mutation (WR-Q3, WR-Q4).
     ///
-    /// `scanned_through` is the highest height the sealed scan has covered,
-    /// **inclusive**. The scan's own frontier is exclusive (the first
-    /// unscanned height), so the caller passes one below it: a record is
-    /// released only once the block at its end date has itself been
-    /// scanned, since that block can still include the transaction.
-    ///
-    /// What the end date does is [`end_date_disposition`], the same
-    /// classification the read uses. This method applies it only once
-    /// `scanned_through` covers the end date, and only
-    /// [`EndDateDisposition::Release`] removes a record.
-    /// [`EndDateDisposition::Hold`] keeps a fully spent stake, the bridge
-    /// `reconcile_phantom_bonded_slots` reads. [`EndDateDisposition::Settled`]
-    /// leaves a fully spent claim, drain, or exit for [`Self::remove_settled`].
+    /// The judge's clock is the saved scan's frontier, inclusive against an
+    /// inclusive end date: a record is released only once the block at its
+    /// end date has itself been scanned, since that block can still include
+    /// the transaction. This method takes no height of its own to judge by.
+    /// [`Verdict::Held`] keeps a fully spent stake, the bridge
+    /// `reconcile_phantom_bonded_slots` reads. [`Verdict::Landed`] leaves a
+    /// claim, drain, or exit for [`Self::remove_settled`] and a matched post
+    /// for [`Self::remove_confirmed`]. [`Verdict::Open`] keeps the record.
     ///
     /// **Call it after [`Self::remove_confirmed`] and [`Self::remove_settled`],
     /// in the same pass and over the same evidence.** A record that landed has
     /// landed at or below its end date, so once the scan has covered the end
     /// date those two retires have already removed it.
     ///
-    /// [`Self::held_spent_posts`] is this method's hold, on the same frontier
-    /// clock, so the release and the query cannot name different posts.
-    /// The read's hold uses the ledger tip instead, and can name a post
-    /// while this method is still waiting for the frontier.
+    /// [`Self::held_spent_posts`] is this method's hold, from the same
+    /// judge, so the release, the query, and the read cannot name different
+    /// posts.
     ///
     /// **A released post ends its persona.** It never bonded, so nothing
     /// else will ever spend its funding. [`Self::record_ended_stake`] writes
@@ -498,17 +509,10 @@ impl PendingPostBlock {
     /// include the transaction and every block at or below it is inside the
     /// sealed, reorg-deep scan the evidence came from.
     #[must_use]
-    pub fn release_ended(
-        &mut self,
-        scanned_through: BlockHeight,
-        live_funding: &BTreeSet<GlobalOutputIndex>,
-        max_age: BlockCount,
-        at_height: BlockHeight,
-    ) -> EndedRelease {
+    pub fn release_ended(&mut self, judge: &impl Judge, at_height: BlockHeight) -> EndedRelease {
         let mut out = EndedRelease::default();
-        // `Some` is the outcome the end date released. `None` keeps the
-        // record: the end date has not arrived, or the disposition holds
-        // or settles it.
+        // `Some` is the outcome the judge ended the record with. `None`
+        // keeps it: open, landed, or held.
         let mut released_outcome = |kind: RecordKind,
                                     persona: PCanonicalId,
                                     state: PendingPostState,
@@ -516,11 +520,15 @@ impl PendingPostBlock {
                                     terminal: Option<TerminalCause>,
                                     reserved: &[GlobalOutputIndex]|
          -> Option<OutcomeKind> {
-            if scanned_through < end_date(reference_height, max_age) {
-                return None;
-            }
-            match end_date_disposition(kind, reserved, terminal, live_funding) {
-                EndDateDisposition::Release(outcome) => {
+            let verdict = judge.judge(Judged {
+                kind,
+                persona: &persona,
+                reference_height,
+                terminal,
+                reserved,
+            });
+            match verdict {
+                Verdict::Ended(outcome) => {
                     out.released.push(EndedRecord {
                         kind,
                         persona,
@@ -529,7 +537,7 @@ impl PendingPostBlock {
                     });
                     Some(outcome)
                 }
-                EndDateDisposition::Hold | EndDateDisposition::Settled => None,
+                Verdict::Open | Verdict::Landed | Verdict::Held => None,
             }
         };
         let mut released_posts = Vec::new();
@@ -615,27 +623,22 @@ impl PendingPostBlock {
         out
     }
 
-    /// Posts the release keeps because every reserved input is gone and the
-    /// sealed frontier covers the end date. A post whose match the scan has
-    /// sealed is the dispatch tick's to retire, so the caller drops it. This
-    /// is the release clock. The read's hold does not wait for this frontier.
-    pub fn held_spent_posts<'a>(
+    /// Posts `judge` calls [`Verdict::Held`]: every reserved input gone, no
+    /// match, and the scan past the end date. The release keeps them. A
+    /// post whose match the scan has seen is [`Verdict::Landed`], the
+    /// dispatch tick's to retire.
+    pub fn held_spent_posts<'a, J: Judge>(
         &'a self,
-        scanned_through: BlockHeight,
-        live_funding: &'a BTreeSet<GlobalOutputIndex>,
-        max_age: BlockCount,
+        judge: &'a J,
     ) -> impl Iterator<Item = &'a PendingBondPost> + 'a {
         self.posts.iter().filter(move |post| {
-            scanned_through >= end_date(post.reference_height, max_age)
-                && matches!(
-                    end_date_disposition(
-                        RecordKind::Post,
-                        &post.funding_gindexes,
-                        post.terminal,
-                        live_funding,
-                    ),
-                    EndDateDisposition::Hold,
-                )
+            judge.judge(Judged {
+                kind: RecordKind::Post,
+                persona: &post.persona,
+                reference_height: post.reference_height,
+                terminal: post.terminal,
+                reserved: &post.funding_gindexes,
+            }) == Verdict::Held
         })
     }
 
@@ -753,69 +756,38 @@ mod tests {
         block
     }
 
-    /// The classification the release, the settlement retire, and the read
-    /// share. The clocks differ; this does not.
+    /// A judge that gives each persona (by its first byte) the verdict the
+    /// test names, and [`Verdict::Open`] to any other. This crate applies
+    /// verdicts; the engine's judge decides them, and its tests pin how
+    /// (engine-core's `pscan::end_date` judge tests).
+    struct Says(std::collections::BTreeMap<u8, Verdict>);
+
+    impl Judge for Says {
+        fn judge(&self, record: Judged<'_>) -> Verdict {
+            self.0
+                .get(&record.persona.to_bytes()[0])
+                .copied()
+                .unwrap_or(Verdict::Open)
+        }
+    }
+
+    fn says(verdicts: &[(u8, Verdict)]) -> Says {
+        Says(verdicts.iter().copied().collect())
+    }
+
+    fn ended(outcome: OutcomeKind) -> Verdict {
+        Verdict::Ended(outcome)
+    }
+
+    const EXPIRED: Verdict = Verdict::Ended(OutcomeKind::Expired);
+
+    /// An empty reservation is not a total spend: `all` would be vacuously
+    /// true, and a zero-fee claim would settle the moment it sealed.
     #[test]
-    fn end_date_disposition_names_hold_settled_and_release() {
-        let present = live(&[1]);
-        let absent = live(&[]);
-        let one = gindexes(&[1]);
-        let two = gindexes(&[1, 2]);
-        assert_eq!(
-            end_date_disposition(RecordKind::Post, &one, None, &absent),
-            EndDateDisposition::Hold
-        );
-        assert_eq!(
-            end_date_disposition(RecordKind::Drain, &one, None, &absent),
-            EndDateDisposition::Settled
-        );
-        assert!(
-            !every_reserved_spent(&[], &absent),
-            "an empty reservation is not a total spend"
-        );
-        assert_eq!(
-            end_date_disposition(RecordKind::Post, &two, None, &present),
-            EndDateDisposition::Release(OutcomeKind::SpentElsewhere)
-        );
-        assert_eq!(
-            end_date_disposition(
-                RecordKind::Claim,
-                &[],
-                Some(TerminalCause::FeeTooLow),
-                &present
-            ),
-            EndDateDisposition::Release(OutcomeKind::EndedUnconfirmed(Some(
-                TerminalCause::FeeTooLow
-            )))
-        );
-        assert_eq!(
-            end_date_disposition(
-                RecordKind::Drain,
-                &one,
-                Some(TerminalCause::Malformed),
-                &present
-            ),
-            EndDateDisposition::Release(OutcomeKind::Rejected(TerminalCause::Malformed))
-        );
-        assert_eq!(
-            end_date_disposition(RecordKind::Release, &one, None, &present),
-            EndDateDisposition::Release(OutcomeKind::Expired)
-        );
-        // A post that reserved nothing is not the zero-fee claim. It did
-        // not land, and a verdict is still the daemon's reason.
-        assert_eq!(
-            end_date_disposition(RecordKind::Post, &[], None, &present),
-            EndDateDisposition::Release(OutcomeKind::Expired)
-        );
-        assert_eq!(
-            end_date_disposition(
-                RecordKind::Post,
-                &[],
-                Some(TerminalCause::FeeTooLow),
-                &present
-            ),
-            EndDateDisposition::Release(OutcomeKind::Rejected(TerminalCause::FeeTooLow))
-        );
+    fn an_empty_reservation_is_not_a_total_spend() {
+        assert!(!every_reserved_spent(&[], &live(&[])));
+        assert!(every_reserved_spent(&gindexes(&[1]), &live(&[])));
+        assert!(!every_reserved_spent(&gindexes(&[1, 2]), &live(&[2])));
     }
 
     #[test]
@@ -828,27 +800,21 @@ mod tests {
         );
     }
 
-    /// One block short of the end date nothing is released; at the end date
-    /// the record goes, with its outcome, in the same mutation.
+    /// An open record stays; an ended one goes, with its outcome, in the
+    /// same mutation. Where the end date falls is the judge's
+    /// (engine-core's `pscan::end_date` judge tests).
     #[test]
-    fn a_record_is_released_at_its_end_date_and_not_a_block_before() {
+    fn an_ended_record_goes_with_its_outcome_and_an_open_one_stays() {
         let mut block = sealed(|b| assert!(b.push_drain(drain(0x01, &[7]))));
         let before = block.release_ended(
-            BlockHeight::from_raw(TEST_END.to_raw() - 1),
-            &live(&[7]),
-            TEST_MAX_AGE,
+            &says(&[(0x01, Verdict::Open)]),
             BlockHeight::from_raw(6_000),
         );
         assert!(before.is_empty());
         assert_eq!(block.drains().len(), 1);
         let g = block.generation();
 
-        let at = block.release_ended(
-            TEST_END,
-            &live(&[7]),
-            TEST_MAX_AGE,
-            BlockHeight::from_raw(6_000),
-        );
+        let at = block.release_ended(&says(&[(0x01, EXPIRED)]), BlockHeight::from_raw(6_000));
         assert_eq!(
             at.released,
             vec![EndedRecord {
@@ -872,35 +838,50 @@ mod tests {
         assert_eq!(block.outcomes()[0].at_height, BlockHeight::from_raw(6_000));
     }
 
-    /// The release table, row by row, for every kind it applies to.
+    /// Every kind the judge ends is released with the outcome it names; a
+    /// held stake stays. Which outcome each record earns is the judge's
+    /// precedence table (engine-core's `pscan::end_date` judge tests).
     #[test]
-    fn the_release_outcome_follows_the_precedence_table() {
+    fn every_ended_record_is_released_and_a_held_stake_stays() {
         let p = |b: u8| PCanonicalId::from_bytes([b; 32]);
         let mut block = sealed(|b| {
-            // stake, inputs live, no verdict -> expired
+            // stake, judged expired
             assert!(b.push_post(post(0x10, &[1])));
-            // stake, an input gone without a match -> spent elsewhere
+            // stake, judged spent elsewhere
             assert!(b.push_post(post(0x11, &[2, 3])));
-            // claim, nothing reserved -> ended unconfirmed
+            // claim, nothing reserved, judged ended unconfirmed
             assert!(b.push_claim(claim(0x12, &[])));
-            // drain, inputs live, a terminal verdict seen -> rejected
+            // drain, a terminal verdict seen, judged rejected
             assert!(b.push_drain(drain(0x13, &[4])));
-            // exit, part of its inputs gone -> spent elsewhere
+            // exit, judged spent elsewhere
             let g = b.generation();
             assert_eq!(
                 b.seal_release(release(0x14, &[5, 6]), ChainCount::from_raw(1), g),
                 SealAdmission::Admit
             );
-            // claim, nothing reserved, a verdict seen -> ended unconfirmed,
-            // the cause kept: the scan cannot see whether it landed
+            // claim, a verdict seen, judged ended unconfirmed with the cause
             assert!(b.push_claim(claim(0x15, &[])));
-            // stake, every input gone, no match -> held, not released
+            // stake, judged held: not released
             assert!(b.push_post(post(0x16, &[7, 8])));
         });
         assert!(block.record_terminal(RecordKind::Drain, &p(0x13), TerminalCause::FeeTooLow));
         assert!(block.record_terminal(RecordKind::Claim, &p(0x15), TerminalCause::Malformed));
 
-        let out = block.release_ended(TEST_END, &live(&[1, 3, 4, 6]), TEST_MAX_AGE, TEST_END);
+        let judge = says(&[
+            (0x10, EXPIRED),
+            (0x11, ended(OutcomeKind::SpentElsewhere)),
+            (0x12, ended(OutcomeKind::EndedUnconfirmed(None))),
+            (0x13, ended(OutcomeKind::Rejected(TerminalCause::FeeTooLow))),
+            (0x14, ended(OutcomeKind::SpentElsewhere)),
+            (
+                0x15,
+                ended(OutcomeKind::EndedUnconfirmed(Some(
+                    TerminalCause::Malformed,
+                ))),
+            ),
+            (0x16, Verdict::Held),
+        ]);
+        let out = block.release_ended(&judge, TEST_END);
         let got: std::collections::BTreeMap<_, _> = out
             .released
             .iter()
@@ -934,7 +915,7 @@ mod tests {
             "its record stays the bridge"
         );
         let held: Vec<u8> = block
-            .held_spent_posts(TEST_END, &live(&[1, 3, 4, 6]), TEST_MAX_AGE)
+            .held_spent_posts(&judge)
             .map(|post| post.persona.to_bytes()[0])
             .collect();
         assert_eq!(held, vec![0x16], "the held query names it, and only it");
@@ -987,7 +968,13 @@ mod tests {
             .mark_offered(RecordKind::Post, &who, ChainCount::from_raw(1))
             .is_some());
         assert!(block.record_terminal(RecordKind::Post, &who, TerminalCause::DoubleSpend));
-        let out = block.release_ended(TEST_END, &live(&[9]), TEST_MAX_AGE, TEST_END);
+        let out = block.release_ended(
+            &says(&[(
+                0x21,
+                ended(OutcomeKind::Rejected(TerminalCause::DoubleSpend)),
+            )]),
+            TEST_END,
+        );
         assert_eq!(
             out.released,
             vec![EndedRecord {
@@ -1011,13 +998,12 @@ mod tests {
         assert!(block.posts().is_empty());
     }
 
-    /// A reservation-kind record whose every input is gone landed: it is
-    /// `remove_settled`'s, so the release leaves it alone even when called
-    /// out of order, and no outcome is written for it.
+    /// A landed record is `remove_settled`'s, so the release leaves it alone
+    /// even when called out of order, and no outcome is written for it.
     #[test]
     fn a_settled_record_is_never_released_as_an_ending() {
         let mut block = sealed(|b| assert!(b.push_drain(drain(0x20, &[8, 9]))));
-        let out = block.release_ended(TEST_END, &live(&[]), TEST_MAX_AGE, TEST_END);
+        let out = block.release_ended(&says(&[(0x20, Verdict::Landed)]), TEST_END);
         assert!(out.is_empty());
         assert_eq!(block.drains().len(), 1);
         let settled = block.remove_settled(&live(&[]));
@@ -1068,7 +1054,7 @@ mod tests {
         let mut block = sealed(|b| assert!(b.push_drain(drain(0x40, &[12]))));
         assert_eq!(
             block
-                .release_ended(TEST_END, &live(&[12]), TEST_MAX_AGE, TEST_END)
+                .release_ended(&says(&[(0x40, EXPIRED)]), TEST_END)
                 .released
                 .len(),
             1
@@ -1087,7 +1073,7 @@ mod tests {
 
         assert_eq!(
             block
-                .release_ended(TEST_END, &live(&[13]), TEST_MAX_AGE, TEST_END)
+                .release_ended(&says(&[(0x40, EXPIRED)]), TEST_END)
                 .released
                 .len(),
             1
@@ -1124,7 +1110,7 @@ mod tests {
         assert!(exit.has_live_entry());
         let mut block = sealed(|b| assert!(b.push_drain(drain(0x50, &[1]))));
         assert!(block.has_live_entry());
-        let ended = block.release_ended(TEST_END, &live(&[1]), TEST_MAX_AGE, TEST_END);
+        let ended = block.release_ended(&says(&[(0x50, EXPIRED)]), TEST_END);
         assert_eq!(ended.released.len(), 1);
         assert_eq!(block.outcomes().len(), 1);
         assert!(!block.has_live_entry());
@@ -1141,7 +1127,10 @@ mod tests {
             assert!(b.push_drain(drain(0x52, &[2, 3])));
         });
         let end = |block: &mut PendingPostBlock| {
-            let ended = block.release_ended(TEST_END, &live(&[1, 2]), TEST_MAX_AGE, TEST_END);
+            let ended = block.release_ended(
+                &says(&[(0x51, EXPIRED), (0x52, ended(OutcomeKind::SpentElsewhere))]),
+                TEST_END,
+            );
             assert_eq!(ended.released.len(), 2);
             assert!(!block.has_live_entry());
         };
@@ -1181,16 +1170,20 @@ mod tests {
             assert!(b.push_claim(claim(0x43, &[])));
         });
         let shown = BlockHeight::from_raw(TEST_END.to_raw() + 10);
-        let ended = block.release_ended(TEST_END, &live(&[20, 21]), TEST_MAX_AGE, shown);
+        let ended = block.release_ended(
+            &says(&[
+                (0x41, EXPIRED),
+                (0x42, EXPIRED),
+                (0x43, ended(OutcomeKind::EndedUnconfirmed(None))),
+            ]),
+            shown,
+        );
         assert_eq!(ended.released.len(), 3);
-        let mut late = drain(0x44, &[22]);
-        late.reference_height = BlockHeight::from_raw(TEST_REFERENCE.to_raw() + 50);
-        assert!(block.push_drain(late));
-        let later_end = BlockHeight::from_raw(TEST_END.to_raw() + 50);
+        assert!(block.push_drain(drain(0x44, &[22])));
         let after = BlockHeight::from_raw(shown.to_raw() + 1);
         assert_eq!(
             block
-                .release_ended(later_end, &live(&[22]), TEST_MAX_AGE, after)
+                .release_ended(&says(&[(0x44, EXPIRED)]), after)
                 .released
                 .len(),
             1
@@ -1219,12 +1212,11 @@ mod tests {
     #[test]
     fn spent_elsewhere_survives_a_new_seal_and_a_new_ending() {
         let mut block = sealed(|b| assert!(b.push_drain(drain(0x45, &[30, 31]))));
-        let ended = block.release_ended(TEST_END, &live(&[30]), TEST_MAX_AGE, TEST_END);
-        assert_eq!(
-            ended.released[0].outcome,
-            OutcomeKind::SpentElsewhere,
-            "one of two inputs gone"
+        let ended = block.release_ended(
+            &says(&[(0x45, ended(OutcomeKind::SpentElsewhere))]),
+            TEST_END,
         );
+        assert_eq!(ended.released[0].outcome, OutcomeKind::SpentElsewhere);
 
         let g = block.generation();
         assert_eq!(
@@ -1234,7 +1226,7 @@ mod tests {
         assert_eq!(block.outcomes().len(), 1, "the seal leaves it");
         assert_eq!(block.outcomes()[0].outcome, OutcomeKind::SpentElsewhere);
 
-        let next = block.release_ended(TEST_END, &live(&[32]), TEST_MAX_AGE, TEST_END);
+        let next = block.release_ended(&says(&[(0x45, EXPIRED)]), TEST_END);
         assert_eq!(next.released[0].outcome, OutcomeKind::Expired);
         let kinds: Vec<_> = block.outcomes().iter().map(|o| o.outcome).collect();
         assert_eq!(
@@ -1258,7 +1250,13 @@ mod tests {
         ));
         assert_eq!(
             block
-                .release_ended(TEST_END, &live(&[14]), TEST_MAX_AGE, TEST_END)
+                .release_ended(
+                    &says(&[(
+                        0x50,
+                        ended(OutcomeKind::Rejected(TerminalCause::DoubleSpend))
+                    )]),
+                    TEST_END,
+                )
                 .released
                 .len(),
             1

@@ -552,6 +552,13 @@ mod tests {
         });
         assert_eq!(expired["state"], "expired");
         assert_eq!(expired["funds_return_at"], 5_100);
+        let confirming = entry(InFlightState::Confirming {
+            funds_return_at: end,
+            cause: None,
+        });
+        assert_eq!(confirming["state"], "confirming");
+        assert_eq!(confirming["funds_return_at"], 5_100);
+        assert!(confirming["reason"].as_str().is_some_and(|r| !r.is_empty()));
         let planned = entry(InFlightState::Planned { wait: None });
         assert_eq!(planned["state"], "pending");
         assert_eq!(planned["funds_return_at"], Value::Null);

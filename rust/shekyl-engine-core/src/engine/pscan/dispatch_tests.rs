@@ -500,9 +500,11 @@ async fn tick(driver: &mut TestDriver, tip: u64) {
         .on_tick(
             ChainCount::from_raw(tip),
             TickEvidence {
-                confirmed_posts: &BTreeSet::new(),
-                live_funding: &live,
-                scanned_through: None,
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    0,
+                    &live,
+                    &BTreeSet::new(),
+                ),
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -532,9 +534,11 @@ async fn tick_with(
         .on_tick(
             ChainCount::from_raw(tip),
             TickEvidence {
-                confirmed_posts: &confirmed,
-                live_funding: &live,
-                scanned_through: Some(shekyl_types::BlockHeight::from_raw(scanned_through)),
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    scanned_through,
+                    &live,
+                    &confirmed,
+                ),
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -588,9 +592,11 @@ async fn failed_seal_sends_nothing() {
         .on_tick(
             ChainCount::from_raw(100),
             TickEvidence {
-                confirmed_posts: &BTreeSet::new(),
-                live_funding: &BTreeSet::new(),
-                scanned_through: None,
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    0,
+                    &BTreeSet::new(),
+                    &BTreeSet::new(),
+                ),
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -817,9 +823,11 @@ async fn confirmation_retires_bytes_and_reservation_in_one_seal() {
         .on_tick(
             ChainCount::from_raw(101),
             TickEvidence {
-                confirmed_posts: &confirmed,
-                live_funding: &BTreeSet::new(),
-                scanned_through: None,
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    0,
+                    &BTreeSet::new(),
+                    &confirmed,
+                ),
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -930,9 +938,7 @@ async fn a_bond_post_confirmation_never_retires_a_reservation_observed_record() 
         .on_tick(
             ChainCount::from_raw(100),
             TickEvidence {
-                confirmed_posts: &confirmed,
-                live_funding: &live,
-                scanned_through: None,
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(0, &live, &confirmed),
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -980,9 +986,11 @@ async fn a_settled_reservation_retires_the_claim_the_drain_and_the_release() {
         .on_tick(
             ChainCount::from_raw(100),
             TickEvidence {
-                confirmed_posts: &BTreeSet::new(),
-                live_funding: &BTreeSet::new(),
-                scanned_through: None,
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    0,
+                    &BTreeSet::new(),
+                    &BTreeSet::new(),
+                ),
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -1101,9 +1109,11 @@ async fn a_stalled_claim_drain_and_release_on_one_persona_all_alarm() {
         .on_tick(
             ChainCount::from_raw(100 + test_config().alarm_horizon_blocks.to_raw()),
             TickEvidence {
-                confirmed_posts: &BTreeSet::new(),
-                live_funding: &live,
-                scanned_through: None,
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    0,
+                    &live,
+                    &BTreeSet::new(),
+                ),
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -1234,9 +1244,11 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
         .on_tick(
             stalled_tip,
             TickEvidence {
-                confirmed_posts: &BTreeSet::new(),
-                live_funding: &all_live,
-                scanned_through: None,
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    0,
+                    &all_live,
+                    &BTreeSet::new(),
+                ),
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -1262,9 +1274,11 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
         .on_tick(
             stalled_tip,
             TickEvidence {
-                confirmed_posts: &BTreeSet::new(),
-                live_funding: &claim_gone,
-                scanned_through: None,
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    0,
+                    &claim_gone,
+                    &BTreeSet::new(),
+                ),
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -1313,9 +1327,11 @@ async fn settling_a_claim_leaves_still_stuck_drain_and_release_alarms_marked() {
         .on_tick(
             stalled_tip,
             TickEvidence {
-                confirmed_posts: &BTreeSet::new(),
-                live_funding: &drain_only,
-                scanned_through: None,
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    0,
+                    &drain_only,
+                    &BTreeSet::new(),
+                ),
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -2051,3 +2067,129 @@ mod plan_dispatch;
 
 #[path = "offer_tests.rs"]
 mod offer_tests;
+
+/// The alpha.13 drain, replayed through the tick (Rick, 2026-12-31): a
+/// drain mined at 10,927 with end date 11,011, the wallet ledger past the
+/// end date, the staking scan about 720 blocks behind. It reads
+/// `confirming`, stays sealed with its reservation while the scan is behind
+/// the block that mined it, and goes, with no outcome, once the scan passes
+/// that block. The same for a claim and an exit.
+///
+/// Red edit: judge by the ledger (`project` reads an open record past the
+/// ledger's end date as `expired`) and the first read fails; release by the
+/// ledger and the record ends before the scan reaches 10,927.
+#[tokio::test]
+async fn the_alpha_13_drain_reads_confirming_until_the_scan_passes_the_block_that_mined_it() {
+    use crate::engine::pscan::end_date::test_scan::scan_of;
+    use crate::engine::pscan::end_date::REFERENCE_MAX_AGE;
+    use crate::engine::staking_outcomes::{in_flight, InFlightState};
+    use shekyl_engine_state::pending_post_block::{
+        PendingDrain, PendingEmissionClaim, PendingRelease, SealAdmission,
+    };
+    use shekyl_types::{BlockHeight, GlobalOutputIndex};
+
+    const MINED: u64 = 10_927;
+    const END_DATE: u64 = 11_011;
+    const LEDGER: u64 = 11_020;
+    let reference = BlockHeight::from_raw(END_DATE - REFERENCE_MAX_AGE.to_raw());
+    let coin = GlobalOutputIndex::from_raw(500);
+    for kind in [RecordKind::Drain, RecordKind::Claim, RecordKind::Release] {
+        let (mut driver, store, _broadcast) = driver_with_posts(Vec::new(), Vec::new());
+        store
+            .block
+            .lock()
+            .expect("mem store")
+            .as_mut()
+            .map(|block| {
+                let g = block.generation();
+                let sent = ChainCount::from_raw(10_920);
+                let who = persona(9);
+                let admitted = match kind {
+                    RecordKind::Drain => block.seal_drain(
+                        PendingDrain {
+                            persona: who,
+                            tx_bytes: vec![9],
+                            funding_gindexes: vec![coin],
+                            state: PendingPostState::Pending,
+                            reference_height: reference,
+                            terminal: None,
+                        },
+                        sent,
+                        g,
+                    ),
+                    RecordKind::Claim => block.seal_claim(
+                        PendingEmissionClaim {
+                            persona: who,
+                            tx_bytes: vec![9],
+                            spent_gindexes: vec![coin],
+                            state: PendingPostState::Pending,
+                            reference_height: reference,
+                            terminal: None,
+                        },
+                        sent,
+                        g,
+                    ),
+                    RecordKind::Release | RecordKind::Post => block.seal_release(
+                        PendingRelease {
+                            persona: who,
+                            tx_bytes: vec![9],
+                            funding_gindexes: vec![coin],
+                            state: PendingPostState::Pending,
+                            reference_height: reference,
+                            terminal: None,
+                        },
+                        sent,
+                        g,
+                    ),
+                };
+                assert_eq!(admitted, SealAdmission::Admit);
+            })
+            .expect("seeded");
+        let read = |through: u64, live: &[u64]| {
+            let scan = scan_of(
+                through,
+                &live
+                    .iter()
+                    .copied()
+                    .map(GlobalOutputIndex::from_raw)
+                    .collect(),
+                &BTreeSet::new(),
+            );
+            in_flight(
+                &sealed_block(&store),
+                Some(BlockHeight::from_raw(LEDGER)),
+                &scan,
+                None,
+            )
+            .expect("amounts fit")
+        };
+
+        // The scan about 720 blocks behind the ledger, then one block short
+        // of the block that mined it: the coin is still live there.
+        for through in [LEDGER - 720, MINED - 1] {
+            tick_with(&mut driver, LEDGER + 1, &[], &[500], through).await;
+            let listed = read(through, &[500]);
+            assert_eq!(listed.len(), 1, "{kind:?} through {through}");
+            assert_eq!(
+                listed[0].state,
+                InFlightState::Confirming {
+                    funds_return_at: BlockHeight::from_raw(END_DATE),
+                    cause: None,
+                },
+                "{kind:?} through {through}"
+            );
+            assert_eq!(
+                sealed_block(&store).reserved_gindexes(),
+                [coin].into(),
+                "{kind:?}: the reservation stays"
+            );
+        }
+
+        // The scan passes 10,927: the coin is spent, and the record landed.
+        tick_with(&mut driver, LEDGER + 1, &[], &[], MINED).await;
+        assert!(read(MINED, &[]).is_empty(), "{kind:?} is gone");
+        let block = sealed_block(&store);
+        assert!(block.outcomes().is_empty(), "{kind:?} landed: no outcome");
+        assert!(block.reserved_gindexes().is_empty());
+    }
+}

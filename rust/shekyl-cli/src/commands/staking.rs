@@ -472,6 +472,11 @@ mod tests {
         assert!(refused.contains("fee as too low"), "{refused}");
         assert!(refused.contains("has passed block 5100"), "{refused}");
         assert!(in_flight_line(&entry("expired", None, Some(5_100))).contains("5100"));
+        assert!(
+            in_flight_line(&entry("confirming", None, Some(5_100)))
+                .starts_with("return: confirming."),
+            "confirming has its own line"
+        );
         assert_eq!(
             in_flight_line(&entry("some_later_state", None, None)),
             "return: some_later_state"

@@ -427,13 +427,11 @@ where
     // the accrual's reorg-deep JoinMarket confirmations (§3.5: our own verified
     // scan, never a daemon claim). Runs after the catch-up loop so a due-check
     // against a fresh tip never races the same sweep's confirmation retire.
-    // The reservation-observed kinds (claims, drains) settle against the live
-    // funding set rather than a match: each spends the outputs it reserved, so
-    // once none of them remain here, its transaction confirmed. Built from the
-    // same accrual as the JoinMarket set above — one scan, one frontier, one
-    // reorg depth for every kind's evidence.
-    let live_funding: BTreeSet<shekyl_types::GlobalOutputIndex> =
-        accrual.funding_outputs().iter().map(|f| f.gindex).collect();
+    // The evidence is the saved scan's, through the one constructor the
+    // read and the owner use too: each batch above sealed `to_state()`, so
+    // this is what the file holds. One scan, one frontier, one reorg depth
+    // for every kind's evidence, and the end-date judge's only clock.
+    let scan = super::end_date::StakeScan::from_saved(Some(&accrual.to_state()));
     let funding_places: std::collections::BTreeMap<_, _> = accrual
         .funding_outputs()
         .iter()
@@ -464,11 +462,7 @@ where
         .on_tick(
             claimed,
             TickEvidence {
-                confirmed_posts: &accrual.confirmed_join_market_personas(),
-                live_funding: &live_funding,
-                // `next_height` is the first unscanned height (half-open
-                // ranges), so the last covered block is one below it.
-                scanned_through: accrual.next_height().checked_sub_count(BlockCount::ONE),
+                scan: &scan,
                 funding: &funding_places,
                 retired: &retired,
                 own_coin_slots: &own_coin_slots,

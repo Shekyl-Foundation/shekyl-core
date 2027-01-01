@@ -1000,6 +1000,16 @@ The wallet's alarm board (OA-1) is a read and an acknowledgment, ruled in Part M
 
 The conditions, the reasons a condition is not checked, the alarms and their payloads, and the persona's Tor causes are IG-Q118 to IG-Q121; their terms are §19's (IG-Q122).
 
+### 16.18 A record past its end date that the scan has not reached
+
+An in-flight record's end date is judged against the staking scan's frontier, never the ledger's tip: the ledger only tells `confirming` from the states before the end date (Rick, 2026-12-31). Wallet RPC 0.70.0, under the same rules as §16.1:
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| `staking_info` | `in_flight`'s `state` | keyword `confirming` | the ledger has passed the end date and the staking scan has not; with `funds_return_at`; `expired` waits for the scan (Rick, 2026-12-31) |
+
+`held` now waits for the scan's frontier too: a stake with every input spent reads `held` only once the scan has read through its end date.
+
 ## 17. The method census
 
 Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 REST paths, aliases counted) over 54 methods, which become 42; RT-W10 step 4 adds IG-Q87's five (§25.3), and SL-D18 adds `shard_show`, 48 in all. The grant is `RPC_CHANNEL.md` §6.1's. A parameter's kind is IG-6's or RW-Q4's.
@@ -1512,7 +1522,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | count | unprovable | how many | |
 | missing | state, cause | under `state`, the store's file is not there; under `cause`, the same, for a proof (IG-Q142, IG-Q143) | |
 
-Value keywords added: `open`, `unfinal`, `unpriced` (cause, under `stake`), `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused` (stage), `cancelled`, `unheld`, `balance-short` (outcome, under `stake`), `unspent` (spent), `shards`, `complete-tree` (holding), `clearnet`, `tor` (connector), `white`, `gray` (tier); by Part F, `live`, `halted` (writer), `held`, `overdue`, `public`, `untracked` (publication), `unpeered`, `behind`, `following`, `synced` (sync state), the session modes, and the verdict and cause keywords of IG-Q86. The wallet RPC's `UNWATCHED` (a transfer's state, §16.12) is `unwatched` at the wallet's rename.
+Value keywords added: `open`, `unfinal`, `unpriced` (cause, under `stake`), `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused` (stage), `cancelled`, `unheld`, `balance-short` (outcome, under `stake`), `confirming` (state, under `in_flight`; §16.18), `unspent` (spent), `shards`, `complete-tree` (holding), `clearnet`, `tor` (connector), `white`, `gray` (tier); by Part F, `live`, `halted` (writer), `held`, `overdue`, `public`, `untracked` (publication), `unpeered`, `behind`, `following`, `synced` (sync state), the session modes, and the verdict and cause keywords of IG-Q86. The wallet RPC's `UNWATCHED` (a transfer's state, §16.12) is `unwatched` at the wallet's rename.
 
 Every term of §3 and §11 used as a field (`height`, `hash`, `count`, `weight`, `fee`, `address`, `size`, `depth`, `seed`, `threads`, `difficulty`, `from`, `to`, `blocks`, `download`, `upload`, `inbound`, `local`, `endpoint`, `white`, `gray`, …) gains the object that holds it as a parent and keeps its one meaning; the schema RW-Q7's table generates lists those edges for the gate. The implementing PR builds the field table from the reply types (RW-Q7) and brings any term this census missed as a row for ruling in its review.
 

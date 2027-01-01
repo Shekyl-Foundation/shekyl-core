@@ -21,6 +21,7 @@ use super::super::{
 };
 use super::{spawn, write, Host, LoadSources, Reply, SaveCause, SpawnError};
 use crate::engine::error::PersistenceError;
+use crate::engine::pscan::end_date::test_scan::scanned_through;
 use crate::engine::pscan::pending_store::PendingSealStore;
 
 /// What the store's next save does.
@@ -169,7 +170,7 @@ async fn each_ask_is_answered_once_with_its_own_answer() {
     // A cancel needs a synced height (`SLO-F10`).
     host.event(WorldEvent::Tick(Box::new(Tick {
         tip: ChainCount::from_raw(200),
-        scanned_through: Some(BlockHeight::from_raw(199)),
+        scan: scanned_through(199).evidence(),
         ..Tick::default()
     })));
     let store = Store::doing(Next::Confirmed);

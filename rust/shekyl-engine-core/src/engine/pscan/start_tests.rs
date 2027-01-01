@@ -728,9 +728,11 @@ async fn nothing_staking_leaves_on_a_fat_volume() {
             .on_tick(
                 tip,
                 crate::engine::pscan::dispatch::TickEvidence {
-                    confirmed_posts: &std::collections::BTreeSet::new(),
-                    live_funding: &std::collections::BTreeSet::new(),
-                    scanned_through: None,
+                    scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                        0,
+                        &std::collections::BTreeSet::new(),
+                        &std::collections::BTreeSet::new(),
+                    ),
                     funding: &std::collections::BTreeMap::new(),
                     retired: &std::collections::BTreeSet::new(),
                     own_coin_slots: &std::collections::BTreeSet::new(),

@@ -58,6 +58,7 @@ use shekyl_units::AtomicUnits;
 
 use super::bond_orchestrator::planned_holdings;
 use super::ledger_owner::{LedgerHandle, LedgerStopped, StakingFacts};
+use super::pscan::end_date::StakeScan;
 use super::pscan::pending_file::{open_pending_records, PendingFileError};
 use super::signer::EngineSignerKind;
 use super::staking_outcomes::{self, InFlightRecord, ReportedOutcome};
@@ -148,8 +149,10 @@ pub struct StakingReadView {
     /// the surface that tells the embedder to say so (rule 82) instead of
     /// leaving a wallet that claims staker-hood but cannot stake.
     pub recovery_pending_reopen: bool,
-    /// Every live pending record and where it stands, judged at the wallet
-    /// ledger's synced tip (WR-Q1).
+    /// Every live pending record and where it stands (WR-Q1): the end-date
+    /// judge decides it against the staking scan, and the wallet ledger's
+    /// verified height only tells `confirming` from the states before the
+    /// end date.
     pub in_flight: Vec<InFlightRecord>,
     /// The last ending per record kind and persona (WR-Q2).
     pub outcomes: Vec<ReportedOutcome>,
@@ -466,12 +469,12 @@ impl<
         let (in_flight, outcomes) = match pending.as_ref() {
             None => (Vec::new(), Vec::new()),
             Some(block) => {
-                let scan = staking_outcomes::FundingScan::from_seal(pscan.as_ref());
+                let scan = StakeScan::from_saved(pscan.as_ref());
                 (
                     staking_outcomes::in_flight(
                         block,
                         ledger_tip,
-                        scan.evidence(),
+                        &scan,
                         self.stake_handle().and_then(|stake| stake.stake_progress()),
                     )
                     .map_err(|_| StakingReadError::Overflow)?,

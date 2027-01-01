@@ -596,8 +596,8 @@ fn record_release_is_idempotent_and_durable() {
 /// the retired keyless byte (0), a Release (2) or a refused byte (3, 4)
 /// confirms nobody.
 ///
-/// Red edit: compare `m.post_kind` to `0` in
-/// `confirmed_join_market_personas` — the byte a JoinMarket had before the
+/// Red edit: compare `matched.post_kind` to `0` in
+/// `StakeScan::from_saved` — the byte a JoinMarket had before the
 /// receipt key became mandatory — and the wallet never retires the pending
 /// post of a bond its own builder posted.
 #[test]
@@ -622,7 +622,7 @@ fn a_join_market_match_confirms_its_persona_and_byte_0_does_not() {
     acc.ingest(&r1, &VerifiedBatch::for_test(0, 10, [0x01; 32]))
         .expect("ingest");
     assert_eq!(
-        acc.confirmed_join_market_personas(),
-        std::collections::BTreeSet::from([joined])
+        crate::engine::pscan::end_date::StakeScan::from_saved(Some(&acc.to_state())).confirmed(),
+        &std::collections::BTreeSet::from([joined])
     );
 }

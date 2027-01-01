@@ -224,9 +224,11 @@ async fn a_wallet_with_nothing_in_progress_keeps_no_pending_file_and_opens_after
         .on_tick(
             ChainCount::from_raw(2_000),
             crate::engine::pscan::dispatch::TickEvidence {
-                confirmed_posts: &[who(1)].into(),
-                live_funding: &std::collections::BTreeSet::new(),
-                scanned_through: Some(BlockHeight::from_raw(1_100)),
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    1_100,
+                    &std::collections::BTreeSet::new(),
+                    &[who(1)].into(),
+                ),
                 funding: &BTreeMap::new(),
                 retired: &std::collections::BTreeSet::new(),
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -318,9 +320,11 @@ async fn a_stake_that_never_landed_keeps_the_pending_file_until_its_drain_is_rec
             .on_tick(
                 ChainCount::from_raw(2_000),
                 TickEvidence {
-                    confirmed_posts: &BTreeSet::new(),
-                    live_funding: &live_funding,
-                    scanned_through: Some(BlockHeight::from_raw(1_100)),
+                    scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                        1_100,
+                        &live_funding,
+                        &BTreeSet::new(),
+                    ),
                     funding: &BTreeMap::new(),
                     retired: &retired,
                     own_coin_slots: &std::collections::BTreeSet::new(),
@@ -409,7 +413,7 @@ async fn a_snapshot_from_before_the_pending_file_went_is_stale() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_save_that_stopped_between_the_two_files_reports_the_record_once() {
     use shekyl_engine_state::pending_post_block::SealAdmission;
-    use shekyl_types::{BlockCount, ChainCount};
+    use shekyl_types::ChainCount;
 
     let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 44).await;
     let key = *engine.state_wrap_key().as_bytes();
@@ -417,9 +421,11 @@ async fn a_save_that_stopped_between_the_two_files_reports_the_record_once() {
     let end = |block: &mut PendingPostBlock| {
         block
             .release_ended(
-                BlockHeight::from_raw(1_100),
-                &std::collections::BTreeSet::new(),
-                BlockCount::from_raw(100),
+                &crate::engine::pscan::end_date::test_scan::scan_of(
+                    1_100,
+                    &std::collections::BTreeSet::new(),
+                    &std::collections::BTreeSet::new(),
+                ),
                 BlockHeight::from_raw(1_100),
             )
             .released

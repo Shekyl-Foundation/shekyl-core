@@ -12,17 +12,14 @@
 //! made. The stages wait behind a save like any delivery.
 
 use shekyl_engine_state::pending_post_block::{
-    end_date, end_date_disposition, every_reserved_spent, EndDateDisposition, EntryGap, RecordKind,
+    EntryGap, Judge, Judged, PendingBondPost, RecordKind, Verdict,
 };
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PSlot};
+use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot};
 
 use super::deliver::{Delivery, OpenEvent, PersonaEvent, RecordEvent, WalletEvent};
 use super::event::{Tick, WorldEvent};
 use super::rules;
-use super::state::{Heard, Kind, Open, PersonaPark, Record, Stage, State};
-
-/// The age past which a record's reference is too old to land.
-use crate::engine::pscan::end_date::REFERENCE_MAX_AGE;
+use super::state::{Heard, Kind, Open, PersonaPark, Record, Sealed, Stage, State};
 
 /// One piece of work in the owner's queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -319,27 +316,28 @@ fn holder_of(state: &State, round: super::event::RoundId) -> Option<Holder> {
 /// The deliveries of one tick stage, read from `state` now.
 pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<Delivery> {
     let at = ending_height(tick.tip);
-    let live = tick.live();
-    let covered = |through: BlockHeight| tick.scanned_through.is_some_and(|s| s >= through);
-    let ended_by_date = |reference: BlockHeight| {
-        tick.scanned_through
-            .is_some_and(|s| s >= end_date(reference, REFERENCE_MAX_AGE))
-    };
+    let scan = &tick.scan;
     // A parked persona is admitted as its parked stage, and takes no tick
     // delivery that would change it (§6.0).
     let unparked = |slot: &PSlot| state.personas.get(slot).is_some_and(|p| p.park.is_none());
     let personas = state.personas.iter().filter(|(slot, _)| unparked(slot));
     match stage {
         TickStage::Confirmed => personas
-            .filter(|(_, p)| tick.confirmed_posts.contains(&p.id))
-            .filter(|(_, p)| matches!(p.stage, Stage::Unsent(_) | Stage::Sent(_)))
-            .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::Confirmed))
+            .filter_map(|(slot, p)| match &p.stage {
+                Stage::Unsent(post) => Some((slot, &p.id, post)),
+                Stage::Sent(sent) => Some((slot, &p.id, &sent.post)),
+                _ => None,
+            })
+            .filter(|(_, id, post)| scan.judge(post_judged(id, post)) == Verdict::Landed)
+            .map(|(slot, _, _)| Delivery::Persona(*slot, PersonaEvent::Confirmed))
             .collect(),
         TickStage::Settled => state
             .records
             .iter()
             .filter_map(|((slot, kind), record)| match record {
-                Record::Sealed(sealed) if every_reserved_spent(&sealed.gindexes, &live) => {
+                Record::Sealed(sealed)
+                    if scan.judge(record_judged(kind, sealed)) == Verdict::Landed =>
+                {
                     Some(Delivery::Record(*slot, *kind, RecordEvent::Settled))
                 }
                 Record::Sealed(_) | Record::Proving { .. } => None,
@@ -363,38 +361,29 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                     | Stage::Slashed(_)
                     | Stage::Drained(_) => return None,
                 };
-                ended_by_date(post.reference_height).then(|| {
-                    Delivery::Persona(
+                // A held post takes no event: it stays as it is.
+                match scan.judge(post_judged(&p.id, post)) {
+                    Verdict::Ended(outcome) => Some(Delivery::Persona(
                         *slot,
-                        PersonaEvent::EndDate {
-                            disposition: end_date_disposition(
-                                RecordKind::Post,
-                                &post.funding_gindexes,
-                                post.terminal,
-                                &live,
-                            ),
-                            at,
-                        },
-                    )
-                })
+                        PersonaEvent::EndDate { outcome, at },
+                    )),
+                    Verdict::Open | Verdict::Landed | Verdict::Held => None,
+                }
             });
             let records = state
                 .records
                 .iter()
                 .filter_map(|((slot, kind), record)| match record {
-                    Record::Sealed(sealed) if ended_by_date(sealed.reference_height) => {
-                        let disposition = end_date_disposition(
-                            kind.record_kind(),
-                            &sealed.gindexes,
-                            sealed.terminal,
-                            &live,
-                        );
-                        // A settled record is `C2`'s, read before this.
-                        matches!(disposition, EndDateDisposition::Release(_)).then(|| {
-                            Delivery::Record(*slot, *kind, RecordEvent::EndDate { disposition, at })
-                        })
-                    }
-                    Record::Sealed(_) | Record::Proving { .. } => None,
+                    // A landed record is `C2`'s, read before this.
+                    Record::Sealed(sealed) => match scan.judge(record_judged(kind, sealed)) {
+                        Verdict::Ended(outcome) => Some(Delivery::Record(
+                            *slot,
+                            *kind,
+                            RecordEvent::EndDate { outcome, at },
+                        )),
+                        Verdict::Open | Verdict::Landed | Verdict::Held => None,
+                    },
+                    Record::Proving { .. } => None,
                 });
             posts.chain(records).collect()
         }
@@ -439,7 +428,7 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                     | Stage::Slashed(_)
                     | Stage::Drained(_) => return None,
                 };
-                (covered(through) && gindexes.iter().any(|g| !live.contains(g))).then_some(
+                (scan.covers(through) && gindexes.iter().any(|g| scan.coin(g).is_none())).then_some(
                     Delivery::Persona(*slot, PersonaEvent::SpentElsewhere { at }),
                 )
             })
@@ -568,17 +557,36 @@ fn claims_from(stage: &Stage) -> bool {
 
 /// The persona's own coins the scan holds, in index order.
 fn coins_of(tick: &Tick, slot: PSlot) -> Vec<GlobalOutputIndex> {
-    tick.coins
-        .get(&slot)
-        .map(|coins| coins.keys().copied().collect())
-        .unwrap_or_default()
+    tick.scan.coins_of(slot).collect()
+}
+
+/// A post as the end-date judge reads it.
+fn post_judged<'a>(persona: &'a PCanonicalId, post: &'a PendingBondPost) -> Judged<'a> {
+    Judged {
+        kind: RecordKind::Post,
+        persona,
+        reference_height: post.reference_height,
+        terminal: post.terminal,
+        reserved: &post.funding_gindexes,
+    }
+}
+
+/// A sealed claim, drain, or exit as the end-date judge reads it.
+fn record_judged<'a>(kind: &Kind, sealed: &'a Sealed) -> Judged<'a> {
+    Judged {
+        kind: kind.record_kind(),
+        persona: &sealed.persona,
+        reference_height: sealed.reference_height,
+        terminal: sealed.terminal,
+        reserved: &sealed.gindexes,
+    }
 }
 
 /// `C7`'s predicate for each stage that reads it: nothing awaited, the scan
 /// past the funding's block, none of the persona's coins live, no drain in
 /// flight. A persona at `P14` is delivered `C7` to park its retirement.
 fn holds_no_coins(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> bool {
-    let covered = |through: BlockHeight| tick.scanned_through.is_some_and(|s| s >= through);
+    let covered = |through: BlockHeight| tick.scan.covers(through);
     let no_coins = coins_of(tick, slot).is_empty();
     let no_drain = !rules::record_live(state, slot, Kind::Drain);
     match stage {
@@ -588,7 +596,7 @@ fn holds_no_coins(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> boo
                 && !ended
                     .funding_gindexes
                     .iter()
-                    .any(|g| tick.live().contains(g))
+                    .any(|g| tick.scan.coin(g).is_some())
                 && no_drain
         }
         Stage::Slashed(exit) => covered(exit.noted_at) && no_coins && no_drain,

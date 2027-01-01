@@ -3,26 +3,38 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The end-date release's engine half (`WALLET_RPC_STAKING_OUTCOMES.md`
-//! WR-Q3, WR-Q4; the amendment `ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 Rule 2).
+//! The end-date judge and the release's engine half
+//! (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q1, WR-Q3, WR-Q4; the amendment
+//! `ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 Rule 2).
 //!
 //! A pending record's end date is `reference_height +
 //! FCMP_REFERENCE_BLOCK_MAX_AGE`, inclusive: past it no block on any chain
-//! can include the transaction. The state half
-//! (`PendingPostBlock::release_ended`) releases a record once the sealed scan
-//! has covered its end date and writes its outcome in the same seal. This
-//! module holds the pinned age limit the dispatch driver and the send journal
-//! share.
+//! can include the transaction.
+//!
+//! One judge decides where a record stands (Rick, 2026-12-31: "one
+//! end-date judge, not a confirming patch"). Its evidence is one value,
+//! [`StakeScan`], built by one constructor from the saved staking scan;
+//! its only clock is that scan's frontier. The release, the held query,
+//! the owner's end-date and settlement events, the integrity alarm, and
+//! the read all ask it. No function judges an end date by another clock:
+//! the wallet ledger is ahead of the scan, and judged by the ledger a
+//! drain mined before its end date read expired while the scan had not
+//! reached the block that mined it (alpha.13).
 //!
 //! A dispatched send ends on the same date (Rick, 2026-12-07), once it is
 //! final on the wallet's own chain: [`send_end_rule`] gives the send journal
 //! the pinned limit, so the sentinel below covers sends too.
 
-use shekyl_engine_state::SendEndRule;
-use shekyl_types::BlockCount;
+use std::collections::{BTreeMap, BTreeSet};
 
-#[cfg(doc)]
-use shekyl_engine_state::pending_post_block::end_date;
+use shekyl_engine_state::pending_post_block::{
+    end_date, every_reserved_spent, Judge, Judged, LiveFunding, OutcomeKind, RecordKind,
+    TerminalCause, Verdict,
+};
+use shekyl_engine_state::pscan_state::PScanState;
+use shekyl_engine_state::SendEndRule;
+use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_units::AtomicUnits;
 
 /// The consensus reference age limit, `FCMP_REFERENCE_BLOCK_MAX_AGE`, as the
 /// span a pending record's end date is computed with
@@ -58,6 +70,222 @@ pub(crate) const fn send_end_rule(max_reorg_depth: BlockCount) -> SendEndRule {
         max_reorg_depth,
     }
 }
+
+/// One of a persona's unspent funding outputs, as the saved scan holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Coin {
+    /// The persona's slot.
+    pub(crate) slot: PSlot,
+    /// What the output holds.
+    pub(crate) amount: AtomicUnits,
+}
+
+/// What the saved staking scan shows, as one value: how far it has
+/// verified, every persona's unspent funding output with its slot and
+/// amount, and the personas whose JoinMarket post it has confirmed.
+///
+/// Built only by [`Self::from_saved`]. The owner's tick carries it; the
+/// release, the held query and alarm, and the read judge from it.
+///
+/// No frontier means no evidence: there is no saved scan, or it has not
+/// verified a block. Then an output's absence is not a spend, no end date
+/// has been reached, and what a record holds cannot be read.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct StakeScan {
+    /// The last block the scan has verified, inclusive.
+    frontier: Option<BlockHeight>,
+    /// Every unspent funding output, by global index.
+    coins: BTreeMap<GlobalOutputIndex, Coin>,
+    /// Personas whose JoinMarket post the scan matched.
+    confirmed: BTreeSet<PCanonicalId>,
+}
+
+impl std::fmt::Debug for StakeScan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StakeScan")
+            .field("frontier", &self.frontier)
+            .field("coins", &self.coins.len())
+            .field("confirmed", &self.confirmed.len())
+            .finish()
+    }
+}
+
+impl StakeScan {
+    /// The evidence of the saved scan `saved`, or none without one.
+    ///
+    /// The saved frontier is exclusive: the scan has verified every block
+    /// below it. The evidence's frontier is inclusive, one below, so it
+    /// compares directly with an inclusive end date. A saved frontier of
+    /// zero has verified nothing and is no evidence.
+    pub(crate) fn from_saved(saved: Option<&PScanState>) -> Self {
+        let Some(saved) = saved else {
+            return Self::default();
+        };
+        let Some(frontier) = saved.synced_height().checked_sub_count(BlockCount::ONE) else {
+            return Self::default();
+        };
+        let coins = saved
+            .funding_outputs()
+            .iter()
+            .map(|output| {
+                (
+                    output.gindex,
+                    Coin {
+                        slot: output.p_slot,
+                        amount: output.amount,
+                    },
+                )
+            })
+            .collect();
+        let confirmed = saved
+            .bond_post_matches()
+            .iter()
+            .filter(|matched| shekyl_wire::transaction::is_join_market_post_kind(matched.post_kind))
+            .map(|matched| matched.p_canonical_id)
+            .collect();
+        Self {
+            frontier: Some(frontier),
+            coins,
+            confirmed,
+        }
+    }
+
+    /// The last block the scan has verified, inclusive; `None` without
+    /// evidence.
+    pub(crate) fn frontier(&self) -> Option<BlockHeight> {
+        self.frontier
+    }
+
+    /// Whether the scan has verified the block at `height`: an inclusive
+    /// frontier against an inclusive height, such as an end date.
+    pub(crate) fn covers(&self, height: BlockHeight) -> bool {
+        self.frontier.is_some_and(|frontier| frontier >= height)
+    }
+
+    /// Whether there is evidence at all.
+    pub(crate) fn has_evidence(&self) -> bool {
+        self.frontier.is_some()
+    }
+
+    /// The unspent output at `gindex`, if the scan holds it.
+    pub(crate) fn coin(&self, gindex: &GlobalOutputIndex) -> Option<Coin> {
+        self.coins.get(gindex).copied()
+    }
+
+    /// The unspent outputs of the persona at `slot`, in index order.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the stake lifecycle owner reads it; the stake engine hosts the owner in a later commit of this change"
+        )
+    )]
+    pub(crate) fn coins_of(&self, slot: PSlot) -> impl Iterator<Item = GlobalOutputIndex> + '_ {
+        self.coins
+            .iter()
+            .filter(move |(_, coin)| coin.slot == slot)
+            .map(|(gindex, _)| *gindex)
+    }
+
+    /// Every unspent output's global index.
+    pub(crate) fn live(&self) -> BTreeSet<GlobalOutputIndex> {
+        self.coins.keys().copied().collect()
+    }
+
+    /// Personas whose JoinMarket post the scan matched.
+    pub(crate) fn confirmed(&self) -> &BTreeSet<PCanonicalId> {
+        &self.confirmed
+    }
+}
+
+impl LiveFunding for StakeScan {
+    fn contains_output(&self, gindex: &GlobalOutputIndex) -> bool {
+        self.coins.contains_key(gindex)
+    }
+}
+
+impl Judge for StakeScan {
+    /// The one end-date judge.
+    ///
+    /// Without evidence a record is [`Verdict::Open`]. A stake whose post
+    /// the scan matched, and a claim, drain, or exit whose every reserved
+    /// input is spent, is [`Verdict::Landed`], whatever the end date. Once
+    /// the scan covers the end date, a stake whose every input is spent
+    /// with no match is [`Verdict::Held`], and any other record is
+    /// [`Verdict::Ended`] with the outcome [`end_date_disposition`] names.
+    /// Before it, the record is [`Verdict::Open`].
+    fn judge(&self, record: Judged<'_>) -> Verdict {
+        if !self.has_evidence() {
+            return Verdict::Open;
+        }
+        if record.kind == RecordKind::Post && self.confirmed.contains(record.persona) {
+            return Verdict::Landed;
+        }
+        let reached = self.covers(end_date(record.reference_height, REFERENCE_MAX_AGE));
+        match end_date_disposition(record.kind, record.reserved, record.terminal, self) {
+            Disposition::Settled => Verdict::Landed,
+            Disposition::Hold if reached => Verdict::Held,
+            Disposition::Release(outcome) if reached => Verdict::Ended(outcome),
+            Disposition::Hold | Disposition::Release(_) => Verdict::Open,
+        }
+    }
+}
+
+/// What the end date does with a record, given the live funding set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Disposition {
+    /// A stake whose every reserved input is gone, no match seen.
+    Hold,
+    /// A claim, drain, or exit whose every reserved input is gone: landed.
+    Settled,
+    /// The record did not land, with this outcome.
+    Release(OutcomeKind),
+}
+
+/// Classify `reserved` against `live`.
+///
+/// Precedence: every reserved input gone is [`Disposition::Hold`] for a
+/// post and [`Disposition::Settled`] for every other kind; some gone is
+/// [`OutcomeKind::SpentElsewhere`]; an empty reservation on a post is
+/// [`OutcomeKind::Expired`], or [`OutcomeKind::Rejected`] when a verdict
+/// was recorded (a bond post spends its funding, so an empty one did not
+/// land and holds nothing); an empty reservation on any other kind is
+/// [`OutcomeKind::EndedUnconfirmed`] (the zero-fee claim, whose landing the
+/// scan cannot see); a recorded verdict is [`OutcomeKind::Rejected`];
+/// otherwise [`OutcomeKind::Expired`].
+fn end_date_disposition(
+    kind: RecordKind,
+    reserved: &[GlobalOutputIndex],
+    terminal: Option<TerminalCause>,
+    live: &impl LiveFunding,
+) -> Disposition {
+    if every_reserved_spent(reserved, live) {
+        return if kind == RecordKind::Post {
+            Disposition::Hold
+        } else {
+            Disposition::Settled
+        };
+    }
+    let some_spent = reserved.iter().any(|g| !live.contains_output(g));
+    let outcome = if some_spent {
+        OutcomeKind::SpentElsewhere
+    } else if reserved.is_empty() && kind != RecordKind::Post {
+        OutcomeKind::EndedUnconfirmed(terminal)
+    } else if let Some(cause) = terminal {
+        OutcomeKind::Rejected(cause)
+    } else {
+        OutcomeKind::Expired
+    };
+    Disposition::Release(outcome)
+}
+
+#[cfg(test)]
+#[path = "end_date_tests.rs"]
+mod judge_tests;
+
+#[cfg(test)]
+#[path = "end_date_test_scan.rs"]
+pub(crate) mod test_scan;
 
 #[cfg(test)]
 mod tests {

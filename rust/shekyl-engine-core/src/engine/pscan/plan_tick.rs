@@ -195,10 +195,9 @@ pub(super) fn end_spent_elsewhere(
     evidence: &TickEvidence<'_>,
     at: BlockHeight,
 ) -> Vec<EndedPlan> {
-    let covered = |through: BlockHeight| evidence.scanned_through.is_some_and(|s| s >= through);
-    let gone = |gindexes: &[GlobalOutputIndex]| {
-        gindexes.iter().any(|g| !evidence.live_funding.contains(g))
-    };
+    let covered = |through: BlockHeight| evidence.scan.covers(through);
+    let gone =
+        |gindexes: &[GlobalOutputIndex]| gindexes.iter().any(|g| evidence.scan.coin(g).is_none());
     // Waiting rows only: a sent post's missing input is its own confirmation,
     // and [`StakeStage::waiting`] is what keeps that row out of this ending.
     let spent: Vec<PCanonicalId> = block
@@ -392,16 +391,17 @@ pub(super) fn plan_pass(
         .filter(|post| post.terminal.is_none())
         .map(|post| post.p_slot)
         .collect();
+    let live = evidence.scan.live();
     let drained: Vec<DrainedEndedPlan> = block
-        .drained_plans(evidence.live_funding, evidence.scanned_through)
+        .drained_plans(&live, evidence.scan.frontier())
         .collect();
     let drained_slashed: Vec<DrainedSlashedExit> = block
-        .drained_slashed_exits(evidence.own_coin_slots, evidence.scanned_through)
+        .drained_slashed_exits(evidence.own_coin_slots, evidence.scan.frontier())
         .collect();
     let drain_owed = block
         .ended_plans()
         .iter()
-        .find(|e| e.holds_funding(evidence.live_funding) && !block.has_live_drain_for(&e.persona))
+        .find(|e| e.holds_funding(&live) && !block.has_live_drain_for(&e.persona))
         .map(|e| (e.p_slot, e.persona));
     let sign = covered
         .then(|| select_sign_target(block, evidence.funding, reorg_depth, tip))

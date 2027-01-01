@@ -395,8 +395,8 @@ pub(super) fn unsent(
             UnsentEnding::SpentElsewhere,
             *at,
         ),
-        PersonaEvent::EndDate { disposition, at } => {
-            post_end_date(state, slot, persona, &post, *disposition, *at, Vec::new())
+        PersonaEvent::EndDate { outcome, at } => {
+            post_end_date(state, slot, persona, &post, *outcome, *at)
         }
         PersonaEvent::Aged { tip } => {
             let round = state.next.round();
@@ -624,15 +624,9 @@ pub(super) fn sent_post(
             NodeAnswer::OtherPersona => Step::none(),
         },
         PersonaEvent::Confirmed => confirmed(state, slot, persona),
-        PersonaEvent::EndDate { disposition, at } => post_end_date(
-            state,
-            slot,
-            persona,
-            &sent.post,
-            *disposition,
-            *at,
-            Vec::new(),
-        ),
+        PersonaEvent::EndDate { outcome, at } => {
+            post_end_date(state, slot, persona, &sent.post, *outcome, *at)
+        }
         PersonaEvent::Select { delay, tip: _ } => {
             if sent.heard != Some(Heard::Unjudged) || sent.post.terminal.is_some() {
                 return Step::none();

@@ -177,7 +177,7 @@ pub(super) fn decode(
         wallet: Wallet {
             active: facts.active,
             outcomes,
-            synced: snapshot.scanned_through,
+            synced: snapshot.scan.frontier(),
             tip: snapshot.tip,
         },
         save: None,

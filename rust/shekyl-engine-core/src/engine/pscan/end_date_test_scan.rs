@@ -1,0 +1,120 @@
+// Copyright (c) 2026, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! A saved staking scan for tests, and its evidence through the one
+//! constructor, [`StakeScan::from_saved`]. No test builds the evidence any
+//! other way, so every test judges what a saved scan would show.
+
+use shekyl_engine_state::pscan_cursor::{ArchivalFold, PScanCursor};
+use shekyl_engine_state::pscan_state::{
+    BondPostRecord, MintLineageOutput, PFundingOutputRecord, PScanState,
+};
+use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, SettlementEpoch, TxHash};
+use shekyl_units::AtomicUnits;
+
+use super::StakeScan;
+
+/// A saved scan under construction.
+#[derive(Clone, Debug)]
+pub(crate) struct SavedScan {
+    through: Option<BlockHeight>,
+    coins: Vec<PFundingOutputRecord>,
+    matches: Vec<BondPostRecord>,
+}
+
+/// A saved scan that has verified every block up to `through`, inclusive.
+pub(crate) fn scanned_through(through: u64) -> SavedScan {
+    SavedScan {
+        through: Some(BlockHeight::from_raw(through)),
+        coins: Vec::new(),
+        matches: Vec::new(),
+    }
+}
+
+/// A saved scan that has verified no block: its frontier is zero.
+pub(crate) fn scanned_nothing() -> SavedScan {
+    SavedScan {
+        through: None,
+        coins: Vec::new(),
+        matches: Vec::new(),
+    }
+}
+
+impl SavedScan {
+    /// An unspent output of the persona at `slot`.
+    pub(crate) fn coin(mut self, gindex: u64, slot: PSlot, amount: u64) -> Self {
+        self.coins.push(PFundingOutputRecord {
+            p_slot: slot,
+            tx_hash: TxHash::from_bytes([0xF7; 32]),
+            index_in_transaction: 0,
+            gindex: GlobalOutputIndex::from_raw(gindex),
+            output_key: [0; 32],
+            commitment: [0; 32],
+            ciphertext_x25519: [0; 32],
+            ciphertext_ml_kem: Vec::new(),
+            amount: AtomicUnits::from_raw(amount),
+            height: BlockHeight::from_raw(1),
+            epoch: SettlementEpoch::from_raw(1),
+            lineage: MintLineageOutput::ExternalTransfer,
+            spendable_height: BlockHeight::from_raw(2),
+        });
+        self
+    }
+
+    /// Unspent outputs of the persona at `slot`, one unit each.
+    pub(crate) fn coins(self, gindexes: &[u64], slot: PSlot) -> Self {
+        gindexes
+            .iter()
+            .fold(self, |scan, gindex| scan.coin(*gindex, slot, 1))
+    }
+
+    /// A JoinMarket post of `persona` the scan matched.
+    pub(crate) fn confirmed(mut self, persona: PCanonicalId) -> Self {
+        self.matches.push(BondPostRecord {
+            height: BlockHeight::from_raw(1),
+            p_canonical_id: persona,
+            post_kind: shekyl_wire::transaction::BOND_POST_KIND_JOINMARKET,
+            bonded_total: AtomicUnits::from_raw(crate::ARCHIVAL_BOND_FLOOR_ATOMIC),
+        });
+        self
+    }
+
+    /// The saved state: its frontier is exclusive, one past `through`.
+    pub(crate) fn state(&self) -> PScanState {
+        let next = self.through.map_or(BlockHeight::from_raw(0), |through| {
+            BlockHeight::from_raw(through.to_raw() + 1)
+        });
+        PScanState::new(
+            PScanCursor::at(next, [0; 32], ArchivalFold::genesis()),
+            Default::default(),
+            Default::default(),
+            self.matches.clone(),
+            self.coins.clone(),
+            Vec::new(),
+            Default::default(),
+        )
+    }
+
+    /// The evidence, through the one constructor.
+    pub(crate) fn evidence(&self) -> StakeScan {
+        StakeScan::from_saved(Some(&self.state()))
+    }
+}
+
+/// The evidence of a saved scan through `through` holding `live` (one unit
+/// each, slot 0) and the JoinMarket matches of `confirmed`.
+pub(crate) fn scan_of(
+    through: u64,
+    live: &std::collections::BTreeSet<GlobalOutputIndex>,
+    confirmed: &std::collections::BTreeSet<PCanonicalId>,
+) -> StakeScan {
+    let scan = live.iter().fold(scanned_through(through), |scan, gindex| {
+        scan.coin(gindex.to_raw(), PSlot::from_raw(0), 1)
+    });
+    confirmed
+        .iter()
+        .fold(scan, |scan, persona| scan.confirmed(*persona))
+        .evidence()
+}

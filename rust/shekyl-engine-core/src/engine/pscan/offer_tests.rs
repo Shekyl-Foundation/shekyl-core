@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::engine::error::{AmbiguousErrorKind, RetryableRejectCause, TerminalErrorKind};
+use crate::engine::pscan::end_date::REFERENCE_MAX_AGE;
 use crate::engine::pscan::offer::{settle_answer, OfferStanding, FIRST_OFFER};
 use shekyl_engine_state::pending_post_block::{
     PendingDrain, PendingEmissionClaim, PendingRelease, RecordKind, SealAdmission,
@@ -229,9 +230,11 @@ async fn a_refusal_that_could_not_be_saved_is_written_without_sending_again() {
         .on_tick(
             ChainCount::from_raw(SENT_AT),
             TickEvidence {
-                confirmed_posts: &BTreeSet::new(),
-                live_funding: &[shekyl_types::GlobalOutputIndex::from_raw(7)].into(),
-                scanned_through: None,
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    0,
+                    &[shekyl_types::GlobalOutputIndex::from_raw(7)].into(),
+                    &BTreeSet::new(),
+                ),
                 funding: &BTreeMap::new(),
                 retired: &BTreeSet::new(),
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -373,9 +376,11 @@ async fn an_answer_goes_with_its_settled_record() {
             .on_tick(
                 ChainCount::from_raw(SENT_AT + 2),
                 TickEvidence {
-                    confirmed_posts: &BTreeSet::new(),
-                    live_funding: &BTreeSet::new(),
-                    scanned_through: None,
+                    scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                        0,
+                        &BTreeSet::new(),
+                        &BTreeSet::new(),
+                    ),
                     funding: &BTreeMap::new(),
                     retired: &BTreeSet::new(),
                     own_coin_slots: &std::collections::BTreeSet::new(),

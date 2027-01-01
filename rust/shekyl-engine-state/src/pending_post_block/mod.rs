@@ -40,8 +40,8 @@ use crate::error::WalletLedgerError;
 mod outcomes;
 mod unsent_ending;
 pub use outcomes::{
-    end_date, end_date_disposition, every_reserved_spent, record_was_sent, EndDateDisposition,
-    EndedRecord, EndedRelease, LiveFunding, OutcomeKind, RecordKind, SealedRecord, StakingOutcome,
+    end_date, every_reserved_spent, record_was_sent, EndedRecord, EndedRelease, Judge, Judged,
+    LiveFunding, OutcomeKind, RecordKind, SealedRecord, StakingOutcome, Verdict,
 };
 
 mod plan;

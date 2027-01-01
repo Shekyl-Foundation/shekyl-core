@@ -6,9 +6,7 @@
 //! A persona's records: the claim, the drain and the release share one
 //! machine (`STAKE_LIFECYCLE_TABLES.md` §6.3).
 
-use shekyl_engine_state::pending_post_block::{
-    record_was_sent, EndDateDisposition, PendingPostState,
-};
+use shekyl_engine_state::pending_post_block::{record_was_sent, OutcomeKind, PendingPostState};
 use shekyl_types::{BlockHeight, PSlot};
 
 use super::deliver::RecordEvent;
@@ -225,8 +223,8 @@ fn sealed_record(
             state.records.remove(&(slot, kind));
             save(slot, kind, prior, None, Vec::new())
         }
-        RecordEvent::EndDate { disposition, at } => {
-            end_date(state, slot, kind, &sealed, prior, *disposition, *at)
+        RecordEvent::EndDate { outcome, at } => {
+            end_date(state, slot, kind, &sealed, prior, *outcome, *at)
         }
         RecordEvent::Select { delay, tip: _ } => {
             if admitted || refused || sealed.heard != Some(Heard::Unjudged) {
@@ -268,26 +266,17 @@ fn end_date(
     kind: Kind,
     sealed: &Sealed,
     prior: Option<Record>,
-    disposition: EndDateDisposition,
+    outcome: OutcomeKind,
     at: BlockHeight,
 ) -> Step {
-    match disposition {
-        EndDateDisposition::Release(outcome) => {
-            let prior_outcomes = state.wallet.outcomes.clone();
-            state.wallet.end(
-                kind.record_kind(),
-                sealed.persona,
-                outcome,
-                at,
-                record_was_sent(sealed.state, sealed.terminal),
-            );
-            state.records.remove(&(slot, kind));
-            save(slot, kind, prior, Some(prior_outcomes), Vec::new())
-        }
-        EndDateDisposition::Settled => {
-            state.records.remove(&(slot, kind));
-            save(slot, kind, prior, None, Vec::new())
-        }
-        EndDateDisposition::Hold => Step::defect("a record's end date held like a post"),
-    }
+    let prior_outcomes = state.wallet.outcomes.clone();
+    state.wallet.end(
+        kind.record_kind(),
+        sealed.persona,
+        outcome,
+        at,
+        record_was_sent(sealed.state, sealed.terminal),
+    );
+    state.records.remove(&(slot, kind));
+    save(slot, kind, prior, Some(prior_outcomes), Vec::new())
 }

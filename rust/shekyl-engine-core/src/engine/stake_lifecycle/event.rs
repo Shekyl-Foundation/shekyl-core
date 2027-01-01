@@ -19,6 +19,8 @@ use shekyl_types::{
 };
 use shekyl_units::AtomicUnits;
 
+use crate::engine::pscan::end_date::StakeScan;
+
 /// A user ask. The owner answers each exactly once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct AskId(pub(crate) u64);
@@ -220,13 +222,16 @@ pub(crate) enum NodeAnswer {
 pub(crate) struct Tick {
     /// The daemon-claimed tip.
     pub(crate) tip: ChainCount,
-    /// How far the sealed scan has covered, if it has.
-    pub(crate) scanned_through: Option<BlockHeight>,
-    /// `C1`: personas whose post the scan confirmed.
-    pub(crate) confirmed_posts: BTreeSet<PCanonicalId>,
-    /// Each persona's unspent outputs the sealed scan holds, by slot (`C2`,
-    /// `C3`, `C5`, `C7`, `C10`).
-    pub(crate) coins: BTreeMap<PSlot, BTreeMap<GlobalOutputIndex, AtomicUnits>>,
+    /// The saved scan's evidence (`StakeScan::from_saved`): its frontier,
+    /// every persona's unspent coin, and the stakes it confirmed. The
+    /// end-date judge reads it for `C1`, `C2`, and `C3`; `C5`, `C7`, and
+    /// `C10` read its coins and frontier.
+    pub(crate) scan: StakeScan,
+    /// The wallet ledger's verified height, inclusive; `None` before its
+    /// first block. It judges nothing: the read reports an open record past
+    /// this height's end date as `confirming`. The daemon's claimed tip is
+    /// not used for that.
+    pub(crate) ledger: Option<BlockHeight>,
     /// `C4`: a plan's funding output found, by slot.
     pub(crate) funding_found: BTreeMap<PSlot, FundingFound>,
     /// `C6`: personas the scan retired.
@@ -242,16 +247,6 @@ pub(crate) struct Tick {
     pub(crate) release_ready: BTreeSet<PSlot>,
     /// The dispersal delay of this tick's one send, drawn by the owner.
     pub(crate) dispersal: BlockCount,
-}
-
-impl Tick {
-    /// Every persona's unspent outputs, as one set.
-    pub(crate) fn live(&self) -> BTreeSet<GlobalOutputIndex> {
-        self.coins
-            .values()
-            .flat_map(|coins| coins.keys().copied())
-            .collect()
-    }
 }
 
 /// `C4`: the output a plan's funding send paid.

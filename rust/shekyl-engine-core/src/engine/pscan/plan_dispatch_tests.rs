@@ -19,9 +19,10 @@ use tokio_util::sync::CancellationToken;
 use super::{
     accepted, ambiguous, driver_with_posts, persona, post, test_config, test_lock, tick,
     DispatchDriver, DispatchTick, MemStore, PlanAttempt, PlanEnding, PlanWait, ScriptedBroadcast,
-    ScriptedSigner, TestDriver, TickEvidence, TickOutcome, Verdict, REFERENCE_MAX_AGE,
+    ScriptedSigner, TestDriver, TickEvidence, TickOutcome, Verdict,
 };
 use crate::engine::bond_plan::FundingPlace;
+use crate::engine::pscan::end_date::REFERENCE_MAX_AGE;
 use crate::engine::transaction_submitter::{BroadcastSubmitError, SubmitterError};
 
 // -- gate 1: due-check boundaries ----------------------------------------
@@ -159,9 +160,11 @@ async fn tick_funded(
         .on_tick(
             ChainCount::from_raw(tip),
             TickEvidence {
-                confirmed_posts: &BTreeSet::new(),
-                live_funding: &live,
-                scanned_through: Some(shekyl_types::BlockHeight::from_raw(tip - 1)),
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    tip - 1,
+                    &live,
+                    &BTreeSet::new(),
+                ),
                 funding,
                 retired,
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -611,10 +614,11 @@ async fn absence_before_the_scan_covers_the_funding_is_not_a_spend() {
         .on_tick(
             ChainCount::from_raw(5_000),
             TickEvidence {
-                confirmed_posts: &BTreeSet::new(),
-                live_funding: &live,
-                // A fresh scan, short of the funding block at 1 000.
-                scanned_through: Some(shekyl_types::BlockHeight::from_raw(400)),
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    400,
+                    &live,
+                    &BTreeSet::new(),
+                ),
                 funding: &funding,
                 retired: &retired,
                 own_coin_slots: &std::collections::BTreeSet::new(),
@@ -858,9 +862,11 @@ async fn tick_scanned(
         .on_tick(
             ChainCount::from_raw(2_000),
             TickEvidence {
-                confirmed_posts: &BTreeSet::new(),
-                live_funding: &BTreeSet::new(),
-                scanned_through: Some(shekyl_types::BlockHeight::from_raw(scanned)),
+                scan: &crate::engine::pscan::end_date::test_scan::scan_of(
+                    scanned,
+                    &BTreeSet::new(),
+                    &BTreeSet::new(),
+                ),
                 funding: &BTreeMap::new(),
                 retired,
                 own_coin_slots: coins,

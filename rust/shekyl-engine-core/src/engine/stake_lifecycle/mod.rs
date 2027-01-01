@@ -149,7 +149,7 @@ impl Lifecycle {
     pub(crate) fn handle(&mut self, event: WorldEvent) -> Vec<Effect> {
         if let WorldEvent::Tick(tick) = &event {
             self.state.wallet.tip = tick.tip;
-            self.state.wallet.synced = tick.scanned_through;
+            self.state.wallet.synced = tick.scan.frontier();
         }
         let closing = matches!(event, WorldEvent::Close | WorldEvent::Shutdown);
         let ticking = matches!(event, WorldEvent::Tick(_));

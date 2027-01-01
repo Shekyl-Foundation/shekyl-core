@@ -6,8 +6,8 @@
 //! A persona's cells (`STAKE_LIFECYCLE_TABLES.md` §6.2).
 
 use shekyl_engine_state::pending_post_block::{
-    EndDateDisposition, EndedPlan, EntryGap, OutcomeKind, PendingBondPlan, PendingBondPost,
-    PendingPostState, PlanEnding, PlanWait, RecordKind, SlashedExit,
+    EndedPlan, EntryGap, OutcomeKind, PendingBondPlan, PendingBondPost, PendingPostState,
+    PlanEnding, PlanWait, RecordKind, SlashedExit,
 };
 use shekyl_types::{BlockHeight, ChainCount, PSlot};
 
@@ -276,25 +276,16 @@ fn end_serving(state: &mut State, slot: PSlot) -> Vec<Effect> {
     vec![Effect::EndServing { slot }]
 }
 
-/// A post's end date passed: by the disposition, it is held, or it ends
-/// without a bond with that outcome.
+/// The judge ended a post at its end date: it ends without a bond, with
+/// that outcome.
 fn post_end_date(
     state: &mut State,
     slot: PSlot,
     prior: Persona,
     post: &PendingBondPost,
-    disposition: EndDateDisposition,
+    outcome: OutcomeKind,
     at: BlockHeight,
-    now: Vec<Effect>,
 ) -> Step {
-    let outcome = match disposition {
-        // Every input spent: the scan has not matched the block yet.
-        EndDateDisposition::Hold => return Step::effects(now),
-        EndDateDisposition::Settled => {
-            return Step::defect("a post's end date settled like a record")
-        }
-        EndDateDisposition::Release(outcome) => outcome,
-    };
     let sent = shekyl_engine_state::pending_post_block::record_was_sent(post.state, post.terminal);
     let ended = EndedPlan {
         p_slot: slot,
@@ -311,8 +302,7 @@ fn post_end_date(
     set_stage(state, slot, Stage::Ended(ended));
     let mut change = Change::new(slot, prior);
     change.ended = Some(prior_outcomes);
-    change.now = now;
-    change.now.extend(end_serving(state, slot));
+    change.now = end_serving(state, slot);
     change.save()
 }
 

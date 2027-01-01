@@ -31,12 +31,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use shekyl_engine_state::pending_post_block::{EndedRelease, RecordKind};
+use shekyl_engine_state::pending_post_block::{EndedRelease, RecordKind, SettledRetirement};
 
 pub(crate) use super::dispatch_config::DispatchConfig;
-pub(crate) use super::end_date::REFERENCE_MAX_AGE;
+use super::end_date::StakeScan;
 use super::offer::{offer_owed, offer_sealed, record_name, write_owed_causes, SealedBroadcast};
-use shekyl_engine_state::PendingPostState;
+use shekyl_engine_state::{PendingPostBlock, PendingPostState};
 use shekyl_standoff::draw::bounded_uniform;
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use tokio_util::sync::CancellationToken;
@@ -130,40 +130,22 @@ pub(crate) enum DispatchError {
 // The driver
 // ---------------------------------------------------------------------------
 
-/// The confirmation evidence one tick reads — **one source per record kind**,
-/// deliberately not one set.
+/// The evidence one tick reads.
 ///
-/// The three pending kinds settle against different on-chain facts, and the
-/// tempting simplification (a single "confirmed personas" set) is wrong for two
-/// of them. A bond post is observed directly: the pscan matches the post itself.
-/// A claim and a drain have no match set, so each is observed through the
-/// funding it reserved — every input it spends leaving the accrual's live set.
-///
-/// Keeping them apart in the type is the point. `confirmed_posts` reads like a
-/// general "these personas confirmed something" set and is nothing of the kind
-/// (`confirmed_join_market_personas` filters to `is_join_market_post_kind`);
-/// crossing the two would retire a live drain because its persona's *bond post*
-/// confirmed — a different transaction entirely.
+/// `scan` is the saved scan's one evidence value: its frontier, every live
+/// funding output, and the personas whose JoinMarket post it matched. The
+/// end-date judge reads it, and so do the two retires. The three pending
+/// kinds settle against different on-chain facts: a bond post is observed
+/// directly, by its match; a claim, drain, or exit through the funding it
+/// reserved, every input leaving the live set. Crossing the two would retire
+/// a live drain because its persona's *bond post* confirmed, a different
+/// transaction entirely, so a match lands only a post.
 pub(crate) struct TickEvidence<'a> {
-    /// Personas with a reorg-deep **JoinMarket bond-post** match. Retires
-    /// pending posts only.
-    pub(crate) confirmed_posts: &'a BTreeSet<PCanonicalId>,
-    /// The accrual's live `P`-owned funding outputs, by global index. A claim or
-    /// drain is settled once **every** gindex it reserved has left this set.
-    ///
-    /// Same provenance as `confirmed_posts` — our own verified, exhaustive scan
-    /// behind the finality horizon, never a daemon claim — so releasing a seal
-    /// against it is the same quality of evidence at the same reorg depth. That
-    /// equivalence is why this is a second field rather than a second driver
-    /// with its own notion of "confirmed".
-    pub(crate) live_funding: &'a BTreeSet<shekyl_types::GlobalOutputIndex>,
-    /// The highest height the sealed scan has covered, inclusive (`None`
-    /// before its first block). Same provenance and depth as the two sets
-    /// above. The end-date release (WR-Q3) fires once this reaches a
-    /// record's end date: every block that could include the record is then
-    /// scanned, so a record that landed has already been retired above.
-    pub(crate) scanned_through: Option<BlockHeight>,
-    /// Where each output of `live_funding` sits: a plan's due (BD-Q2) and an
+    /// The saved scan's evidence (`StakeScan::from_saved`), from our own
+    /// verified, exhaustive scan behind the finality horizon, never a daemon
+    /// claim.
+    pub(crate) scan: &'a StakeScan,
+    /// Where each live funding output sits: a plan's due (BD-Q2) and an
     /// ended plan's drained check read it.
     pub(crate) funding: &'a BTreeMap<GlobalOutputIndex, FundingPlace>,
     /// Personas the sealed scan has durably retired.
@@ -173,6 +155,63 @@ pub(crate) struct TickEvidence<'a> {
     /// anyone else sent holds no slot (`MARKET_STAKE_ENTRY.md` SL-D13,
     /// condition 3).
     pub(crate) own_coin_slots: &'a BTreeSet<PSlot>,
+}
+
+/// What one tick's retires and end-date release did.
+pub(crate) struct Settlement {
+    /// Posts retired by their match.
+    pub(crate) retired: Vec<PCanonicalId>,
+    /// Claims, drains, and exits retired because every input they reserved
+    /// was spent.
+    pub(crate) settled: SettledRetirement,
+    /// Records the judge ended, with their outcomes.
+    pub(crate) ended: EndedRelease,
+}
+
+/// The tick's writer for what the saved scan shows: both retires, then the
+/// end-date release, in one pass over one evidence value, inside the
+/// caller's one seal.
+///
+/// Confirmation retire (§3.5): state-agnostic — observed reality wins,
+/// whatever the record's state arm says (the `Pending`-but-confirmed arm is
+/// the seal-before-send crash case). Removal is the byte-prune and the
+/// reservation release in one seal (R2-4), batched over the live posts so
+/// the cost is bounded by in-flight posts, not the ever-growing match set.
+///
+/// Settlement retire for the reservation-observed kinds: a claim, drain, or
+/// exit whose inputs are all gone has confirmed, and its record and
+/// reservation go together (R2-4). This is what releases the one-live gates:
+/// without it a settled claim left `has_live_claim_for` true forever and a
+/// settled drain left the lane refusing as in flight across sessions.
+///
+/// Without evidence nothing has been shown to land (the judge's
+/// `Verdict::Open`): an empty live set is not every input spent, and no
+/// match set is not no match, so neither retire runs.
+///
+/// End-date release (WR-Q3, WR-Q4): last, over the same evidence. The judge
+/// ends a record only once the scan covers its end date, and a record that
+/// landed did so at or below it, so the retires have already removed it;
+/// what reaches the release did not land. Each released record's outcome is
+/// written in the same seal (WR-Q2), at `at`.
+pub(crate) fn settle(
+    block: &mut PendingPostBlock,
+    scan: &StakeScan,
+    at: BlockHeight,
+) -> Settlement {
+    let (retired, settled) = if scan.has_evidence() {
+        (
+            block.remove_confirmed(scan.confirmed()),
+            block.remove_settled(&scan.live()),
+        )
+    } else {
+        (Vec::new(), SettledRetirement::default())
+    };
+    let ended = block.release_ended(scan, at);
+    Settlement {
+        retired,
+        settled,
+        ended,
+    }
 }
 
 /// The sweep-facing seam for the end-of-sweep dispatch tick: the driving
@@ -406,46 +445,14 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
             .mutate_covering(|block, coverage| {
                 let mut changed = false;
 
-                // Confirmation retire (§3.5): state-agnostic — observed
-                // reality wins, whatever the record's state arm says (the
-                // `Pending`-but-confirmed arm is the seal-before-send crash
-                // case). Removal is the byte-prune and the reservation
-                // release in one seal (R2-4). Batched over the LIVE posts
-                // (`remove_confirmed`) so the cost is bounded by in-flight
-                // posts, not by the ever-growing `confirmed` set.
-                let retired = block.remove_confirmed(evidence.confirmed_posts);
-                if !retired.is_empty() {
-                    changed = true;
-                }
-
-                // Confirmation retire for the reservation-observed kinds. Same
-                // seal, same pass: a claim or drain whose inputs are gone has
-                // confirmed, and its record + reservation are released together
-                // (R2-4). This is what releases the one-live gates — until it
-                // existed, a settled claim left `has_live_claim_for` true
-                // forever (the persona silently stopped claiming) and a settled
-                // drain left the lane refusing as in flight across sessions.
-                let settled = block.remove_settled(evidence.live_funding);
-                if !settled.is_empty() {
-                    changed = true;
-                }
-
-                // End-date release (WR-Q3, WR-Q4): LAST, after both retires,
-                // in the same pass over the same evidence. A record that
-                // landed did so at or below its end date, so once the scan
-                // has covered the end date the retires above have already
-                // removed it; what reaches here did not land. Each released
-                // record's outcome is written in this same seal (WR-Q2).
-                let ended = match evidence.scanned_through {
-                    Some(scanned_through) => block.release_ended(
-                        scanned_through,
-                        evidence.live_funding,
-                        REFERENCE_MAX_AGE,
-                        tip.tip().unwrap_or(BlockHeight::from_raw(0)),
-                    ),
-                    None => EndedRelease::default(),
-                };
-                if !ended.is_empty() {
+                // The retires, then the end-date release, over the one
+                // evidence value (`settle`).
+                let Settlement {
+                    retired,
+                    settled,
+                    ended,
+                } = settle(block, evidence.scan, at);
+                if !retired.is_empty() || !settled.is_empty() || !ended.is_empty() {
                     changed = true;
                 }
 
