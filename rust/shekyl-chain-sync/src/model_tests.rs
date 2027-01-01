@@ -21,7 +21,7 @@ use shekyl_types::{BlockHash, BlockHeight, ChainCount, CurveTreeRoot, SectionRoo
 use shekyl_wire::BlockHeader;
 
 use super::{body_deadline, Command, Event, Sync};
-use crate::{ClaimError, PayloadRefused, PeerClaim, SyncState};
+use crate::{AtCheckpoint, ClaimError, PayloadRefused, PeerClaim, SyncState};
 use shekyl_levin::SYNC_RATE_FLOOR;
 
 struct NoDraw;
@@ -310,6 +310,7 @@ fn a_short_fill_is_following_and_the_latch_does_not_withhold_synced() {
         sync.state(),
         SyncState::Following {
             verified_to: BlockHeight::from_raw(4),
+            at_checkpoint: AtCheckpoint::Synced,
         }
     );
     let published = out.len();
@@ -327,6 +328,7 @@ fn a_short_fill_is_following_and_the_latch_does_not_withhold_synced() {
         sync.state(),
         SyncState::Following {
             verified_to: BlockHeight::from_raw(4),
+            at_checkpoint: AtCheckpoint::Synced,
         }
     );
     sync.step(

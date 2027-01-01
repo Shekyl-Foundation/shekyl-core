@@ -18,6 +18,8 @@ use shekyl_p_serve::ServePlace;
 use shekyl_p_serve::ServeTarget;
 #[cfg(unix)]
 use shekyl_p_serve::{ServeSocketDir, ServeSocketName};
+#[cfg(windows)]
+use shekyl_tor_control_client::control::ServingListener;
 #[cfg(unix)]
 use shekyl_tor_control_client::control::{PortLinePath, PortLinePathError};
 use shekyl_tor_supervisor::Forward;
@@ -147,10 +149,15 @@ impl ServePlan {
             );
             Forward::Unix(self.line.clone())
         }
+        // On Windows the loopback port serves only the Tor its target
+        // holds, and each launch holds the Tor it spawns there (`SH-14`).
         #[cfg(windows)]
         {
             let _measured = self;
-            Forward::Loopback(target.addr())
+            Forward::Loopback {
+                at: target.addr(),
+                listener: ServingListener::serving(target.served_tor().clone()),
+            }
         }
     }
 }

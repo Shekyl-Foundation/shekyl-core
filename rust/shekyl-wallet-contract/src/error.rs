@@ -747,9 +747,8 @@ pub enum WalletRpcError {
     #[error("wallet not open")]
     WalletClosed,
     /// Create refused: a file under the new wallet's name is in the way —
-    /// its keys file, the wallet file a `save_as` would replace, or a
-    /// transaction-key file that is not the new wallet's (Rick, 2026-12-29:
-    /// never deleted or renamed).
+    /// its keys file, or a transaction-key file that is not the new wallet's
+    /// (Rick, 2026-12-29: never deleted or renamed).
     #[error("{}", wallet_file_exists_message(*file))]
     WalletFileExists {
         /// The file in the way.
@@ -2775,9 +2774,6 @@ fn from_wallet_file_error(err: &WalletFileError) -> WalletRpcError {
         F::KeysFileAlreadyExists { .. } => WalletRpcError::WalletFileExists {
             file: FamilyFile::Keys,
         },
-        F::SaveAsTargetExists { .. } => WalletRpcError::WalletFileExists {
-            file: FamilyFile::Wallet,
-        },
         F::DirectoryMissing { .. } => WalletRpcError::WalletDirMissing,
         F::AlreadyLocked { .. } => WalletRpcError::WalletLockedElsewhere,
         // The step's error by its kind, as an untyped one is; a read-only
@@ -2791,9 +2787,8 @@ fn from_wallet_file_error(err: &WalletFileError) -> WalletRpcError {
             wallet: *found,
             expected: *expected,
         },
-        // `save_as` is not a JSON-RPC method, and a write-once violation is a
-        // bug by the variant's own contract.
-        F::SaveAsCrossFilesystem { .. } | F::KeysFileWriteOnceViolation { .. } => {
+        // A write-once violation is a bug by the variant's own contract.
+        F::KeysFileWriteOnceViolation { .. } => {
             return internal_detail("wallet file", err);
         }
     };
@@ -3012,8 +3007,6 @@ fn from_unsaved_file(file: &WalletFileError, of: SaveOf) -> WalletRpcError {
         | F::UnknownCapability(_)
         | F::GroupWalletKeysFile
         | F::NotAGroupWalletKeysFile
-        | F::SaveAsCrossFilesystem { .. }
-        | F::SaveAsTargetExists { .. }
         // Raised at open and create alone; a save makes its file private.
         | F::NotPrivate { .. } => WalletRpcError::SaveInternalFault { of },
     }

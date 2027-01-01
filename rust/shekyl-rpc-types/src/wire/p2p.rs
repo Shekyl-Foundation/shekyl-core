@@ -20,7 +20,8 @@ crate::wire_keywords! {
     /// What chain sync's header run is doing with a session.
     pub enum SyncMode {
         Idle = "idle",
-        Reachable = "reachable",
+        /// Inside the reorg cap: a proved header joins the tree.
+        InCap = "in-cap",
         Slot = "slot",
         Challenging = "challenging",
         PastCap = "past-cap",

@@ -24,9 +24,9 @@ use shekyl_daemon_rpc::tor_facts::TorHandle;
 use shekyl_p2p::OriginVerdict as RelayVerdict;
 use shekyl_p2p::{
     Admit, Charged, ClaimCarrier, ComplementAnswer, CoreSyncData, DialEnd, Established, Intake,
-    LinkLimits, Network, NetworkParts, NetworkPlan, NodeSync, PeerPlan, PoolDoor, SessionDoor,
-    SessionFacts, SessionIntake, ShownAnswer, SocketId, Sockets, SupervisorFeeds, SyncInbound,
-    SyncOwner, SyncPlace, SyncPlaces, Taken, TorPlan, TxId,
+    LinkLimits, Network, NetworkParts, NetworkPlan, PeerPlan, PoolDoor, SessionDoor, SessionFacts,
+    SessionIntake, ShownAnswer, SocketId, Sockets, SupervisorFeeds, SyncInbound, SyncOwner,
+    SyncPlace, SyncPlaces, SyncPosition, Taken, TorPlan, TxId,
 };
 use shekyl_tor_control_client::binary::VerifiedTorBinary;
 use shekyl_tor_status::{ManagedTor, Origination, TorCause, TorState, TorStatus};
@@ -77,8 +77,8 @@ impl SyncOwner for NoSync {
 /// The node's synchronised watch, held for the process as the node holds
 /// it: the relay actor ends when its sender drops, and with it every
 /// session it held places on.
-static NODE_SYNC: std::sync::LazyLock<watch::Sender<NodeSync>> =
-    std::sync::LazyLock::new(|| watch::channel(NodeSync::Unsynchronised).0);
+static NODE_SYNC: std::sync::LazyLock<watch::Sender<SyncPosition>> =
+    std::sync::LazyLock::new(|| watch::channel(SyncPosition::Behind).0);
 
 struct EmptyPool;
 

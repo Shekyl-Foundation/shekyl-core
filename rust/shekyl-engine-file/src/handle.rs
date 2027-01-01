@@ -46,8 +46,9 @@
 //! Do not copy the wallet directory while the lock on the keys file
 //! (`<base>.keys`, where `base` is the `.wallet` path) is held (for example
 //! during an open wallet-RPC session). Use `Engine::close` (or process
-//! shutdown that runs the close flush) and copy from the filesystem, or
-//! [`WalletFile::save_as`] to a quiescent destination path.
+//! shutdown that runs the close flush) and copy from the filesystem every
+//! name in [`crate::paths::COMPANIONS`]. A wallet is moved the same way,
+//! closed, by renaming each of them.
 //!
 //! # This commit's scope
 //!
@@ -79,11 +80,12 @@ use shekyl_os_account::private_file::sync_dir;
 use crate::atomic::{atomic_write_file, atomic_write_file_with, Durability, Unconfirmed};
 use crate::capability::Capability;
 use crate::error::WalletFileError;
+use crate::family::FamilyFile;
 use crate::lock::KeysFileLock;
 use crate::overrides::SafetyOverrides;
 use crate::paths::{
-    keys_path_from, multisig_state_path_from, pending_post_path_from, pscan_state_path_from,
-    staking_outcomes_path_from, state_path_from,
+    keys_path_from, pending_post_path_from, pscan_state_path_from, staking_outcomes_path_from,
+    state_path_from, AtCreate, CompanionShape, COMPANIONS,
 };
 use crate::payload::{decode_payload, encode_payload, PayloadKind};
 
@@ -973,157 +975,6 @@ impl WalletFile {
         Ok(())
     }
 
-    /// Relocate the wallet pair to a new base path, atomically within
-    /// a single filesystem.
-    ///
-    /// # Operation
-    ///
-    /// 1. Refuse if either target path (`<new_base>.keys` or
-    ///    `<new_base>`) already exists. Mirrors the write-once posture
-    ///    of [`Self::create`]; the caller (CLI / GUI) is expected to
-    ///    confirm overwrite-intent before reaching this layer.
-    /// 2. Pre-flight cross-filesystem check (POSIX `st_dev`
-    ///    comparison): if the target's parent directory lives on a
-    ///    different filesystem from the current keys file, return
-    ///    [`WalletFileError::SaveAsCrossFilesystem`] **before** any
-    ///    on-disk mutation. `rename(2)` is atomic only within a single
-    ///    filesystem, and a fallback copy + fsync + unlink dance would
-    ///    have an observable window where the file exists at both
-    ///    locations or neither — we refuse that silently.
-    /// 3. Pre-encode the state file (preflight invariants + postcard +
-    ///    SWSP frame + AEAD seal) so a failure here leaves the original
-    ///    pair untouched.
-    /// 4. `rename(self.keys_path, new_keys_path)`. Atomic. The keys-file
-    ///    lock follows the open file description through the rename
-    ///    (POSIX `flock(2)` is per-OFD, Windows `LockFileEx` is per-
-    ///    handle), so we do **not** need to release-and-reacquire.
-    ///    `EXDEV` is converted to
-    ///    [`WalletFileError::SaveAsCrossFilesystem`] defensively; a
-    ///    well-behaved pre-flight should have caught it already, but
-    ///    layered filesystems (overlayfs, bind mounts) can fool the
-    ///    `st_dev` comparison.
-    /// 5. Atomically write the new state file at `new_state_path`.
-    /// 6. Best-effort delete the original state file. A failure here is
-    ///    surfaced as a `tracing::warn!` (the wallet is correctly
-    ///    relocated; the old file is just stranded clutter).
-    /// 7. Update `self.keys_path` and `self.state_path` to the new
-    ///    locations.
-    ///
-    /// On any failure between steps 4 and 5 the wallet is partially
-    /// relocated: keys at new path, state at old path. The next open
-    /// from the new base path triggers the lost-`.wallet` recovery
-    /// flow (2i-happy), which rebuilds state from a rescan; the next
-    /// open from the old base path fails with "keys file missing"
-    /// because the file was in fact renamed. Both outcomes are safe.
-    ///
-    /// # Password
-    ///
-    /// `password` is the wallet's *current* password. `save_as` uses
-    /// the envelope's password path to seal the relocated state file
-    /// (one-time Argon2id at relocation). Steady-state
-    /// [`Self::save_state`] uses session-cached `wrap_key_region_2`
-    /// instead. Use [`Self::rotate_password`] separately if you also
-    /// want to change the password — `save_as` does not couple the two.
-    ///
-    /// # Companion files
-    ///
-    /// `<base>.address.txt` is **not** relocated by this method: it is
-    /// a UX cosmetic regenerated on demand by the caller. We deliberately
-    /// keep `save_as` tightly scoped to the canonical wallet pair so the
-    /// atomicity guarantee is precise.
-    pub fn save_as(
-        &mut self,
-        new_base_path: &Path,
-        password: &[u8],
-        ledger: &WalletLedger,
-    ) -> Result<(), WalletFileError> {
-        let new_keys_path = keys_path_from(new_base_path);
-        let new_state_path = state_path_from(new_base_path);
-
-        if new_keys_path.exists() {
-            return Err(WalletFileError::SaveAsTargetExists {
-                path: new_keys_path,
-            });
-        }
-        if new_state_path.exists() {
-            return Err(WalletFileError::SaveAsTargetExists {
-                path: new_state_path,
-            });
-        }
-
-        // Pre-flight cross-fs detection. Returns `Ok(())` on POSIX when
-        // the source and target's parent live on the same `st_dev`;
-        // returns `Ok(())` on Windows after a best-effort drive-letter
-        // comparison (the `EXDEV` translation in step 4 is the safety
-        // net for cases the pre-flight cannot catch).
-        cross_fs_preflight(&self.keys_path, &new_keys_path)?;
-
-        // Pre-encode so a failure during postcard/seal does NOT leave
-        // the pair half-relocated.
-        ledger.preflight_save()?;
-        let body = ledger.to_postcard_bytes()?;
-        let framed = encode_payload(PayloadKind::WalletLedgerPostcard, &body)?;
-        // Held to the end of the move. It takes the next number, so a seal
-        // made before the move finds itself superseded and does not bring
-        // the old path's state file back.
-        let mut state = lock_state(&self.state);
-        let bytes = seal_state_file(password, &state.keys_file_bytes, &framed)?;
-        let seal = state.number(bytes);
-
-        // Step 4: rename keys file. Atomic within a filesystem; the
-        // advisory lock survives the rename (per-OFD on POSIX, per-
-        // handle on Windows). `EXDEV` translation is the belt-and-
-        // suspenders for layered filesystems whose `st_dev` lies.
-        // CLIPPY: disallowed_methods — save_as moves the keys file, not a replace.
-        #[allow(
-            clippy::disallowed_methods,
-            reason = "save_as moves the locked keys file to a new name that must not exist, keeping its inode and lock; not a file replace"
-        )]
-        let moved = std::fs::rename(&self.keys_path, &new_keys_path);
-        match moved {
-            Ok(()) => {}
-            Err(e) if is_cross_device_error(&e) => {
-                return Err(WalletFileError::SaveAsCrossFilesystem {
-                    from_path: self.keys_path.clone(),
-                    target: new_keys_path,
-                });
-            }
-            Err(e) => {
-                return Err(WalletFileError::save_step(
-                    shekyl_os_account::private_file::Step::Rename,
-                    new_keys_path,
-                    e,
-                ));
-            }
-        }
-
-        // Step 5: write new state file atomically.
-        state.replace(&new_state_path, &seal)?;
-
-        // Step 6: best-effort cleanup of stranded old state file.
-        match std::fs::remove_file(&self.state_path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => {
-                tracing::warn!(
-                    target: "shekyl_engine_file",
-                    old_state_path = %self.state_path.display(),
-                    error = %e,
-                    "save_as: failed to remove stranded old state file; safe to delete manually",
-                );
-            }
-        }
-
-        // Step 7: update internal bookkeeping. The lock's stored path
-        // still references the old location for diagnostics — that is
-        // intentional clutter; the OFD itself is the authoritative
-        // lock holder.
-        self.keys_path = new_keys_path;
-        self.state_path = new_state_path;
-
-        Ok(())
-    }
-
     /// Path to the `.wallet.keys` file backing this handle.
     pub fn keys_path(&self) -> &Path {
         &self.keys_path
@@ -1265,27 +1116,40 @@ fn prepare_new_wallet_path(base_path: &Path) -> Result<(), WalletFileError> {
             Err(e) => return Err(e.into()),
         }
     }
-    let keys_path = keys_path_from(base_path);
-
-    if keys_path.exists() {
-        return Err(WalletFileError::KeysFileAlreadyExists { path: keys_path });
+    // A keys file already there refuses before anything is removed, so a
+    // refused create leaves every leftover where it was. Both matches are
+    // exhaustive, and a refusal does not depend on where its row sits.
+    for companion in COMPANIONS {
+        match companion.at_create {
+            AtCreate::Removed | AtCreate::Untouched => {}
+            AtCreate::Refused => {
+                let path = companion.path(base_path);
+                match companion.shape {
+                    CompanionShape::File(FamilyFile::Keys) => {
+                        if path.exists() {
+                            return Err(WalletFileError::KeysFileAlreadyExists { path });
+                        }
+                    }
+                    CompanionShape::File(_) | CompanionShape::Directory => {
+                        unreachable!("only the keys file refuses a create");
+                    }
+                }
+            }
+        }
     }
-
-    // A freshly created wallet must start with no sibling of a wallet that
-    // was deleted from this path. Those files were sealed under the old
-    // wallet's keys, so the new wallet could never open them: `.wallet.pscan`
-    // (a re-scan rebuilds it), `.wallet.pending` (a prior wallet's post, not
-    // this one's), `.wallet.outcomes` (how a prior wallet's posts ended), and
-    // `.wallet.multisig` (a prior group's ceremony records).
-    // This runs only when `.wallet.keys` is absent, so each sibling here is
-    // an orphan.
-    for path in [
-        pscan_state_path_from(base_path),
-        pending_post_path_from(base_path),
-        staking_outcomes_path_from(base_path),
-        multisig_state_path_from(base_path),
-    ] {
-        remove_orphaned_sibling(&path)?;
+    // What a deleted wallet left behind. A removed sibling is an orphan:
+    // the keys file is absent, so nothing here is the new wallet's.
+    for companion in COMPANIONS {
+        match companion.at_create {
+            AtCreate::Refused | AtCreate::Untouched => {}
+            AtCreate::Removed => {
+                let path = companion.path(base_path);
+                match companion.shape {
+                    CompanionShape::File(_) => remove_orphaned_sibling(&path)?,
+                    CompanionShape::Directory => remove_orphaned_folder(&path)?,
+                }
+            }
+        }
     }
     // What stays under the name (an earlier wallet's stores, a copy a
     // person kept) is made this account's alone as an open makes it, before
@@ -1315,6 +1179,25 @@ fn remove_sibling(path: &Path) -> Result<Durability, WalletFileError> {
     })
 }
 
+/// Delete an orphaned sibling folder and everything in it. A link, or a
+/// file, at its name is removed itself and never followed. Absence is the
+/// clean slate; any other error is the removal's own.
+fn remove_orphaned_folder(path: &Path) -> Result<(), WalletFileError> {
+    let is_folder = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta.is_dir(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(WalletFileError::Io(e)),
+    };
+    if !is_folder {
+        return remove_orphaned_sibling(path);
+    }
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(WalletFileError::Io(e)),
+    }
+}
+
 /// Delete an orphaned sibling. Absence is the clean slate; any other error
 /// is the removal's own.
 fn remove_orphaned_sibling(path: &Path) -> Result<(), WalletFileError> {
@@ -1327,92 +1210,6 @@ fn remove_orphaned_sibling(path: &Path) -> Result<(), WalletFileError> {
 
 fn decode_network(v: u8) -> Result<Network, WalletFileError> {
     Network::from_code(v).ok_or(WalletFileError::UnknownNetwork(v))
-}
-
-/// Best-effort pre-flight detection of a cross-filesystem `save_as`
-/// before any on-disk mutation. POSIX uses `st_dev` comparison via the
-/// safe [`std::os::unix::fs::MetadataExt`] trait. Windows compares the
-/// path roots (drive letter / UNC prefix) as a coarse approximation —
-/// the rename's `EXDEV` translation in `save_as` is the safety net for
-/// cases this approximation cannot detect.
-///
-/// Returns `Ok(())` when the source and target are believed to live on
-/// the same filesystem. Returns
-/// [`WalletFileError::SaveAsCrossFilesystem`] when they are known to
-/// differ. I/O failures (e.g. parent directory missing) are surfaced as
-/// [`WalletFileError::Io`].
-fn cross_fs_preflight(source: &Path, target: &Path) -> Result<(), WalletFileError> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let target_parent = target.parent().ok_or_else(|| {
-            WalletFileError::Io(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "save_as target has no parent directory: {}",
-                    target.display()
-                ),
-            ))
-        })?;
-        let src_dev = std::fs::metadata(source)?.dev();
-        let dst_dev = std::fs::metadata(target_parent)?.dev();
-        if src_dev != dst_dev {
-            return Err(WalletFileError::SaveAsCrossFilesystem {
-                from_path: source.to_path_buf(),
-                target: target.to_path_buf(),
-            });
-        }
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    {
-        // Windows: compare the first path component (drive letter or
-        // UNC server share). This is a deliberately coarse check; the
-        // safety net is the rename's `ERROR_NOT_SAME_DEVICE` (17)
-        // translation in `is_cross_device_error`.
-        let src_root = source.components().next();
-        let dst_root = target.components().next();
-        if src_root != dst_root {
-            return Err(WalletFileError::SaveAsCrossFilesystem {
-                from_path: source.to_path_buf(),
-                target: target.to_path_buf(),
-            });
-        }
-        Ok(())
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    {
-        // Unknown platform: skip pre-flight; rely on the `EXDEV`
-        // translation in `is_cross_device_error` after the rename
-        // attempt.
-        let _ = (source, target);
-        Ok(())
-    }
-}
-
-/// Translate a `rename(2)` `io::Error` into the cross-filesystem
-/// signal. POSIX `EXDEV` is `18` on Linux/macOS/FreeBSD; Windows
-/// `ERROR_NOT_SAME_DEVICE` is `17`. The standard library does not yet
-/// stabilize a portable `io::ErrorKind::CrossesDevices`, so we match
-/// `raw_os_error()` directly.
-fn is_cross_device_error(e: &io::Error) -> bool {
-    #[cfg(unix)]
-    {
-        // `EXDEV = 18` on every Unix we support (Linux, macOS, FreeBSD).
-        e.raw_os_error() == Some(18)
-    }
-    #[cfg(windows)]
-    {
-        // `ERROR_NOT_SAME_DEVICE = 17`.
-        e.raw_os_error() == Some(17)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = e;
-        false
-    }
 }
 
 // A group wallet's handle (R-30): a child module, for the keys-file wrapper
@@ -1754,9 +1551,12 @@ mod tests {
     }
 
     /// A new wallet's name can have files under it already, an earlier
-    /// wallet's store among them. A create makes them private, and one it
-    /// cannot make private refuses before the keys file is written, so the
-    /// name can be created once the file is dealt with.
+    /// wallet's store among them. A create makes the ones it keeps private,
+    /// and one it cannot make private refuses before the keys file is
+    /// written, so the name can be created once the file is dealt with. The
+    /// link is at the transaction-key file's name: a create removes none of
+    /// that file (the engine checks it, Rick 2026-12-29), where it removes a
+    /// link at a name it clears (`a_link_at_the_tor_folders_name_is_removed_and_not_followed`).
     #[cfg(unix)]
     #[test]
     fn a_create_tightens_what_was_under_the_name_and_a_refusal_writes_nothing() {
@@ -1766,7 +1566,7 @@ mod tests {
         let cap = fx.capability();
         let ledger = WalletLedger::empty();
         let store = crate::paths::curve_tree_store_path_from(&base);
-        let link = crate::paths::p_store_path_from(&base);
+        let link = crate::paths::txkeys_path_from(&base);
         std::fs::write(&store, b"an earlier wallet's store").expect("write");
         loosen(&store);
         std::os::unix::fs::symlink(dir.path().join("nowhere"), &link).expect("a link");
@@ -1779,7 +1579,7 @@ mod tests {
             matches!(
                 refused,
                 WalletFileError::NotPrivate {
-                    file: crate::FamilyFile::PStore,
+                    file: crate::FamilyFile::TxKeys,
                     ..
                 }
             ),
@@ -1896,35 +1696,6 @@ mod tests {
         assert_eq!(
             reopened_ledger(&base).staking.stopped_slots,
             kept.staking.stopped_slots
-        );
-    }
-
-    /// A seal made before the wallet moved does not bring the old path's
-    /// state file back. Red edit: write `save_as`'s state file without
-    /// `WalletFileState::replace`.
-    #[test]
-    fn a_seal_made_before_save_as_is_not_written_at_the_old_path() {
-        let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().join("x.wallet");
-        let moved = dir.path().join("y.wallet");
-        let fx = Fixture::new();
-        let cap = fx.capability();
-        let older = WalletLedger::empty();
-        let newer = ledger_with_stopped_slot(7);
-
-        let mut handle =
-            WalletFile::create(&make_params(&fx, &base, b"pw", &older, &cap)).expect("create");
-        let wk = *handle.session_wrap_key_region_2();
-        let sealed = handle.seal_ledger(&wk, &older).expect("seal");
-        handle.save_as(&moved, b"pw", &newer).expect("move");
-        let late = sealed.write().expect("the late write");
-        assert!(matches!(late, StateWrite::Superseded), "{late:?}");
-        assert!(!state_path_from(&base).exists(), "nothing at the old path");
-        drop(handle);
-
-        assert_eq!(
-            reopened_ledger(&moved).staking.stopped_slots,
-            newer.staking.stopped_slots
         );
     }
 
@@ -2203,6 +1974,65 @@ mod tests {
         assert!(!outcomes.exists(), "and an orphaned .wallet.outcomes");
     }
 
+    /// A create over a deleted wallet's Tor folder starts without it: its
+    /// entry guards would link the new wallet to the old (Rick, 2026-12-31).
+    /// The old staker's body store goes too; the curve-tree store stays.
+    /// Red edit: mark the Tor folder `AtCreate::Untouched` in
+    /// `paths::COMPANIONS`.
+    #[test]
+    fn a_create_over_a_leftover_tor_folder_starts_without_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+
+        let tor = crate::paths::tor_data_dir_from(&base);
+        std::fs::create_dir_all(tor.join("keys")).unwrap();
+        std::fs::write(tor.join("state"), b"EntryGuard an-old-wallets-guard").unwrap();
+        std::fs::write(tor.join("keys").join("secret_id_key"), b"old").unwrap();
+        let p_store = crate::paths::p_store_path_from(&base);
+        std::fs::write(&p_store, b"an old staker's bodies").unwrap();
+        let curve_tree = crate::paths::curve_tree_store_path_from(&base);
+        std::fs::write(&curve_tree, b"chain data").unwrap();
+
+        let handle = WalletFile::create(&make_params(&fx, &base, b"pw", &ledger, &cap))
+            .expect("create over a leftover Tor folder");
+        drop(handle);
+
+        assert!(!tor.exists(), "the old wallet's Tor folder is gone");
+        assert!(!p_store.exists(), "the old staker's body store is gone");
+        assert!(curve_tree.exists(), "the curve-tree store is kept");
+    }
+
+    /// A link at the Tor folder's name is removed, and what it names is
+    /// left as it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_tor_folders_name_is_removed_and_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+
+        let elsewhere = dir.path().join("somebody-elses");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("kept"), b"x").unwrap();
+        let tor = crate::paths::tor_data_dir_from(&base);
+        std::os::unix::fs::symlink(&elsewhere, &tor).unwrap();
+
+        let handle = WalletFile::create(&make_params(&fx, &base, b"pw", &ledger, &cap))
+            .expect("create over a link at the Tor folder's name");
+        drop(handle);
+
+        assert!(std::fs::symlink_metadata(&tor).is_err(), "the link is gone");
+        assert!(
+            elsewhere.join("kept").exists(),
+            "what it named is untouched"
+        );
+    }
+
     #[test]
     fn save_state_never_rewrites_keys_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -2228,7 +2058,7 @@ mod tests {
         //
         // Re-opening between them is sound because `open` only *reads* the
         // keys file (`KeysFileLock::acquire_and_read`); its sole writers are
-        // `create`, `rotate_password` and `save_as`.
+        // `create` and `rotate_password`.
         let keys_before = std::fs::read(&keys_path).expect("read .wallet.keys unlocked");
 
         let (handle, _) =

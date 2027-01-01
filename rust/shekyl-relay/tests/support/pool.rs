@@ -90,19 +90,28 @@ const HELD_AT_MOST: Duration = Duration::from_secs(15);
 /// Block while `gate` holds `blob`, at most [`HELD_AT_MOST`]. A hold that
 /// lapses is recorded in `lapsed`: what the test held was let go by the
 /// clock, not by the test, and the rig's drop fails the test for it.
+///
+/// The hold blocks in place: the runtime worker it is called on hands its
+/// queue to another thread first. A task the held step woke waits in that
+/// worker's last-woken slot, which no other worker takes from, so without
+/// this it would wait out the hold with the step that woke it: a permit
+/// the relay task gives back just before a held offer reached its session
+/// only when the hold ended.
 fn held_until_released(
     gate: &(Mutex<HashSet<Vec<u8>>>, Condvar),
     blob: &[u8],
     lapsed: &AtomicBool,
 ) {
-    let held = gate.0.lock().expect("gate");
-    let (_held, waited) = gate
-        .1
-        .wait_timeout_while(held, HELD_AT_MOST, |held| held.contains(blob))
-        .expect("gate");
-    if waited.timed_out() {
-        lapsed.store(true, Ordering::SeqCst);
-    }
+    tokio::task::block_in_place(|| {
+        let held = gate.0.lock().expect("gate");
+        let (_held, waited) = gate
+            .1
+            .wait_timeout_while(held, HELD_AT_MOST, |held| held.contains(blob))
+            .expect("gate");
+        if waited.timed_out() {
+            lapsed.store(true, Ordering::SeqCst);
+        }
+    });
 }
 /// One session's intake: it takes every blob, after the gate.
 struct FakeIntake {

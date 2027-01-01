@@ -8247,3 +8247,34 @@ The three new genesis hashes change the network IDs that bind the
 wallet’s signing and archival exit vectors and the spend intents in
 `docs/test_vectors/TX_SEED_HEDGE_V1.json`. Regenerate those vectors
 under this decision. Regtest’s recipients and network ID carry over.
+
+## 2026-12-31 — `save_as` is deleted; one list names every file of a wallet
+
+**Decision** (Rick, 2026-12-31). `WalletFile::save_as`, with its test and
+its errors `SaveAsTargetExists` and `SaveAsCrossFilesystem`, is deleted.
+`paths::COMPANIONS` is the one list of every name that shares a wallet's
+base: keys, wallet, txkeys, pscan, pending, outcomes, multisig, pstore,
+curvetree and the Tor folder. Each entry says whether it is a file or the
+folder and what a create does with one left behind: refuse, remove, or
+leave. The create matches each of those, and the sweep that makes a
+wallet's files private classifies a name from the same list. A new file
+kind does not compile until the list has its row, and the user guide's
+move table is checked against the list. A create over the name of a
+deleted wallet removes that wallet's Tor folder and its staker's body
+store as it removes its sealed staking files: a new wallet inheriting the
+Tor folder would inherit the old wallet's entry guards, which links the
+two. The curve-tree store stays. The user guide says how to move a wallet:
+close it, check that none of the new names is already there, rename every
+name in the list, never copy.
+
+**Why.** Nothing outside its tests called `save_as`, and it moved the keys
+and wallet files while leaving `.wallet.txkeys` at the old name: a wallet
+moved with it would open with its store missing and prove none of its
+earlier sends. Moving three or more files instead of two adds a way for a
+move to stop halfway, for a method with no caller (rule 15).
+
+**What moved.** `-29002 WALLET_FILE_EXISTS`'s `data.file` is `keys` or
+`tx-keys`; `wallet` was `save_as`'s (`wallet_rpc.yaml` 0.69.0).
+
+**Reopen** if a wallet program offers moving a wallet: the move then takes
+every name in `COMPANIONS`, as its own design.

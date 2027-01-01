@@ -38,7 +38,7 @@ use shekyl_peerlist::RefusedSet;
 use shekyl_relay::owner::{
     self as relay, PoolDoor, RelayConfig, RelayHandle, RelayParts, RelayStartError, SecureRelayRng,
 };
-use shekyl_relay::NodeSync;
+use shekyl_relay::SyncPosition;
 use shekyl_runtime::{runtime, Pool, RuntimeBudget, ThreadName};
 use shekyl_socks::{Proxy, SocksUsername};
 use shekyl_timing_engine::{Clock, EngineService, Handle, MonotonicClock};
@@ -74,7 +74,7 @@ pub struct NetworkParts<K> {
     /// The pool, as the relay owner admits to it and serves from it.
     pub pool: Arc<dyn PoolDoor>,
     /// The node's synchronised/unsynchronised watch.
-    pub node_sync: watch::Receiver<NodeSync>,
+    pub node_sync: watch::Receiver<SyncPosition>,
     /// The chain tip as the handshake and timed sync carry it, beside the
     /// caps it fixes on what peers send (`ARCHIVAL_SETTLEMENT_WRITER.md`
     /// §18.5).

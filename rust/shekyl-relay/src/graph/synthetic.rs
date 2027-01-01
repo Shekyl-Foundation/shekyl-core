@@ -86,7 +86,7 @@ fn a_synthetic_column_drives_stem_own_edge_and_embargo() {
         "the unmeasured column is not a stem candidate; clearnet and the synthetic column are"
     );
 
-    let plan = relay.plan_relay(None, true, NodeSync::Synchronised, &mut rng);
+    let plan = relay.plan_relay(None, true, SyncPosition::Synced, &mut rng);
     assert_eq!(
         plan,
         RelayPlan::OwnEdge(id(1)),
