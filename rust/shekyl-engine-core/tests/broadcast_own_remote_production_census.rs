@@ -17,6 +17,9 @@ const SUBMISSION_SITES: &[&str] = &[
     "engine/drain_dispatch.rs",
     "engine/release_dispatch.rs",
     "engine/pscan/start.rs",
+    // The stake lifecycle owner's submit of a saved record
+    // (`STAKE_LIFECYCLE.md` `SLO-4`), through the same checked submitter.
+    "engine/owner_world/submit.rs",
 ];
 
 fn src_root() -> PathBuf {
