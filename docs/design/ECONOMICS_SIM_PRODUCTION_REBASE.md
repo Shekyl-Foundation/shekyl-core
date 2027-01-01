@@ -8266,6 +8266,97 @@ short bonds. The launch tests use small groups and short paths.
 Neither full report runs in PR CI. All four Stage 2 release
 narrations matched their fixtures unchanged.
 
+### 5.55 How long a bundle waits
+
+**Predictions, 2027-01-01, before the runs.** B starts at
+`feb96bf557`. Each block's draws count only once a later block
+includes its bundle. The staking sim's projected profile
+(`coupled/serving.rs`, `Profile::project_with`) holds every bundle
+for half the response window, 250 blocks. The packed instrument
+(`--draw-capacity`, §5.41) gives each bundle one filing lag,
+uniform on `0..=470`, whatever its draw count. Production's
+producer (`shekyl-bundle-producer`) files a block once every one of
+its draws has settled. Each draw reads at the first height of its
+plan (`ReadPlan::draw`), uniform on about the first 410 blocks, and
+reads again 30 or more blocks later only after a stall.
+
+Part one sweeps the projected profile at every fixed delay from 1
+to `W₂` (500), with 250 as the named control. Part two adds
+production's schedule to the packed instrument as a new arm. It
+counts support draws, keeps the 1–3 block inclusion latency
+(unsourced), and has no dropout and no reorg loss. It brackets two
+inputs, giving four corners: no draw stalls or every draw uses all
+three attempts, and a read takes zero blocks or
+`READ_CEILING_BLOCKS` (19). In every corner the producer has as
+many read slots as it has reads. The driver starts due reads
+before it files (`shekyl-chain-ingest` `bundle_producer.rs`), so no
+read is ever left unstarted at the `h + 470` deadline. The latest
+read then ends by `h + 489`, and no bundle reaches the `h + 499`
+backstop. Both are zero by construction, not measurements.
+
+Cells: 324,000 pairs with 100 support trees at seeds 1–8; the three
+year-10 controls of §5.41 at their own seeds with 6 trees; and the
+free-entry pair counts at zero operating cost for years 1, 10 and 30
+at each of the three holding sizes (`data/goal6/placement.tsv`,
+market seed 1592594996, nine populations from 5,268,980 to
+279,915,915 pairs), with 6 trees. The packed instrument takes every
+one of these counts. None falls back to the projected profile.
+
+1. **Projected profile at 324,000 pairs.** At 250 blocks it
+   reproduces today's output bit for bit: 3.61805 issued draws
+   per pair and 0.440% of pairs short. Both the short share and
+   the issued count rise with the delay. At 1 block I expect under
+   0.05% short and 3.45–3.55 issued. At 500 blocks I expect
+   0.80–1.00% short and 3.70–3.80 issued. The projected figures
+   barely depend on the pair count, so the same holds at every
+   population.
+2. **Mean wait, production arm, no stall, zero read time**, from
+   the first read's spread, the largest of a block's draws and
+   1–3 blocks of latency: about 408 blocks at 324,000 pairs, 410–411
+   at the year-10 controls, and 411–412 at every free-entry
+   population. A read time of 19 blocks adds 19. With every draw
+   stalling I expect 471–472, and 490–491 with the read time. The
+   median lies within two blocks of the mean. The largest wait is
+   at most 473, 492, 473 and 492 blocks respectively.
+3. **Filing at `h + 470`.** None without stalls, since a first read
+   is planned no later than `h + 410`. With every draw stalling
+   and zero read time, most bundles at 324,000 pairs and nearly
+   all at every larger count. None in the corners with a read
+   time. None at `h + 499` in any corner.
+4. **Unpaid share, production arm against the 250-block control.**
+   With no stall and zero read time I expect 0.65–0.80% short at
+   every population against the control's 0.440%, and 0.02–0.08
+   more issued draws per pair. The other three corners lie
+   further out. Every corner at every population lies outside the
+   tolerance of 0.02 issued per pair and 0.05 percentage points
+   short.
+5. **Matching delay.** The fixed delay that best matches each
+   corner lies within 5 blocks of that corner's mean wait. At
+   324,000 pairs and above it matches within the tolerance.
+6. **Default.** Under the rule the brief set, the default changes.
+   Half the window stays as a labelled historical control.
+7. **Section bytes and deferrals.** The longer wait moves arrivals
+   later and bunches them no more than the uniform lag does. The
+   largest section at 324,000 pairs stays within 10% of 831,812
+   bytes, and deferrals per run stay within 102–129 ± 50.
+8. **Epoch end.** More than half of the short pairs that received
+   any issued draw had their last one from a source block in the
+   epoch's final 1,000 blocks.
+9. **Free-entry income.** Free entry pays every pair every epoch
+   (`free_entry/market.rs`: `sigma` over all pairs, one `Earned`
+   row per epoch). It does not subtract unpaid pairs. The pair-epochs
+   it pays and production does not are the short share, 0.440% at
+   the control. Production divides the purse over served work only
+   (`settle_epoch`), so the book's total pay is the same.
+
+The grading rule, fixed now: a population is outside the tolerance
+if any corner differs from the 250-block projection by more than
+0.02 issued per pair or 0.05 percentage points short. If the
+corners disagree on the verdict, the default goes to a ruling. I do
+not choose it after seeing the numbers. The best-matching delay
+minimises the larger of the two differences, each divided by its
+tolerance. The packed seeds are averaged first.
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch
