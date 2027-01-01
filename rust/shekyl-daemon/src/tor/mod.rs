@@ -361,7 +361,11 @@ impl Supervisor {
         // listener, and the address line reads the copy.
         self.forward.note(forward);
         self.owner
-            .forward(shekyl_tor_supervisor::Forward::Loopback(forward));
+            .forward(shekyl_tor_supervisor::Forward::Loopback {
+                at: forward,
+                // The daemon's onion serves whoever reaches the listener.
+                listener: shekyl_tor_control_client::control::ServingListener::none(),
+            });
     }
 
     /// The supervisor's status now. The node layer answers it in its next

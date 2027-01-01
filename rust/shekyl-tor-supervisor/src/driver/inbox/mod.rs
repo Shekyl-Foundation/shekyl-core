@@ -106,20 +106,21 @@ pub(super) enum Left {
 /// (`SERVE_TARGET_SOCKET.md` §4.7).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Forward {
-    /// A loopback TCP listener that serves whoever reaches it: the
-    /// daemon's P2P onion. [`OnionPort::loopback`] still refuses any other
-    /// address at the publish.
+    /// A loopback TCP listener.
     ///
+    /// `listener` is [`ServingListener::none`] when the listener serves
+    /// whoever reaches it: the daemon's P2P onion. It is the serving
+    /// host's record when the listener serves only the Tor a launch holds
+    /// there (`SH-14`). Each launch reads `listener`. The publish uses
+    /// `at`. [`OnionPort::loopback`] still refuses any other address.
+    ///
+    /// [`ServingListener::none`]: shekyl_tor_control_client::control::ServingListener::none
     /// [`OnionPort::loopback`]: shekyl_tor_control_client::control::OnionPort::loopback
-    Loopback(SocketAddr),
-    /// A loopback TCP listener that serves only the Tor its record holds:
-    /// the serving host on Windows (`SH-14`). Each launch holds its Tor in
-    /// `listener`'s record; the publish is [`Self::Loopback`]'s.
-    #[cfg(windows)]
-    TorOnly {
+    Loopback {
         /// The listener's address.
         at: SocketAddr,
-        /// The listener's record of the Tor it serves.
+        /// The record a launch holds its Tor in, or none when the
+        /// listener serves whoever reaches it.
         listener: ServingListener,
     },
     /// The serving host's Unix socket on Linux, macOS and FreeBSD
@@ -130,14 +131,16 @@ pub enum Forward {
 }
 
 impl Forward {
-    /// The listener a launch holds its Tor in: the forward's, when it
-    /// serves only that Tor.
+    /// The listener a launch holds its Tor in. [`ServingListener::none`]
+    /// when this forward's listener serves whoever reaches it.
+    ///
+    /// [`ServingListener::none`]: shekyl_tor_control_client::control::ServingListener::none
     #[must_use]
     pub fn listener(&self) -> ServingListener {
         match self {
-            #[cfg(windows)]
-            Self::TorOnly { listener, .. } => listener.clone(),
-            _ => ServingListener::none(),
+            Self::Loopback { listener, .. } => listener.clone(),
+            #[cfg(unix)]
+            Self::Unix(_) => ServingListener::none(),
         }
     }
 }

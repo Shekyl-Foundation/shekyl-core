@@ -17,7 +17,7 @@ use std::time::Duration;
 use crate::{ProbeArrival, TorDeath};
 use shekyl_timing_engine::{Asleep, EngineService, ManualClock, OwnerClass, Tick};
 use shekyl_tor_control_client::control::{
-    BootstrapState, ControlReply, EventSink, ReplyFramer, EVENT_QUEUE_EVENTS,
+    BootstrapState, ControlReply, EventSink, ReplyFramer, ServingListener, EVENT_QUEUE_EVENTS,
 };
 use tokio::sync::{oneshot, watch};
 
@@ -497,7 +497,10 @@ impl Live {
         match producer {
             Producer::Owner => {
                 if let Some(owner) = &self.owner {
-                    owner.forward(crate::Forward::Loopback(forward()));
+                    owner.forward(crate::Forward::Loopback {
+                        at: forward(),
+                        listener: ServingListener::none(),
+                    });
                     self.node.post(Arrival::View(oneshot::channel().0));
                     self.fed += 2;
                 }
@@ -692,7 +695,10 @@ async fn the_loop_wakes_for_deadlines_and_what_it_is_fed_not_for_time() {
     ));
     boot.send(BootstrapState::Ready).expect("held");
     drop(boot);
-    owner.forward(crate::Forward::Loopback(forward()));
+    owner.forward(crate::Forward::Loopback {
+        at: forward(),
+        listener: ServingListener::none(),
+    });
     let feed_at = [secs(45), secs(200), secs(410)];
     let mut fed_events = 0;
     let (mut deadlines, mut seen_events, mut ready, mut rings, mut passes) = (0, 0, 0, 0, 0);

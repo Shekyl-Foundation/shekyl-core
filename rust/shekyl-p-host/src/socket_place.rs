@@ -18,6 +18,8 @@ use shekyl_p_serve::ServePlace;
 use shekyl_p_serve::ServeTarget;
 #[cfg(unix)]
 use shekyl_p_serve::{ServeSocketDir, ServeSocketName};
+#[cfg(windows)]
+use shekyl_tor_control_client::control::ServingListener;
 #[cfg(unix)]
 use shekyl_tor_control_client::control::{PortLinePath, PortLinePathError};
 use shekyl_tor_supervisor::Forward;
@@ -152,11 +154,9 @@ impl ServePlan {
         #[cfg(windows)]
         {
             let _measured = self;
-            Forward::TorOnly {
+            Forward::Loopback {
                 at: target.addr(),
-                listener: shekyl_tor_control_client::control::ServingListener::serving(
-                    target.served_tor().clone(),
-                ),
+                listener: ServingListener::serving(target.served_tor().clone()),
             }
         }
     }

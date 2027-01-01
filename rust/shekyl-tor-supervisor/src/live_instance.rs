@@ -26,7 +26,7 @@ use shekyl_draw_rng::SplitMix64;
 use shekyl_p2p_session::{HandshakeNonce, HandshakeNonceSet, InFlightNonce, NonceTake};
 use shekyl_socks::Proxy;
 use shekyl_timing_engine::{Clock, EngineService, MonotonicClock};
-use shekyl_tor_control_client::control::{ServiceId, SocksTimeout};
+use shekyl_tor_control_client::control::{ServiceId, ServingListener, SocksTimeout};
 use shekyl_tor_control_client::supervisor::{Inbound, Policy, Report};
 use shekyl_transport_layer::ConnectorId;
 use tokio::io::AsyncReadExt;
@@ -226,7 +226,10 @@ impl LiveInstance {
             .expect("the forward listener");
         let at = listener.local_addr().expect("the forward address");
         let forward = tokio::spawn(forward(listener, nonces.clone(), poster, heard_tx.clone()));
-        owner.forward(crate::Forward::Loopback(at));
+        owner.forward(crate::Forward::Loopback {
+            at,
+            listener: ServingListener::none(),
+        });
         let binary = launch_binary();
         let start = Start {
             host: LiveHost {

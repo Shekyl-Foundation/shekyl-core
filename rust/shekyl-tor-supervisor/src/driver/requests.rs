@@ -610,19 +610,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         let ports = self.ports;
         self.answer_later(number, async move {
             let outcome = match forward {
-                Forward::Loopback(at) => {
-                    asker
-                        .add_onion(
-                            &onion,
-                            ports.virtual_port,
-                            at,
-                            ports.max_streams,
-                            OnionPow::Enabled,
-                        )
-                        .await
-                }
-                #[cfg(windows)]
-                Forward::TorOnly { at, .. } => {
+                Forward::Loopback { at, .. } => {
                     asker
                         .add_onion(
                             &onion,

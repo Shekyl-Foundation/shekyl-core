@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use shekyl_timing_engine::{EngineService, MonotonicClock};
-use shekyl_tor_control_client::control::{ReplyFramer, SocksTimeout};
+use shekyl_tor_control_client::control::{ReplyFramer, ServingListener, SocksTimeout};
 use shekyl_tor_control_client::supervisor::{Action, Input, Produced, Report};
 use shekyl_tor_status::TorState;
 
@@ -110,10 +110,10 @@ fn an_upload_before_the_add_onion_reply_is_read() {
         .await
         .unwrap_or_else(|_| panic!("the launch"));
         drive.control = Some(up);
-        drive.forward = Some(crate::Forward::Loopback(std::net::SocketAddr::from((
-            [127, 0, 0, 1],
-            18_022,
-        ))));
+        drive.forward = Some(crate::Forward::Loopback {
+            at: std::net::SocketAddr::from(([127, 0, 0, 1], 18_022)),
+            listener: ServingListener::none(),
+        });
         // The route is up before the onion is asked for.
         drive.route = Some(crate::RouteMark::new(1));
         assert_eq!(drive.send_add(1), Ok(None), "the add is sent off the loop");
