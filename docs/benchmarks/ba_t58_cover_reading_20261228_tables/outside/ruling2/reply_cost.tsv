@@ -1,0 +1,5 @@
+build	step	connector	declared	messages	per_hour	median_cells	median_ms	p90_ms	max_ms
+paced	idle	clearnet	<16K	1	0.179739	15	693.472	693.472	693.472
+unpaced	idle	tor	<16K	1	0.184002	16	0.431	0.431	0.431
+unpaced	typical	clearnet	<16K	1	0.166667	16	0.625	0.625	0.625
+unpaced	typical	clearnet	32K-64K	1	0.166667	45	1.547	1.547	1.547

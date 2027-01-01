@@ -897,7 +897,12 @@ logs hold addresses or identify transactions. They stay on the host that
 wrote them, are never copied off and never committed, and are deleted
 once Rick accepts this record. The reducer runs on the host. Only reduced
 tables leave, naming a connection by a local index, and they are added
-beside this record.
+beside this record. **Noted 2027-01-01, at Rick's second ruling of
+2026-12-31:** one exception was made, for the `LINK_FLOOR_RATE` reading
+(Results, item 4 of the first ruling): per-session tables of Tor cells,
+with no address, went directly between the two inside hosts and nowhere
+else, and were deleted on both after the reading. That reading stands.
+Nothing more is copied.
 
 ## Results
 
@@ -1006,7 +1011,9 @@ Read across the table:
   held cycles saw 6.8 to 8.8 an hour.
 - Most own sends are only in `mixed` bursts: 46 % to 91 % of a step's
   sends, more in the first half (7 Tor sessions out, 7 in, 21 peers) than
-  in the second (4, 4 and 15).
+  in the second (4, 4 and 15). **Added 2027-01-01 (Rick's second
+  ruling):** so the own-alone figure does not speak for them; it reads
+  only the 9 % to 54 % of sends that have a burst of their own.
 - Counting a flagged `mixed` burst as a catch, `combined` catches 8.1 in
   100 or fewer in every row but three, all in `high`: `outside` paced
   30.2, `floor` paced 17.7 (both in the first half) and `inside-2`
@@ -1089,7 +1096,7 @@ cycles, at one false alarm an hour, for `size` and `combined`:
 - The paced-against-unpaced tables below compare these upper limits;
   `outside`'s first-half `high` `combined` figure, which makes most of
   the first half's difference, is the one with the most passing `mixed`
-  bursts.
+  bursts. (Its reading as mostly one host's is withdrawn below.)
 
 **Paced against unpaced, inside each half (as ruled).** Three hosts
 (`floor` apart): in the first half `outside` is `paced` alone against the
@@ -1116,7 +1123,12 @@ average (11.1) is the first half's, and the first half's is mostly one
 host, `outside`, whose own difference from the other two enters each half
 with opposite signs. The record does not read it as the pace's effect: the
 two halves disagree, and `combined` moves by up to 5 in 100 between the
-two refill readings (below).
+two refill readings (below). **Withdrawn 2027-01-01, at Rick's second
+ruling of 2026-12-31:** the explanation that the 21.6 is mostly the
+`outside` host. A fixed host effect would show about as large, with the
+other sign, in the second half, which reads 0.6; and the floor device,
+also paced in the first half, read 17.7. What the bursts under that
+catch are is read below ("The high step, first half").
 
 **The floor device, on its own line.** `paced` in the first half, with 7
 Tor sessions out, 7 in and 21 peers; `unpaced` in the second, with 4, 4
@@ -1285,7 +1297,15 @@ The paced median, 62.8 to 63.9 ms, is one cell's turn at 16 KiB/s: the
 announcement is two cells. The longest is about 200 ms. `low` and
 `typical` read the same (`block_cost.tsv`). With blocks about 1.7 minutes
 apart in this run, that is well under the 2 % goal for the announcement
-at each hop. **A
+at each hop. **Corrected 2027-01-01, at Rick's second ruling of
+2026-12-31:** the goal is about 2 % of the 120 s block time across the
+network for a full block's announcement (`COVER_BY_SHAPE.md`, "Block
+propagation time, and what the pace is for"), 2.4 s in all and not a
+figure for each hop. The messages read here were two cells, not a full
+block's announcement. `COVER_BY_SHAPE.md` gives 485 ms a hop for a full
+one (9,834 B) on an idle link, from the session harness, so five hops use
+the whole 2.4 s. The replies, read from the capture, are below ("The
+pace's time on the replies"). **A
 limit:** the figure leaves out replies, and the reply to a request for a
 block's missing transactions, 16 to 73 KB on these hosts, is a
 `block_relay` reply. The pace's time on those is not in this figure, and
@@ -1389,6 +1409,445 @@ request for a block's missing transactions on these hosts were 16 to
 the transactions waited, on an idle link. No new reading was taken for
 this.
 
+**Added 2027-01-01, at Rick's second ruling of 2026-12-31: Part 1.**
+Rick has not accepted this record. The
+raw captures, node logs, send logs, guard reads and redaction keys stay
+on every host, the floor device included. The pace and the stem carrier
+are open again until clearnet is read (Part 2, registered below): the
+ruling to remove them rested on Tor alone, while `CBS-R3` makes the
+mechanism universal and `CBS-E5` asks for the test per connector. Each
+reading below is **not registered**: it was asked for after the results
+were read. `watcher.py` at `shekyl-dev` `a0dacfae` ran the registered
+reading again on each host, 2027-01-01, 05:29Z to 05:39Z (the floor
+device checked idle and unclaimed first); every table it wrote before is
+byte for byte the same, and it adds three, in each host's `ruling2/`:
+`cycles.tsv` (each held cycle's sends, catches and, per group of burst,
+how many pass), `combined_terms.tsv` (which term of `combined` carries
+the bursts that pass) and `reply_cost.tsv` (the replies' time, item 4).
+`halves.py --cycles` at `shekyl-dev` `ef2a4c12` gives the three-host
+figures with their cycle ranges (`halves/halves_cycles.tsv`). The
+fixture tests and their red edits, each run red:
+`test_each_held_cycle_counts_its_catch_and_its_groups` (red edit: a
+`mixed` burst with an own send counted in no group),
+`test_combined_is_split_into_the_term_that_carries_it` (the terms
+returned reversed), `test_the_terms_sum_to_combined` (the negatives'
+share dropped from a term), `test_replies_of_block_relay_are_timed_by_size`
+(the non-replies picked) and `test_a_cycle_range_is_of_the_mean_of_hosts`
+(the range over every host's cycles).
+
+**Item 1: the cycle ranges of the catch on any burst.** Every
+`caught_any_burst_per_100` with its lowest and highest held cycle, at
+one false alarm an hour, for `size` and `combined` (the other scores
+and the one-a-day rate are in `cycles.tsv`). `start` is one span and
+has no range. 46 % to 91 % of own sends are only in `mixed` bursts, so
+the own-alone figure in the first table does not speak for them; these
+are upper limits (the recount above).
+
+| host | half | build | step | own sends | size: caught, any burst (cycles) | combined: caught, any burst (cycles) |
+|---|---|---|---|---:|---:|---:|
+| outside | 1 | paced | start | 9 | 4.2 | 0.0 |
+| outside | 1 | paced | idle | 110 | 2.2 (1.9–2.5) | 0.9 (0.0–2.5) |
+| outside | 1 | paced | low | 114 | 3.0 (2.9–3.2) | 0.9 (0.0–2.6) |
+| outside | 1 | paced | typical | 114 | 2.7 (1.5–3.7) | 7.0 (2.6–10.8) |
+| outside | 1 | paced | high | 116 | 2.4 (0.0–4.0) | 30.2 (17.5–40.5) |
+| outside | 2 | unpaced | start | 9 | 1.3 | 0.0 |
+| outside | 2 | unpaced | idle | 107 | 2.1 (1.3–3.0) | 1.9 (0.0–5.0) |
+| outside | 2 | unpaced | low | 121 | 2.0 (1.6–2.5) | 1.7 (0.0–2.6) |
+| outside | 2 | unpaced | typical | 119 | 1.1 (0.8–1.3) | 6.7 (5.3–7.5) |
+| outside | 2 | unpaced | high | 117 | 2.0 (1.9–2.3) | 3.4 (0.0–7.9) |
+| floor | 1 | paced | start | 9 | 1.1 | 0.0 |
+| floor | 1 | paced | idle | 103 | 1.1 (0.0–2.3) | 1.0 (0.0–2.6) |
+| floor | 1 | paced | low | 116 | 2.8 (2.5–3.1) | 6.0 (0.0–15.4) |
+| floor | 1 | paced | typical | 110 | 3.7 (3.2–4.8) | 4.5 (2.9–5.6) |
+| floor | 1 | paced | high | 113 | 4.1 (2.1–5.3) | 17.7 (8.1–29.7) |
+| floor | 2 | unpaced | start | 6 | 0.5 | 0.0 |
+| floor | 2 | unpaced | idle | 103 | 1.4 (1.0–2.0) | 1.0 (0.0–2.5) |
+| floor | 2 | unpaced | low | 107 | 1.2 (0.9–1.3) | 1.9 (0.0–5.7) |
+| floor | 2 | unpaced | typical | 110 | 1.2 (1.0–1.5) | 0.0 (0.0–0.0) |
+| floor | 2 | unpaced | high | 106 | 1.2 (0.9–1.6) | 1.9 (0.0–5.1) |
+| inside-1 | 1 | unpaced | start | 10 | 1.8 | 0.0 |
+| inside-1 | 1 | unpaced | idle | 107 | 1.1 (0.0–1.4) | 0.0 (0.0–0.0) |
+| inside-1 | 1 | unpaced | low | 111 | 1.7 (1.2–2.0) | 4.5 (0.0–7.9) |
+| inside-1 | 1 | unpaced | typical | 112 | 1.3 (0.9–1.5) | 6.2 (2.5–13.5) |
+| inside-1 | 1 | unpaced | high | 110 | 1.5 (0.5–2.2) | 3.6 (0.0–7.9) |
+| inside-1 | 2 | paced | start | 6 | 3.8 | 0.0 |
+| inside-1 | 2 | paced | idle | 101 | 2.9 (2.7–3.3) | 2.0 (0.0–4.0) |
+| inside-1 | 2 | paced | low | 117 | 3.0 (2.8–3.1) | 0.9 (0.0–2.5) |
+| inside-1 | 2 | paced | typical | 111 | 2.7 (2.5–2.8) | 8.1 (2.6–12.8) |
+| inside-1 | 2 | paced | high | 115 | 2.8 (2.7–3.0) | 3.5 (2.6–5.3) |
+| inside-2 | 1 | unpaced | start | 10 | 3.2 | 20.0 |
+| inside-2 | 1 | unpaced | idle | 104 | 1.7 (1.5–1.9) | 0.0 (0.0–0.0) |
+| inside-2 | 1 | unpaced | low | 113 | 1.8 (1.2–2.4) | 3.5 (0.0–5.4) |
+| inside-2 | 1 | unpaced | typical | 119 | 1.3 (1.1–1.4) | 1.7 (0.0–4.8) |
+| inside-2 | 1 | unpaced | high | 111 | 1.4 (0.3–1.9) | 13.5 (10.5–18.9) |
+| inside-2 | 2 | paced | start | 9 | 3.0 | 33.3 |
+| inside-2 | 2 | paced | idle | 107 | 2.9 (2.7–3.1) | 5.6 (0.0–12.5) |
+| inside-2 | 2 | paced | low | 111 | 2.3 (2.1–2.4) | 4.5 (0.0–11.4) |
+| inside-2 | 2 | paced | typical | 110 | 2.3 (2.1–2.4) | 2.7 (0.0–5.3) |
+| inside-2 | 2 | paced | high | 112 | 2.2 (2.1–2.5) | 4.5 (0.0–10.5) |
+
+The three hosts, paced against unpaced inside each half, with each
+figure's cycle range (for each cycle, the mean of the hosts' catch in
+that cycle) and the share of `mixed` bursts with no own send that pass
+the same threshold (each host's pooled share, then the mean of hosts):
+
+| step | score | half | paced: caught, any burst (cycles) | innocent mixed passing | unpaced: caught, any burst (cycles) | innocent mixed passing |
+|---|---|---|---:|---:|---:|---:|
+| start | size | 1 | 4.2 | 0.47 % | 2.5 | 0.37 % |
+| start | size | 2 | 3.4 | 0.81 % | 1.3 | 0.56 % |
+| start | combined | 1 | 0.0 | 0.00 % | 10.0 | 0.40 % |
+| start | combined | 2 | 16.7 | 0.00 % | 0.0 | 2.63 % |
+| idle | size | 1 | 2.2 (1.9–2.5) | 0.44 % | 1.4 (0.0–1.6) | 0.28 % |
+| idle | size | 2 | 2.9 (2.7–3.1) | 0.66 % | 2.1 (1.3–3.0) | 0.31 % |
+| idle | combined | 1 | 0.9 (0.0–2.5) | 3.55 % | 0.0 (0.0–0.0) | 2.21 % |
+| idle | combined | 2 | 3.8 (1.2–7.6) | 1.20 % | 1.9 (0.0–5.0) | 0.81 % |
+| low | size | 1 | 3.0 (2.9–3.2) | 0.53 % | 1.7 (1.5–2.1) | 0.30 % |
+| low | size | 2 | 2.6 (2.6–2.7) | 0.62 % | 2.0 (1.6–2.5) | 0.35 % |
+| low | combined | 1 | 0.9 (0.0–2.6) | 3.29 % | 4.0 (0.0–6.5) | 2.57 % |
+| low | combined | 2 | 2.7 (1.2–5.7) | 2.47 % | 1.7 (0.0–2.6) | 1.06 % |
+| typical | size | 1 | 2.7 (1.5–3.7) | 0.28 % | 1.3 (1.1–1.4) | 0.17 % |
+| typical | size | 2 | 2.5 (2.4–2.6) | 0.42 % | 1.1 (0.8–1.3) | 0.24 % |
+| typical | combined | 1 | 7.0 (2.6–10.8) | 8.40 % | 4.0 (1.2–6.8) | 5.16 % |
+| typical | combined | 2 | 5.4 (2.7–9.0) | 3.93 % | 6.7 (5.3–7.5) | 0.83 % |
+| high | size | 1 | 2.4 (0.0–4.0) | 0.58 % | 1.5 (0.4–2.1) | 0.11 % |
+| high | size | 2 | 2.5 (2.4–2.7) | 0.29 % | 2.0 (1.9–2.3) | 0.10 % |
+| high | combined | 1 | 30.2 (17.5–40.5) | 13.74 % | 8.6 (5.6–10.8) | 3.60 % |
+| high | combined | 2 | 4.0 (2.6–6.5) | 1.60 % | 3.4 (0.0–7.9) | 0.30 % |
+
+**Item 2: the high step, first half.** The explanation that the +21.6 is
+mostly the `outside` host is withdrawn (above). Each cycle's catch on
+any burst for `combined`, beside the share of `mixed` bursts with no
+own send that pass, and of those with one:
+
+| host | build | cycle | own sends | caught, any burst | in 100 | mixed with no own send: passing / bursts | share | mixed with an own send: passing / bursts | share |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| outside | paced | 1 | 40 | 7.0 | 17.5 | 67.0 / 855 | 7.8 % | 9.0 / 68 | 13.2 % |
+| outside | paced | 2 | 39 | 13.0 | 33.3 | 168.0 / 1005 | 16.7 % | 16.0 / 72 | 22.2 % |
+| outside | paced | 3 | 37 | 15.0 | 40.5 | 148.0 / 928 | 15.9 % | 18.0 / 58 | 31.0 % |
+| outside | paced | all | 116 | | **30.2** | 383.0 / 2788 | **13.7 %** | 43.0 / 198 | **21.7 %** |
+| floor | paced | 1 | 37 | 3.0 | 8.1 | 34.0 / 785 | 4.3 % | 3.0 / 64 | 4.7 % |
+| floor | paced | 2 | 39 | 6.0 | 15.4 | 44.0 / 851 | 5.2 % | 7.0 / 71 | 9.9 % |
+| floor | paced | 3 | 37 | 11.0 | 29.7 | 122.0 / 909 | 13.4 % | 14.0 / 62 | 22.6 % |
+| floor | paced | all | 113 | | **17.7** | 200.0 / 2545 | **7.9 %** | 24.0 / 197 | **12.2 %** |
+| inside-1 | unpaced | 1 | 38 | 3.0 | 7.9 | 8.0 / 754 | 1.1 % | 3.0 / 50 | 6.0 % |
+| inside-1 | unpaced | 2 | 36 | 0.0 | 0.0 | 10.0 / 1035 | 1.0 % | 0.0 / 46 | 0.0 % |
+| inside-1 | unpaced | 3 | 36 | 1.0 | 2.8 | 13.0 / 1091 | 1.2 % | 1.0 / 60 | 1.7 % |
+| inside-1 | unpaced | all | 110 | | **3.6** | 31.0 / 2880 | **1.1 %** | 4.0 / 156 | **2.6 %** |
+| inside-2 | unpaced | 1 | 38 | 4.0 | 10.5 | 11.0 / 834 | 1.3 % | 2.0 / 55 | 3.6 % |
+| inside-2 | unpaced | 2 | 36 | 4.0 | 11.1 | 117.0 / 1046 | 11.2 % | 5.0 / 46 | 10.9 % |
+| inside-2 | unpaced | 3 | 37 | 7.0 | 18.9 | 57.0 / 1140 | 5.0 % | 7.0 / 60 | 11.7 % |
+| inside-2 | unpaced | all | 111 | | **13.5** | 185.0 / 3020 | **6.1 %** | 14.0 / 161 | **8.7 %** |
+
+For the `mixed` bursts that pass `combined` in that step, which term
+puts them over: the share of the passing that would not pass with that
+one term made a typical innocent burst's (its median over the training
+negatives), and the share whose size bin held no training burst, own or
+negative:
+
+| host | build | group | passing | size term, mean | lost without size | lost without spacing | lost without order_any | size bin no training burst held |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| outside | paced | mixed no own | 383 | 4.03 | 100 % | 1 % | 13 % | 93 % |
+| outside | paced | mixed own | 43 | 4.10 | 100 % | 2 % | 5 % | 95 % |
+| floor | paced | mixed no own | 200 | 3.93 | 100 % | 12 % | 22 % | 82 % |
+| floor | paced | mixed own | 24 | 3.97 | 100 % | 25 % | 21 % | 83 % |
+| inside-1 | unpaced | mixed no own | 31 | 3.15 | 100 % | 10 % | 65 % | 39 % |
+| inside-1 | unpaced | mixed own | 4 | 3.79 | 100 % | 50 % | 25 % | 75 % |
+| inside-2 | unpaced | mixed no own | 185 | 4.02 | 100 % | 3 % | 8 % | 94 % |
+| inside-2 | unpaced | mixed own | 14 | 3.33 | 100 % | 21 % | 43 % | 57 % |
+
+- **What puts these bursts over the threshold is their size, and most
+  of them have a size the watcher never saw.** Every passing `mixed`
+  burst on all four hosts would not pass with a typical size term; fewer
+  depend on spacing or order_any as well (1 % to 25 % on the two paced
+  hosts, up to 65 % on `inside-1`, whose passing `mixed` bursts are
+  few). On `outside`, the floor device and `inside-2`, 82 % to 94 % of
+  those with no own send, and 57 % to 95 % of those with one, lie in a
+  size bin that held no training burst. There the size term is
+  `combined`'s smoothing alone:
+  an empty bin scores the log of the negatives' count against the own
+  bursts' (about +4 here), because own-alone bursts are few. So a large
+  `mixed` burst of a size not seen in training passes whether or not
+  it holds an own send.
+- **The catch moves with the innocent share, cycle by cycle.** On
+  `outside` 17.5, 33.3 and 40.5 in 100 as 7.8 %, 16.7 % and 15.9 % of
+  innocent `mixed` bursts pass; on `inside-2` 11.1 in its second cycle
+  at 11.2 %. Over the step, about 2.2 times the innocent share on the
+  three hosts Rick named (30.2 against 13.7 %, 17.7 against 7.9 %, 13.5
+  against 6.1 %), and 3.3 times on `inside-1` (3.6 against 1.1 %). A
+  send is in more than one `mixed` burst and is caught if any passes;
+  and a `mixed` burst holding an own send passes somewhat more often
+  than one holding none (21.7 % against 13.7 % on `outside`), being a
+  transaction larger.
+- **Unresolved: why the paced hosts had more such bursts in the first
+  half.** 13.7 % and 7.9 % of innocent `mixed` bursts pass on the two
+  paced hosts, 6.1 % and 1.1 % on the unpaced; in the second half, 1.2 %
+  to 2.0 % paced and 0.3 % unpaced. The reading does not show whether the
+  pace made more large bursts of unseen size, or the hosts' load and
+  peers did. The first half had the fuller set of peers (7 Tor sessions
+  out, 7 in, 21 peers, against 4, 4 and 15).
+
+**Item 3: `size`, any burst, the three hosts.** Paced catches more than
+unpaced in all four load steps and both halves, by 0.5 to 1.4 in 100. The
+innocent `mixed` bursts that pass `size`'s threshold are more with the
+pace too, in every step and half (1.6 to 5.3 times), so the gain comes with
+as many more innocent `mixed` bursts flagged.
+
+| step | half | paced: caught, any burst (cycles) | innocent mixed passing | unpaced: caught, any burst (cycles) | innocent mixed passing | paced less unpaced |
+|---|---|---:|---:|---:|---:|---:|
+| idle | 1 | 2.2 (1.9–2.5) | 0.44 % | 1.4 (0.0–1.6) | 0.28 % | 0.8 |
+| idle | 2 | 2.9 (2.7–3.1) | 0.66 % | 2.1 (1.3–3.0) | 0.31 % | 0.8 |
+| low | 1 | 3.0 (2.9–3.2) | 0.53 % | 1.7 (1.5–2.1) | 0.30 % | 1.3 |
+| low | 2 | 2.6 (2.6–2.7) | 0.62 % | 2.0 (1.6–2.5) | 0.35 % | 0.6 |
+| typical | 1 | 2.7 (1.5–3.7) | 0.28 % | 1.3 (1.1–1.4) | 0.17 % | 1.4 |
+| typical | 2 | 2.5 (2.4–2.6) | 0.42 % | 1.1 (0.8–1.3) | 0.24 % | 1.4 |
+| high | 1 | 2.4 (0.0–4.0) | 0.58 % | 1.5 (0.4–2.1) | 0.11 % | 1.0 |
+| high | 2 | 2.5 (2.4–2.7) | 0.29 % | 2.0 (1.9–2.3) | 0.10 % | 0.5 |
+
+**Item 4: the pace's time on the replies, read from the capture.** Every
+`block_relay` reply the four measuring nodes sent, first cell to last
+(`reply_cost.tsv`): the answers to a request for a block's missing
+transactions. They are rare here: 8 in 48 hours on the four nodes, about
+one a host a day; the peers held nearly every block's transactions.
+
+| host | build | step | connector | declared | cells | first cell to last |
+|---|---|---|---|---|---:|---:|
+| outside | paced | idle | clearnet | under 16 KiB | 15 | 693 ms |
+| inside-1 | paced | high | clearnet | 128 KiB or more | 136 | 2,885 ms |
+| inside-2 | paced | start | clearnet | 128 KiB or more (two) | 328 | 3,933 and 3,937 ms |
+| outside | unpaced | idle | tor | under 16 KiB | 16 | 0.4 ms |
+| outside | unpaced | typical | clearnet | under 16 KiB | 16 | 0.6 ms |
+| outside | unpaced | typical | clearnet | 32 to 64 KiB | 45 | 1.5 ms |
+| floor | unpaced | high | clearnet | 128 KiB or more | 242 | 26.6 ms |
+
+- Paced, a reply took 0.7 s at 15 cells, 2.9 s at 136 and 3.9 s at 328;
+  each is within 0.1 s of the computed figure above (log2(1 + B × ln 2 ÷
+  16,384) s: 0.7, 2.8 and 3.9 s). Unpaced, 0.4 to 27 ms.
+- Too few to give a distribution: four paced and four unpaced replies
+  (one unpaced on Tor). What a peer lacking a block's transactions waits
+  for, paced, is the computed figure, and these replies confirm it.
+- **Corrected 2027-01-01:** the replies are larger than this record said
+  before. The cost paragraph above and the computed reading gave "16 to
+  73 KB on these hosts" and so 0.7 to 2.0 s; that range was the replies
+  the `outside` host received around its eight "stalled" lines (read
+  2026-12-31, above), not all the replies sent. The measuring nodes' own
+  replies were 15 to 328 cells, and paced they took 0.7 to 3.9 s.
+
 **Not read by this run.** Two builds, not five: the run reads the pace
 at 16 KiB/s and none; 32, 64 and 256 KiB/s, and any other `DOUBLING` or
 `SEND_CELL_LEN`, were not run.
+
+## The clearnet reading. Registered 2027-01-01, at Rick's second ruling of 2026-12-31, before any figure of it was read
+
+**The question.** What does the pace hide on clearnet, across the board?
+The ruling to remove the pace and the stem carrier rested on Tor alone;
+`CBS-R3` makes the mechanism universal, `CBS-E5` asks for the test per
+connector, and the release checklist says an encrypted clearnet reading
+decides the carrier. This reading answers it from the captures already
+held: **no new run**. Then the registration's two questions are answered
+per connector (below). Keeping or removing the pace and the carrier is
+Rick's ruling.
+
+**What had been seen before this registration.**
+
+- `reduce.py`'s clearnet tables, committed with the results on
+  2027-01-01 (each host's `reduce/windows.tsv` and `reduce/test.tsv`).
+  `windows.tsv` gives the bytes sent per window on the clearnet links.
+  `test.tsv` applies TRC-1's rule on clearnet: the first run of sent bytes
+  after each own submit that reaches the transaction's size is a "send
+  window", and its share above the other windows' 99th percentile is
+  given. Own sends left on Tor here, so on clearnet that run is another
+  transaction's. While this registration was prepared, the first 30
+  lines of `outside`'s `windows.tsv` and `test.tsv` were read: in
+  `test.tsv` at 0.1 s, per link, the share was 0.03 to 0.53 in the paced
+  steps and 1 in every unpaced step; over the sum of links, 0 to 0.12
+  paced and 0.38 to 1 unpaced. Nothing else in those tables was read for
+  this reading. The first 30 lines of `windows.tsv` give the node's
+  clearnet sum per build and step at 0.1 s (its percentiles and largest
+  window).
+- Part 1's figures (above), Tor's, and among them `reply_cost.tsv`: 7 of
+  the 8 replies the measuring nodes sent were on clearnet, paced and
+  unpaced.
+- Structure, read for this registration, with no figure of the pace in
+  it: on `inside-1` over the 48 hours, the stem lines by the connector
+  their message left on (every own stem on Tor, 964; relayed stems 1,828
+  on Tor and 580 on clearnet), the node log's kinds of line (below), the
+  tap's session number (one counter a node across connectors, never
+  reused within a daemon run) and the clearnet record's length (a cell
+  of B bytes is one Noise record of B + 34).
+
+**First: clearnet messages on their links.** The tap names a session
+by the daemon's number and logs no address; the capture names a link by
+its endpoints. `shekyl-dev` `scripts/texture/clearnet_links.py` (at
+`8b2db2e7`) matches the two on each host, and only its counts leave:
+
+- a **tap session** is every clearnet tap line of one daemon run with one
+  session number; a run ends at the node log's line "the daemon exits"
+  (the old daemon's tap lines run up to it, past the whole second the
+  `start` row gives: on `inside-1` to 00:00:06.27Z at the go);
+- a **captured link** is a `clearnet` socket of the socket log, with the
+  TCP payload of its packets each way;
+- **one record a cell:** a cell of B bytes is B + 34 bytes on the wire
+  (the encrypted length, 2 bytes and a 16-byte tag, and the body's tag);
+- a link is a **candidate** when its logged life covers the session's
+  first and last line within 2 s each side;
+- a candidate **fits** when, each way that carried cells, its payload in
+  the session's window is at least 98 % of the cells' wire bytes less one
+  record and at most 110 % of them plus 8,192 bytes (the handshake,
+  retransmits), and at least 95 % of the cells have a packet of the link
+  near them (a sent cell one from 5 ms before to 200 ms after, a received
+  cell one from 200 ms before to 5 ms after); a way that carried no cell
+  fits when the link carried under one record that way;
+- the session is **matched** when exactly one candidate fits,
+  `ambiguous` when more than one does, and `unmatched` when none does.
+
+The share matched is reported per host and daemon run: sessions, and
+cells in matched sessions. **A host whose matched cells are under 95 %
+of its clearnet cells is not read further**, and what the rest are is
+reported. If no host reaches it, the reading stops there. The matcher's
+test, `test_clearnet_links.py`
+`test_each_session_is_put_on_its_link`, has three red edits, each run
+red: the link read the other way, the daemon restart not read, and the
+runs split on the `start` rows.
+
+**What a watcher sees, and the labels it does not.** On a matched
+clearnet link the watcher sees each packet's time, direction and payload
+bytes. It does not see the tap or the node's log; those give the labels.
+
+- **Burst:** on one link and one direction, a run of payload packets
+  each less than the gap after the one before, at gaps of 0.1, 0.3, 1, 3
+  and 10 s. Its **size** is its bytes, its **duration** its first packet
+  to its last, its **peak rate** the most bytes in any 0.1 s inside it,
+  in bytes a second.
+- **Label:** the tap messages of the matched session whose cells in that
+  direction overlap the burst's span widened by 0.1 s each side. The tap
+  names a class and not a command, so the types are:
+  - **transaction:** `tx_relay`, not a reply, declaring at least 13,198
+    bytes, the lightest transaction (a notice holding one declares more).
+    A `tx_relay` non-reply under that is a pool-complement request, and
+    is `other`;
+  - **block announcement:** `block_relay`, not a reply. A request for a
+    block's missing transactions is one too, and cannot be told apart by
+    the tap; those of one cell are reported apart;
+  - **block data reply:** `block_relay`, a reply;
+  - **sync:** `sync`, either way;
+  - **pool refill:** `tx_relay`, a reply (a 2018);
+  - `control` and anything else: `other`.
+
+  A burst holding one type is that type's; more than one, `mixed`. The
+  share of `mixed` bursts at each gap is given beside every figure.
+- **Builds and halves** as in the Tor reading: compared inside each half,
+  the three hosts' figure the mean of hosts (each host's distance from
+  0.5 where an AUC is meant), the floor device on its own line; load
+  steps and `start` apart; every figure with its lowest and highest
+  cycle and its counts.
+- **The watcher adapts.** Each test below is read at every gap (and, for
+  (b) and (d), every window) named, and the watcher's best is reported
+  beside the rest, per build, so the pace gets no credit for beating a
+  watcher who looks at one timescale. The best is chosen on the other
+  cycles of the same host, build and step and applied to the held one;
+  the best read on the held cycles themselves is given beside it as an
+  upper limit.
+- **Thin cells.** A figure resting on fewer than 20 bursts, arrivals or
+  ten-minute spans on either side is not given; the count is. Known
+  before any figure: the measuring nodes sent 8 block data replies in 48
+  hours (Part 1), so that type is read received-side only; and about 580
+  relayed stems left on clearnet over 48 hours on `inside-1`, about two a
+  ten-minute span, so (c)'s stem-link test may not reach 20 spans a step.
+- **False alarms** are given beside every catch: at one an hour, set on
+  the other cycles of the same host, build and step and applied to the
+  held one, as in the Tor reading; passing `mixed` bursts that hold none
+  of what is caught are counted beside the false alarms.
+
+**(a) Type.** On one link, how well a watcher tells a transaction, a
+block announcement, a block data reply, sync and a pool refill apart,
+sent and received apart:
+
+- for each pair of the five types, the AUC by size, by duration and by
+  peak rate, as its distance from 0.5, and the best of the three;
+- the catch of a transaction: of 100 transaction bursts, how many a
+  learned size score (as `size` in the Tor reading, learned on the other
+  cycles' transaction bursts) catches at one false alarm an hour on the
+  other one-type bursts; the same with duration and peak rate binned and
+  taken with size as a likelihood ratio (as `combined`).
+
+**(b) Relay.** When a transaction arrives on one link, how often a
+watcher of all the node's links picks out the same one leaving on
+another:
+
+- **the truth:** the node's line "transactions received" names the
+  transaction, the session it came on and how (stem or fluff). It leaves
+  as a **stem** when a "a stem was sent" line names it; that line is
+  joined to its tap message (the own-send join's rule) for its session.
+  It leaves as a **broadcast** in each session's first fluff batch after
+  its "transactions queued for fluff" line. "a fluff batch was written"
+  names the relay's own id for the peer, the batch's count and its
+  transactions' bytes, and is logged when the batch is handed over: the
+  tap's opening cell of a sent `tx_relay` message declaring those bytes
+  plus its notice's envelope (22 to 36 bytes on `inside-1`) follows
+  within 10 ms. Each peer id is put on the session whose openings it
+  meets most often in its daemon run; a peer id met by its session in
+  under 90 % of its batches, or with under 3 batches, and a session two
+  peer ids claim, are left out and counted. Read on `inside-1` for this
+  registration, structure only: 177 of 63,592 batches met no opening;
+  the median and 10th-percentile peer id met its session in every batch;
+  332 sessions were claimed by two peer ids (those with few batches). A
+  batch is taken to hold the transactions queued since that peer's
+  previous batch: on `inside-1` its count equals their number in 92.3 %
+  of batches (4.8 % fewer, 3.0 % more). Broadcast figures are given over
+  every arrival and again without arrivals whose batch disagrees;
+- **the watcher:** sees every outside link: each clearnet link and each
+  Tor guard link. For each received burst holding an arrival that left
+  on another link, it picks one sent burst on another link starting
+  within W of the arrival burst's end (W = 0.1, 1, 3, 10 and 30 s): the one
+  whose size is nearest the arrival's, the earlier on a tie. A pick
+  holding the same transaction is a **hit**. **Chance** is the share of
+  that arrival's candidate bursts that hold it, averaged over arrivals.
+  Given for stems and for broadcasts apart (a stem leaves at once, a
+  broadcast after a random wait), and by the connector the transaction
+  leaves on;
+- **false alarms:** the same pick made for arrivals that did not leave
+  on another link (known already, or not admitted) is a false pick,
+  given an hour.
+
+**(c) Stem links.** Whether a watcher tells a relayed stem from a
+broadcast on a clearnet link, and so which link is the node's stem:
+
+- on each clearnet link, sent bursts holding a relayed stem against those
+  holding a broadcast: the AUC by size, duration, peak rate and the time
+  since the nearest earlier arrival burst of a transaction's size on any
+  other link; and the catch of stem bursts at one false alarm an hour on
+  broadcast bursts, with each;
+- **the stem link:** in each ten minutes, the watcher ranks the node's
+  clearnet links by their bursts' mean score on the best of those; the
+  session that carried most relayed stems in those ten minutes is the
+  stem link. A hit is the top-ranked link being it; **chance** is one
+  over the clearnet links open. Ten-minute spans with no relayed stem on
+  clearnet are not judged.
+
+Own stems do not leave on clearnet here (every node had Tor on), so (c)
+reads relayed stems only.
+
+**(d) Busyness.** How close a watcher's estimate of the transactions the
+node relayed in ten minutes comes: the truth is the number of distinct
+transactions that left the node (stem or broadcast) in the window; the
+estimate is a line fitted on the other cycles from the window's sent bytes
+on all outside links (and, as a second estimate, from its count of bursts
+at least a transaction's size). Given: the median absolute error as a
+share of the truth, and the correlation; beside it, the short peaks: the
+same at one minute, and for the busiest minute of each cycle. The pace
+sends the same bytes, so little difference is expected here; the record
+says so if that is what it shows.
+
+**What this cannot read.** A node with Tor off, whose own stems leave on
+clearnet: every node here had Tor on, so clearnet carries only relayed
+stems and broadcasts. No run is planned for it until Rick has seen this
+reading. The rest of "What this cannot say" (above) holds here too; and a
+clearnet link here carries one peer's view, while a watcher on a real
+node's line may see several of its clearnet links at once, as (b) and (d)
+assume.
+
+**Then, per connector:** is the pace worth what it costs, and can it be
+done better? If there is no cheap, clear gain, that is said in one line.
+
+**Data.** As above: the matcher and every reducer run on the host; only
+counts and reduced tables naming a link by a local index leave it.
