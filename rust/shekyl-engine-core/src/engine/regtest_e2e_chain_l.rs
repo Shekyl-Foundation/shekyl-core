@@ -58,14 +58,37 @@ pub(super) async fn start_at(event: &str) -> (RegtestDaemon, Arc<ForgedEvent>) {
         Box::new(move |store| fill_from.open(&cached, store)),
     )
     .await;
-    schedule.set_in_process_env();
-    let armed = shekyl_archival_retention::arm_settlement_epoch_override_for_regtest()
-        .expect("the schedule levers must arm before any epoch arithmetic latches the schedule");
-    assert_eq!(armed, schedule.seb, "the armed schedule is Chain L's");
+    schedule.arm();
     assert_eq!(
         daemon.height().await,
         at.height().to_raw() + 1,
         "the daemon's tip is the snapshot's, `{event}`"
     );
     (daemon, at)
+}
+
+/// SL-D15. A quote reads the wallet process's epoch length. The daemon
+/// opens Chain L under the pair from the manifest. Dropping the schedule
+/// arguments from WalletServer::spawn_with makes this quote use genesis.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "slow lane: requires SHEKYLD_BIN, SHEKYL_WALLET_RPC_BIN and the fetched Chain L"]
+async fn a_wallet_server_quotes_the_chain_l_epoch() {
+    use super::wallet_server::WalletServer;
+    use serde_json::json;
+
+    let (daemon, at) = start_at("body-fill-market").await;
+    let wallets = tempfile::tempdir().expect("wallet directory");
+    let logs = tempfile::tempdir().expect("log directory");
+    let server = WalletServer::spawn(wallets.path(), &daemon, logs.path(), "schedule");
+    drop(server.ok(
+        "create_wallet",
+        json!({"name": "schedule", "password": "schedule-test"}),
+    ));
+    super::wallet_server::refresh(&server);
+    let quote = server.ok("stake_quote", json!({"shard": [0]}));
+    assert_eq!(
+        quote["epoch_blocks"].as_u64(),
+        Some(at.settlement_epoch_blocks()),
+        "the wallet quotes the epoch length of the daemon's Chain L snapshot"
+    );
 }

@@ -618,6 +618,8 @@ A command's last term is a verb or a view, and a command that changes state ends
 | `network` | `network` | one-of | `mainnet` | CLI | | K |
 | — | `config-file` | path | the account root (IG-13) + `shekyl-wallet-rpc-<network>.toml` | CLI | | N (IG-Q29) |
 | — | `config-verify` | switch | | CLI | | N (IG-Q63): the checks a start makes, then the effective configuration; binds nothing and creates nothing |
+| — | `dev-settlement-epoch-blocks` | integer | unset | both | | N (SL-D15), regtest |
+| — | `dev-archival-reorg-depth` | integer | unset | both | | N (SL-D15), regtest |
 | `wallet-dir` | `wallet-dir` | path | the account root + `wallets/<network>` | both | | K; the default is no longer the working directory (IG-Q9) |
 | — | `wallet-file` | path | unset | both | | N (SWR-Q1; Rick, 2026-12-13): the wallet opened at start, as `shekyl-cli`'s row; its folder is the wallet directory, and a `wallet-dir` that differs is refused. Set with `wallet-password-file`. A wallet or password file the open refuses ends the start, and `config-verify`, with status 4 (`EXIT_WALLET_REFUSED`) |
 | — | `wallet-password-file` | path, or `stdin` | unset | both | | N (SWR-Q2; Rick, 2026-12-13): the row and owner-only checks of `shekyl-cli`'s (IG-Q24, §12.1); `stdin` is refused at a terminal. Set with `wallet-file` |
@@ -631,6 +633,12 @@ A command's last term is a verb or a view, and a command that changes state ends
 | `proxy` | `daemon-socks` | endpoint | unset | both | | R |
 | `log-file` | `log-file`, with `log-level`, `log-category`, `log-size-max` | as §5 | `log-file` unset: **no file**; the others as §5 | both | | K; the daemon's rows apply, as `shekyl-cli`'s (Rick, 2026-11-23) |
 | (`device.tor_binary_path`, the deleted prefs file) | `tor-file` | path | unset: discovery, as the daemon's `tor-file` | both | | N (Rick, 2026-11-21): the Tor binary a serving wallet runs; as `shekyl-cli`'s row (`WALLET_SETTINGS.md` §4) |
+
+The wallet server shares the daemon’s two settlement rows (§5). Both take
+positive block counts on the command line or in the configuration file. Only
+regtest admits them. An omitted row takes its genesis value. The epoch must
+exceed the selected reorg cap, and each count must fit within its genesis
+value. `config-verify` checks the pair. Startup arms it before any wallet opens.
 
 ## 13. The daemon console
 
