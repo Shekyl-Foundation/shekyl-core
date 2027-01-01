@@ -80,8 +80,9 @@ pub enum SyncStance {
     Synchronised,
 }
 
-/// How the stance changed. The relay's refill, its permit release and its
-/// held origins all move on this and on nothing inside one stance.
+/// How the stance changed. The relay's refill and its held origins move on
+/// this and on nothing inside one stance. Its permits follow the stance
+/// itself: every unsynchronised observation gives them back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StanceTurn {
     /// The class did not change. A block arriving and connecting
@@ -91,7 +92,7 @@ pub enum StanceTurn {
     /// `Unsynchronised` to `Synchronised`: start a refill and send what
     /// was held.
     Entered,
-    /// `Synchronised` to `Unsynchronised`: give every held permit back.
+    /// `Synchronised` to `Unsynchronised`.
     Left,
 }
 

@@ -861,10 +861,13 @@ ingest deciding forks.**
        batch is answered, and local origins are not held, so none wait
        to leave together at the connect. The other three positions are
        `Unsynchronised`;
-     - **the turns** the relay acts on (a refill round, permits given
-       back, held origins due) are [`shekyl_types::StanceTurn`]: a change
-       of stance, never a change inside one. A block arriving and
-       connecting costs no refill;
+     - **the turns** the relay acts on (a refill round, held origins
+       due) are [`shekyl_types::StanceTurn`]: a change of stance, never a
+       change inside one. A block arriving and connecting costs no
+       refill. Permits follow the stance itself: every unsynchronised
+       observation gives back every permit held, and a batch taken while
+       unsynchronised gives its permit back before the pool takes it
+       (Rick, 2026-12-31);
      - **the relay of a connected block** keeps its earlier answer (step
        7);
      - **a stall** (CS-5 F5) counts: `H*` is still wanted.
