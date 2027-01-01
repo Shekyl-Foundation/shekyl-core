@@ -281,9 +281,14 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 /// 4.31: two keywords that gave a word a second meaning are renamed (Rick,
 /// 2027-01-01): a session's sync `mode` `reachable` is `in-cap`, inside the
 /// reorg cap, beside `past-cap`; `reachable` keeps the onion's meaning. The
-/// bootstrap's `pace` `held` is `unread`, the percent still and the bytes
-/// unreadable; `held` keeps its meaning of holding. A 4.30 reader keeps
-/// either new word as a keyword it does not know.
+/// bootstrap's `pace` `held` is `unread`, the percent still and the pace not
+/// yet callable from the window; `held` keeps its meaning of holding. A 4.30
+/// reader refuses a `sync_status` or `peer_connections` reply that carries
+/// `in-cap`, after the version read reports the daemon newer: the sync mode
+/// is a closed set. Outside tests, the only reader of either method is
+/// `shekyl-cli`'s peer and sync tables, released with `shekyld`; the wallet
+/// engine calls neither, and the GUI reads neither. A 4.30 reader keeps
+/// `unread` as a Tor keyword it does not know.
 pub const CORE_RPC_VERSION_MINOR: u32 = 31;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;

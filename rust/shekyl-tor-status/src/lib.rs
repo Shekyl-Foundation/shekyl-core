@@ -379,8 +379,9 @@ keywords! {
         Slow = "slow",
         /// A full window in which nothing arrived.
         Stalled = "stalled",
-        /// The percent did not move, and the bytes could not be read, so the
-        /// window cannot tell a slow mirror from a stall.
+        /// The percent did not move, and the window cannot call the pace: no
+        /// byte count was reported, or nothing arrived over a window shorter
+        /// than the policy's. `download` and `window` say which.
         Unread = "unread",
     }
 }
