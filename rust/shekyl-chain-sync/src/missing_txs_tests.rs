@@ -1456,8 +1456,10 @@ fn a_short_announce_again_below_a_block_the_node_lacks_makes_a_source() {
 /// already stands, belongs to a catch-up. Session 3's announce does not
 /// bind, so the block is in `T` with no fill; session 4 announces its
 /// child and closes. Session 2 then announces the block short. No fill
-/// starts and nothing is offered or asked: the body planner fetches the
-/// block whole, from session 2, which counts as a source for it.
+/// starts and nothing is offered or asked, and session 2's frontier rises
+/// to the block: it counts as a source for it. (The planner asks for the
+/// span up to the child, whose source it needs; in a catch-up the peer
+/// that served the headers holds it.)
 ///
 /// Red edit: in `finish_announced`, leave out the `is_tip` check. The
 /// block's fill starts from session 2's announce.
@@ -1479,10 +1481,16 @@ fn a_short_announce_of_a_block_with_a_proven_child_makes_a_source() {
     world.announce_as(4, child);
     assert!(world.sync.tree.contains(child_hash), "the child is in T");
     world.drive(Event::SessionClosed { session: 4 });
-    let out = world.drive(Event::Room { seats: 4 });
-    assert!(
-        !fetched(&out, world.hash),
-        "no session is a source for the block yet: {out:?}"
+    let height = world
+        .sync
+        .tree
+        .connecting(world.hash)
+        .expect("the block is in T");
+    let frontier = |world: &World| world.sync.peers.get(&2).and_then(|peer| peer.frontier);
+    assert_ne!(
+        frontier(&world),
+        Some((height, world.hash)),
+        "session 2 is not yet a source for the block"
     );
     let mut out = world.announce_as(2, world.body(0));
     assert!(
@@ -1492,16 +1500,10 @@ fn a_short_announce_of_a_block_with_a_proven_child_makes_a_source() {
     out.extend(world.drive(Event::Room { seats: 4 }));
     assert!(offered(&out).is_empty(), "nothing is offered: {out:?}");
     assert!(asked(&out).is_empty(), "no 2009 goes out: {out:?}");
-    let fetched_from = out.iter().find_map(|command| match command {
-        Command::RequestBodies {
-            session, request, ..
-        } if request.hashes.contains(world.hash.as_bytes()) => Some(*session),
-        _ => None,
-    });
     assert_eq!(
-        fetched_from,
-        Some(2),
-        "the block is fetched from its announcer: {out:?}"
+        frontier(&world),
+        Some((height, world.hash)),
+        "the block's announcer is a source for it: {out:?}"
     );
 }
 
