@@ -24,8 +24,8 @@ use tokio::sync::{oneshot, watch};
 
 use shekyl_tor_control_client::binary::TorBinary;
 use shekyl_tor_control_client::control::{
-    BootstrapReadiness, DiskWrites, EventSink, HandshakeWait, ManagedTor, SocksPort, SocksTimeout,
-    TorControlClient, TorControlClientConfig, TorLaunch,
+    BootstrapReadiness, DiskWrites, EventSink, HandshakeWait, ManagedTor, ServingListener,
+    SocksPort, SocksTimeout, TorControlClient, TorControlClientConfig, TorLaunch,
 };
 use shekyl_tor_control_client::directory_cache;
 
@@ -53,6 +53,9 @@ pub(crate) struct ProcessLaunch {
     pub(crate) socks_timeout: SocksTimeout,
     /// A persistent onion's kept guards. `None` for a per-boot onion.
     pub(crate) guard_state: Option<directory_cache::GuardState>,
+    /// The listener the onion forwards to, when it serves only this Tor
+    /// (`SH-14`).
+    pub(crate) listener: ServingListener,
 }
 
 /// A data directory kept across a respawn. [`Self::retire`] ends a per-boot
@@ -146,6 +149,7 @@ impl DaemonTorControl {
             reply_deadline,
             socks_timeout,
             guard_state,
+            listener,
         } = config;
         let launch = ProcessLaunch {
             tor_binary,
@@ -153,6 +157,7 @@ impl DaemonTorControl {
             reply_deadline,
             socks_timeout,
             guard_state,
+            listener,
         };
         // A per-boot directory is new and takes the cache; a durable one
         // takes it only when this launch made it.
@@ -213,6 +218,7 @@ impl DaemonTorControl {
             reply_deadline,
             socks_timeout,
             guard_state,
+            listener,
         } = launch;
         // A fresh directory takes the cache and, for a persistent onion, its
         // guards, in one copy. A kept directory already holds both.
@@ -262,6 +268,7 @@ impl DaemonTorControl {
                 exit_observer: Some(exit_tx),
                 // The caller's `until` is the only bound on the first reply.
                 handshake: HandshakeWait::Until(abandoned),
+                listener,
             }),
             events,
             readiness,

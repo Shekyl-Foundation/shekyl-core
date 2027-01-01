@@ -138,3 +138,78 @@ async fn a_peer_gone_before_the_accept_is_not_an_accept_error() {
         "a peer that had gone before the accept is not an accept error"
     );
 }
+
+/// On Windows the endpoint serves only the Tor its target holds (`SH-14`,
+/// `SERVE_TARGET_SOCKET.md` §4.2). Nothing held, a process other than this
+/// one held, and a held process that has exited each close the connection
+/// with nothing written; holding this process, which dials, serves it.
+/// None of the refusals is counted. Red edit: admit every connection in
+/// `TorOnlyListener::admit`, and the first fetch is served.
+#[cfg(windows)]
+#[tokio::test]
+async fn serves_only_the_tor_its_target_holds() {
+    use std::sync::Arc;
+
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    use super::{BlockHeight, PServeEndpoint, TestReceiptKeySigner, OWN_HEIGHT};
+
+    /// What a request gets back: the bytes read before the end or a reset.
+    async fn answered(ep: &PServeEndpoint) -> Vec<u8> {
+        let mut s = crate::test_support::connect(ep.target())
+            .await
+            .expect("connect");
+        // A connection closed unread may refuse the write or reset the read.
+        let _wrote = s.write_all(good_get_shard_0().as_bytes()).await;
+        let mut out = Vec::new();
+        let _read = s.read_to_end(&mut out).await;
+        out
+    }
+
+    let payload = filler(9 * 128, 0x52);
+    let place = crate::test_support::TestPlace::new();
+    let signer = Arc::new(TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(
+        OWN_HEIGHT,
+    )));
+    let ep = PServeEndpoint::bind(
+        place.place(),
+        FixtureProvider::new([(0, payload.clone())]),
+        signer,
+    )
+    .await
+    .expect("bind");
+
+    assert!(answered(&ep).await.is_empty(), "no Tor held: closed unread");
+
+    let mut other = std::process::Command::new("ping")
+        .args(["-n", "60", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("another process");
+    let held = ep
+        .target()
+        .served_tor()
+        .hold(other.id())
+        .expect("hold the other process");
+    assert!(
+        answered(&ep).await.is_empty(),
+        "another process's Tor held: closed unread"
+    );
+    other.kill().expect("kill");
+    other.wait().expect("reap");
+    assert!(
+        answered(&ep).await.is_empty(),
+        "the held Tor has exited: closed unread"
+    );
+    drop(held);
+
+    let _this = crate::test_support::hold_this_process(ep.target());
+    let Served { body, .. } = parse_served(&answered(&ep).await);
+    assert_eq!(body, payload, "the held Tor's connection is served");
+    assert_eq!(ep.served_count(), 1);
+    assert_eq!(
+        ep.accept_error_count(),
+        0,
+        "a refusal is not an accept error"
+    );
+}

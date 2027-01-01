@@ -135,6 +135,7 @@ fn subscribed_config(
         reply_deadline: Duration::from_secs(30),
         socks_timeout: SocksTimeout::TorDefault,
         guard_state: None,
+        listener: shekyl_tor_control_client::control::ServingListener::none(),
     }
 }
 
@@ -439,6 +440,7 @@ async fn a_respawn_republishes_the_same_onion_and_is_reachable_again() {
             reply_deadline: Duration::from_secs(30),
             socks_timeout: SocksTimeout::TorDefault,
             guard_state: None,
+            listener: shekyl_tor_control_client::control::ServingListener::none(),
         },
         tokio::time::sleep(Duration::from_secs(30)),
     )

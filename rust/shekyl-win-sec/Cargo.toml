@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Windows platform calls, sited here because the crates that need them deny unsafe: owner-only security descriptors, current-user and logon SID, peer owner/integrity checks, the disk-headroom probe (WP-D2), and the clearnet dial socket's SYN retry cap"
+description = "Windows platform calls, sited here because the crates that need them deny unsafe: owner-only security descriptors, current-user and logon SID, peer owner/integrity checks, the disk-headroom probe (WP-D2), the clearnet dial socket's SYN retry cap, and the serving host's own-Tor check (SH-14)"
 publish = false
 
 # Everything here is `cfg(windows)`. On every other target the crate compiles to
@@ -39,6 +39,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Console",
     # `SIO_TCP_INITIAL_RTO` on the clearnet dial socket (`cap_syn_retransmissions`).
     "Win32_Networking_WinSock",
+    # `GetExtendedTcpTable`: the owning process of a loopback connection's
+    # other end, for the serving host's own-Tor check (`ServedTor`, SH-14).
+    "Win32_NetworkManagement_IpHelper",
     # `FILE_RENAME_FLAG_REPLACE_IF_EXISTS` and `_POSIX_SEMANTICS`, the flags
     # of the handle-based rename (`replace`).
     "Win32_System_WindowsProgramming",
