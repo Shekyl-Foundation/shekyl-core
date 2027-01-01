@@ -1774,7 +1774,7 @@ the core's host inputs (LIFT_ROUND §3.4): the core does not see it, and it
 is answered beside the status read. The driver sends `HSFETCH <onion>` off
 the loop and answers `done` with one of four ends:
 
-- `Received`: Tor's `HS_DESC RECEIVED` for the onion.
+- `Received`: that fetch's `HS_DESC RECEIVED`.
 - `Failed`: that fetch's `HS_DESC FAILED`.
 - `NotLaunched`: Tor launched no fetch. An `HSFETCH` with no `SERVER=`
   launches at most one fetch, to one directory (tor 0.4.9.18
@@ -1785,16 +1785,34 @@ the loop and answers `done` with one of four ends:
   incarnation ended before the answer. A closed `done` is the instance
   stopped.
 
-A silent Tor is told from one not heard yet by a fence: once the `HSFETCH`
-reply is read, the task asks `GETINFO version` and posts when that is
-answered. Tor sends the `250` before it launches (`control_cmd.c:1496-1499`)
-and flushes the `REQUESTED` event from its main loop before it reads the
-next command (`control_events.c:449-492`). The control actor routes each
-event into the inbox before the reply read after it. A `REQUESTED` for the
-onion before the fence's answer is the fetch launched; none is
-`NotLaunched`. The fence is never pipelined with the `HSFETCH`, since Tor
-answers both before it flushes the event. A second ask for an onion whose
-fetch is open waits on that fetch.
+Tor's own fetches of the same onion (a dial that found no descriptor)
+write the same `HS_DESC` events, and one may be under way when the host
+asks. Read as this fetch's end, its `FAILED` would end the wait early, and
+the redial would use the old descriptor. This fetch's events are told from another's
+by where the stream carries them. Once the `HSFETCH` reply is read, the
+task asks a fence, `GETINFO version`. Tor sends the `HSFETCH` reply before
+it launches (`control_cmd.c:1496-1499`) and flushes the `REQUESTED` from
+its main loop before it reads the next command (`control_events.c:449-492`),
+so this fetch's `REQUESTED` falls after the `HSFETCH` reply and before the
+fence's. The control read loop stamps every event and every command reply
+with the number of events it routed before it (`ControlReply::events_before`),
+and the task posts both replies' stamps: the window is the stream's own
+order, not the order the arrivals reach the loop. The fetch's end is the
+first `RECEIVED` or `FAILED` after its `REQUESTED` from the directory that
+`REQUESTED` names. A `REQUESTED` outside the window, an end before it, and
+an end from another directory are another fetch's. No `REQUESTED` in the
+window is `NotLaunched`. A fetch Tor itself launched inside the window
+cannot be told from this one, and its end is as good an answer: a fetch of
+that onion, by this Tor, after the host asked. Tor chains such fetches
+after a failure: when a fetch's directory connection closes, it launches
+one at another directory unless one is pending or a usable descriptor is
+cached (`dirclient.c:2889`, `hs_client_refetch_hsdesc`), and when no
+directory is left it clears its record of the directories asked for that
+onion (`hs_client.c:2265`, `purge_hid_serv_request`). So for an onion no
+directory holds, asks after the first read `Failed` or `NotLaunched` by
+timing alone. The fence is never pipelined
+with the `HSFETCH`, since Tor answers both before it flushes the event. A
+second ask for an onion whose fetch is open waits on that fetch.
 
 The driver keeps no clock for a fetch. The host bounds its own wait, and
 the redial does not depend on the answer. An ask whose host stopped

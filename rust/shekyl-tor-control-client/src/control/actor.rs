@@ -280,6 +280,9 @@ impl std::error::Error for ControlError {}
 pub struct EventSink {
     feed: Arc<dyn Fn(ControlReply) -> Fed + Send + Sync>,
     dropped: Arc<AtomicU64>,
+    /// Every event routed, held, dropped or discarded: each event's and
+    /// each command reply's place in the stream ([`ControlReply::events_before`]).
+    routed: Arc<AtomicU64>,
 }
 
 /// What a feed did with one event ([`EventSink::feeding`]).
@@ -323,6 +326,7 @@ impl EventSink {
         Self {
             feed: Arc::new(feed),
             dropped: Arc::new(AtomicU64::new(0)),
+            routed: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -332,6 +336,13 @@ impl EventSink {
     #[must_use]
     pub fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
+    }
+
+    /// How many events this sink has routed, across every incarnation that
+    /// shared it: the stamp a command reply read now takes.
+    #[must_use]
+    pub fn routed(&self) -> u64 {
+        self.routed.load(Ordering::Acquire)
     }
 
     /// A sink for a caller that does not issue [`Command::SetEvents`].
@@ -363,7 +374,10 @@ impl EventSink {
     ///
     /// The control read loop is the production caller. A caller that already
     /// holds a framed reply uses this same write.
-    pub fn route(&self, reply: ControlReply) {
+    pub fn route(&self, mut reply: ControlReply) {
+        // Counted before the feed, whatever it does with the event: a
+        // command reply read after it is stamped past it.
+        reply.stamp(self.routed.fetch_add(1, Ordering::AcqRel));
         match (self.feed)(reply) {
             Fed::Held | Fed::Gone => {}
             Fed::Full => {
@@ -1821,8 +1835,10 @@ impl Message<StreamMessage<Result<Framed, ControlError>, (), ()>> for TorControl
             StreamMessage::Next(Ok(Framed::AsyncEvent(reply))) => self.events.route(reply),
             // A command reply — complete the in-flight command, then put the next
             // queued command (if any) on the wire.
-            StreamMessage::Next(Ok(Framed::CommandReply(reply))) => match self.pending.take() {
+            StreamMessage::Next(Ok(Framed::CommandReply(mut reply))) => match self.pending.take() {
                 Some((tx, in_flight)) => {
+                    // Its place among the events this loop routed before it.
+                    reply.stamp(self.events.routed());
                     // The wire is free again: withdraw any bulk allowance now, and
                     // let the next command re-arm it if it earns one.
                     self.budget.restore_ordinary();

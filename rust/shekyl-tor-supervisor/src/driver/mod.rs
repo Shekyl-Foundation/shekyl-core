@@ -753,7 +753,10 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             // A line a task said: said now, in the order it was posted.
             Arrival::Said(said) => self.say(said),
             Arrival::Fetch { onion, done } => self.fetch_descriptor(onion, done),
-            Arrival::Fenced { id, taken } => self.fetches.fenced(id, taken),
+            Arrival::Fenced { id, window } => self.fetches.fenced(
+                id,
+                window.map(|(asked, fenced)| fetch::Window { asked, fenced }),
+            ),
             Arrival::View(reply) => {
                 // Answered from the one place that holds this Tor's state, at
                 // once: nothing on this loop waits on Tor. Every age is taken
@@ -791,7 +794,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             if let TorEvent::HsDesc(desc) = &parsed {
                 // A host's fetch of another onion reads its own events, and
                 // none of them is said (§4.13).
-                self.fetches.heard(desc);
+                self.fetches.heard(desc, reply.events_before());
                 if desc.address.is_some() && desc.address == self.service {
                     self.say(Said::DescriptorEvent {
                         action: desc.action,
@@ -851,16 +854,18 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         };
         let poster = self.poster.clone();
         tokio::spawn(async move {
-            let taken = match asker.ask(Command::HsFetch(onion)).await {
+            let window = match asker.ask(Command::HsFetch(onion)).await {
                 // Asked only now, with the `HSFETCH` reply read: pipelined,
-                // Tor would answer it before the fetch's `REQUESTED`.
-                Ok(reply) if reply.status() == 250 => asker
+                // Tor would answer it before the fetch's `REQUESTED`. Any
+                // reply to the fence marks the window's end.
+                Ok(asked) if asked.status() == 250 => asker
                     .ask(Command::GetInfo(vec![fetch::FENCE_KEY.to_owned()]))
                     .await
-                    .is_ok(),
-                Ok(_) | Err(_) => false,
+                    .ok()
+                    .map(|fenced| (asked.events_before(), fenced.events_before())),
+                Ok(_) | Err(_) => None,
             };
-            poster.post(Arrival::Fenced { id, taken });
+            poster.post(Arrival::Fenced { id, window });
         });
     }
 

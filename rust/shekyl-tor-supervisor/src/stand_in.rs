@@ -43,6 +43,10 @@ enum Role {
     /// its control connection: it lives on for [`FROZEN_LIVES`], until it is
     /// killed. The reap waits Tor's grace for an exit that never comes.
     Frozen,
+    /// Answers every command, and plays another fetch of the same onion
+    /// around each `HSFETCH` ([`fetching_tor`]). Exits when the connection
+    /// closes.
+    Fetching,
 }
 
 impl Role {
@@ -50,6 +54,7 @@ impl Role {
         match self {
             Self::Quiet => "quiet",
             Self::Frozen => "frozen",
+            Self::Fetching => "fetching",
         }
     }
 }
@@ -121,6 +126,10 @@ pub fn stand_in_if_requested() {
         }
         std::process::exit(0);
     }
+    if role == Role::Fetching.name() {
+        fetching(lines, answers);
+        std::process::exit(0);
+    }
     assert_eq!(role, Role::Frozen.name(), "a stand-in role");
     let mut answered = 0;
     for line in lines {
@@ -143,6 +152,63 @@ pub fn stand_in_if_requested() {
     std::process::exit(0);
 }
 
+/// The directory another fetch of the onion asked ([`Role::Fetching`]).
+const OTHER_HSDIR: &str = "$9E67E885D46AE284534EBA3B71A2DFE13A0E4783~other";
+
+/// The directory the host's fetch asks ([`Role::Fetching`]).
+const FETCH_HSDIR: &str = "$5A2C3F8E1B7D4A6C9E0F2B4D6A8C1E3F5B7D9A0C~asked";
+
+/// The descriptor both fetches name ([`Role::Fetching`]).
+const FETCHED_KEY: &str = "GOkbpjFN0/2R6w08BkOWd3Zj62ZDCvu7bVmkseOLvcY";
+
+/// [`Role::Fetching`] on its control connection. Each `HSFETCH <onion>` is
+/// preceded by another fetch of that onion, launched and failed (a
+/// `REQUESTED` and a `FAILED` from [`OTHER_HSDIR`], before the `250`). The
+/// first `HSFETCH` is then launched, to [`FETCH_HSDIR`], the other fetch's
+/// `FAILED` arriving once more after that launch; the fetch is received
+/// after the fence's reply. Every later `HSFETCH` launches nothing, as Tor
+/// does when it has asked every directory in the last 15 minutes.
+fn fetching(lines: impl Iterator<Item = std::io::Result<Vec<u8>>>, mut answers: std::fs::File) {
+    let mut fetches = 0_u32;
+    // The onion whose fetch is received after the fence's reply.
+    let mut receiving: Option<String> = None;
+    for line in lines {
+        let Ok(line) = line else {
+            break;
+        };
+        let line = String::from_utf8_lossy(&line);
+        let line = line.trim_end();
+        let mut reply = String::new();
+        if let Some(onion) = line.strip_prefix("HSFETCH ") {
+            fetches += 1;
+            let other = format!("{onion} NO_AUTH {OTHER_HSDIR} {FETCHED_KEY}");
+            reply.push_str(&format!(
+                "650 HS_DESC REQUESTED {other} HSDIR_INDEX=00\r\n\
+                 650 HS_DESC FAILED {other} REASON=NOT_FOUND\r\n250 OK\r\n"
+            ));
+            if fetches == 1 {
+                reply.push_str(&format!(
+                    "650 HS_DESC REQUESTED {onion} NO_AUTH {FETCH_HSDIR} {FETCHED_KEY} \
+                     HSDIR_INDEX=01\r\n650 HS_DESC FAILED {other} REASON=NOT_FOUND\r\n"
+                ));
+                receiving = Some(onion.to_owned());
+            }
+        } else if line.starts_with("GETINFO version") {
+            reply.push_str("250-version=0.4.9.14\r\n250 OK\r\n");
+            if let Some(onion) = receiving.take() {
+                reply.push_str(&format!(
+                    "650 HS_DESC RECEIVED {onion} NO_AUTH {FETCH_HSDIR} {FETCHED_KEY}\r\n"
+                ));
+            }
+        } else {
+            reply.push_str("250 OK\r\n");
+        }
+        if answers.write_all(reply.as_bytes()).is_err() {
+            break;
+        }
+    }
+}
+
 /// The line each stand-in writes when it starts: its process id and the
 /// data directory it was given (`--DataDirectory`, the first argument).
 const RECORD: &str = r#"echo "$$ $2" >> "$(dirname "$0")/launches"
@@ -159,6 +225,12 @@ done
 /// A quiet stand-in ([`Role::Quiet`]) for `test`.
 pub fn quiet_tor(dir: &Path, test: &str) -> VerifiedTorBinary {
     stand_in(dir, Role::Quiet, test)
+}
+
+/// A stand-in that plays another fetch around each `HSFETCH`
+/// ([`Role::Fetching`]) for `test`.
+pub fn fetching_tor(dir: &Path, test: &str) -> VerifiedTorBinary {
+    stand_in(dir, Role::Fetching, test)
 }
 
 /// A frozen stand-in ([`Role::Frozen`]) for `test`.

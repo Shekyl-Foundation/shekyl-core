@@ -49,11 +49,10 @@ async fn published(instance: &mut LiveInstance, what: &str) -> ServiceId {
 /// `NotLaunched`. Red edit: end a fetch at its fence's answer even when
 /// its `REQUESTED` came first (the holder's asks read `NotLaunched`).
 ///
-/// Dropping the fence, and ending each fetch at its `HSFETCH` reply,
-/// stays green here (run 2027-01-01, tor 0.4.9.13): Tor writes the
-/// `REQUESTED` right behind the `250`, the actor routes it in the same
-/// read, and the task's post loses that race. The fence makes the order
-/// Tor's, not the scheduler's (`TOR_SUPERVISOR.md` §4.13).
+/// This checks that Tor writes a fetch's events where §4.13 reads them:
+/// its `REQUESTED` between the `HSFETCH` reply and the fence's. Another
+/// fetch of the same onion around this one is not arranged here; that
+/// handling is the scripted `another_fetchs_end_is_not_the_hosts`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a Tor binary via SHEKYL_TEST_TOR_BINARY (two bootstraps, a publish, network)"]
 async fn a_fetch_ends_as_tor_ends_it() {

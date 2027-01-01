@@ -13,13 +13,15 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use shekyl_timing_engine::{EngineService, MonotonicClock};
+use shekyl_timing_engine::{Clock, EngineService, MonotonicClock};
 use shekyl_tor_control_client::control::{ReplyFramer, ServingListener, SocksTimeout};
 use shekyl_tor_control_client::supervisor::{Action, Input, Produced, Report};
 use shekyl_tor_status::TorState;
 
 use super::test_host::{on_the_loops_runtime, owned_drive, test_drive, Recorded, TestDrive};
-use crate::stand_in::{frozen_tor, launches, nothing_outlives, quiet_tor, stand_in_if_requested};
+use crate::stand_in::{
+    fetching_tor, frozen_tor, launches, nothing_outlives, quiet_tor, stand_in_if_requested,
+};
 use crate::{
     DaemonTorConfig, DaemonTorControl, DaemonTorStartError, DescriptorFetched, OnionSource,
     PinSource, RootRefused, Said, SpawnError,
@@ -351,5 +353,102 @@ fn a_fetch_while_no_tor_runs_is_not_asked() {
             .await
             .expect("the engine drops");
         nothing_outlives(dir.path(), "the stop");
+    });
+}
+
+/// The loop's own waits and passes, until the host hears its fetch's end.
+/// The performing half of the loop is left out: the Tor here is the test's,
+/// and what the core would do about it is not this test's.
+async fn heard_by_the_host(
+    drive: &mut TestDrive,
+    mut heard: tokio::sync::oneshot::Receiver<DescriptorFetched>,
+) -> DescriptorFetched {
+    loop {
+        match heard.try_recv() {
+            Ok(fetched) => return fetched,
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                panic!("the fetch was dropped unanswered")
+            }
+        }
+        let woken = drive.inbox.wait().await;
+        let woke = drive.now();
+        let total = drive.clock.asleep();
+        drive.pass(woken, Vec::new(), woke, total, None);
+    }
+}
+
+/// **Another fetch's end is not the host's fetch's end** (§4.13). Tor's own
+/// fetch of the same onion (a dial that found no descriptor) writes the
+/// same events. Here the stand-in writes one, launched and failed, before
+/// each `HSFETCH` reply, and once more its `FAILED` after the host's fetch
+/// is launched to another directory; that fetch is received after the
+/// fence's reply. The host hears `Received`, then, when the second
+/// `HSFETCH` launches nothing, `NotLaunched`: never `Failed`, which would
+/// end the wait early, so the redial would use the old descriptor. The
+/// stream is scripted; that Tor writes its events in this order is the live
+/// test's (`fetch_live_tests`). Red edits, each run 2027-01-01: take the
+/// first `REQUESTED` heard since the ask, not the one between the `HSFETCH`
+/// reply and the fence's (the first ask hears `Failed`); end on any
+/// directory's end after it (`Failed`); leave command replies unstamped
+/// (`NotLaunched`).
+#[test]
+fn another_fetchs_end_is_not_the_hosts() {
+    stand_in_if_requested();
+    on_the_loops_runtime(|dir| async move {
+        let tor = fetching_tor(
+            dir.path(),
+            concat!(module_path!(), "::another_fetchs_end_is_not_the_hosts"),
+        );
+        // The owner is kept: the inbox takes posts only while it lives.
+        let (mut drive, _owner, _recorded, engine) = owned_drive(
+            dir.path(),
+            PinSource::unchecked(tor.clone()),
+            OnionSource::PerBoot,
+        );
+        let events = drive.events.clone();
+        let up = DaemonTorControl::spawn_keeping(
+            DaemonTorConfig {
+                tor_binary: tor.into(),
+                dirs: crate::DataDirs::PerBoot,
+                root: drive
+                    .claimed_root()
+                    .expect("the Tor root")
+                    .expect("claimed"),
+                events,
+                reply_deadline: Duration::from_secs(5),
+                socks_timeout: SocksTimeout::TorDefault,
+                guard_state: None,
+                listener: ServingListener::none(),
+            },
+            tokio::time::sleep(Duration::from_secs(5)),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the launch"));
+        drive.control = Some(up);
+        let poster = drive.inbox.poster();
+        let holder = DaemonTorControl::mint_identity()
+            .expect("an onion identity")
+            .service_id()
+            .clone();
+        for (ask, expected) in [
+            ("the launched fetch", DescriptorFetched::Received),
+            ("the fetch not launched", DescriptorFetched::NotLaunched),
+        ] {
+            let (done, heard) = tokio::sync::oneshot::channel();
+            poster.fetch_descriptor(holder.clone(), done);
+            let fetched = tokio::time::timeout(
+                Duration::from_secs(30),
+                heard_by_the_host(&mut drive, heard),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{ask} is answered"));
+            assert_eq!(fetched, expected, "{ask}");
+        }
+        if let Some(control) = drive.control.take() {
+            drop(control.shutdown().await);
+        }
+        dropped(drive, engine).await;
+        nothing_outlives(dir.path(), "the shutdown");
     });
 }
