@@ -322,6 +322,18 @@ jobs:
         if: '!cancelled()'
         run: python3 scripts/ci/check_launch_recipes.py --selftest
 
+      - name: A filtered unit locks a page under its own filter
+        # LS-Q9 (SECRET_STORAGE.md §8; Rick, 2027-01-01): under the tunnel's
+        # real SystemCallFilter, read from its unit file, a process locks a
+        # page and reads it back as locked, and without @memlock it cannot.
+        # Runs only when contrib/packaging/ or the check changes; the real
+        # systemd 251 run is the install run owed on #2111.
+        if: '!cancelled()'
+        env:
+          RANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          RANGE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 scripts/ci/check_unit_filter_locks.py --base "$RANGE_BASE" --head "$RANGE_HEAD"
+
       - name: Run code-citation resolver
         # Every code citation in the pinned review documents must resolve to
         # exactly one tracked file at the era that document declares — its
