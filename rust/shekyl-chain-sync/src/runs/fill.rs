@@ -59,12 +59,12 @@
 //! asker (`MissingTxsRefused::UnknownBlock`), where a 2013 comes back
 //! missed.
 //!
-//! **A short announce starts a fill only for the newest block above one
-//! the node has**: the block's parent is connected, or its body is on the
-//! entry's side, and no valid header in `T` stands on the block. A block
-//! with a proven header above it belongs to a catch-up. Otherwise the body
-//! planner fetches the block, and the announcer counts as a source for it
-//! (`runs::entry`), so silent announcers can delay only the newest block.
+//! **A short announce starts a fill only for a tip above a block the node
+//! has**: the block's parent is connected, or its body is on the entry's
+//! side, and no valid header in `T` stands on the block. A fill already
+//! started ends once a header comes to stand on its block, and the body
+//! planner fetches it. Otherwise the announcer counts as a source
+//! (`runs::entry`), so silent announcers can delay only a tip.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -330,12 +330,17 @@ where
     /// again, one short is asked, and one asked asks another announcer
     /// once its last 2009 has gone unanswered for [`ASK_ANOTHER_AFTER`]. A
     /// fill with nobody left to ask or offer under, past [`MAX_ROUNDS`],
-    /// or while this node is not asking peers, ends. Then the wake for the
-    /// next ask is armed.
+    /// or while this node is not asking peers, ends. A fill whose block
+    /// is accepted, or that a valid header in `T` now stands on, ends
+    /// too: the block is the body planner's, and a 2009 still out
+    /// expires. Then the wake for the next ask is armed.
     pub(crate) fn plan_fills(&mut self, now: Instant, out: &mut Vec<Command<K>>) {
         let blocks: Vec<BlockHash> = self.fills.keys().copied().collect();
         for block in blocks {
-            if self.accepted.contains(&block) {
+            // Accepted, or no longer a tip: a header proved above the
+            // block puts the block back with the planner. `prune_fills`
+            // does not run on that insert.
+            if self.accepted.contains(&block) || !self.tree.is_tip(block) {
                 self.fills.remove(&block);
                 continue;
             }

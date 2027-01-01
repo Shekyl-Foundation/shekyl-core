@@ -434,9 +434,9 @@ async fn beside_silent_announcers(
 /// held by its silent announcers costs two of them before its reach
 /// widens.
 ///
-/// Red edit: in `finish_announced`, leave out the `is_tip` check. Bottom
-/// up, the short blocks are filled from their silent announcers, and
-/// 2009s go to them.
+/// Red edit: in `short_announce_may_fill`, leave out the `is_tip`
+/// check. Bottom up, the short blocks are filled from their silent
+/// announcers, and 2009s go to them.
 ///
 /// [`ASK_ANOTHER_AFTER`]: shekyl_chain_sync::ASK_ANOTHER_AFTER
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

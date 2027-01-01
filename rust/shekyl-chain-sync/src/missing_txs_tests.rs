@@ -1461,8 +1461,8 @@ fn a_short_announce_again_below_a_block_the_node_lacks_makes_a_source() {
 /// span up to the child, whose source it needs; in a catch-up the peer
 /// that served the headers holds it.)
 ///
-/// Red edit: in `finish_announced`, leave out the `is_tip` check. The
-/// block's fill starts from session 2's announce.
+/// Red edit: in `short_announce_may_fill`, leave out the `is_tip`
+/// check. The block's fill starts from session 2's announce.
 #[test]
 fn a_short_announce_of_a_block_with_a_proven_child_makes_a_source() {
     let mut world = World::new();
@@ -1504,6 +1504,53 @@ fn a_short_announce_of_a_block_with_a_proven_child_makes_a_source() {
         frontier(&world),
         Some((height, world.hash)),
         "the block's announcer is a source for it: {out:?}"
+    );
+}
+
+/// A fill started while the block was the tip ends in the same step a
+/// valid header comes to stand on it. The 2009 already out expires, the
+/// late reply closes nobody, and the planner fetches the block.
+///
+/// Red edit: in `plan_fills`, leave out the `is_tip` check. The fill
+/// stays asked after the child is proved, and nothing fetches the block.
+#[test]
+fn a_fill_ends_once_a_header_stands_on_its_block() {
+    let mut world = World::new();
+    let hash = world.hash;
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    assert!(
+        world.sync.fills.contains_key(&hash),
+        "the tip's short announce starts a fill"
+    );
+    world.open(2);
+    let (child, child_hash) = world.child();
+    let out = world.announce_as(2, child);
+    assert!(world.sync.tree.contains(child_hash), "the child is in T");
+    assert!(
+        world.sync.tree.is_tip(child_hash) && !world.sync.tree.is_tip(hash),
+        "the child stands on the block"
+    );
+    assert!(
+        world.sync.fills.is_empty(),
+        "the fill ended when the child was proved: {out:?}"
+    );
+    let mut out = out;
+    if !fetched(&out, hash) {
+        out.extend(world.drive(Event::Room { seats: 4 }));
+    }
+    assert!(
+        fetched(&out, hash),
+        "the planner fetches the block: {out:?}"
+    );
+    let late = world.drive(Event::MissingTxs {
+        session: 1,
+        block: hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    assert!(
+        closes(&late).is_empty() && offered(&late).is_empty(),
+        "the 2009's late reply changes nothing: {late:?}"
     );
 }
 

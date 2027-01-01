@@ -448,14 +448,25 @@ where
         self.note_frontier(session, height, hash);
     }
 
-    /// Whether a short announce of `parent`'s child may start a fill.
+    /// Whether `parent` is a block this node has.
     ///
-    /// A parent absent from `T` is on main. The child was judged against
-    /// it, and `T` keeps only headers main does not hold. A parent still
-    /// in `T` counts when its body is with the entry. Otherwise the entry
-    /// cannot use the child yet, and the announce is only a source.
+    /// Absent from `T`, the parent is on main: the child was judged
+    /// against it, and `T` keeps only headers main does not hold. Still
+    /// in `T`, its body is with the entry. A short announce may start a
+    /// fill only when this holds and the block is a tip
+    /// ([`Self::short_announce_may_fill`]).
     fn parent_is_usable(&self, parent: BlockHash) -> bool {
         !self.tree.contains(parent) || self.body_with_the_entry(parent)
+    }
+
+    /// Whether a short announce of `hash` may start a fill.
+    ///
+    /// `parent` is a block the node has, and no valid header in `T`
+    /// stands on `hash`. Otherwise the announce is only a source. A fill
+    /// already started ends at the next [`Self::plan_fills`] once a
+    /// header stands on its block.
+    fn short_announce_may_fill(&self, hash: BlockHash, parent: Option<BlockHash>) -> bool {
+        parent.is_some_and(|parent| self.parent_is_usable(parent)) && self.tree.is_tip(hash)
     }
 
     /// Bind an announced body to the header now in `T` and offer it to the
@@ -499,21 +510,18 @@ where
             return;
         }
         if short {
-            if let Some(fill) = self.fills.get_mut(&hash) {
-                fill.announced_by(session);
+            // A fill starts only for a tip above a block the node has
+            // (Rick, 2026-12-31). Anything else is a source: below a
+            // block the node lacks the entry cannot use it yet, and a
+            // block a header already stands on belongs to a catch-up.
+            // A silent announcer would otherwise hold it from the
+            // planner for `ASK_ANOTHER_AFTER` a block.
+            if !self.short_announce_may_fill(hash, parent) {
+                self.announced_source(session, hash);
                 return;
             }
-            // A fill starts only above a block the node has, and only for
-            // a block no valid header in `T` stands on (Rick, 2026-12-31).
-            // Below the first, the entry could not use the block yet;
-            // under the second, the block belongs to a catch-up. Either
-            // way a silent announcer would hold it from the planner for
-            // `ASK_ANOTHER_AFTER` a block. The planner fetches it, and
-            // the announcer is a source for it. Silent announcers can
-            // delay only the newest block.
-            if parent.is_none_or(|parent| !self.parent_is_usable(parent)) || !self.tree.is_tip(hash)
-            {
-                self.announced_source(session, hash);
+            if let Some(fill) = self.fills.get_mut(&hash) {
+                fill.announced_by(session);
                 return;
             }
             self.fills.insert(hash, Fill::new(session, body.clone()));
