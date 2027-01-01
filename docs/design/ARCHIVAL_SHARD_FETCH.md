@@ -1718,11 +1718,12 @@ redials with the read's username and a new password. No circuit is closed.
   serves the response again whichever circuit it arrives on.
 - **On an operator's own Tor** (`tor = operator`, reached by SOCKS alone)
   the requester cannot ask for a fetch. It redials with a new password and
-  no fetch. Its limit: "after a holder's Tor dies, this node's reads of
-  that holder can fail until the old introduction points stop
-  acknowledging; at least 8 minutes measured, upper bound not known." It
-  applies to a crash only: a holder's Tor stopped cleanly was read at
-  once in the restart run below. The managed Tor does not have this limit.
+  no fetch. Its limit, as amended on the restart run below (Rick,
+  2027-01-01): after a holder's Tor crashes, this node's reads of that
+  holder can fail until the old introduction points stop acknowledging.
+  It is after a crash only, not a clean stop; about a minute in one crash,
+  at least 8 minutes in another, upper bound not known. The managed Tor
+  does not have this limit.
 
 **Where the fetch is asked.** The scheduler's attempt loop
 (`shekyl-archival-fetch-sched`) asks it on a stall redial, through the
@@ -1812,7 +1813,9 @@ in 94.9 and 79.5 s from the stop (the second through its redial), the
 clean stops in 42.1 and 21.7 s. Both clean stops read at once, so the
 limit above applies to a crash only. The crashes did not show the
 8-minute case. The requester's Tor was held at a 60 s build timeout, and
-each read started once the new holder had published.
+each read started once the new holder had published. It counts as the
+unattended run `SF-D14`'s ruling asked for, and is not repeated (Rick,
+2027-01-01).
 
 **What a lost read costs the holder.** A read whose last dial stalled is
 read again at the plan's next height; a draw is a miss only when all its
@@ -1832,8 +1835,29 @@ own in `shekyl-p-fetch`):
 - a 400 redials with a new password and fetches nothing;
 - each dial of one read shares the username and not the password.
 
-**Still owed:** the live test (kill the holder's Tor, and the read
-recovers within its budget), with the supervisor's half.
+**The live test** (ruled 2027-01-01): the daemon's own managed Tor and
+its descriptor fetch, a scheduler on the challenge budget reading
+through that Tor, and one holder serving a shard on a Tor of its own. A
+warm read leaves the requester's Tor holding the holder's descriptor.
+The holder's Tor is frozen (`SIGSTOP`), a new Tor starts with the same
+onion key and its uploads are awaited, and a new read starts. The test
+asserts that the first dial timed out, the fetch was `Received`, and the
+same holder served the redial within the challenge budget; a first dial
+that does not fail fails the test. The frozen Tor is killed at the end,
+when the test fails too. It does not cover the node's one line that
+builds the fetch into the client only on a managed Tor: a unit test
+does, with a stub fetch the managed client calls and the operator's
+client never does. The `.onion` strip has its own unit test.
+
+**The full path** (a shipped node's challenge read through its managed
+Tor) is a step in the stake rehearsal's regtest leg: the persona's Tor
+is killed while challenge reads run, and later draws on that persona
+are read (Rick, 2027-01-01; the release lane runs it).
+
+**Next, before alpha.14** (Rick, 2027-01-01): a `shard_fetch` or
+`shard_show` read that ends on a failed dial asks the managed Tor for
+that holder's descriptor and does not wait for it. The view budget and
+its timing do not change.
 
 ## 7. Threat-model frame (rule 126 A3)
 
