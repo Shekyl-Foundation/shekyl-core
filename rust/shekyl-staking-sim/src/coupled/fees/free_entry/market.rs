@@ -67,21 +67,26 @@ pub(super) struct Basket {
 
 impl Basket {
     pub fn new(y: &Snapshot, shards: u64, size: usize) -> Self {
+        let holdings = Self::holdings(shards, size);
+        let ages = holdings
+            .shard_ids
+            .iter()
+            .map(|&id| y.ordinal_age(id, table().epoch_blocks))
+            .collect();
+        Self { holdings, ages }
+    }
+
+    pub fn holdings(shards: u64, size: usize) -> HoldingsDescriptor {
         assert!(size > 0 && size as u64 <= shards);
         // One midpoint per equal slice. Use real ids for the work and
         // holdings encodings, including the wider ids of older chains.
         let ids: Vec<_> = (0..size as u64)
             .map(|i| (2 * i + 1) * shards / (2 * size as u64))
             .collect();
-        let ages = ids
-            .iter()
-            .map(|&id| y.ordinal_age(id, table().epoch_blocks))
-            .collect();
-        let holdings = HoldingsDescriptor {
+        HoldingsDescriptor {
             kind: HoldingsKind::ShardSetCompact,
             shard_ids: ShardSet::new(ids).unwrap(),
-        };
-        Self { holdings, ages }
+        }
     }
 
     fn scarcity(&self, index: usize, r: u64) -> u64 {
