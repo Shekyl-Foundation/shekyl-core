@@ -197,6 +197,8 @@ pub(crate) enum Next {
 /// One instance, running on the test's runtime.
 pub(crate) struct LiveInstance {
     owner: InstanceOwner,
+    /// What a host posts through: here, its descriptor fetches.
+    poster: InstancePoster,
     heard: mpsc::UnboundedReceiver<Heard>,
     /// The instance's probe table, shared with its host.
     pub(crate) nonces: HandshakeNonceSet,
@@ -225,7 +227,12 @@ impl LiveInstance {
             .await
             .expect("the forward listener");
         let at = listener.local_addr().expect("the forward address");
-        let forward = tokio::spawn(forward(listener, nonces.clone(), poster, heard_tx.clone()));
+        let forward = tokio::spawn(forward(
+            listener,
+            nonces.clone(),
+            poster.clone(),
+            heard_tx.clone(),
+        ));
         owner.forward(crate::Forward::Loopback {
             at,
             listener: ServingListener::none(),
@@ -259,6 +266,7 @@ impl LiveInstance {
         let run = tokio::spawn(instance.run());
         Self {
             owner,
+            poster,
             heard,
             nonces,
             socks,
@@ -325,6 +333,26 @@ impl LiveInstance {
         tokio::time::timeout(Duration::from_secs(120), dial)
             .await
             .ok()
+    }
+
+    /// Ask this instance's Tor for `onion`'s descriptor, as a host does
+    /// (§4.13), and wait for the answer. Panics at `within`.
+    pub(crate) async fn fetch(
+        &self,
+        onion: &ServiceId,
+        within: Duration,
+    ) -> crate::DescriptorFetched {
+        let (done, fetched) = tokio::sync::oneshot::channel();
+        self.poster.fetch_descriptor(onion.clone(), done);
+        tokio::time::timeout(within, fetched)
+            .await
+            .unwrap_or_else(|_| {
+                panic!(
+                    "the fetch of {} not answered within {within:?}",
+                    onion.as_str()
+                )
+            })
+            .expect("the instance answers while it runs")
     }
 
     /// The next fact, or the instance's end when it ends by itself first.

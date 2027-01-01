@@ -39,8 +39,8 @@ use shekyl_draw_rng::RelayRng;
 use shekyl_timing_engine::{Asleep, Clock, MonotonicClock, OwnerClass};
 use shekyl_tor_control_client::binary::TorBinaryError;
 use shekyl_tor_control_client::control::{
-    parse_event, BootstrapState, ControlReply, EventSink, ServiceId, SocksTimeout, TorEvent,
-    UploadRounds,
+    parse_event, BootstrapState, Command, ControlReply, EventSink, ServiceId, SocksTimeout,
+    TorEvent, UploadRounds,
 };
 use shekyl_tor_control_client::directory_cache::GuardState;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
@@ -50,16 +50,17 @@ use shekyl_tor_control_client::supervisor::{
 };
 use shekyl_tor_control_client::vanguard_rotation::{VanguardsActive, VanguardsMode};
 use shekyl_tor_status::ManagedTor;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::{
     space_needed, sweep_stale_data_dirs, Beside, ClaimedRoot, DaemonTorControl,
-    DaemonTorStartError, DataDirs, FreeSpace, InstanceEnd, InstanceHost, InstanceRoot,
-    IsolationPair, KeptDataDir, OnionPorts, OnionSource, PinSource, RootRefused, RouteDown,
-    RouteMark, Said, Start, TorDeath,
+    DaemonTorStartError, DataDirs, DescriptorFetched, FreeSpace, InstanceEnd, InstanceHost,
+    InstanceRoot, IsolationPair, KeptDataDir, OnionPorts, OnionSource, PinSource, RootRefused,
+    RouteDown, RouteMark, Said, Start, TorDeath,
 };
 
+mod fetch;
 mod guards;
 pub(crate) mod inbox;
 mod pin;
@@ -289,6 +290,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             launch: None,
             witness: None,
             ending: None,
+            fetches: fetch::Fetches::default(),
         };
         // The forward listener, when the zone host bound it before this
         // loop. Folded after the start's own step, so the pin check stays
@@ -412,6 +414,8 @@ struct Drive<H: InstanceHost, B: Beside> {
     /// An end an answer named (the guards' draw refused, or a broken
     /// promise), taken at the next pass before anything else runs.
     ending: Option<InstanceEnd>,
+    /// The hosts' descriptor fetches still open (§4.13).
+    fetches: fetch::Fetches,
 }
 
 /// What [`Drive::perform`] decided for the loop.
@@ -457,6 +461,8 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             // A launch the core gave up on, in this pass or by what was
             // just performed, stops waiting.
             self.abandon_launch(false);
+            // A fetch asked of a Tor that has since gone will hear nothing.
+            self.fetches.end_other_than(self.generation);
             // Captured before the wait. The wait's lateness is this
             // interval, not how late a deadline stored during `perform`
             // looks afterwards.
@@ -476,6 +482,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         // directory outlives the stop.
         self.abandon_launch(true);
         self.cancel_probe();
+        self.fetches.end_all();
         if let Some(held) = self.held.take() {
             if let Err(error) = held.await {
                 self.say(Said::WorkEndedAtStop(error));
@@ -745,6 +752,8 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             Arrival::Reply { number, answer } => inputs.extend(self.answered(number, *answer)),
             // A line a task said: said now, in the order it was posted.
             Arrival::Said(said) => self.say(said),
+            Arrival::Fetch { onion, done } => self.fetch_descriptor(onion, done),
+            Arrival::Fenced { id, taken } => self.fetches.fenced(id, taken),
             Arrival::View(reply) => {
                 // Answered from the one place that holds this Tor's state, at
                 // once: nothing on this loop waits on Tor. Every age is taken
@@ -780,6 +789,9 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             // directory, which descriptor (its blinded key), and how it
             // ended. A run reads them to see where a descriptor went.
             if let TorEvent::HsDesc(desc) = &parsed {
+                // A host's fetch of another onion reads its own events, and
+                // none of them is said (§4.13).
+                self.fetches.heard(desc);
                 if desc.address.is_some() && desc.address == self.service {
                     self.say(Said::DescriptorEvent {
                         action: desc.action,
@@ -824,6 +836,32 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             }
         }
         inputs
+    }
+
+    /// A host asks for `onion`'s descriptor (§4.13): `HSFETCH`, then the
+    /// fence once its reply is read, off the loop. With no Tor running the
+    /// host hears at once that nothing was asked.
+    fn fetch_descriptor(&mut self, onion: ServiceId, done: oneshot::Sender<DescriptorFetched>) {
+        let Some(asker) = self.asker() else {
+            let _unheard = done.send(DescriptorFetched::NotAsked);
+            return;
+        };
+        let Some(id) = self.fetches.ask(onion.clone(), done, self.generation) else {
+            return;
+        };
+        let poster = self.poster.clone();
+        tokio::spawn(async move {
+            let taken = match asker.ask(Command::HsFetch(onion)).await {
+                // Asked only now, with the `HSFETCH` reply read: pipelined,
+                // Tor would answer it before the fetch's `REQUESTED`.
+                Ok(reply) if reply.status() == 250 => asker
+                    .ask(Command::GetInfo(vec![fetch::FENCE_KEY.to_owned()]))
+                    .await
+                    .is_ok(),
+                Ok(_) | Err(_) => false,
+            };
+            poster.post(Arrival::Fenced { id, taken });
+        });
     }
 
     fn watch_state(&self) -> Option<Input> {

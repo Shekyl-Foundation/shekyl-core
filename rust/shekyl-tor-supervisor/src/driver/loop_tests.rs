@@ -18,11 +18,11 @@ use shekyl_tor_control_client::control::{ReplyFramer, ServingListener, SocksTime
 use shekyl_tor_control_client::supervisor::{Action, Input, Produced, Report};
 use shekyl_tor_status::TorState;
 
-use super::test_host::{on_the_loops_runtime, test_drive, Recorded, TestDrive};
-use crate::stand_in::{frozen_tor, nothing_outlives, stand_in_if_requested};
+use super::test_host::{on_the_loops_runtime, owned_drive, test_drive, Recorded, TestDrive};
+use crate::stand_in::{frozen_tor, nothing_outlives, quiet_tor, stand_in_if_requested};
 use crate::{
-    DaemonTorConfig, DaemonTorControl, DaemonTorStartError, OnionSource, PinSource, RootRefused,
-    Said, SpawnError,
+    DaemonTorConfig, DaemonTorControl, DaemonTorStartError, DescriptorFetched, OnionSource,
+    PinSource, RootRefused, Said, SpawnError,
 };
 
 /// The engine a test's driver waits on, kept for the test.
@@ -301,5 +301,46 @@ fn a_launch_that_cannot_make_its_directory_says_why() {
             "the line names the root and the system's error: {said:?}"
         );
         dropped(drive, engine).await;
+    });
+}
+
+/// **A fetch asked while no Tor runs is answered at once: nothing was
+/// asked** (§4.13). The stand-in never answers its launch, so no Tor is up
+/// while the loop runs; the host's ask, through the poster, hears
+/// `NotAsked` and does not wait for its own bound. Red edit: leave an ask
+/// with no Tor unanswered, or drop it (the host then hears only the loop's
+/// end, at the stop).
+#[test]
+fn a_fetch_while_no_tor_runs_is_not_asked() {
+    stand_in_if_requested();
+    on_the_loops_runtime(|dir| async move {
+        let tor = quiet_tor(
+            dir.path(),
+            concat!(module_path!(), "::a_fetch_while_no_tor_runs_is_not_asked"),
+        );
+        let (drive, mut owner, _recorded, engine) = owned_drive(
+            dir.path(),
+            PinSource::unchecked(tor.clone()),
+            OnionSource::PerBoot,
+        );
+        let poster = drive.inbox.poster();
+        let holder = DaemonTorControl::mint_identity()
+            .expect("an onion identity")
+            .service_id()
+            .clone();
+        let run = tokio::spawn(drive.run());
+        let (done, fetched) = tokio::sync::oneshot::channel();
+        poster.fetch_descriptor(holder, done);
+        let fetched = tokio::time::timeout(Duration::from_secs(30), fetched)
+            .await
+            .expect("answered while the loop runs");
+        assert_eq!(fetched, Ok(DescriptorFetched::NotAsked));
+        owner.stop();
+        let ended = run.await.expect("the loop's task");
+        assert!(ended.is_ok(), "the stop ends the loop: {ended:?}");
+        tokio::task::spawn_blocking(move || drop(engine))
+            .await
+            .expect("the engine drops");
+        nothing_outlives(dir.path(), "the stop");
     });
 }
