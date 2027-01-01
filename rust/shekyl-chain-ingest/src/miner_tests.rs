@@ -155,8 +155,9 @@ fn the_block(found: &FoundInbox, miner: &Miner, before: u64) -> Found {
 
 /// The harness miner's full address, encoded: the wallet every scenario
 /// template pays, so the address the miner is given decodes to exactly the
-/// keys the template producer is built with.
-fn harness_address() -> String {
+/// keys the template producer is built with. The pool owner's floor
+/// figures start a miner on it too.
+pub(crate) fn harness_address() -> String {
     let wallet = MinerWallet::harness();
     let view = Scalar::from_bytes_mod_order(wallet.kem_secret().x25519);
     ShekylAddress::new(

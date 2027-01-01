@@ -38,10 +38,19 @@ use shekyl_mempool::owner::{Answer, Carriage, Facts, OfferReply, Outside};
 use shekyl_mempool::{Admission, Recheck};
 use shekyl_wire::Transaction;
 
+use shekyl_miner::{JobBoard, Miner, MinerConfig, MiningAddress, SearchBound};
+use shekyl_processor_budget::testing::floor_budget;
+
 use crate::bench_support::BlockPath;
+use crate::follower::Posting;
 use crate::pool_owner_support::{OnCopy, Under};
+use crate::pow::ProductionPow;
 use crate::priced::{fee_at, SIZING_FEE};
 use crate::scenario::{FreeHash, Scenario};
+use crate::service::{
+    Arrival, ArrivalTag, Follow, Origin, Reply, Service, ServiceConfig, SessionId,
+};
+use crate::test_support::own_hasher_on;
 use crate::test_support::{h, FIRST_SPEND_HEIGHT};
 
 /// The design load's count: the 2-in/2-out spends one template holds at
@@ -153,6 +162,27 @@ async fn burst(
             blocks
         })
     });
+    let latencies = answered(&pool, spends);
+    stop.store(true, Ordering::Relaxed);
+    let blocks = pipeline.map_or(0, |thread| thread.join().expect("the pipeline ran"));
+    drop(pool);
+    Burst {
+        workers,
+        pipeline_busy: busy,
+        offered: spends.len(),
+        latencies,
+        blocks,
+    }
+}
+
+/// `spends` offered at once through `pool`'s owner, one peer door each,
+/// and the time from the offers to each answer, sorted.
+///
+/// The answers are awaited under `block_in_place`: a task the runtime
+/// woke just before this thread blocked would otherwise wait in the
+/// worker's last-woken slot, which no other worker takes from, until the
+/// burst drained.
+fn answered(pool: &OnCopy, spends: &[Transaction]) -> Vec<Duration> {
     let doors: Vec<_> = (0..spends.len())
         .map(|peer| {
             pool.owner
@@ -165,29 +195,333 @@ async fn burst(
         door.offer(tx.clone(), Carriage::Stem, Box::new(Timed(told.clone())));
     }
     drop(told);
-    let mut latencies = Vec::with_capacity(doors.len());
-    for _ in &doors {
-        let (at, answer) = answers
-            .recv_timeout(DRAIN_LIMIT)
-            .expect("each offer is answered within the drain limit");
-        assert!(
-            matches!(answer, Answer::Settled(Admission::Admitted { .. })),
-            "the design load is admitted, or the burst measures refusals: {answer:?}"
-        );
-        latencies.push(at.saturating_duration_since(start));
-    }
-    stop.store(true, Ordering::Relaxed);
-    let blocks = pipeline.map_or(0, |thread| thread.join().expect("the pipeline ran"));
+    let mut latencies = tokio::task::block_in_place(|| {
+        doors
+            .iter()
+            .map(|_| {
+                let (at, answer) = answers
+                    .recv_timeout(DRAIN_LIMIT)
+                    .expect("each offer is answered within the drain limit");
+                assert!(
+                    matches!(answer, Answer::Settled(Admission::Admitted { .. })),
+                    "the design load is admitted, or the burst measures refusals: {answer:?}"
+                );
+                at.saturating_duration_since(start)
+            })
+            .collect::<Vec<_>>()
+    });
     latencies.sort();
-    drop(doors);
-    drop(pool);
-    Burst {
-        workers,
-        pipeline_busy: busy,
-        offered: spends.len(),
-        latencies,
-        blocks,
+    latencies
+}
+
+/// What shares the processor budget with the relayed lane during a burst
+/// (`OWNERSHIP_ROUND.md` `OW-R7`, item 4's pool timings).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Beside {
+    /// Nothing: the lane's wait at the design load alone.
+    Nothing,
+    /// The ingest service forming the committed design-load block, offered
+    /// as a peer's solicited block and popped again until the burst has
+    /// drained. Its hash and its proof checks take the budget's permits in
+    /// the chain's class, above the relayed lane's.
+    Forming,
+    /// The built-in miner at the host's thread count, the count `mine_start`
+    /// takes when none is given, hashing a job at a difficulty no burst
+    /// meets. Its class is below the relayed lane's.
+    Mining,
+}
+
+/// One burst under the budget, and what ran beside it.
+#[derive(Debug)]
+struct UnderBudget {
+    beside: Beside,
+    /// From the burst's start to each answer, sorted.
+    latencies: Vec<Duration>,
+    /// Each design-load block the forming service connected during the
+    /// burst, from its offer to its connect.
+    formed: Vec<Duration>,
+    /// The hashes the miner tried during the burst.
+    hashes: u64,
+}
+
+impl UnderBudget {
+    /// The last answer less the first, as [`Burst::lane_wait`].
+    fn lane_wait(&self) -> Duration {
+        self.latencies[self.latencies.len() - 1].saturating_sub(self.latencies[0])
     }
+}
+
+/// The difficulty the mining arm's chain runs at: far above any count of
+/// hashes a burst's seconds hold, so the miner hashes throughout and finds
+/// nothing.
+const UNMET: u128 = 1 << 100;
+
+/// Regtest at [`UNMET`].
+const MINING_RULES: crate::schedule::ChainRules = crate::schedule::ChainRules::harness_regtest(
+    std::num::NonZeroU128::new(UNMET),
+    shekyl_chain_rules::CappedEpoch::PRODUCTION,
+);
+
+/// `candidate` as a peer's solicited block, as the live daemon receives it.
+fn arrival(tag: u64, candidate: &shekyl_chain_rules::Candidate) -> Arrival {
+    Arrival {
+        tag: ArrivalTag(tag),
+        origin: Origin::Peer {
+            session: SessionId(1),
+            solicited: true,
+        },
+        block: candidate.block.serialize(),
+        bodies: candidate
+            .transactions
+            .iter()
+            .map(Transaction::serialize)
+            .collect(),
+        bundle_references: candidate
+            .bundle_references
+            .as_ref()
+            .map(|references| references.as_slice().to_vec())
+            .unwrap_or_default(),
+        bundle_bodies: candidate
+            .bundle_bodies
+            .iter()
+            .map(|body| body.as_bytes().to_vec())
+            .collect(),
+    }
+}
+
+/// Offer `candidate`, wait for it to connect, and pop it: the time from the
+/// offer to the connect.
+async fn form_once(
+    service: &Service<ProductionPow>,
+    candidate: &shekyl_chain_rules::Candidate,
+    tag: u64,
+) -> Duration {
+    let offered = Instant::now();
+    let connected = service
+        .door()
+        .offer(arrival(tag, candidate))
+        .expect("room")
+        .reply()
+        .await;
+    assert!(
+        matches!(connected.reply, Reply::Connected { .. }),
+        "the design-load block connects: {connected:?}"
+    );
+    let took = offered.elapsed();
+    service
+        .rewinder()
+        .pop_blocks(1)
+        .await
+        .expect("the design-load block pops");
+    took
+}
+
+/// The design-load burst through an owner whose workers take their permits
+/// from one budget with a hasher on it, with `beside` on the same budget.
+/// `round` names the copies.
+async fn budget_burst(
+    scenario: &mut Scenario<FreeHash>,
+    spends: &[Transaction],
+    beside: Beside,
+    round: usize,
+) -> UnderBudget {
+    let budget = floor_budget();
+    let own = own_hasher_on(budget.clone());
+    let pool = OnCopy::under(
+        scenario,
+        &format!("floor-budget-{beside:?}-{round}"),
+        Under {
+            budget,
+            ..Under::harness()
+        },
+    )
+    .await;
+    match beside {
+        Beside::Nothing => UnderBudget {
+            beside,
+            latencies: answered(&pool, spends),
+            formed: Vec::new(),
+            hashes: 0,
+        },
+        Beside::Forming => {
+            let (path, candidate) = BlockPath::replayed(DESIGN_LOAD);
+            let (store, _file, _dir) = path.into_shared();
+            let service = Service::start(
+                store,
+                crate::bench_support::RULES,
+                Arc::new(own.pow.clone()),
+                ServiceConfig::default(),
+                Follow::default(),
+            )
+            .expect("the service starts");
+            // Once before the burst, so its seed's cache is built and the
+            // burst meets forming, not a cache build.
+            let _warm = form_once(&service, &candidate, 0).await;
+            let stop = Arc::new(AtomicBool::new(false));
+            let forming = {
+                let stop = Arc::clone(&stop);
+                tokio::spawn(async move {
+                    let mut formed = Vec::new();
+                    let mut tag = 1;
+                    while !stop.load(Ordering::Relaxed) {
+                        formed.push(form_once(&service, &candidate, tag).await);
+                        tag += 1;
+                    }
+                    (service, formed)
+                })
+            };
+            let latencies = answered(&pool, spends);
+            stop.store(true, Ordering::Relaxed);
+            let (service, formed) = forming.await.expect("the forming task ran");
+            service.stop().await.expect("the service stops");
+            UnderBudget {
+                beside,
+                latencies,
+                formed,
+                hashes: 0,
+            }
+        }
+        Beside::Mining => {
+            let mut genesis_chain = Scenario::open_under(
+                &format!("floor-budget-mining-{round}"),
+                FreeHash,
+                MINING_RULES,
+            );
+            let genesis = genesis_chain.mine(1).await;
+            let path = crate::test_support::tmp(&format!("floor-budget-mining-{round}"));
+            let store = crate::test_support::open_store_under(
+                &path,
+                &MINING_RULES.in_force(shekyl_types::BlockHeight::from_raw(0)),
+                shekyl_chain_store::apply_policy::ApplyPolicy::Full,
+            );
+            let board = Arc::new(JobBoard::new());
+            let (_synced, sync) = tokio::sync::watch::channel(shekyl_chain_sync::SyncState::Synced);
+            let (seat, sink, mut posting) = crate::test_support::job_seat(
+                &board,
+                Some(crate::test_support::harness_keys()),
+                sync,
+            );
+            let service = Service::start(
+                Arc::new(store),
+                MINING_RULES,
+                Arc::new(own.pow.clone()),
+                ServiceConfig::default(),
+                Follow {
+                    job: Some(seat),
+                    pool: None,
+                    ..Default::default()
+                },
+            )
+            .expect("the service starts");
+            let threads =
+                std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN);
+            let miner = Miner::start(
+                &MinerConfig {
+                    address: MiningAddress::decode(
+                        &crate::miner_tests::harness_address(),
+                        shekyl_address::Network::Mainnet,
+                    )
+                    .expect("the harness address"),
+                    threads,
+                    bound: SearchBound::Unbounded,
+                },
+                Arc::clone(&board),
+                own.hasher.clone(),
+                sink,
+            )
+            .expect("the workers start");
+            // Genesis is priced at one whatever the fixed difficulty, so
+            // it connects, and the follower posts block 1's job on it.
+            let connected = service
+                .door()
+                .offer(Arrival {
+                    tag: ArrivalTag(0),
+                    origin: Origin::Local,
+                    block: genesis[0].template.block.serialize(),
+                    bodies: Vec::new(),
+                    bundle_references: Vec::new(),
+                    bundle_bodies: Vec::new(),
+                })
+                .expect("room")
+                .reply()
+                .await;
+            assert!(
+                matches!(connected.reply, Reply::Connected { .. }),
+                "genesis connects: {connected:?}"
+            );
+            tokio::time::timeout(
+                DRAIN_LIMIT,
+                posting.wait_for(|now| matches!(now, Posting::Posted(_))),
+            )
+            .await
+            .expect("the follower posts block 1's job")
+            .expect("the follower runs");
+            // The miner hashes only on a warm loan: wait for its first
+            // hash, so the burst meets hashing, not a cache build.
+            let waited = Instant::now();
+            while miner.hashes_tried() == 0 {
+                assert!(waited.elapsed() < DRAIN_LIMIT, "the miner hashes");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let before = miner.hashes_tried();
+            let latencies = answered(&pool, spends);
+            let hashes = miner.hashes_tried() - before;
+            tokio::task::block_in_place(|| miner.stop().join());
+            service.stop().await.expect("the service stops");
+            genesis_chain.close().await;
+            UnderBudget {
+                beside,
+                latencies,
+                formed: Vec::new(),
+                hashes,
+            }
+        }
+    }
+}
+
+/// The relayed lane's wait at the design load under the processor budget
+/// (`OWNERSHIP_ROUND.md` `OW-R7` item 4; `POOL_OWNER_ROUND.md` `RV-Q1`,
+/// A6): the owner at the production worker count, its workers taking
+/// permits from the floor device's budget, with nothing else on it, with
+/// a block forming on it, and with the miner hashing on it. Each round runs
+/// the three in turn. Prints one line a burst, with every answer's time,
+/// for the run sheet.
+///
+/// Each line's subject is asserted (rule 47): a forming burst connected a
+/// design-load block, and a mining burst's miner hashed.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "floor device (rule 176): the relayed lane under the processor budget; the floor run sheet runs it and records the lines"]
+async fn the_relayed_lane_under_the_budget() {
+    const ROUNDS: usize = 5;
+    let (mut scenario, spends) = design_load("floor-budget-load").await;
+    for round in 0..ROUNDS {
+        for beside in [Beside::Nothing, Beside::Forming, Beside::Mining] {
+            let figures = budget_burst(&mut scenario, &spends, beside, round).await;
+            println!(
+                "pool-owner-budget round={round} beside={:?} offered={} first={:?} \
+                 lane_wait={:?} drained={:?} formed={} form_times={:?} hashes={} \
+                 latencies={:?}",
+                figures.beside,
+                figures.latencies.len(),
+                figures.latencies[0],
+                figures.lane_wait(),
+                figures.latencies[figures.latencies.len() - 1],
+                figures.formed.len(),
+                figures.formed,
+                figures.hashes,
+                figures.latencies,
+            );
+            match beside {
+                Beside::Nothing => {}
+                Beside::Forming => assert!(
+                    !figures.formed.is_empty(),
+                    "a design-load block formed during the burst"
+                ),
+                Beside::Mining => assert!(figures.hashes > 0, "the miner hashed during the burst"),
+            }
+        }
+    }
+    scenario.close().await;
 }
 
 /// The relayed lane's wait at the design load, at each proof-worker count

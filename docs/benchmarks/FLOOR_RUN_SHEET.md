@@ -230,6 +230,15 @@ bench against it.
   then busy, and prints one line a burst. The relayed lane's wait at the
   design load is also `RV-Q1`'s lane-wait term (`POOL_OWNER_ROUND.md` §5e,
   A6), derived with the embargo's shape term from one session.
+- `the_relayed_lane_under_the_budget` offers the same burst through an
+  owner at the production worker count whose workers take their permits
+  from one processor budget (`OWNERSHIP_ROUND.md` `OW-R7`), five rounds of
+  three bursts: nothing else on the budget, the ingest service forming the
+  committed design-load block on it (offered as a peer's block and popped
+  again until the burst drains), and the built-in miner hashing on it at
+  the host's thread count. Each line prints every answer's time. These are
+  item 4's two pool timings and the typical wait `RV-Q1`'s derivation reads
+  (Rick, 2027-01-01).
 - `the_owners_threads` prints the threads an owner starts, the owner's part
   of the A7 thread table.
 - `a_relayed_flood_leaves_the_chain_and_reads_served` floods the relayed
