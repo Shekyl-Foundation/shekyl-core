@@ -8307,7 +8307,7 @@ The dispatch retires and releases through `pscan::dispatch::settle`, the
 owner's `C1` to `C3` and the held alarm use the judge, and the owner's
 end-date events carry the outcome. `FundingScan`, `ScanEvidence`,
 `end_date_disposition` as public and `confirmed_join_market_personas`
-are gone. Wallet RPC 0.70.0 adds the state `confirming`.
+are gone. Wallet RPC 0.71.0 adds the state `confirming`.
 
 **Reopen** if a record's end date must be decided before the staking
 scan reaches it, with the evidence that decides it named.

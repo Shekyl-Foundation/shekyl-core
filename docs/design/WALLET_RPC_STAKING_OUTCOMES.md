@@ -10,7 +10,7 @@ implemented 2026-11-09. **WR-Q1 amended 2026-12-30 and 2026-12-31:** a
 record of any kind past its end date on the wallet ledger reads
 `confirming` until the staking scan reaches that date; one end-date judge
 decides every record against the scan's frontier (§7.4). Built on #2135
-(wallet RPC 0.70.0). One dependency on the bond lane is open (§1.1), recorded in
+(wallet RPC 0.71.0). One dependency on the bond lane is open (§1.1), recorded in
 FOLLOWUPS and posed in the bond lane's Round 0
 ([`ARCHIVAL_BOND_POST_DELAY.md`](ARCHIVAL_BOND_POST_DELAY.md)). One
 follow-on is not ruled here (§5).
@@ -290,7 +290,7 @@ one entry per live pending record, in no meaningful order.
     ledger has reached and the staking scan has not. With no scan
     evidence at all it reads `confirming`, not `expired`. A record the
     scan shows landed during catch-up leaves on the confirmed path and
-    writes no outcome. Wallet RPC 0.70.0.
+    writes no outcome. Wallet RPC 0.71.0.
   - `refused`, with `reason` and `funds_return_at`: a terminal verdict
     was seen and sending stopped. Not final: the record and its
     reservation are held to the end date, and a post that lands before

@@ -6,8 +6,8 @@
 //! Endpoint tests for [`crate::serve`]. Lives beside the production loop so
 //! the file that answers the wire stays under a thousand lines; private
 //! items remain visible via `#[path]` from `serve.rs`. The countersignature's
-//! placement and the unsigned-body cases live in [`seal`], and the
-//! write-stall bound lives in [`stall`], for the same reason.
+//! placement and the unsigned-body cases live in [`seal`], and the pause
+//! limit and pace line live in [`pace`], for the same reason.
 
 use std::sync::Arc;
 
@@ -987,8 +987,8 @@ mod invariant;
 #[path = "serve_bench_seam_tests.rs"]
 mod bench_seam;
 
-#[path = "serve_stall_tests.rs"]
-mod stall;
+#[path = "serve_pace_tests.rs"]
+mod pace;
 
 #[path = "serve_receipt_width_tests.rs"]
 mod receipt_width;

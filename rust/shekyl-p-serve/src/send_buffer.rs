@@ -19,10 +19,11 @@ use shekyl_types::SHARD_LENGTH;
 /// 2026-12-27, `SH-Q4` amended).
 ///
 /// A full socket is reported writable again only once enough of its buffer
-/// has drained, and the stall rule reads that report. So the buffer has to
-/// drain inside [`super::WRITE_STALL_TIMEOUT`] at the slowest pace this
-/// buffer is sized for: a whole shard in [`super::WRITE_TIMEOUT`], 5,000
-/// bytes a second, which drains 150,000 bytes in the stall bound.
+/// has drained, and the pause limit and the pace line read what it then
+/// accepts. So the buffer has to drain inside [`super::PAUSE_LIMIT`] at the
+/// slowest pace this buffer is sized for: a whole shard in
+/// [`super::WRITE_TIMEOUT`], 5,000 bytes a second, which drains 600,000
+/// bytes in the pause limit.
 ///
 /// Left alone, Linux grows a TCP buffer to 4 MiB, more than a whole shard:
 /// the persona then has most of the body accepted at once and hears nothing
@@ -39,8 +40,8 @@ use shekyl_types::SHARD_LENGTH;
 /// below `SH-15`'s pace line. At 5,000 each holder made one stall cut in 15.
 /// The cutover was accepted on that result (Rick, 2026-12-28), because no
 /// fetch at 5,000 finishes inside the whole-response bound at any size, and
-/// `SH-15`'s pace rule replaces the 30 s stall rule (`WRITE_STALL_TIMEOUT`)
-/// before alpha.14. The working floor through Tor over TCP loopback was
+/// `SH-15`'s pause limit and pace line replaced the 30 s stall rule before
+/// alpha.14. The working floor through Tor over TCP loopback was
 /// measured between 7,000 and 10,000 bytes a second of link (`BA-T62`).
 pub(crate) const SEND_BUFFER_BYTES: u32 = 16 * 1024;
 
@@ -53,8 +54,8 @@ const _: () = {
     let pace = SHARD_LENGTH.to_raw() / super::WRITE_TIMEOUT.as_secs();
     // `as`: a `u32` widened, in a const.
     assert!(
-        SEND_BUFFER_BYTES as u64 <= pace * super::WRITE_STALL_TIMEOUT.as_secs(),
-        "the send buffer drains inside the stall bound at the slowest pace this buffer is sized for"
+        SEND_BUFFER_BYTES as u64 <= pace * super::PAUSE_LIMIT.as_secs(),
+        "the send buffer drains inside the pause limit at the slowest pace this buffer is sized for"
     );
     assert!(
         SEND_BUFFER_BYTES.is_multiple_of(SEND_BUFFER_KERNEL_SCALE),
