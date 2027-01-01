@@ -8257,9 +8257,13 @@ base: keys, wallet, txkeys, pscan, pending, outcomes, multisig, pstore,
 curvetree and the Tor folder. Each entry says whether it is a file or the
 folder and what a create does with one left behind; the create's cleanup
 and the sweep that makes a wallet's files private read it, and a test
-fails when a path function is added to `paths.rs` without an entry. The
-user guide says how to move a wallet: close it, rename every name in the
-list, never copy.
+fails when a path function is added to `paths.rs` without an entry. A
+create over the name of a deleted wallet removes that wallet's Tor folder
+and its staker's body store as it removes its sealed staking files: a new
+wallet inheriting the Tor folder would inherit the old wallet's entry
+guards, which links the two. The curve-tree store stays. The user guide
+says how to move a wallet: close it, rename every name in the list, never
+copy.
 
 **Why.** Nothing outside its tests called `save_as`, and it moved the keys
 and wallet files while leaving `.wallet.txkeys` at the old name: a wallet

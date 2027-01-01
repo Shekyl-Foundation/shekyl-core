@@ -84,7 +84,7 @@ use crate::lock::KeysFileLock;
 use crate::overrides::SafetyOverrides;
 use crate::paths::{
     keys_path_from, pending_post_path_from, pscan_state_path_from, staking_outcomes_path_from,
-    state_path_from, AtCreate, COMPANIONS,
+    state_path_from, AtCreate, CompanionShape, COMPANIONS,
 };
 use crate::payload::{decode_payload, encode_payload, PayloadKind};
 
@@ -1122,8 +1122,9 @@ fn prepare_new_wallet_path(base_path: &Path) -> Result<(), WalletFileError> {
     }
 
     // A freshly created wallet must start with no sibling of a wallet that
-    // was deleted from this path that was sealed under the old wallet's keys,
-    // which the new wallet could never open. The companion list says which
+    // was deleted from this path that was that wallet's own: sealed under
+    // its keys, which the new wallet could never open, or its Tor folder,
+    // whose entry guards would link the two. The companion list says which
     // ([`AtCreate::Removed`]); what it does with the others is its entry too.
     // This runs only when `.wallet.keys` is absent, so each sibling here is
     // an orphan.
@@ -1131,7 +1132,11 @@ fn prepare_new_wallet_path(base_path: &Path) -> Result<(), WalletFileError> {
         .iter()
         .filter(|companion| companion.at_create == AtCreate::Removed)
     {
-        remove_orphaned_sibling(&(companion.path_from)(base_path))?;
+        let path = (companion.path_from)(base_path);
+        match companion.shape {
+            CompanionShape::File(_) => remove_orphaned_sibling(&path)?,
+            CompanionShape::Directory => remove_orphaned_folder(&path)?,
+        }
     }
     // What stays under the name (an earlier wallet's stores, a copy a
     // person kept) is made this account's alone as an open makes it, before
@@ -1159,6 +1164,25 @@ fn remove_sibling(path: &Path) -> Result<Durability, WalletFileError> {
         Ok(()) => Durability::Confirmed,
         Err(e) => Durability::Unconfirmed(Unconfirmed::DirectoryNotSynced(e)),
     })
+}
+
+/// Delete an orphaned sibling folder and everything in it. A link, or a
+/// file, at its name is removed itself and never followed. Absence is the
+/// clean slate; any other error is the removal's own.
+fn remove_orphaned_folder(path: &Path) -> Result<(), WalletFileError> {
+    let is_folder = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta.is_dir(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(WalletFileError::Io(e)),
+    };
+    if !is_folder {
+        return remove_orphaned_sibling(path);
+    }
+    match std::fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(WalletFileError::Io(e)),
+    }
 }
 
 /// Delete an orphaned sibling. Absence is the clean slate; any other error
@@ -1932,6 +1956,65 @@ mod tests {
             "create must remove an orphaned .wallet.pending for a clean-slate wallet"
         );
         assert!(!outcomes.exists(), "and an orphaned .wallet.outcomes");
+    }
+
+    /// A create over a deleted wallet's Tor folder starts without it: its
+    /// entry guards would link the new wallet to the old (Rick, 2026-12-31).
+    /// The old staker's body store goes too; the curve-tree store stays.
+    /// Red edit: mark the Tor folder `AtCreate::Kept` again in
+    /// `paths::COMPANIONS`.
+    #[test]
+    fn a_create_over_a_leftover_tor_folder_starts_without_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+
+        let tor = crate::paths::tor_data_dir_from(&base);
+        std::fs::create_dir_all(tor.join("keys")).unwrap();
+        std::fs::write(tor.join("state"), b"EntryGuard an-old-wallets-guard").unwrap();
+        std::fs::write(tor.join("keys").join("secret_id_key"), b"old").unwrap();
+        let p_store = crate::paths::p_store_path_from(&base);
+        std::fs::write(&p_store, b"an old staker's bodies").unwrap();
+        let curve_tree = crate::paths::curve_tree_store_path_from(&base);
+        std::fs::write(&curve_tree, b"chain data").unwrap();
+
+        let handle = WalletFile::create(&make_params(&fx, &base, b"pw", &ledger, &cap))
+            .expect("create over a leftover Tor folder");
+        drop(handle);
+
+        assert!(!tor.exists(), "the old wallet's Tor folder is gone");
+        assert!(!p_store.exists(), "the old staker's body store is gone");
+        assert!(curve_tree.exists(), "the curve-tree store is kept");
+    }
+
+    /// A link at the Tor folder's name is removed, and what it names is
+    /// left as it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_tor_folders_name_is_removed_and_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("x.wallet");
+        let fx = Fixture::new();
+        let cap = fx.capability();
+        let ledger = WalletLedger::empty();
+
+        let elsewhere = dir.path().join("somebody-elses");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("kept"), b"x").unwrap();
+        let tor = crate::paths::tor_data_dir_from(&base);
+        std::os::unix::fs::symlink(&elsewhere, &tor).unwrap();
+
+        let handle = WalletFile::create(&make_params(&fx, &base, b"pw", &ledger, &cap))
+            .expect("create over a link at the Tor folder's name");
+        drop(handle);
+
+        assert!(std::fs::symlink_metadata(&tor).is_err(), "the link is gone");
+        assert!(
+            elsewhere.join("kept").exists(),
+            "what it named is untouched"
+        );
     }
 
     #[test]

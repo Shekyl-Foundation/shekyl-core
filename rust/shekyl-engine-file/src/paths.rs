@@ -347,8 +347,11 @@ pub enum AtCreate {
     Refused,
     /// The wallet file: the create writes its own in its place.
     Replaced,
-    /// Sealed under the earlier wallet's keys, which the new wallet could
-    /// never open: removed before the new wallet writes anything.
+    /// The earlier wallet's own: sealed under its keys, which the new
+    /// wallet could never open, or, for the Tor folder, its entry guards,
+    /// which a new wallet inheriting them would share and so be linked to
+    /// it ([`tor_data_dir_from`]; Rick, 2026-12-31). Removed before the new
+    /// wallet writes anything; the folder with everything in it.
     Removed,
     /// Kept only when it opens under the new wallet's seal key; any other
     /// refuses the create and is named, never deleted or renamed (Rick,
@@ -430,7 +433,7 @@ pub const COMPANIONS: [Companion; 10] = [
         suffix: P_STORE_SUFFIX,
         path_from: p_store_path_from,
         shape: CompanionShape::File(FamilyFile::PStore),
-        at_create: AtCreate::Kept,
+        at_create: AtCreate::Removed,
     },
     Companion {
         suffix: CURVE_TREE_STORE_SUFFIX,
@@ -442,7 +445,7 @@ pub const COMPANIONS: [Companion; 10] = [
         suffix: TOR_DATA_DIR_SUFFIX,
         path_from: tor_data_dir_from,
         shape: CompanionShape::Directory,
-        at_create: AtCreate::Kept,
+        at_create: AtCreate::Removed,
     },
 ];
 
