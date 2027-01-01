@@ -627,8 +627,9 @@ where
     /// Whether sync is stalled (CS-5 F5): the node wants `H*` (it is
     /// `Behind`, `Arriving`, or `Following` below a heavier `H*`), and
     /// nothing is moving toward it. No header or body request is in flight,
-    /// no 2009 for a block's missing transactions, no proof is running, and the entry holds and awaits nothing. Planning
-    /// ran at the end of the last event and issued nothing, so no
+    /// no 2009 for a block's missing transactions, no proof is running, the
+    /// entry holds nothing, and no block waits for its bundle bodies.
+    /// Planning ran at the end of the last event and issued nothing, so no
     /// session's claim or frontier covers what is wanted.
     ///
     /// A stall is a scheduling fact beside the state, not a state: the
@@ -656,6 +657,11 @@ where
             && self.header_request.is_none()
             && self.held.is_empty()
             && self.outstanding.is_empty()
+            // A block waiting for its bundle bodies moves toward `H*`: its
+            // 2016 is out. The wait, not the ask, is what counts: a wait
+            // ends at `AWAITING_AGE`, while a silent peer's ask can stay
+            // out far longer and would hide a real stall.
+            && self.awaiting.is_empty()
             // A 2009 out for a block's missing transactions moves toward
             // `H*` as a span does. A fill with none out, waiting on its
             // reach, moves nothing and stays a stall.

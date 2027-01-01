@@ -2128,9 +2128,11 @@ it decided beyond the rows above:
   refused (`Refused::NoOwner`, `Refused::SecondBind`); the daemon does
   not start without its owner. The owner's end on its own is a fatal
   stop of the daemon.
-- **A stall is a fact, not a state.** `Sync::stalled()` is `Behind` with
-  nothing moving toward `H*`: no header or body request in flight, no
-  proof running, nothing with the entry. The entry's own refusals (an
+- **A stall is a fact, not a state.** `Sync::stalled()` is a node that
+  wants `H*` (`Behind`, `Arriving`, or `Following` in front of
+  `Arriving`) with nothing moving toward it: no header or body request
+  in flight, no 2009 out, no proof running, nothing with the entry, and
+  no block waiting for its bundle bodies. The entry's own refusals (an
   unreadable store, seats not yet reported) are not a stall. It is
   derived on every read. The owner logs it once when it sets and once
   when it clears, and acts on nothing: new sessions clear it (CS-Q7).

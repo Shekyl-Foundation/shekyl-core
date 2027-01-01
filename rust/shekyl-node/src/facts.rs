@@ -278,7 +278,6 @@ fn millis(duration: std::time::Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// The wire's name for chain sync's state.
 /// `get_info`'s `synchronized` and `busy_syncing` at `state`.
 const fn synchronized_and_busy(state: SyncState) -> (bool, bool) {
     match state {
@@ -288,6 +287,7 @@ const fn synchronized_and_busy(state: SyncState) -> (bool, bool) {
     }
 }
 
+/// The wire's name for chain sync's state.
 const fn chain_sync_state(state: SyncState) -> WireSyncState {
     match state {
         SyncState::NoView => WireSyncState::Unpeered,
