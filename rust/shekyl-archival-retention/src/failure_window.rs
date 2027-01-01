@@ -240,7 +240,7 @@ pub const FAILURE_WINDOW_N_GATHER_BOUND: u64 = {
 // both gathers, not a bump.
 //
 // Holds on every schedule: `n`, `W` and the lag are all epoch-denominated, so
-// the FAKECHAIN-only `SHEKYL_SETTLEMENT_EPOCH_BLOCKS` lever moves none of the
+// the regtest-only `dev-settlement-epoch-blocks` lever moves none of the
 // three terms. (Until DRS-E4 commit 5 the grace was a block count that the
 // lever did not shorten, and a levered chain's real lag ran far past this
 // constant — a regtest chain was not a faithful model of the slash path. That

@@ -32,6 +32,8 @@ pub(crate) use crate::start_end::{tell, StartEnd, Transcript};
 
 use tokio::sync::watch;
 
+use shekyl_archival_retention::ScheduleLevers;
+use shekyl_daemon_config::resolve::owner_refusal;
 use shekyl_daemon_config::sections::{log_location_writable, DaemonConfig};
 use shekyl_daemon_config::{announce, marker, ConsoleSession, Lock, Platform, TABLE};
 use shekyl_options::{read_cli, Cli, Code, Diagnostic};
@@ -42,7 +44,7 @@ use shekyl_daemon_config::{load, Loaded};
 
 use crate::options::DaemonOptions;
 use crate::service::Starter;
-use crate::{help, levers, network, notify, stop, tor, verify};
+use crate::{help, network, notify, stop, tor, verify};
 use shekyl_daemon_rpc::options::OptionsHandle;
 
 pub use shekyl_daemon_config::exit::{EXIT_FAILED, EXIT_REFUSED};
@@ -340,17 +342,25 @@ pub(crate) fn sequence(
     starter.step();
 
     // The settlement schedule, armed before the node whose first epoch
-    // arithmetic would latch it exists; a value the owner refuses is the
-    // row's refusal (§6). The walk judged the same value without latching.
+    // arithmetic would latch it exists. A value out of range is its row's
+    // refusal (§6), as the walk judged it; a latch already held is the
+    // machine's, and names no row.
     let dev = &config.dev;
-    if let Err(refusal) =
-        levers::arm_settlement_schedule(dev.settlement_epoch_blocks, dev.archival_reorg_depth)
-    {
-        return end.refuse(&[verify::owner_refusal(
-            &resolved,
-            refusal.row(),
-            refusal.rule(),
-        )]);
+    let armed = ScheduleLevers::new(dev.settlement_epoch_blocks, dev.archival_reorg_depth)
+        .map_err(|refused| {
+            owner_refusal(
+                &resolved,
+                Some(refused.lever().name()),
+                &refused.to_string(),
+            )
+        })
+        .and_then(|levers| {
+            levers
+                .arm()
+                .map_err(|latched| owner_refusal(&resolved, None, &latched.to_string()))
+        });
+    if let Err(refusal) = armed {
+        return end.refuse(&[refusal]);
     }
 
     // The managed Tor's inbox, before the node: the network publishes into

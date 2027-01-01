@@ -92,6 +92,7 @@ async fn another_nodes_bundle_is_not_recognised_and_is_not_retried() {
             bundle_file: b.bundle_file(other.path()),
             key_file: enrolled.key_file.clone(),
         },
+        a.schedule,
         logs.path(),
         "wrong-bundle",
     );
@@ -133,6 +134,7 @@ async fn another_nodes_bundle_is_not_recognised_and_is_not_retried() {
             bundle_file: enrolled.bundle_file.clone(),
             key_file: enrolled.key_file.clone(),
         },
+        a.schedule,
         logs.path(),
         "its-bundle",
     );

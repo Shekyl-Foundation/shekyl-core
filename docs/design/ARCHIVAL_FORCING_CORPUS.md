@@ -472,12 +472,14 @@ widen TLB than maintain a sibling, and takes the consequence on that side.
 ## 7. Harness constraint: arming order is process-level
 
 The corpus needs short epochs, and the existing lever is the
-`SHEKYL_SETTLEMENT_EPOCH_BLOCKS` override
-(`rust/shekyl-archival-retention/src/constants.rs:230` onward), which refuses
-in three typed ways: `Invalid` (`:246` — the epoch is parsed against the
-reorg cap in force and must be strictly above it, so a short epoch lowers
-`SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS` with it; S-PRUNE SPR-9),
-`InvalidReorgCap` (`:263`) and `ArmedTooLate` — arming after the latch.
+`dev-settlement-epoch-blocks` row
+(`rust/shekyl-archival-retention/src/schedule_latch.rs`, `ScheduleLevers`),
+which refuses in three typed ways:
+`ScheduleLeverRefused::SettlementEpochBlocks` (the epoch is parsed against
+the reorg cap in force and must be strictly above it, so a short epoch
+lowers `dev-archival-reorg-depth` with it; S-PRUNE SPR-9),
+`ScheduleLeverRefused::ArchivalReorgDepth` and `ScheduleAlreadyLatched`,
+arming after the latch.
 
 A gtest binary runs every test in one process, so any earlier test, fixture, or
 static initialiser that touches epoch arithmetic latches the value first and

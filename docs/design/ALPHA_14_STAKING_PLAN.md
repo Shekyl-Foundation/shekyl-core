@@ -53,6 +53,7 @@ These rows of the plan are merged, with their schema and contract bumps:
 - **The claim anchor (`OKC-Q1`, direction (a)), slice 2, #2118:** every single-signature address carries the claim anchor, and an address in the earlier layout is refused. Every network's founder addresses were derived again from the held seeds, so every genesis moved again. Slices 1, 5 and 6 were in code before it; slices 3 and 4 remain (`PQ_OUTPUT_KEY_CUSTODY.md`).
 - **GUI:** the market stake (GUI #143), gather-then-fund (GUI #144) and the drain control removed (GUI #149).
 - **Foundation seed funding (NI-R5, ABS-D1), #2161.** Each of the six Foundation seeds receives 120 SKL on testnet, stagenet and provisional mainnet, enough for one 100 SKL complete-tree bond, its funding send, post, release, collect and maximum cover. The wallet quote at the block-one Standard rate is 108.533242999 to 108.889747999 SKL over proof depths 1–3. Regtest has five test wallets and keeps its genesis.
+- **The wallet server's settlement schedule (SL-D15, `MARKET_STAKE_ENTRY.md` §3.15), #2165.** On regtest, `shekyl-wallet-rpc` takes the daemon's `dev-settlement-epoch-blocks` and `dev-archival-reorg-depth` rows, checks them as the daemon does, and arms them before any wallet opens. On Chain L, a wallet server's `stake_quote` reads the snapshot's 300-block epoch.
 
 The last numbers taken on `dev` are pending-post v26 and wallet RPC contract 0.67.0; each change below takes the next free number when it lands (rule 142, SL-D16).
 
@@ -66,7 +67,6 @@ Five wallet ownership packages remain, in the order shown below.
 | Verify that a seed wallet funded with 120 SKL can make one clean complete-tree post. Check the funding send, post, release, collect and cover against the wallet quote | ABS-D1, NI-R5 | Genesis and release lane | The three genesis transactions pay 120 SKL (#2161). The post itself has not been walked. The quote is 108.533242999 to 108.889747999 SKL, below Rick’s 115 SKL stop. Later alpha.14 work leaves block zero in place |
 | Who sends a delayed funding; confirmation at the next attended open | SL-D19 | Wallet lane | The staking service: the wallet works out the funding from the service's shard list (`STAKING_SERVICE.md` STS-Q9) |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance. A stake past its end date reads `confirming` while the staking scan has yet to pass that date. A post found during catch-up follows the confirmed path | SL-D13, WR-Q1 amended 2026-12-30 in [`WALLET_RPC_STAKING_OUTCOMES.md`](WALLET_RPC_STAKING_OUTCOMES.md) | Wallet lane | The wire description and the readers are the build on #2135 |
-| The wallet server follows its own network's schedule. `shekyl-wallet-rpc` has no row for a shortened settlement schedule, so it cannot follow the local walk's daemon | SL-D15 (finding §3.15) | Wallet lane | Nothing. The local walk needs it |
 | Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `wallet_alarm` | Nothing |
 | A traffic source for the alpha.14 testnet from its genesis. The stress harness still calls `stake_in` (shekyl-dev issue 48) | This plan | Rick's transaction bot and the stress harness | The new stake verbs |
 | **Owners, package 14:** the stake engine owns the stake lifecycle, including the pending records, rounds in flight and held personas. It admits each world event once and has one save in flight | `OW-R5`, [stake lifecycle](STAKE_LIFECYCLE.md) | Wallet lane | Package 3 merged. Build in #2135 |
@@ -141,7 +141,7 @@ flowchart TB
   end
   subgraph wallet["Wallet"]
     direction LR
-    tree["Tree command, staking_info,<br/>schedule row, rejections"]
+    tree["Tree command, staking_info,<br/>rejections"]
     delayed["Delayed funding<br/>confirmed at next login"]
   end
   subgraph consensus["Consensus and genesis"]
