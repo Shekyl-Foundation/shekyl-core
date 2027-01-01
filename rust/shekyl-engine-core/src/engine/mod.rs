@@ -343,8 +343,6 @@ pub(crate) mod rescan;
 mod retire_walk;
 pub(crate) mod scan_floor;
 pub(crate) mod sealing_keys;
-// Hosted by the stake engine in a later commit of this change; until then
-// only its table tests build it, and what the host reads is unread.
 /// Largest-first measured against the send path's change floor.
 #[cfg(test)]
 mod selector_replay;
