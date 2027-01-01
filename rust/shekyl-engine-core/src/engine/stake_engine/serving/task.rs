@@ -194,12 +194,12 @@ pub struct ServingStatus {
     /// Serving threads of this lifecycle at normal priority because
     /// lowering failed. Zero is a reading.
     pub priority_not_lowered: u32,
-    /// The serving endpoint's two cut totals, or `None` while no host is
+    /// The serving endpoint's three cut totals, or `None` while no host is
     /// up: the standoff, a failed start, teardown. Zero is a reading.
     pub cuts: Option<ServingCuts>,
 }
 
-/// The serving endpoint's two cut totals for the host this lifecycle
+/// The serving endpoint's three cut totals for the host this lifecycle
 /// started (`REQUESTER_PROGRESS.md` §3.6, invariant 5).
 ///
 /// Aggregate and monotone for the host's life, naming no peer, shard or
@@ -209,11 +209,15 @@ pub struct ServingStatus {
 /// new host, and its totals start at zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServingCuts {
-    /// Connections ended because one write found no room for the stall
-    /// bound.
-    pub stall: u64,
+    /// Connections ended at the pause limit: the holder's socket accepted
+    /// none of the response for that long (`SERVE_TARGET_SOCKET.md` §5.5).
+    pub pause: u64,
+    /// Connections ended by the pace line: after the start allowance, the
+    /// bytes the holder's socket accepted fell behind the pace that
+    /// finishes the response inside the whole-response bound (§5.5).
+    pub slow: u64,
     /// Connections ended because the response was still being written at
-    /// the whole-response bound. A connection is in one of the two only.
+    /// the whole-response bound. A connection is in one of the three only.
     pub whole_response: u64,
 }
 
@@ -268,16 +272,17 @@ impl ServingHandle {
         *self.posture.borrow()
     }
 
-    /// The host's two cut totals, or `None` while no host is up.
+    /// The host's three cut totals, or `None` while no host is up.
     ///
     /// Read through the host's detached counter reader, which the task
     /// publishes when the host has pinned and clears at teardown, the same
-    /// span as [`Self::posture`]. Two loads, not one snapshot: each total
+    /// span as [`Self::posture`]. Three loads, not one snapshot: each total
     /// is monotone, and a cut landing between them shows at the next read.
     #[must_use]
     pub fn cuts(&self) -> Option<ServingCuts> {
         self.cuts.borrow().as_ref().map(|reader| ServingCuts {
-            stall: reader.stall_cut_count(),
+            pause: reader.pause_cut_count(),
+            slow: reader.slow_cut_count(),
             whole_response: reader.whole_response_cut_count(),
         })
     }

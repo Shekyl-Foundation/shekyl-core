@@ -539,7 +539,8 @@ async fn the_posture_and_cut_totals_track_the_host_and_clear_on_shutdown() {
     assert_eq!(
         handle.status().cuts,
         Some(ServingCuts {
-            stall: 0,
+            pause: 0,
+            slow: 0,
             whole_response: 0,
         })
     );

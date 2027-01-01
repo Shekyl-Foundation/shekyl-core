@@ -7,7 +7,13 @@ its frame on 2026-12-24 (§0.2), ruled its five questions on 2026-12-25,
 Assumption the pre-flight confirms, and the other proposals stay
 PROPOSED. The round does not gate alpha.14 and stays PROPOSED for after
 the cut (`RQP-Q3`, Rick, 2026-12-26); its pre-flight is authorized (§8). Nothing is built. One part is
-measured, the end of a response (§2, §3.10).
+measured, the end of a response (§2, §3.10). The round was written
+against the endpoint's 30 s write-stall rule and the client's 30 s gap
+bound. `SH-15` replaced both on 2027-01-01 with a 120 s pause limit,
+a pace line, and a client gap bound of the same 120 s
+([`SERVE_TARGET_SOCKET.md`](SERVE_TARGET_SOCKET.md) §5.5). Where the
+round names the 30 s rule, it is the rule of its time; its arms are
+restated against the pause limit when the round is next opened.
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -125,11 +131,12 @@ non-UTF-8 bytes arriving in the same read as the head's end turn the
 request into the bare 400.
 
 **The clocks.** On the endpoint: `WRITE_STALL_TIMEOUT` 30 s for one
-write with no room, `WRITE_TIMEOUT` 600 s for the whole response, and a
+write with no room (since 2027-01-01, `SH-15`'s pause limit and pace
+line), `WRITE_TIMEOUT` 600 s for the whole response, and a
 const assertion that ties the send buffer to the slowest pace served,
 `SHARD_LENGTH` in `WRITE_TIMEOUT`, 5,000 bytes a second. On the client
-(`Timeouts::DEFAULT`): 30 s for one read with no bytes, 600 s for the
-whole body, and both callers use the one value.
+(`Timeouts::DEFAULT`): 30 s for one read with no bytes (120 s since
+`SH-15`), 600 s for the whole body, and both callers use the one value.
 
 **What holds "one request, two callers" today.** `SF-D1` and `SF-D7`,
 and tests on both ends: `a_request_differs_from_another_only_in_its_nonce`

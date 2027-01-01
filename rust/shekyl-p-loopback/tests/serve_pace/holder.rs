@@ -186,8 +186,8 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 fn counters_text(label: &str, c: &ServeCounters) -> String {
     format!(
         "label {label}\nutc_ms {}\nserved {}\nrefused {}\nnot_held {}\nlookup_failures {}\n\
-         sign_failures {}\nlate_sign_failures {}\naccept_errors {}\nstall_cuts {}\n\
-         whole_response_cuts {}\n",
+         sign_failures {}\nlate_sign_failures {}\naccept_errors {}\npause_cuts {}\n\
+         slow_cuts {}\nwhole_response_cuts {}\n",
         now_ms(),
         c.served,
         c.refused,
@@ -196,7 +196,8 @@ fn counters_text(label: &str, c: &ServeCounters) -> String {
         c.sign_failures,
         c.late_sign_failures,
         c.accept_errors,
-        c.stall_cuts,
+        c.pause_cuts,
+        c.slow_cuts,
         c.whole_response_cuts,
     )
 }
