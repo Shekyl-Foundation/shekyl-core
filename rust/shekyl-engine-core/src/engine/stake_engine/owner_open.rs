@@ -186,7 +186,7 @@ async fn gather_round(
     };
     let blocked = |wait| update(&|p| p.note_wait(wait));
     loop {
-        let services = world.services();
+        let services = &*world.services();
         let pass = services
             .gather(&stake.posture, &|shards| update(&|p| p.note_shards(shards)))
             .await;

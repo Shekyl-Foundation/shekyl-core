@@ -30,6 +30,7 @@ use super::super::fee_policy::ValidatedFeeEstimates;
 use super::super::fee_snapshot::map_daemon_engine_fee_error;
 use super::super::ledger_owner::LedgerStopped;
 use super::super::p_lane_fee::p_lane_estimates;
+use super::super::pending::PendingTx;
 use super::super::pscan::pending_file::WalletFilePendingSealStore;
 use super::super::pscan::start::load_pscan_state;
 use super::super::signer::EngineSignerKind;
@@ -37,7 +38,7 @@ use super::super::stake_engine::StakeEngine;
 use super::super::stake_lifecycle::{
     write, FundingFateSeen, LedgerAsk, NodeAnswer, ProofResult, ReferenceBlock, SaveReport, SaveSeq,
 };
-use super::super::stake_services::{Boxed, EngineStakeServices, StakeServices};
+use super::super::stake_services::{Boxed, EngineStakeServices, FundingSent, StakeServices};
 use super::super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
 };
@@ -50,7 +51,7 @@ use super::post::{run_post_round, PostRoundParts, PostSubject};
 use super::reference::{round_reference, NoReference, ReferenceRule};
 use super::release::{run_release_round, ReleaseRoundParts, ReleaseSubject};
 use super::submit::submit_saved;
-use super::OwnerWorld;
+use super::{Follow, OwnerWorld};
 
 /// The engine a funding send is offered again through, held weakly: the
 /// engine holds the stake actor, which holds this.
@@ -109,8 +110,17 @@ where
     P: PendingTxEngine,
     Engine<S, D, L, E, R, P, WalletFile>: Send + Sync,
 {
-    fn services(&self) -> &dyn StakeServices {
-        &*self.services
+    fn services(&self) -> Arc<dyn StakeServices> {
+        self.services.clone()
+    }
+
+    fn send_funding<'a>(
+        &'a self,
+        funding: &'a PendingTx,
+        funding_tx: TxHash,
+        follow: Follow,
+    ) -> Boxed<'a, FundingSent> {
+        Box::pin(self.services.send_following(funding, funding_tx, follow))
     }
 
     fn alarms(&self) -> &OperatorAlarms {

@@ -86,6 +86,7 @@ mod handle;
 mod helpers;
 mod open_stake;
 mod owner;
+mod owner_funding;
 mod owner_open;
 mod persona;
 mod proving;

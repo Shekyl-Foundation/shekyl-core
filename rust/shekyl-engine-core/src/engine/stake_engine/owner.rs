@@ -40,9 +40,10 @@ use super::super::owner_world::claim::ClaimRound;
 use super::super::owner_world::reference::ReferenceRule;
 use super::super::owner_world::OwnerWorld;
 use super::super::stake_lifecycle::{
-    Effect, Host, LedgerAsk, NodeAnswer, ProofResult, ReferenceBlock, RoundId, SaveCause,
-    SaveOutcome, SaveReport, WorldEvent,
+    Effect, FundingId, Host, LedgerAsk, NodeAnswer, ProofResult, ReferenceBlock, RoundId,
+    SaveCause, SaveOutcome, SaveReport, WorldEvent,
 };
+use super::owner_funding::{Funding, FundingAnswer, PlanOrder};
 use super::StakeEngine;
 
 /// A task's answer, for the host.
@@ -59,6 +60,19 @@ pub(crate) enum OwnerMsg {
         result: ProofResult,
         claim: Option<ClaimRoundRead>,
     },
+    /// A funding round's answer (`owner_funding.rs`).
+    Funding {
+        funding: FundingId,
+        answer: FundingAnswer,
+    },
+}
+
+/// What a task's answer asks of the stake engine.
+pub(super) enum Taken {
+    /// The effects the host's next step asks for.
+    Effects(Vec<Effect>),
+    /// A built funding, whose plan's draws the stake engine takes (`F1`).
+    Plan(PlanOrder),
 }
 
 /// Where a task's answer goes: the actor that hosts the owner.
@@ -94,7 +108,7 @@ pub(crate) struct Owner {
     /// they were asked. The stop awaits them.
     saves: Vec<JoinHandle<()>>,
     /// The other short tasks: parks, fates, resends. The stop ends them.
-    tasks: Vec<JoinHandle<()>>,
+    pub(super) tasks: Vec<JoinHandle<()>>,
     claims: ClaimsBehind,
     /// The open stake's gather rounds, by opening (`owner_open.rs`).
     pub(super) gathers:
@@ -103,6 +117,8 @@ pub(crate) struct Owner {
     /// when its write applied. The staking read takes it from here, never
     /// from the file. `None` while no record has been written.
     written: watch::Sender<Option<Arc<shekyl_engine_state::PendingPostBlock>>>,
+    /// The open stake's funding rounds (`owner_funding.rs`).
+    pub(super) fundings: BTreeMap<FundingId, Funding>,
 }
 
 impl Owner {
@@ -123,6 +139,7 @@ impl Owner {
             claims: ClaimsBehind::default(),
             gathers: BTreeMap::new(),
             written: watch::Sender::new(loaded.map(Arc::new)),
+            fundings: BTreeMap::new(),
         }
     }
 
@@ -140,7 +157,7 @@ impl Owner {
 
     /// Run `work` in a task whose answer comes back to `actor`; a task that
     /// panics answers `failed`.
-    fn run<W>(actor: &Answers, work: W, failed: OwnerMsg) -> JoinHandle<()>
+    pub(super) fn run<W>(actor: &Answers, work: W, failed: OwnerMsg) -> JoinHandle<()>
     where
         W: Future<Output = OwnerMsg> + Send + 'static,
     {
@@ -162,7 +179,7 @@ impl Owner {
     }
 
     /// Keep `task` for the stop, forgetting those that finished.
-    fn keep(tasks: &mut Vec<JoinHandle<()>>, task: JoinHandle<()>) {
+    pub(super) fn keep(tasks: &mut Vec<JoinHandle<()>>, task: JoinHandle<()>) {
         tasks.retain(|task| !task.is_finished());
         tasks.push(task);
     }
@@ -171,15 +188,17 @@ impl Owner {
     /// round's answer ends the round and, for a claim, counts toward the
     /// claims-behind alarm. An answer from a round the owner already ended
     /// was in the mailbox before the end: it counts toward nothing, and the
-    /// host drops it (`SLO-C4`).
-    pub(super) fn take(&mut self, answer: OwnerMsg) -> Vec<Effect> {
-        match answer {
+    /// host drops it (`SLO-C4`). A built funding is the stake engine's to
+    /// draw the plan of.
+    pub(super) fn take(&mut self, answer: OwnerMsg) -> Taken {
+        let effects = match answer {
             // A gather the owner ended answered before the end.
             OwnerMsg::Event(WorldEvent::Gathered { opening, .. })
                 if !self.gather_answered(opening) =>
             {
                 Vec::new()
             }
+            OwnerMsg::Funding { funding, answer } => return self.funding_answer(funding, answer),
             OwnerMsg::Event(event) => self.host.event(event),
             OwnerMsg::Saved(report) => self.host.saved(report),
             OwnerMsg::Round {
@@ -194,7 +213,8 @@ impl Owner {
                 }
                 self.host.event(WorldEvent::Proved { round, result })
             }
-        }
+        };
+        Taken::Effects(effects)
     }
 
     /// `StartRound` for a claim (`C8`, `R1`): the round over `reserved`,
@@ -460,6 +480,7 @@ impl Owner {
     /// finds the actor's mailbox closed and is dropped.
     pub(super) async fn stop(&mut self) {
         self.end_gathers();
+        self.end_fundings();
         for (_, round) in std::mem::take(&mut self.rounds) {
             round.task.abort();
         }

@@ -34,7 +34,7 @@ use shekyl_types::{BlockHeight, ChainCount, PCanonicalId, PSlot, TxHash};
 use shekyl_units::AtomicUnits;
 
 use super::bond_due::DueBlock;
-use super::bond_funding_send::{follow_reanchored_funding, send_bound_funding};
+use super::bond_funding_send::{follow_reanchored_funding, send_bound_funding, FundingNotFollowed};
 use super::bond_orchestrator::{in_flight_refusal, planned_holdings, probe_entropy, StakeError};
 use super::curve_tree_actor::CurveTreeHandle;
 use super::diagnostics::DiscardReason;
@@ -231,6 +231,9 @@ pub(crate) trait StakeServices: Send + Sync + 'static {
 pub(crate) enum FundingSent {
     /// The node has it, or may: the plan waits for the scan to find it.
     Sent,
+    /// It was handed to the node with no verdict: the send journal holds
+    /// it, and the plan waits for the scan.
+    InFlight,
     /// It was never sent, for this cause. Its reservation is released.
     NotSent(SubmitError),
     /// The plan could not follow the funding's new id, so nothing was sent.
@@ -266,6 +269,58 @@ pub(crate) struct EngineStakeServices<D, P> {
 impl<D, P> EngineStakeServices<D, P> {
     fn store(&self) -> PendingPostStore<WalletFilePendingSealStore> {
         self.files.pending_store(self.gate.clone())
+    }
+}
+
+impl<D: DaemonEngine, P: PendingTxEngine> EngineStakeServices<D, P> {
+    /// Send `funding` under `funding_tx`, the id its plan names; `follow`
+    /// moves the plan to a re-anchored id with a confirmed save before the
+    /// funding leaves under it ([`send_bound_funding`]). What was not sent
+    /// is released.
+    pub(crate) async fn send_following<Follow, Followed>(
+        &self,
+        funding: &PendingTx,
+        funding_tx: TxHash,
+        follow: Follow,
+    ) -> FundingSent
+    where
+        Follow: FnMut(TxHash) -> Followed,
+        Followed: Future<Output = Result<(), FundingNotFollowed>>,
+    {
+        let (id, seen_gen) = (funding.id, funding.content_gen);
+        // The plan names its funding by id, and the send must leave under
+        // that id: a funding sent under another one is never found by the
+        // scan, and the plan would end unfunded with the payment out. A
+        // submit-time re-anchor re-proves the funding under a new id; the
+        // bound submit then sends nothing, the plan follows the new id with
+        // a confirmed save, and the submit is made again bound to it.
+        let sent = send_bound_funding(
+            funding_tx,
+            |bound| self.pending.submit_bound(id, seen_gen, bound),
+            follow,
+        )
+        .await;
+        let error = match sent {
+            Ok((Ok(_receipt), _)) => return FundingSent::Sent,
+            Ok((Err(e), _)) => e,
+            Err(detail) => {
+                self.discard(id);
+                return FundingSent::NotFollowed(detail);
+            }
+        };
+        match error.reservation_after() {
+            // The send journal holds it until a verdict, and the plan waits
+            // for the scan (W3).
+            ReservationAfterSubmit::InFlight => {
+                tracing::warn!(%error, "stake funding sent without a verdict; the plan waits");
+                FundingSent::InFlight
+            }
+            ReservationAfterSubmit::Held => {
+                self.discard(id);
+                FundingSent::NotSent(error)
+            }
+            ReservationAfterSubmit::Gone => FundingSent::NotSent(error),
+        }
     }
 }
 
@@ -597,41 +652,10 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
     ) -> Boxed<'a, FundingSent> {
         Box::pin(async move {
             let store = self.store();
-            let (id, seen_gen) = (funding.id, funding.content_gen);
-            // The plan names its funding by id, and the send must leave under
-            // that id: a funding sent under another one is never found by the
-            // scan, and the plan would end unfunded with the payment out. A
-            // submit-time re-anchor re-proves the funding under a new id; the
-            // bound submit then sends nothing, the plan follows the new id
-            // with a confirmed save, and the submit is made again bound to
-            // it.
-            let sent = send_bound_funding(
-                funding_tx,
-                |bound| self.pending.submit_bound(id, seen_gen, bound),
-                |txid| follow_reanchored_funding(&store, &persona, txid),
-            )
-            .await;
-            let error = match sent {
-                Ok((Ok(_receipt), _)) => return FundingSent::Sent,
-                Ok((Err(e), _)) => e,
-                Err(detail) => {
-                    self.discard(id);
-                    return FundingSent::NotFollowed(detail);
-                }
-            };
-            match error.reservation_after() {
-                // The send journal holds it until a verdict, and the plan
-                // waits for the scan (W3).
-                ReservationAfterSubmit::InFlight => {
-                    tracing::warn!(%error, "stake funding sent without a verdict; the plan waits");
-                    FundingSent::Sent
-                }
-                ReservationAfterSubmit::Held => {
-                    self.discard(id);
-                    FundingSent::NotSent(error)
-                }
-                ReservationAfterSubmit::Gone => FundingSent::NotSent(error),
-            }
+            self.send_following(funding, funding_tx, |txid| {
+                follow_reanchored_funding(&store, &persona, txid)
+            })
+            .await
         })
     }
 

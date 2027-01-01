@@ -38,6 +38,7 @@ pub(crate) mod release;
 pub(crate) mod submit;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use kameo::actor::ActorRef;
 use shekyl_engine_file::Durability;
@@ -48,13 +49,20 @@ use shekyl_types::{GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 
 use self::claim::ClaimRound;
 use self::reference::{NoReference, ReferenceRule};
+use super::bond_funding_send::FundingNotFollowed;
 use super::drain_orchestrator::DrainCoins;
 use super::ledger_owner::LedgerStopped;
+use super::pending::PendingTx;
 use super::stake_engine::StakeEngine;
 use super::stake_lifecycle::{
     FundingFateSeen, LedgerAsk, NodeAnswer, ProofResult, ReferenceBlock, SaveReport, SaveSeq,
 };
-use super::stake_services::{Boxed, StakeServices};
+use super::stake_services::{Boxed, FundingSent, StakeServices};
+
+/// How a funding's send has its plan follow a re-anchored id: a confirmed
+/// save of the plan under it, or why not (`F4`).
+pub(crate) type Follow =
+    Box<dyn FnMut(TxHash) -> Boxed<'static, Result<(), FundingNotFollowed>> + Send>;
 
 /// What the owner reaches outside the stake engine: the object-safe face
 /// the actor holds, because the actor carries none of the engine's type
@@ -62,8 +70,20 @@ use super::stake_services::{Boxed, StakeServices};
 /// comes back to the owner as an event; none asks the stake engine
 /// anything but the claim round, which asks it from that task (`OW-R4`).
 pub(crate) trait OwnerWorld: Send + Sync + 'static {
-    /// The parts the open stake's gather and funding use.
-    fn services(&self) -> &dyn StakeServices;
+    /// The parts the open stake's gather and funding use. A built funding
+    /// holds them, to release its inputs if it is dropped unsent.
+    fn services(&self) -> Arc<dyn StakeServices>;
+
+    /// Send `funding` under `funding_tx`, the id its plan names (`F3`).
+    /// `follow` moves the plan to a re-anchored id with a confirmed save
+    /// before the funding leaves under it (`F4`). What was not sent is
+    /// released.
+    fn send_funding<'a>(
+        &'a self,
+        funding: &'a PendingTx,
+        funding_tx: TxHash,
+        follow: Follow,
+    ) -> Boxed<'a, FundingSent>;
 
     /// The operator's alarm board: the claims-behind alarm.
     fn alarms(&self) -> &OperatorAlarms;

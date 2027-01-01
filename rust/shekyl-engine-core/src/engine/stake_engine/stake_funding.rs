@@ -80,8 +80,17 @@ pub(super) struct BuiltFunding {
 }
 
 impl BuiltFunding {
+    /// `funding`, released through `services` unless its send is done.
+    pub(super) fn new(funding: PendingTx, services: Arc<dyn StakeServices>) -> Self {
+        Self {
+            funding,
+            services,
+            unsent: true,
+        }
+    }
+
     /// The send is done, and its outcome released what it did not send.
-    fn sent(mut self) {
+    pub(super) fn sent(mut self) {
         self.unsent = false;
     }
 }
@@ -127,7 +136,7 @@ pub(super) struct FundingToSend {
 
 /// How many inputs a built funding spends: the proof's cost grows with it, so
 /// the funding step's time is read against it.
-fn funding_inputs(tx_bytes: &[u8]) -> usize {
+pub(super) fn funding_inputs(tx_bytes: &[u8]) -> usize {
     shekyl_wire::Transaction::from_bytes(tx_bytes).map_or(0, |tx| tx.prefix.inputs.len())
 }
 
@@ -158,11 +167,7 @@ async fn run_funding(
     let built = services
         .build_funding(destination, stake.amount)
         .await
-        .map(|funding| BuiltFunding {
-            funding,
-            services: Arc::clone(&services),
-            unsent: true,
-        });
+        .map(|funding| BuiltFunding::new(funding, Arc::clone(&services)));
     let build = building.elapsed();
     let Some(owner) = actor.upgrade() else {
         return;
@@ -201,7 +206,7 @@ async fn run_funding(
         "staking: the stake's funding step is done"
     );
     match sent {
-        FundingSent::Sent => {}
+        FundingSent::Sent | FundingSent::InFlight => {}
         // Nothing reached the persona: no drain is owed and the slot
         // retires (SV-Q2). The outcome says so.
         FundingSent::NotSent(error) => {

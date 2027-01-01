@@ -433,6 +433,22 @@ impl StakeEngine {
         admissible_from: Option<ChainCount>,
     ) -> Result<PlannedDelay, StakeEngineError> {
         self.bonded_keys(slot)?;
+        self.draw_plan(slot, admissible_from)
+    }
+
+    /// The draws of the plan of the held persona at `slot`, as
+    /// [`Self::plan_bond_post`] takes them, for the stake lifecycle's
+    /// owner: it takes them when the funding is built (`F1`), before it asks
+    /// the ledger owner for the bond record, and saves the plan only once
+    /// the record is saved (`D1`).
+    pub(super) fn draw_plan(
+        &mut self,
+        slot: PSlot,
+        admissible_from: Option<ChainCount>,
+    ) -> Result<PlannedDelay, StakeEngineError> {
+        if !self.held.contains_key(&slot) {
+            return Err(StakeEngineError::LookaheadExhausted { requested: slot });
+        }
         let draw = self.draw_bond_delay(slot)?;
         let admission = admissible_from
             .map(|from| {
