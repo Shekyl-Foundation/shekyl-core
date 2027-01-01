@@ -1007,19 +1007,6 @@ Default. Lands before genesis if it should exist at launch.
 - **Chore #3: retire every 32-bit target — leading with the security argument (`v3.1.0-alpha.5`, landed on `chore/retire-32bit-targets`).**
   - Target: pre-genesis
 
-- **Relay: a transaction mined while its stem notice is in flight still has its remaining windows sent.** A transaction that leaves the pool while it waits for a lane is never sent: it leaves its lane's queue with its hold (`a_transaction_the_pool_drops_while_it_waits_is_never_sent`, `shekyl-relay/tests/carrier.rs`). One whose notice the lane has already opened finishes: up to `LONGEST_RUN` (8) × `WINDOW_BYTES` (20 480) for the largest stem, less what went out. Its verdict records nothing (`a_verdict_for_a_transaction_the_pool_dropped_records_nothing`). Named blocker: a session holds one unfinished stem notice and an abandoned one closes the session (`Pacing`'s drop), so stopping mid-notice costs the successor's session. Bounded per transaction, and it is cover carrying something peers already hold. §3.1c (2026-09-12) did not show a material share. Reopen if the link layer gains a way to end an open message short [`COVER_TRAFFIC_RESTORATION.md` §3.1e](design/COVER_TRAFFIC_RESTORATION.md)
-  - Owner: cover-traffic lane, [relay privacy](design/DAEMON_RELAY_PRIVACY.md) §42 and the `WSZ-` rulings ([wire size system](design/WIRE_SIZE_SYSTEM.md))
-  - Target: pre-genesis
-
-- **Relay: the carrier's pool gates NARROW the false-`Silent` window but cannot close it.** `pool_has_tx` releases the txpool lock before returning, so a removal between the second check and `record_stem` still arms an F-10 observation for an absent transaction. Named blocker: closing it needs the txpool to cancel in-flight observations on removal, or `StemWatch::expire` to re-ask membership before counting a `Silent` — the better place, since expiry is where the `Silent` is decided — and both are new plumbing across the FFI into the layer the daemon cutover replaces. Latent: §12.11, the tier that reads these tallies, is unbuilt. The ordinary stem arm does not check at all, so the carrier is the only path that narrows it. **Unblocked:** the cutover landed (#1272, #1299). The pool is Rust (`PoolDoor`), and the relay already hears a departure (`Cmd::Departed`, `shekyl-relay/src/owner/actor/mod.rs`), but `release` (`graph/embargo.rs`) does not clear `StemWatch.pending` and `StemWatch::expire` (`stem_watch.rs`) does not re-ask membership [`COVER_TRAFFIC_RESTORATION.md` §3.1e](design/COVER_TRAFFIC_RESTORATION.md)
-  - Target: pre-genesis
-
-- **Relay: a carrier verdict of `sent` means the transport ACCEPTED the bytes, not that they reached a peer.** `connections::send` queues an asynchronous write, so a socket failing after acceptance still resolves `CarrierOutcome::Sent` and charges the relay record and the F-10 observation. Named blocker: epee exposes no write-completion signal, and adding one thickens inherited C++ directly beneath the layer the daemon Rust cutover replaces (`RULE_20_RUST_VS_CPP`); socket completion would still not be peer receipt. **Unblocked:** the cutover landed (#1272); the write path is Rust (`Pacing::send_next`, `shekyl-p2p-session/src/handle.rs`) and still only queues. Contracts state the gap today, and the exposure is latent — §12.11, the consumer of those tallies, is unbuilt [`COVER_TRAFFIC_RESTORATION.md` §3.1d](design/COVER_TRAFFIC_RESTORATION.md)
-  - Target: pre-genesis
-
-- **§56.5 ruled the cadence memoryless; the shipped law is still bounded uniform, and nothing tracked it.** Carries §57's three exits and §58.2's admission threshold `θ`, both priced at the retired 12.5 s mean [`DAEMON_RELAY_PRIVACY.md` §56.7](design/DAEMON_RELAY_PRIVACY.md)
-  - Target: pre-genesis
-
 - **Relay: the `t_core` arrival harness — the witness this path has never had.**
   - Target: pre-genesis
 
@@ -1457,10 +1444,6 @@ Exceptional deferral with a named blocker. This list stays tiny.
 - **Multisig: 1-of-N with provable attribution.** DEFERRED (rule 23, R-11 ruled 2026-11-12): either of two people can spend with separate keys, and it is provable which one did. E′ refuses `m < 2` and cannot deliver this honestly: the dealer generated every member's keys, and whoever built an output (for change, a group member) can derive every member's per-output signing key for it, so the attribution is forgeable by either party. Named blocker: per-output keys only the recipient can derive (the sender-known-seed round in core: [`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md), `OKC-Q1` ruled 2026-12-23, its multisig group anchor owed by Round 1). Zero code exists.
   - Target: post-genesis
   - Owner: the multisig protocol — [`PQC_MULTISIG.md`](PQC_MULTISIG.md) (§5.1, R-11)
-
-- **Cover traffic on Tor rests on Tor's classical encryption.** An adversary who records a node's guard connections now and holds a quantum computer later can peel Tor's layers and tell the carrier's real windows from its dummies, which names past senders. Clearnet is not exposed this way, since its Noise layer is hybrid with ML-KEM. Wrapping the carrier's Tor sessions in Noise would close this, at a latency cost nobody has measured; Tor adopting a post-quantum handshake would close it without us. Traffic sent before a fix stays exposed. Named blocker: Tor's encryption holds for now, and the Noise-over-Tor latency has to be measured against the carrier on Tor, which the cover-traffic lane has not built (Rick, 2026-11-15).
-  - Target: post-genesis
-  - Owner: the Tor cover posture — [`TOR_COVER_POSTURE.md`](design/TOR_COVER_POSTURE.md) (TRC)
 
 - **A channel onion published by the daemon.** DEFERRED (rule 23, Rick 2026-12-10): `shekyld`'s managed Tor publishes an onion for P2P alone, and its channel listener has none. An operator who wants the channel over Tor forwards an onion from their own Tor to the listener and gives wallets `daemon-socks`, the documented path, which stays supported. Named blocker: no demand for it; it reopens only on a real user's request. Zero code exists.
   - Target: post-genesis

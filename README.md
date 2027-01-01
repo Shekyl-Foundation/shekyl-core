@@ -84,7 +84,7 @@ Shekyl is a private, secure, decentralised digital currency designed for durable
 
 **Security:** Using the power of a distributed peer-to-peer consensus network, every transaction on the network is cryptographically secured. Individual wallets have a 25-word mnemonic seed that is only displayed once and can be written down to backup the wallet. Wallet files should be encrypted with a strong passphrase to ensure they are useless if ever stolen.
 
-**Untraceability:** By leveraging ring-signature-family privacy techniques, Shekyl aims to make transaction graph analysis materially harder for adversaries.
+**Untraceability:** Each spend proves, with a full-chain membership proof (FCMP++), that it spends one of all the outputs on the chain, without saying which, so Shekyl aims to make transaction graph analysis materially harder for adversaries.
 
 **Decentralization:** The utility of Shekyl depends on its decentralised peer-to-peer consensus network. Anyone should be able to run Shekyl software, validate chain integrity, and participate using broadly accessible hardware.
 

@@ -75,7 +75,7 @@ as the owning doc states it, not as remembered.
 | 6 | **SP-T3 Tor guard-sharing** | [`SP_T3_SKELETON_MEASUREMENT.md`](SP_T3_SKELETON_MEASUREMENT.md) §21.1; the `SPIKE-F-1` and `SPIKE-F-12` rows of its §2 substrate table | SPIKE-F-1 **REFUTED AS STATED**; SPIKE-F-12 **CONFIRMS ACCEPTED RESIDUAL** — guard set is per-process/datadir | One tor process ⇒ one entry-guard set ⇒ a single guard sees every stem successor. Bounds any transport row that would claim Tor restores D++ independence |
 | 7 | **P-transport / SP-T serving-loop arc** | `rust/shekyl-p-transport/src/lib.rs:134`; index rows `SP-T0…SP-T5`, `2d-2 P-isolated transport`, `BroadcastSubmitter / BroadcastPosture (SP-T4a)` | `derive_socks_user` **still at :134**, unmoved; lane **partially built** — `PTorClient` is wired in production (`engine/prpc.rs` holds one and calls `blocking_post`), and the gap is a posture selection, not dead code: no production caller selects `BroadcastPosture::OwnRemote` | The partial answer PW-22 rests on; §7 task 3 resolved against it — see §5.3 |
 | 8 | **E′ transport (MS-5)** | [`V3_1_MULTISIG_RUST_ENGINE.md`](V3_1_MULTISIG_RUST_ENGINE.md) §0.5 `:310-357`, `:989-1060`; index row `MS-1…MS-8` | Round 1 **CLOSED**; MS-5 **S1 LANDED** | **Surfaced under PW-22 but out of scope here.** Every "transport blob" hit is a multisig file envelope or a consensus blob, not a p2p transport. Recorded as PWC-X2 so the next reader does not re-run the search |
-| 9 | **Carrier / cover-traffic** | [`COVER_TRAFFIC_RESTORATION.md`](COVER_TRAFFIC_RESTORATION.md) §3.1a `:922-1028`; the index's `COVER_TRAFFIC_RESTORATION.md` build-status row | steps 1-4 landed; **step 5 BLOCKED** on a daemon/p2p cutover; #580 index stamp still says "not on `dev`" | The stamp is stale — #580 merged as `63d543103`. Recorded as PWC-X3 |
+| 9 | **Carrier / cover-traffic** | [`COVER_TRAFFIC_RESTORATION.md`](../completed/COVER_TRAFFIC_RESTORATION.md) §3.1a `:922-1028`; the index's `COVER_TRAFFIC_RESTORATION.md` build-status row | steps 1-4 landed; **step 5 BLOCKED** on a daemon/p2p cutover; #580 index stamp still says "not on `dev`" | The stamp is stale — #580 merged as `63d543103`. Recorded as PWC-X3 |
 | 10 | **Levin Rust migration (LV-)** | index row `LV-1…LV-N`; [`LV2_PORTABLE_STORAGE.md`](LV2_PORTABLE_STORAGE.md) `:153`; FOLLOWUPS `:680-681` | LV-1 landed; compression + white-noise emit **production-live**; read side and plain builders **inert until LV-3** | Defines which half of the dual stack is authoritative per row (§2.2) |
 
 **Two locate-level defects found during the sweep**, both inside
@@ -227,7 +227,7 @@ grounding absence on the entry points rather than on a headline number.
 - **`levin_notify.cpp` is OUT, as a recorded exclusion, not a gap.** Its
   emit-side policy was deleted to Rust in #515 and its enqueue path is
   `NoiseQueues::enqueue`; #580 then reworked what remains. The cover/carrier
-  cadence is owned by [`COVER_TRAFFIC_RESTORATION.md`](COVER_TRAFFIC_RESTORATION.md)
+  cadence is owned by [`COVER_TRAFFIC_RESTORATION.md`](../completed/COVER_TRAFFIC_RESTORATION.md)
   and `shekyl-relay-privacy`, and a second enumeration here would be a
   duplicate that drifts. **What this census does own** is the wire-visible
   consequence: the `_` padding field and `dandelionpp_fluff` on 2002

@@ -1086,11 +1086,28 @@ Whole-tx weights (FCMP++/Bp+/KEM dominate) are closer to ~2.4× solo for
 > **Status: Experimental.** There are known metadata leak vectors. See
 > [ANONYMITY_NETWORKS.md](ANONYMITY_NETWORKS.md) for the full threat matrix.
 
-> **Tor hides your IP address from peers, not when you send.** Someone
-> watching your connection to the Tor network can tell when your node sends
-> its own transaction. Running a Tor relay does not change that
-> ([TOR_RELAY.md](TOR_RELAY.md)). Cover traffic is being redesigned
-> ([design/TOR_COVER_POSTURE.md](design/TOR_COVER_POSTURE.md)).
+### What someone watching your connection can see
+
+What someone watching your connection cannot see: what your node sends, how
+much you paid, or who you paid.
+
+What they can see: that you run Shekyl, which connections your node has, and
+how busy each one is.
+
+What they may be able to guess: when you sent a transaction. Your node sends
+it over Tor first, so its peers do not learn your address from it, but the
+burst can show on your Tor connection. In our two-day test a simple watcher
+picked out only a few sends in 100 most of the time, and at most 30 in 100 on
+one node under heavy load. A better watcher could do better. Keeping your node
+running helps, because it also passes along other people's transactions.
+
+With Tor off, that guess is easier, and your peers can see your address.
+
+If your wallet uses a node somewhere else, someone watching that link can see
+when you send, but not what.
+
+Running a Tor relay does not change any of this
+([TOR_RELAY.md](TOR_RELAY.md)).
 
 Shekyl can broadcast transactions over Tor so that peers do not learn
 your IP address from your transactions. I2P is not a network this

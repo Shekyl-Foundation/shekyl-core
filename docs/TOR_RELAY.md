@@ -12,10 +12,11 @@ A measurement of a node using its own relay's Tor found no cover:
 - an observer of those connections picks out the node's own transaction
   sends.
 
-No Tor configuration hides when a node sends today. That was measured
+No Tor configuration hides when a node sends. That was measured
 with a relay; without one, a client's guard connections carry only its own
-traffic, so the same holds. The protocol's cover traffic is being
-redesigned. Run a relay
+traffic, so the same holds. What a watcher can and cannot see is stated in
+[`USER_GUIDE.md`](USER_GUIDE.md), "What someone watching your connection can
+see". Run a relay
 to contribute to the Tor network (see Reciprocity), not to protect the
 node.
 
@@ -110,5 +111,5 @@ quota.
   [`design/TOR_COVER_POSTURE.md`](design/TOR_COVER_POSTURE.md)
 - Tor / I2P P2P usage: [`ANONYMITY_NETWORKS.md`](ANONYMITY_NETWORKS.md),
   [`USER_GUIDE.md`](USER_GUIDE.md) § Anonymity Networks
-- The protocol carrier:
-  [`design/COVER_TRAFFIC_RESTORATION.md`](design/COVER_TRAFFIC_RESTORATION.md)
+- The protocol carrier, deleted 2026-12-31:
+  [`design/COVER_TRAFFIC_RESTORATION.md`](completed/COVER_TRAFFIC_RESTORATION.md)
