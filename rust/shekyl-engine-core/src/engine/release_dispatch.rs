@@ -89,7 +89,10 @@
 //!
 //! [`submit_bound`]: BroadcastSubmitter::submit_bound
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
+
+use kameo::actor::ActorRef;
 
 use shekyl_curve_tree::{AssembleInput, ClientError};
 use shekyl_engine_file::WalletFile;
@@ -99,14 +102,14 @@ use shekyl_engine_state::pending_post_block::{
 
 use super::pscan::offer::{settle_answer, FIRST_OFFER};
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
-use shekyl_types::BlockHeight;
+use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot};
 use tokio::sync::RwLock;
 
 use super::backing_set::{BackingSet, PersonaPairError};
 use super::bond_assembly::{BondAssemblyError, FundingInputContext, SpentRecordsDurablyPruned};
-use super::bond_orchestrator::anchored_reference_block;
+use super::bond_orchestrator::{anchored_reference_block, reference_block_at};
 use super::bond_watch::RegistrationRefusal;
-use super::curve_tree_actor::CurveTreeHandleError;
+use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::daemon::synced_chain_facts::{ChainAnchor, TimelineBreak};
 use super::emission_source::{fetch_claim_source_for, ClaimSourceFor, EmissionSourceError};
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
@@ -119,7 +122,8 @@ use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
 use super::signer::EngineSignerKind;
 use super::signing_assembly::{membership_path_from, tree_context_from};
 use super::stake_engine::{
-    AssembleRelease, AssembledReleasePost, ReleaseNotReady, ReleaseRecordState, StakeEngineError,
+    collapse_send_error, AssembleRelease, AssembledReleasePost, ReleaseNotReady,
+    ReleaseOutputsHash, ReleaseRecordState, StakeEngine, StakeEngineError,
 };
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::{BroadcastSubmitError, BroadcastSubmitter, SubmitSuccess};
@@ -520,174 +524,25 @@ where
             return Err(ReleaseRequestError::BondPostPending);
         }
 
-        // The record facts, as ONE read view bound to the persona they were
-        // requested for (the binding fetch — never the bare form, which
-        // returns facts with no record of whose they are). `None` means the
-        // daemon holds no bond record: nothing to exit, its own condition.
-        // `R-B` before the record is read as truth. An exit is a post, and a
-        // readiness verdict computed on a resyncing daemon's record is a
-        // claim about the chain ("you may exit now") the wallet cannot
-        // vouch for — `ReleaseRecordState::from_claim_source` reads the
-        // cooldown and the slash watermark straight out of it. Refusing here
-        // rather than at the dispatch stamp below keeps the verdict and the
-        // post on the same footing; the stamp is gated too, by
-        // `daemon_claimed_tip`.
-        //
-        // The three failure states are kept apart rather than collapsed to a
-        // boolean. "Still catching up" is routine and retryable; "answered
-        // garbage" is a contract fault; "unreachable" is the network. The
-        // public surface already distinguishes the last from the first
-        // ([`Self::DaemonUnreachable`]), and reporting a dead transport as
-        // `Resyncing` tells an operator to wait for something that will
-        // never happen (rule 82).
-        //
-        // `actionable` also refuses a record that came back BELOW the
-        // witness read before it: a rolled-back source would otherwise read
-        // as a pre-bond response and surface as `NoBondRecord` — "you have
-        // nothing staked" — which is the most damaging possible wording for
-        // a wallet that does.
-        let fetched = fetch_claim_source_for(release_rpc, p_canonical_id).await?;
-        let at = admit_exit_record(&fetched)?;
-        // When this persona stopped answering reads, from the saved stop: the
-        // one operand of the exit's readiness that is the wallet's and not
-        // the daemon's. `None` for a persona that is not stopped, or whose
-        // tip the release leg has not read yet; readiness refuses on it.
-        let served_until = ledger
-            .serving_ends()
-            .await?
-            .get(&p_slot.index())
-            .copied()
-            .flatten();
-        // The wallet's own facts of the join, from its scan and the hash
-        // the open derived (`STAKING_SERVICE.md` STS-F26). A slot with a
-        // bundle always has the derived hash. Its absence is named before
-        // the record's readiness: no block lifts an open fault, so a
-        // cooling bond is not waited out for a release the open cannot build.
-        let registration = ledger.exit_registration(p_slot.index()).await?;
-        registration_refusal(registration.require_derived())?;
-        let record = ReleaseRecordState::from_claim_source(&fetched, served_until, claims)
-            .ok_or(ReleaseRequestError::NoBondRecord)?;
-
-        // Readiness BEFORE any curve-tree work, in consensus's own order,
-        // so a zero-balance record refuses as `NothingToRelease` here rather
-        // than as a funding shortfall three stages later. The hash the
-        // release pays is the custody keys', asked of the stake engine
-        // ([`StakeEngineHandle::release_outputs_hash`](super::stake_engine::StakeEngineHandle::release_outputs_hash)).
-        // The watch's hash is not a stand-in for it. The sighting check
-        // sits between that comparison and the last-passes wait: a zero
-        // bond and a cooldown keep the names consensus gives them, and the
-        // scan's refusal is still named before the wallet's own two waits.
-        // Assembly runs `terms_hold`, `pays_registered`, `passes_recorded`
-        // and `claims_counted` again, through `ensure_exit_ready`, over the
-        // same custody hash.
-        record_refusal(record.terms_hold(), at)?;
-        let pays = stake.release_outputs_hash(p_slot).await?;
-        record_refusal(record.pays_registered(pays), at)?;
-        registration_refusal(registration.sighting_matches())?;
-        record_refusal(record.passes_recorded(), at)?;
-        record_refusal(record.claims_counted(), at)?;
-
-        // Anchor, the persona's pair, then membership paths (the WI-2 shape).
-        let chain_tip = chain_tip.ok_or_else(|| {
-            StakeEngineError::from(BondAssemblyError::ReferenceResyncing {
-                detail: "wallet has not scanned any block yet",
-            })
-        })?;
-        let (reference, tree_depth) =
-            anchored_reference_block(&curve_tree, Some(chain_tip), block_hash_at)
-                .await
-                .map_err(StakeEngineError::from)?;
-        let reference_height = reference.height;
-
-        // The coins the exit spends: the pair, by the one designation the
-        // claim uses. The count is judged over every coin of the persona's
-        // own, so a wallet that holds one or three refuses by name before
-        // anything is proved.
-        let pair = BackingSet::of_persona(
-            funding_records,
+        let (assembled, reference_height) = build_release(
+            release_rpc,
+            ReleaseBuild {
+                stake: &stake.actor,
+                tree: &curve_tree,
+                ledger: &ledger,
+                funding_records,
+                taken: reserved,
+                fee_estimates,
+                pruning_landed,
+                chain_tip,
+                reorg_depth,
+            },
             p_slot,
-            shekyl_engine_state::SpendHorizon::anchored(chain_tip, reference_height, reorg_depth),
+            p_canonical_id,
+            claims.read_in(),
+            ReleaseAnchor::Chosen(block_hash_at),
         )
-        .designate_pair(pruning_landed, reserved)?
-        .into_records();
-
-        // The exit's fee is the `P`-lane fee on its own weight: the
-        // extra-input model over its `Release` vin and its two spends. The
-        // actor refuses a built weight that is not that prediction.
-        let layers = shekyl_tx_weight::SpendLayers::new(tree_depth)
-            .ok_or_else(|| {
-                StakeEngineError::from(BondAssemblyError::build(
-                    "reference tree depth",
-                    "the reference tree has nothing to spend",
-                ))
-            })?
-            .as_proof();
-        let exit = PLaneShape::new(
-            PLaneLeg::exit(record.bonded_total_atomic()),
-            InputCount::clamped(pair.len()),
-            layers,
-        )
-        .price(fee_estimates)?;
-
-        let assemble_inputs: Vec<AssembleInput> = pair
-            .iter()
-            .map(crate::engine::ownership::p_assemble_input)
-            .collect();
-        let paths = curve_tree
-            .assemble_tx(reference, assemble_inputs)
-            .await
-            .map_err(|e| match e {
-                // The two retryable path-assembly refusals, kept typed across
-                // the boundary (same as the bond path).
-                CurveTreeHandleError::Client(ClientError::OutputNotDrained { gindex, .. }) => {
-                    BondAssemblyError::OutputNotYetDrained {
-                        gindex: gindex.to_raw(),
-                    }
-                }
-                CurveTreeHandleError::Client(ClientError::OutputNotRegistered {
-                    gindex, ..
-                }) => BondAssemblyError::OutputNotYetRegistered {
-                    gindex: gindex.to_raw(),
-                },
-                other => BondAssemblyError::build("assemble_tx", format!("{other:?}")),
-            })
-            .map_err(StakeEngineError::from)?;
-        // One path per input asked for, in that order, all to one tree: the
-        // batch's own properties (R-26), so the records zip with its paths.
-        // The operands copy each path; the batch stays for
-        // [`super::signing_assembly::map_path_fault`] if the sign fails.
-        let tree_ctx = tree_context_from(&paths.tree());
-        let mut path_of = paths.paths().map(|(_, path)| membership_path_from(path));
-        let funding = pair.map(|record| FundingInputContext {
-            record,
-            path: path_of
-                .next()
-                .expect("the batch answers one path per input"),
-        });
-
-        // Assemble inside the actor — the reply comes back unbroadcast; the
-        // handler checks the slot is held, re-proves the record↔slot persona
-        // binding, re-runs the
-        // readiness predicates, and refuses a weight that is not the
-        // prediction, before anything is returned.
-        let assembled = stake
-            .assemble_release(AssembleRelease {
-                p_slot,
-                record,
-                funding,
-                tree_ctx,
-                exit,
-            })
-            .await
-            .map_err(|e| {
-                let sign_fault = e.sign_fault();
-                super::signing_assembly::map_path_fault(e, sign_fault, &paths, |fault| {
-                    StakeEngineError::from(BondAssemblyError::build(
-                        "membership self-check",
-                        format!("{:?}", CurveTreeHandleError::Client(fault)),
-                    ))
-                })
-            })?;
+        .await?;
 
         // Persist-before-dispatch (module docs; pin P-2's sibling): seal the
         // exit record — bytes and funding reservation — and its Dispatched
@@ -816,6 +671,249 @@ where
             submit,
         })
     }
+}
+
+/// Where a release's reference block comes from.
+pub(crate) enum ReleaseAnchor<F> {
+    /// Chosen at the wallet's synced tip, the hash from the caller's ledger.
+    Chosen(F),
+    /// Handed by the stake lifecycle's owner (`D4`): the height and hash.
+    Given(BlockHeight, shekyl_curve_tree::BlockHash),
+}
+
+/// What a release is built from, apart from its persona.
+pub(crate) struct ReleaseBuild<'a, L> {
+    /// The stake actor: the custody keys' hash, and the assembly.
+    pub(crate) stake: &'a ActorRef<StakeEngine>,
+    /// The curve tree: the reference and the membership paths.
+    pub(crate) tree: &'a CurveTreeHandle,
+    /// The wallet's ledger: the saved stop and the join's registration.
+    pub(crate) ledger: &'a L,
+    /// The persona scan's sealed funding records.
+    pub(crate) funding_records: &'a [PFundingOutputRecord],
+    /// Coins the release may not spend: reserved by another record.
+    pub(crate) taken: &'a BTreeSet<GlobalOutputIndex>,
+    /// The fee snapshot the exit is priced at.
+    pub(crate) fee_estimates: ValidatedFeeEstimates,
+    /// The SP-R0 witness every funding-output spender takes.
+    pub(crate) pruning_landed: &'a SpentRecordsDurablyPruned,
+    /// The wallet's synced tip; `None` before the first block.
+    pub(crate) chain_tip: Option<BlockHeight>,
+    /// The session's reorg depth.
+    pub(crate) reorg_depth: shekyl_types::BlockCount,
+}
+
+/// Read the persona's bond record, judge the exit's readiness, designate
+/// the pair and have the actor build the `Release`, unbroadcast: the build
+/// of [`Engine::submit_release`], and the release round of the stake
+/// lifecycle's owner, which is handed its reference. Returns the assembled
+/// exit and the reference height its paths were proved against.
+/// `claims_read_in` is the settlement epoch the persona's claims were last
+/// read in (claims first, `MARKET_STAKE_ENTRY.md` SL-D13).
+pub(crate) async fn build_release<T, L, F>(
+    release_rpc: &T,
+    parts: ReleaseBuild<'_, L>,
+    p_slot: PSlot,
+    p_canonical_id: PCanonicalId,
+    claims_read_in: u64,
+    anchor: ReleaseAnchor<F>,
+) -> Result<(AssembledReleasePost, BlockHeight), ReleaseRequestError>
+where
+    T: WalletChainReader,
+    L: LedgerEngine,
+    F: FnOnce(BlockHeight) -> Option<shekyl_curve_tree::BlockHash>,
+{
+    let ReleaseBuild {
+        stake,
+        tree: curve_tree,
+        ledger,
+        funding_records,
+        taken: reserved,
+        fee_estimates,
+        pruning_landed,
+        chain_tip,
+        reorg_depth,
+    } = parts;
+    // The record facts, as ONE read view bound to the persona they were
+    // requested for (the binding fetch — never the bare form, which
+    // returns facts with no record of whose they are). `None` means the
+    // daemon holds no bond record: nothing to exit, its own condition.
+    // `R-B` before the record is read as truth. An exit is a post, and a
+    // readiness verdict computed on a resyncing daemon's record is a
+    // claim about the chain ("you may exit now") the wallet cannot
+    // vouch for — `ReleaseRecordState::from_claim_source` reads the
+    // cooldown and the slash watermark straight out of it. Refusing here
+    // rather than at the dispatch stamp below keeps the verdict and the
+    // post on the same footing; the stamp is gated too, by
+    // `daemon_claimed_tip`.
+    //
+    // The three failure states are kept apart rather than collapsed to a
+    // boolean. "Still catching up" is routine and retryable; "answered
+    // garbage" is a contract fault; "unreachable" is the network. The
+    // public surface already distinguishes the last from the first
+    // ([`Self::DaemonUnreachable`]), and reporting a dead transport as
+    // `Resyncing` tells an operator to wait for something that will
+    // never happen (rule 82).
+    //
+    // `actionable` also refuses a record that came back BELOW the
+    // witness read before it: a rolled-back source would otherwise read
+    // as a pre-bond response and surface as `NoBondRecord` — "you have
+    // nothing staked" — which is the most damaging possible wording for
+    // a wallet that does.
+    let fetched = fetch_claim_source_for(release_rpc, p_canonical_id).await?;
+    let at = admit_exit_record(&fetched)?;
+    // When this persona stopped answering reads, from the saved stop: the
+    // one operand of the exit's readiness that is the wallet's and not
+    // the daemon's. `None` for a persona that is not stopped, or whose
+    // tip the release leg has not read yet; readiness refuses on it.
+    let served_until = ledger
+        .serving_ends()
+        .await?
+        .get(&p_slot.index())
+        .copied()
+        .flatten();
+    // The wallet's own facts of the join, from its scan and the hash
+    // the open derived (`STAKING_SERVICE.md` STS-F26). A slot with a
+    // bundle always has the derived hash. Its absence is named before
+    // the record's readiness: no block lifts an open fault, so a
+    // cooling bond is not waited out for a release the open cannot build.
+    let registration = ledger.exit_registration(p_slot.index()).await?;
+    registration_refusal(registration.require_derived())?;
+    let record = ReleaseRecordState::from_claim_source(&fetched, served_until, claims_read_in)
+        .ok_or(ReleaseRequestError::NoBondRecord)?;
+
+    // Readiness BEFORE any curve-tree work, in consensus's own order,
+    // so a zero-balance record refuses as `NothingToRelease` here rather
+    // than as a funding shortfall three stages later. The hash the
+    // release pays is the custody keys', asked of the stake engine
+    // ([`StakeEngineHandle::release_outputs_hash`](super::stake_engine::StakeEngineHandle::release_outputs_hash)).
+    // The watch's hash is not a stand-in for it. The sighting check
+    // sits between that comparison and the last-passes wait: a zero
+    // bond and a cooldown keep the names consensus gives them, and the
+    // scan's refusal is still named before the wallet's own two waits.
+    // Assembly runs `terms_hold`, `pays_registered`, `passes_recorded`
+    // and `claims_counted` again, through `ensure_exit_ready`, over the
+    // same custody hash.
+    record_refusal(record.terms_hold(), at)?;
+    let pays = stake
+        .ask(ReleaseOutputsHash { p_slot })
+        .await
+        .map_err(collapse_send_error)?;
+    record_refusal(record.pays_registered(pays), at)?;
+    registration_refusal(registration.sighting_matches())?;
+    record_refusal(record.passes_recorded(), at)?;
+    record_refusal(record.claims_counted(), at)?;
+
+    // Anchor, the persona's pair, then membership paths (the WI-2 shape).
+    let chain_tip = chain_tip.ok_or_else(|| {
+        StakeEngineError::from(BondAssemblyError::ReferenceResyncing {
+            detail: "wallet has not scanned any block yet",
+        })
+    })?;
+    let (reference, tree_depth) = match anchor {
+        ReleaseAnchor::Chosen(block_hash_at) => {
+            anchored_reference_block(curve_tree, Some(chain_tip), block_hash_at).await
+        }
+        // The reference the owner handed: its hash is the one the exit is
+        // anchored to, whatever the ledger reads now.
+        ReleaseAnchor::Given(height, hash) => {
+            reference_block_at(curve_tree, height, move |h| (h == height).then_some(hash)).await
+        }
+    }
+    .map_err(StakeEngineError::from)?;
+    let reference_height = reference.height;
+
+    // The coins the exit spends: the pair, by the one designation the
+    // claim uses. The count is judged over every coin of the persona's
+    // own, so a wallet that holds one or three refuses by name before
+    // anything is proved.
+    let pair = BackingSet::of_persona(
+        funding_records,
+        p_slot,
+        shekyl_engine_state::SpendHorizon::anchored(chain_tip, reference_height, reorg_depth),
+    )
+    .designate_pair(pruning_landed, reserved)?
+    .into_records();
+
+    // The exit's fee is the `P`-lane fee on its own weight: the
+    // extra-input model over its `Release` vin and its two spends. The
+    // actor refuses a built weight that is not that prediction.
+    let layers = shekyl_tx_weight::SpendLayers::new(tree_depth)
+        .ok_or_else(|| {
+            StakeEngineError::from(BondAssemblyError::build(
+                "reference tree depth",
+                "the reference tree has nothing to spend",
+            ))
+        })?
+        .as_proof();
+    let exit = PLaneShape::new(
+        PLaneLeg::exit(record.bonded_total_atomic()),
+        InputCount::clamped(pair.len()),
+        layers,
+    )
+    .price(fee_estimates)?;
+
+    let assemble_inputs: Vec<AssembleInput> = pair
+        .iter()
+        .map(crate::engine::ownership::p_assemble_input)
+        .collect();
+    let paths = curve_tree
+        .assemble_tx(reference, assemble_inputs)
+        .await
+        .map_err(|e| match e {
+            // The two retryable path-assembly refusals, kept typed across
+            // the boundary (same as the bond path).
+            CurveTreeHandleError::Client(ClientError::OutputNotDrained { gindex, .. }) => {
+                BondAssemblyError::OutputNotYetDrained {
+                    gindex: gindex.to_raw(),
+                }
+            }
+            CurveTreeHandleError::Client(ClientError::OutputNotRegistered { gindex, .. }) => {
+                BondAssemblyError::OutputNotYetRegistered {
+                    gindex: gindex.to_raw(),
+                }
+            }
+            other => BondAssemblyError::build("assemble_tx", format!("{other:?}")),
+        })
+        .map_err(StakeEngineError::from)?;
+    // One path per input asked for, in that order, all to one tree: the
+    // batch's own properties (R-26), so the records zip with its paths.
+    // The operands copy each path; the batch stays for
+    // [`super::signing_assembly::map_path_fault`] if the sign fails.
+    let tree_ctx = tree_context_from(&paths.tree());
+    let mut path_of = paths.paths().map(|(_, path)| membership_path_from(path));
+    let funding = pair.map(|record| FundingInputContext {
+        record,
+        path: path_of
+            .next()
+            .expect("the batch answers one path per input"),
+    });
+
+    // Assemble inside the actor — the reply comes back unbroadcast; the
+    // handler checks the slot is held, re-proves the record↔slot persona
+    // binding, re-runs the
+    // readiness predicates, and refuses a weight that is not the
+    // prediction, before anything is returned.
+    let assembled = stake
+        .ask(AssembleRelease {
+            p_slot,
+            record,
+            funding,
+            tree_ctx,
+            exit,
+        })
+        .await
+        .map_err(collapse_send_error)
+        .map_err(|e| {
+            let sign_fault = e.sign_fault();
+            super::signing_assembly::map_path_fault(e, sign_fault, &paths, |fault| {
+                StakeEngineError::from(BondAssemblyError::build(
+                    "membership self-check",
+                    format!("{:?}", CurveTreeHandleError::Client(fault)),
+                ))
+            })
+        })?;
+    Ok((assembled, reference_height))
 }
 
 /// Whether the record admits a full exit, with consensus's own predicates in

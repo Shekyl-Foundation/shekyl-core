@@ -43,7 +43,6 @@ use shekyl_types::{BlockHeight, ExitOutputsHash, PCanonicalId};
 
 use crate::engine::bond_assembly::{BondAssemblyError, FundingInputContext, PBoundBytes};
 use crate::engine::emission_source::{ClaimSourceFor, ServeAnchor};
-use crate::engine::pending_post_gate::NoClaimOwed;
 
 use super::actor::{persona_canonical_id, StakeEngine};
 use super::bond_post_assemble::{
@@ -106,7 +105,7 @@ pub(crate) struct ReleaseRecordState {
     /// waits `L + W₂` blocks past it ([`last_passes_recorded`]).
     served_until: Option<BlockHeight>,
     /// The settlement epoch of the chain state the epoch-claim leg read when
-    /// it found no claim owed ([`NoClaimOwed::read_in`]). The other fact
+    /// it found no claim owed ([`NoClaimOwed::read_in`](crate::engine::pending_post_gate::NoClaimOwed::read_in)). The other fact
     /// that is not the daemon's: the exit waits until it is at least
     /// `current_settlement_epoch`.
     claims_read_in: u64,
@@ -139,13 +138,16 @@ impl ReleaseRecordState {
     /// saying when the persona stopped: a staking service that posts a
     /// persona's `Release` passes its own record of the same fact.
     ///
-    /// `claims` is the claims-first evidence for the persona, required for
-    /// the same reason: an exit spends the coins a claim would, so no
-    /// readiness is built without saying when its claims were last read.
+    /// `claims_read_in` is the claims-first evidence for the persona, the
+    /// settlement epoch its claims were last read in
+    /// ([`NoClaimOwed::read_in`](crate::engine::pending_post_gate::NoClaimOwed::read_in), or the stake lifecycle's own reading,
+    /// `C8`), required for the same reason: an exit spends the coins a claim
+    /// would, so no readiness is built without saying when its claims were
+    /// last read.
     pub(crate) fn from_claim_source(
         fetched: &ClaimSourceFor,
         served_until: Option<BlockHeight>,
-        claims: NoClaimOwed,
+        claims_read_in: u64,
     ) -> Option<Self> {
         let source = fetched.source();
         let bond = source.bond.as_ref()?;
@@ -158,7 +160,7 @@ impl ReleaseRecordState {
             read_at: source.anchor().height,
             served_until,
             registered_exit_outputs: bond.exit_outputs,
-            claims_read_in: claims.read_in(),
+            claims_read_in,
         })
     }
 

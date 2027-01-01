@@ -18,6 +18,7 @@
 //! - [`fates`]: the fates of plans' funding sends (`D3`);
 //! - [`ledger`]: the ledger owner's answer to a park (`D1`, `D2`);
 //! - [`post`]: a post's round, at its due or re-signed (`P3`, `P6`);
+//! - [`release`]: a release round (`C9`, `R1`);
 //! - [`submit`]: a saved record's submit, and the node's answer (`N1` to
 //!   `N5`).
 
@@ -33,6 +34,7 @@ pub(crate) mod fates;
 pub(crate) mod ledger;
 pub(crate) mod post;
 pub(crate) mod reference;
+pub(crate) mod release;
 pub(crate) mod submit;
 
 use std::collections::BTreeMap;
@@ -92,6 +94,19 @@ pub(crate) trait OwnerWorld: Send + Sync + 'static {
         slot: PSlot,
         persona: PCanonicalId,
         coins: DrainCoins,
+        reserved: Vec<GlobalOutputIndex>,
+        reference: ReferenceBlock,
+    ) -> Boxed<'_, ProofResult>;
+
+    /// The release round of the stopped persona at `slot`, whose claims
+    /// were read in `claims_read_in`, over `reserved`, at `reference`
+    /// (`C9`, `R1`). `stake` builds and signs the exit.
+    fn release_round(
+        &self,
+        stake: ActorRef<StakeEngine>,
+        slot: PSlot,
+        persona: PCanonicalId,
+        claims_read_in: u64,
         reserved: Vec<GlobalOutputIndex>,
         reference: ReferenceBlock,
     ) -> Boxed<'_, ProofResult>;

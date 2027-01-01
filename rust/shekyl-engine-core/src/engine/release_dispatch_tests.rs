@@ -247,7 +247,8 @@ fn a_record_slashed_to_zero_is_the_personas_exit() {
             super::NoClaimOwed::for_test(
                 shekyl_types::PSlot::from_raw(0),
                 fetched.source().current_settled_epoch,
-            ),
+            )
+            .read_in(),
         )
         .expect("a bond record")
     };

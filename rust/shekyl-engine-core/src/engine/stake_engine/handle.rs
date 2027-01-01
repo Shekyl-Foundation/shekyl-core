@@ -40,7 +40,6 @@ use super::persona::{
 };
 #[cfg(test)]
 use super::persona::{NoteBondRecorded, PersonaPaymentDestination, PlanBondPost};
-use super::release::{AssembleRelease, AssembledReleasePost, ReleaseOutputsHash};
 use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
 use super::types::*;
 use crate::engine::bond_orchestrator::StakeError;
@@ -372,46 +371,6 @@ impl StakeEngineHandle {
     ) -> Result<(), StakeEngineError> {
         self.actor
             .ask(NoteBondRecorded { p_slot })
-            .await
-            .map_err(collapse_send_error)
-    }
-
-    /// Ask the actor to assemble the full `Release` exit transaction
-    /// ([`AssembleRelease`]) — the persona-bound wire bytes, not the vin. It
-    /// returned a bare `ReleaseVin` before slice 2b; callers get
-    /// [`AssembledReleasePost`] now.
-    ///
-    /// **`pub(crate)`; user-reachable through the exit lane as of PR-C.**
-    /// The reachability gate's history: slice 3's engine walk, PR-B's
-    /// dispatch seam ([`Engine::submit_release`]) and its daemon walk each
-    /// landed without making anything user-callable; PR-C's
-    /// `StakeFacade::unstake` (wallet-RPC + CLI) is what lifted the last
-    /// two conditions (no RPC method, no CLI verb). The path's protections
-    /// now live on the path itself — the readiness refusal, engine-side
-    /// persona resolution, CLI confirmation, funds-safe seal semantics
-    /// (`unstake_facade` module docs).
-    /// This is also the seam an actor-level test uses to prove the handler's
-    /// persona-binding refusal is reachable, which a unit test on
-    /// `ReleaseRecordState` cannot do.
-    ///
-    /// [`Engine::submit_release`]: crate::engine::Engine::submit_release
-    pub(crate) async fn assemble_release(
-        &self,
-        msg: AssembleRelease,
-    ) -> Result<AssembledReleasePost, StakeEngineError> {
-        self.actor.ask(msg).await.map_err(collapse_send_error)
-    }
-
-    /// The hash of the outputs the persona at `p_slot` pays on a release:
-    /// its custody keys ([`super::release::release_pays`]). Public. The
-    /// dispatch compares it with the bond record. An unheld slot is
-    /// [`StakeEngineError::LookaheadExhausted`].
-    pub(crate) async fn release_outputs_hash(
-        &self,
-        p_slot: PSlot,
-    ) -> Result<shekyl_types::ExitOutputsHash, StakeEngineError> {
-        self.actor
-            .ask(ReleaseOutputsHash { p_slot })
             .await
             .map_err(collapse_send_error)
     }

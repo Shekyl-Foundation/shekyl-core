@@ -26,6 +26,7 @@ use tokio::sync::RwLock;
 use super::super::drain_assembly::DrainDestination;
 use super::super::drain_orchestrator::DrainCoins;
 use super::super::error::IoError;
+use super::super::fee_policy::ValidatedFeeEstimates;
 use super::super::fee_snapshot::map_daemon_engine_fee_error;
 use super::super::ledger_owner::LedgerStopped;
 use super::super::p_lane_fee::p_lane_estimates;
@@ -47,6 +48,7 @@ use super::fates::funding_fates;
 use super::ledger::ledger_ask;
 use super::post::{run_post_round, PostRoundParts, PostSubject};
 use super::reference::{round_reference, NoReference, ReferenceRule};
+use super::release::{run_release_round, ReleaseRoundParts, ReleaseSubject};
 use super::submit::submit_saved;
 use super::OwnerWorld;
 
@@ -222,6 +224,66 @@ where
                 reserved: &reserved,
             };
             run_drain_round(parts, subject, reference).await
+        })
+    }
+
+    fn release_round(
+        &self,
+        stake: ActorRef<StakeEngine>,
+        slot: PSlot,
+        persona: PCanonicalId,
+        claims_read_in: u64,
+        reserved: Vec<GlobalOutputIndex>,
+        reference: ReferenceBlock,
+    ) -> Boxed<'_, ProofResult> {
+        Box::pin(async move {
+            let services = &self.services;
+            let waits = |cause: &dyn std::fmt::Display| {
+                tracing::info!(
+                    %cause,
+                    "staking: a stopped stake's release could not be built this tick; retrying"
+                );
+                ProofResult::Failed
+            };
+            let scanned = match load_pscan_state(services.files.clone()).await {
+                Ok(scanned) => scanned,
+                Err(error) => return waits(&error),
+            };
+            // The exit anchors off the wallet's own synced tip, like the
+            // dispatch seam's.
+            let tip = match services.ledger.snapshot().await {
+                Ok(snapshot) => snapshot.synced_height,
+                Err(error) => return waits(&error),
+            };
+            let Some(tip) = tip else {
+                return waits(&"no block is scanned yet");
+            };
+            let rpc = services.daemon.bounded(CLAIM_RPC_TIMEOUT);
+            let estimates = match rpc.get_fee_estimates().await {
+                Ok(estimates) => estimates,
+                Err(error) => return waits(&map_daemon_engine_fee_error(error)),
+            };
+            let estimates = match ValidatedFeeEstimates::try_new(estimates) {
+                Ok(estimates) => estimates,
+                Err(error) => return waits(&error),
+            };
+            let parts = ReleaseRoundParts {
+                rpc: &rpc,
+                stake: &stake,
+                tree: &services.curve_tree,
+                ledger: &services.ledger,
+                funding_records: scanned.as_ref().map_or(&[][..], |s| s.funding_outputs()),
+                estimates,
+                tip,
+                reorg_depth: services.files.file().effective_max_reorg_depth(),
+            };
+            let subject = ReleaseSubject {
+                slot,
+                persona,
+                claims_read_in,
+                reserved: &reserved,
+            };
+            run_release_round(parts, subject, reference).await
         })
     }
 

@@ -1,0 +1,125 @@
+// Copyright (c) 2027, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! A release's round, as the stake lifecycle's owner runs it: the stopped
+//! persona's `Release` (`C9`, `R1`; `STAKE_LIFECYCLE_TABLES.md` §6.3), over
+//! the coins the owner reserved for it, at the reference it handed.
+//!
+//! Claims first is the owner's rule (§6.6): the round is started only once
+//! the persona's claims were read in the release's epoch, and it passes that
+//! reading to the record's readiness. The round reads the bond record,
+//! judges the exit ready, designates the pair and has the stake actor build
+//! the exit ([`build_release`]). It answers the owner unbroadcast: the
+//! owner seals it, and only that save's commit submits it (`SLO-4`).
+
+use std::collections::BTreeSet;
+
+use kameo::actor::ActorRef;
+use shekyl_curve_tree::BlockHash;
+use shekyl_engine_state::pscan_state::PFundingOutputRecord;
+use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot};
+
+use super::super::bond_assembly::SpentRecordsDurablyPruned;
+use super::super::curve_tree_actor::CurveTreeHandle;
+use super::super::fee_policy::ValidatedFeeEstimates;
+use super::super::prpc::WalletChainReader;
+use super::super::release_dispatch::{build_release, ReleaseAnchor, ReleaseBuild};
+use super::super::stake_engine::StakeEngine;
+use super::super::stake_lifecycle::{ProofResult, ReferenceBlock};
+use super::super::traits::LedgerEngine;
+
+/// The parts a release's round reads, held by the owner's world.
+pub(crate) struct ReleaseRoundParts<'a, R, L> {
+    /// The wallet's daemon, bounded for the read.
+    pub(crate) rpc: &'a R,
+    /// The stake actor, which builds and signs the exit.
+    pub(crate) stake: &'a ActorRef<StakeEngine>,
+    /// The curve tree: the reference and the membership paths.
+    pub(crate) tree: &'a CurveTreeHandle,
+    /// The wallet's ledger: the saved stop and the join's registration.
+    pub(crate) ledger: &'a L,
+    /// The persona scan's sealed funding records.
+    pub(crate) funding_records: &'a [PFundingOutputRecord],
+    /// The fee snapshot the exit is priced at.
+    pub(crate) estimates: ValidatedFeeEstimates,
+    /// The wallet's synced tip.
+    pub(crate) tip: BlockHeight,
+    /// The session's reorg depth.
+    pub(crate) reorg_depth: BlockCount,
+}
+
+/// What a release's round releases: the persona, the epoch its claims were
+/// read in, and the coins the owner reserved for the round.
+pub(crate) struct ReleaseSubject<'a> {
+    pub(crate) slot: PSlot,
+    pub(crate) persona: PCanonicalId,
+    pub(crate) claims_read_in: u64,
+    pub(crate) reserved: &'a [GlobalOutputIndex],
+}
+
+/// Run a release's round at `reference`. A refusal is logged and answers
+/// `Failed`: the reservation is released, and a later tick releases again.
+pub(crate) async fn run_release_round<R: WalletChainReader, L: LedgerEngine>(
+    parts: ReleaseRoundParts<'_, R, L>,
+    subject: ReleaseSubject<'_>,
+    reference: ReferenceBlock,
+) -> ProofResult {
+    let ReleaseSubject {
+        slot,
+        persona,
+        claims_read_in,
+        reserved,
+    } = subject;
+    // Every coin outside the round's reservation is taken: the exit spends
+    // only what the owner reserved for it.
+    let taken: BTreeSet<GlobalOutputIndex> = parts
+        .funding_records
+        .iter()
+        .map(|record| record.gindex)
+        .filter(|gindex| !reserved.contains(gindex))
+        .collect();
+    let built = build_release(
+        parts.rpc,
+        ReleaseBuild {
+            stake: parts.stake,
+            tree: parts.tree,
+            ledger: parts.ledger,
+            funding_records: parts.funding_records,
+            taken: &taken,
+            fee_estimates: parts.estimates,
+            pruning_landed: &SpentRecordsDurablyPruned::arm1_watch_pruning_live(),
+            chain_tip: Some(parts.tip),
+            reorg_depth: parts.reorg_depth,
+        },
+        slot,
+        persona,
+        claims_read_in,
+        ReleaseAnchor::<fn(BlockHeight) -> Option<BlockHash>>::Given(
+            reference.height,
+            BlockHash::from_bytes(reference.hash),
+        ),
+    )
+    .await;
+    match built {
+        Ok((assembled, reference_height)) if *assembled.bound_tx.persona() == persona => {
+            ProofResult::Signed {
+                tx_bytes: assembled.bound_tx.bytes().to_vec(),
+                reference_height,
+                spent: assembled.funding_gindexes,
+            }
+        }
+        Ok(_) => {
+            tracing::warn!("staking: a signed release names another persona");
+            ProofResult::Failed
+        }
+        Err(cause) => {
+            tracing::info!(
+                %cause,
+                "staking: a stopped stake's release could not be built this tick; retrying"
+            );
+            ProofResult::Failed
+        }
+    }
+}
