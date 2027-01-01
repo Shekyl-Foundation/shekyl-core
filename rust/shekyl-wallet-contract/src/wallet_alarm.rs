@@ -6,15 +6,17 @@
 //! `wallet_alarm` and `wallet_alarm_acknowledge` (OA-1): the wallet's
 //! alarm board as every reader gets it.
 //!
-//! The wallet RPC serves these over its socket and the GUI calls them on
-//! the wallet it has open, so there is one shape for the board and one
-//! function that builds it.
+//! The wallet RPC serves these over its socket and the GUI calls them in
+//! the process that has the wallet open, so there is one shape for the
+//! board and one function that builds it.
 //!
-//! The board is the engine's, one for the open span
-//! ([`Engine::operator_alarms`](shekyl_engine_core::Engine::operator_alarms)):
-//! every condition the wallet watches for the operator, armed or not, and the
-//! faults whose condition cleared while their damage stands. This module reads
-//! it and projects it; nothing here observes a condition or decides one.
+//! Both functions take the wallet's [`OperatorAlarms`]: the one board for
+//! the open span. Every signer exposes it through
+//! [`Engine::operator_alarms`](shekyl_engine_core::Engine::operator_alarms).
+//! That board holds every condition the wallet watches for the operator,
+//! armed or not, and the faults whose condition cleared while their damage
+//! stands. This module reads it and projects it; nothing here observes a
+//! condition or decides one.
 //!
 //! # Who may read it
 //!
@@ -35,15 +37,14 @@
 //!   since" form, so a reply's timing is the caller's, never the board's.
 //! - Every reply has the same shape: every condition's row, in one fixed
 //!   order, whatever has changed. Only the values differ.
-//! - A read changes nothing. It takes a snapshot under the engine's read
-//!   lock and does not reach a producer, the daemon or Tor, so reading more
-//!   often puts no traffic anywhere a network observer could see.
+//! - A read changes nothing. It copies the board's snapshot and does not
+//!   reach a producer, the daemon or Tor, so reading more often puts no
+//!   traffic anywhere a network observer could see.
 
 use serde::{Deserialize, Serialize};
 use shekyl_engine_core::{
-    AlarmBoard, AlarmCondition, Arming, DegradedCause, DisarmedReason, Engine, HoldCause,
-    IncidentId, InstanceFault, OperatorAlarm, RaisedAlarm, ServeSocketFault, SoloSigner,
-    TransportFault,
+    AlarmBoard, AlarmCondition, Arming, DegradedCause, DisarmedReason, HoldCause, IncidentId,
+    InstanceFault, OperatorAlarm, OperatorAlarms, RaisedAlarm, ServeSocketFault, TransportFault,
 };
 use shekyl_rpc_types::Nullable;
 
@@ -510,24 +511,28 @@ wire_names!(["wallet alarm"] struct WalletAlarmAcknowledgeResult { acknowledged 
 
 wire_keywords!(AlarmConditionView, DisarmedReasonView);
 
-/// `wallet_alarm`: the open wallet's board as it stands.
+/// `wallet_alarm`: the board as it stands.
+///
+/// `alarms` is the wallet's board for this open span
+/// ([`Engine::operator_alarms`](shekyl_engine_core::Engine::operator_alarms)).
 #[must_use]
-pub fn wallet_alarm(engine: &Engine<SoloSigner>) -> WalletAlarmResult {
-    wallet_alarm_result(&engine.operator_alarms().board())
+pub fn wallet_alarm(alarms: &OperatorAlarms) -> WalletAlarmResult {
+    wallet_alarm_result(&alarms.board())
 }
 
 /// `wallet_alarm_acknowledge`: clear the outstanding fault the operator
 /// was shown. A live fault is not in the queue, so this cannot silence one
 /// that is still happening.
+///
+/// `alarms` is the same board [`wallet_alarm`] reads. `params.incident` is
+/// the incident that read returned.
 #[must_use]
 pub fn wallet_alarm_acknowledge(
-    engine: &Engine<SoloSigner>,
+    alarms: &OperatorAlarms,
     params: WalletAlarmAcknowledgeParams,
 ) -> WalletAlarmAcknowledgeResult {
     WalletAlarmAcknowledgeResult {
-        acknowledged: engine
-            .operator_alarms()
-            .acknowledge(IncidentId::from_raw(params.incident)),
+        acknowledged: alarms.acknowledge(IncidentId::from_raw(params.incident)),
     }
 }
 

@@ -5,10 +5,10 @@
 
 //! `wallet_alarm` and `wallet_alarm_acknowledge` (OA-1) on the wallet RPC.
 //!
-//! The board's types and the function that builds them are the contract's
-//! (`shekyl_wallet_contract::wallet_alarm`, which also says who may read the
-//! board and why reading it opens no covert channel). These handlers parse
-//! the params, take the open wallet and call it.
+//! The board's types and the functions that read and acknowledge it are the
+//! contract's (`shekyl_wallet_contract::wallet_alarm`, which also says who
+//! may read the board and why reading it opens no covert channel). These
+//! handlers parse the params, take the open wallet's board and call them.
 
 use serde_json::Value;
 use shekyl_wallet_contract::wallet_alarm::{self as board, WalletAlarmAcknowledgeParams};
@@ -24,7 +24,7 @@ pub(crate) async fn wallet_alarm(
 ) -> Result<Value, WalletRpcError> {
     require_empty_object(params, "wallet_alarm")?;
     let shared = require_open_engine(tenants).await?;
-    let result = board::wallet_alarm(&*shared.read().await);
+    let result = board::wallet_alarm(&shared.read().await.operator_alarms());
     serde_json::to_value(result)
         .map_err(|e| WalletRpcError::InternalError(format!("serialize wallet_alarm: {e}")))
 }
@@ -39,7 +39,7 @@ pub(crate) async fn wallet_alarm_acknowledge(
     let p: WalletAlarmAcknowledgeParams =
         parse_required_object(params, "wallet_alarm_acknowledge")?;
     let shared = require_open_engine(tenants).await?;
-    let result = board::wallet_alarm_acknowledge(&*shared.read().await, p);
+    let result = board::wallet_alarm_acknowledge(&shared.read().await.operator_alarms(), p);
     serde_json::to_value(result).map_err(|e| {
         WalletRpcError::InternalError(format!("serialize wallet_alarm_acknowledge: {e}"))
     })
