@@ -454,6 +454,32 @@ pub(crate) enum Vouching {
 /// classification move inside one constructor, and the pair can only be
 /// obtained already correct. There is no way to write the unordered fetch,
 /// because there is no exposed step to put in the wrong order.
+/// One reading of a persona's bond record: the facts its lifecycle turns
+/// on, and the block the reading rests on.
+///
+/// What a claim round and a release round hand the stake lifecycle's
+/// owner beside their answer (`STAKE_LIFECYCLE.md` §6.0): the owner
+/// judges a zero bond final, and when a release that was not ready may
+/// be tried again, from readings and never from a conclusion another
+/// part of the wallet reached. Held in memory only: a session reads the
+/// record again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BondReading {
+    /// The block the reading rests on.
+    pub(crate) anchor: ChainAnchor,
+    /// The record's bonded balance; zero once fully slashed.
+    pub(crate) bonded_total_atomic: u64,
+    /// The whole-record release-cooldown anchor, as read.
+    pub(crate) last_served: ServeAnchor,
+    /// The settled epoch the daemon derived from its tip: the epoch of
+    /// the next block.
+    pub(crate) settled_epoch: u64,
+    /// The record's interval-log length.
+    pub(crate) interval_count: usize,
+    /// The release outputs' hash the record registered.
+    pub(crate) exit_outputs: shekyl_types::ExitOutputsHash,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct VouchedClaimSource {
     source: EmissionClaimSource,
@@ -489,6 +515,24 @@ impl VouchedClaimSource {
             Vouching::Vouched(view) => view.anchored(),
             Vouching::Broken(why) => Err(why),
         }
+    }
+
+    /// The bond record as read, with the block the reading rests on: the
+    /// anchor [`Self::actionable`] gives, which the exit path also judges
+    /// a zero bond at. `None` when the record may not be acted on, or when
+    /// the daemon holds no bond record for the persona: no record is not a
+    /// zero bond (rule 43).
+    pub(crate) fn bond_reading(&self) -> Option<BondReading> {
+        let anchor = self.actionable().ok()?.anchor();
+        let bond = self.source.bond.as_ref()?;
+        Some(BondReading {
+            anchor,
+            bonded_total_atomic: bond.bonded_total_atomic,
+            last_served: bond.last_served,
+            settled_epoch: self.source.current_settled_epoch,
+            interval_count: bond.bad_interval_count,
+            exit_outputs: bond.exit_outputs,
+        })
     }
 }
 
@@ -669,6 +713,11 @@ impl ClaimSourceFor {
     /// the record, inside one constructor, and cannot be re-associated.
     pub(crate) fn actionable(&self) -> Result<AnchoredView, TimelineBreak> {
         self.vouched.actionable()
+    }
+
+    /// The bond record as read ([`VouchedClaimSource::bond_reading`]).
+    pub(crate) fn bond_reading(&self) -> Option<BondReading> {
+        self.vouched.bond_reading()
     }
 
     /// Pair a response with an id **without** having sent the request.

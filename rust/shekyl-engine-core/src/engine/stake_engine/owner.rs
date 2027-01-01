@@ -36,6 +36,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use super::super::cadence::CLAIM_FAULT_ALARM_THRESHOLD;
+use super::super::emission_source::BondReading;
 use super::super::owner_world::claim::ClaimRound;
 use super::super::owner_world::reference::ReferenceRule;
 use super::super::owner_world::OwnerWorld;
@@ -55,11 +56,7 @@ pub(crate) enum OwnerMsg {
     Saved(SaveReport),
     /// A round's answer, and what a claim round read for the
     /// claims-behind alarm.
-    Round {
-        round: RoundId,
-        result: ProofResult,
-        claim: Option<ClaimRoundRead>,
-    },
+    Round { round: RoundId, done: RoundDone },
     /// The ledger owner's answer to a park, and the ask it answers: the
     /// stake engine tags a recorded bond and wipes a retired persona's
     /// keys before the host hears it (`D1`, `D2`).
@@ -93,15 +90,32 @@ struct Round {
     reference: Option<oneshot::Sender<ReferenceBlock>>,
 }
 
-/// A round's work once it holds its reference: its result, and a claim
-/// round's reading.
+/// A round's work once it holds its reference.
 pub(super) type RoundWork = Box<
-    dyn FnOnce(
-            ReferenceBlock,
-        ) -> std::pin::Pin<
-            Box<dyn Future<Output = (ProofResult, Option<ClaimRoundRead>)> + Send>,
-        > + Send,
+    dyn FnOnce(ReferenceBlock) -> std::pin::Pin<Box<dyn Future<Output = RoundDone> + Send>> + Send,
 >;
+
+/// What a round came to: its result, a claim round's reading for the
+/// claims-behind alarm, and the bond record a claim or a release round
+/// read, which the host hands the lifecycle beside the result.
+#[derive(Debug)]
+pub(crate) struct RoundDone {
+    pub(crate) result: ProofResult,
+    pub(crate) claim: Option<ClaimRoundRead>,
+    pub(crate) reading: Option<BondReading>,
+}
+
+impl RoundDone {
+    /// A round that read no record: a post's or a drain's, or one that
+    /// failed before it read.
+    pub(super) fn of(result: ProofResult) -> Self {
+        Self {
+            result,
+            claim: None,
+            reading: None,
+        }
+    }
+}
 
 /// The stake lifecycle's owner: the host, the world it acts through, and
 /// the tasks it runs.
@@ -210,17 +224,22 @@ impl Owner {
             OwnerMsg::Ledger { slot, ok, .. } => self.host.event(WorldEvent::Ledger { slot, ok }),
             OwnerMsg::Event(event) => self.host.event(event),
             OwnerMsg::Saved(report) => self.host.saved(report),
-            OwnerMsg::Round {
-                round,
-                result,
-                claim,
-            } => {
+            OwnerMsg::Round { round, done } => {
+                let RoundDone {
+                    result,
+                    claim,
+                    reading,
+                } = done;
                 if self.round_answered(round) {
                     if let Some(read) = claim {
                         self.claim_read(read);
                     }
                 }
-                self.host.event(WorldEvent::Proved { round, result })
+                self.host.event(WorldEvent::Proved {
+                    round,
+                    result,
+                    reading,
+                })
             }
         };
         Taken::Effects(effects)
@@ -333,8 +352,7 @@ impl Owner {
         let reporter = actor.clone();
         let failed = OwnerMsg::Round {
             round,
-            result: ProofResult::Failed,
-            claim: None,
+            done: RoundDone::of(ProofResult::Failed),
         };
         let task = Self::run(
             actor,
@@ -345,8 +363,7 @@ impl Owner {
                         tracing::warn!(%error, "staking: a proof round's reference could not be read");
                         return OwnerMsg::Round {
                             round,
-                            result: ProofResult::Failed,
-                            claim: None,
+                            done: RoundDone::of(ProofResult::Failed),
                         };
                     }
                 };
@@ -360,16 +377,11 @@ impl Owner {
                 let Ok(block) = handed.await else {
                     return OwnerMsg::Round {
                         round,
-                        result: ProofResult::Failed,
-                        claim: None,
+                        done: RoundDone::of(ProofResult::Failed),
                     };
                 };
-                let (result, claim) = work(block).await;
-                OwnerMsg::Round {
-                    round,
-                    result,
-                    claim,
-                }
+                let done = work(block).await;
+                OwnerMsg::Round { round, done }
             },
             failed,
         );
@@ -417,7 +429,11 @@ impl Owner {
         let world = Arc::clone(&self.world);
         Box::new(move |block| {
             Box::pin(async move {
-                let ClaimRound { result, fault } = world
+                let ClaimRound {
+                    result,
+                    fault,
+                    reading,
+                } = world
                     .claim_round(stake, slot, persona, reserved, block)
                     .await;
                 if let Some(fault) = &fault {
@@ -432,7 +448,11 @@ impl Owner {
                     faulted: fault.is_some(),
                     read: !matches!(result, ProofResult::Failed),
                 };
-                (result, Some(read))
+                RoundDone {
+                    result,
+                    claim: Some(read),
+                    reading,
+                }
             })
         })
     }

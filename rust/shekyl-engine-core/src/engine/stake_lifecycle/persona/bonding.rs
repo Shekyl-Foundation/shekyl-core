@@ -127,7 +127,7 @@ pub(super) fn unresolved(
         | PersonaEvent::Retired
         | PersonaEvent::NoCoins
         | PersonaEvent::Released
-        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::ZeroJudged { .. }
         | PersonaEvent::ServingDown { .. }
         | PersonaEvent::Close => Step::none(),
         PersonaEvent::Confirmed
@@ -246,7 +246,7 @@ pub(super) fn planned(
         PersonaEvent::Retired
         | PersonaEvent::NoCoins
         | PersonaEvent::Released
-        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::ZeroJudged { .. }
         | PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
         | PersonaEvent::FundingFound { .. }
@@ -398,7 +398,7 @@ pub(super) fn proving(
         PersonaEvent::Retired
         | PersonaEvent::NoCoins
         | PersonaEvent::Released
-        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::ZeroJudged { .. }
         | PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
         | PersonaEvent::FundingFound { .. }
@@ -483,7 +483,7 @@ pub(super) fn unsent(
         PersonaEvent::Retired
         | PersonaEvent::NoCoins
         | PersonaEvent::Released
-        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::ZeroJudged { .. }
         | PersonaEvent::FundingFound { .. }
         | PersonaEvent::FundingSettled { .. }
         | PersonaEvent::FundingRebound { .. }
@@ -593,7 +593,7 @@ pub(super) fn resigning(
         PersonaEvent::Retired
         | PersonaEvent::NoCoins
         | PersonaEvent::Released
-        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::ZeroJudged { .. }
         | PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
         | PersonaEvent::FundingFound { .. }
@@ -705,7 +705,7 @@ pub(super) fn sent_post(
         PersonaEvent::Retired
         | PersonaEvent::NoCoins
         | PersonaEvent::Released
-        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::ZeroJudged { .. }
         | PersonaEvent::FundingFound { .. }
         | PersonaEvent::FundingSettled { .. }
         | PersonaEvent::FundingRebound { .. }

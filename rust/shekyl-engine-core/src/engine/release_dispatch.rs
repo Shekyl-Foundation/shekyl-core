@@ -111,7 +111,9 @@ use super::bond_orchestrator::{anchored_reference_block, reference_block_at};
 use super::bond_watch::RegistrationRefusal;
 use super::curve_tree_actor::{CurveTreeHandle, CurveTreeHandleError};
 use super::daemon::synced_chain_facts::{ChainAnchor, TimelineBreak};
-use super::emission_source::{fetch_claim_source_for, ClaimSourceFor, EmissionSourceError};
+use super::emission_source::{
+    fetch_claim_source_for, BondReading, ClaimSourceFor, EmissionSourceError,
+};
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::fee_snapshot::map_daemon_engine_fee_error;
 use super::p_lane_fee::{PLaneLeg, PLaneShape};
@@ -541,6 +543,7 @@ where
             p_canonical_id,
             claims.read_in(),
             ReleaseAnchor::Chosen(block_hash_at),
+            &mut None,
         )
         .await?;
 
@@ -717,6 +720,7 @@ pub(crate) async fn build_release<T, L, F>(
     p_canonical_id: PCanonicalId,
     claims_read_in: u64,
     anchor: ReleaseAnchor<F>,
+    read: &mut Option<BondReading>,
 ) -> Result<(AssembledReleasePost, BlockHeight), ReleaseRequestError>
 where
     T: WalletChainReader,
@@ -761,6 +765,9 @@ where
     // nothing staked" — which is the most damaging possible wording for
     // a wallet that does.
     let fetched = fetch_claim_source_for(release_rpc, p_canonical_id).await?;
+    // The record as read, whatever the release then comes to: the stake
+    // lifecycle's owner judges a zero bond, and when to try again, from it.
+    *read = fetched.bond_reading();
     let at = admit_exit_record(&fetched)?;
     // When this persona stopped answering reads, from the saved stop: the
     // one operand of the exit's readiness that is the wallet's and not

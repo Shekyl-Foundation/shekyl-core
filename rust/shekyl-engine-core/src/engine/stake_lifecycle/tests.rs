@@ -425,7 +425,7 @@ fn a_closed_owner_acts_on_nothing_more() {
 }
 
 /// A wallet whose persona at [`SLOT`] is `stage`, loaded from the ledger.
-fn loaded(stopped: bool) -> Lifecycle {
+pub(super) fn loaded(stopped: bool) -> Lifecycle {
     let facts = LoadFacts {
         bonded: BTreeMap::from([(SLOT, persona(3))]),
         stopped: if stopped {
@@ -473,7 +473,7 @@ fn a_stop_parks_on_the_ledger_and_answers_on_its_commit() {
 
 /// A tick at `tip` in which the stopped persona's release is ready, with
 /// its one coin.
-fn release_tick(tip: u64) -> Tick {
+pub(super) fn release_tick(tip: u64) -> Tick {
     Tick {
         tip: ChainCount::from_raw(tip),
         scan: scanned_through(tip - 1).own_coin(7, SLOT, 1).evidence(),
@@ -482,7 +482,7 @@ fn release_tick(tip: u64) -> Tick {
     }
 }
 
-fn release_started(effects: &[Effect]) -> bool {
+pub(super) fn release_started(effects: &[Effect]) -> bool {
     effects.iter().any(|e| {
         matches!(
             e,
@@ -498,7 +498,7 @@ fn release_started(effects: &[Effect]) -> bool {
 }
 
 /// The epoch a reading taken at `tip` is in: that of the next block.
-fn epoch_after(tip: u64) -> u64 {
+pub(super) fn epoch_after(tip: u64) -> u64 {
     shekyl_archival_retention::settlement_epoch_at_height(
         ChainCount::from_raw(tip).next_height().to_raw(),
     )
@@ -513,6 +513,7 @@ fn read_no_claim(lifecycle: &mut Lifecycle, tick: Tick, read_in: u64) -> Vec<Eff
         .handle(WorldEvent::Proved {
             round,
             result: ProofResult::NoneOwed { read_in },
+            reading: None,
         })
         .is_empty());
     effects
@@ -740,7 +741,7 @@ pub(super) fn claim_tick(tip: u64, coins: &[u64]) -> Tick {
 }
 
 /// The claim round a tick started, with its reservation.
-fn claim_round(effects: &[Effect]) -> Option<(RoundId, Vec<GlobalOutputIndex>)> {
+pub(super) fn claim_round(effects: &[Effect]) -> Option<(RoundId, Vec<GlobalOutputIndex>)> {
     effects.iter().find_map(|e| match e {
         Effect::StartRound {
             round,
@@ -777,6 +778,7 @@ fn a_claim_reserves_the_free_coins_and_seals_the_spent_ones() {
             reference_height: BlockHeight::from_raw(39_990),
             spent: vec![GlobalOutputIndex::from_raw(8)],
         },
+        reading: None,
     });
     assert_eq!(acts(&effects), 0, "the claim submits on its seal's commit");
     let seq = save_of(&effects);
@@ -805,6 +807,7 @@ fn a_claim_that_spent_outside_its_reservation_seals_nothing() {
             reference_height: BlockHeight::from_raw(39_990),
             spent: vec![GlobalOutputIndex::from_raw(9)],
         },
+        reading: None,
     });
     assert!(effects.iter().any(|e| matches!(e, Effect::Defect { .. })));
     assert!(!effects.iter().any(|e| matches!(e, Effect::Save { .. })));
@@ -965,6 +968,7 @@ fn a_due_plan_is_proved_saved_and_then_sent() {
     let effects = lifecycle.handle(WorldEvent::Proved {
         round,
         result: signed(11),
+        reading: None,
     });
     assert_eq!(acts(&effects), 0);
     let effects = answer_save(&mut lifecycle, &effects, true);
@@ -994,13 +998,16 @@ fn a_post_leaves_only_once_its_onion_is_up() {
     let effects = lifecycle.handle(WorldEvent::Proved {
         round,
         result: signed(11),
+        reading: None,
     });
     answer_save(&mut lifecycle, &effects, true);
     let dark = |tip| Tick {
         onion_up: BTreeSet::new(),
         ..plan_tick(tip)
     };
-    for tip in 151..154 {
+    // At one tip: the post's reference stays the canonical one, so the
+    // post does not age and is signed again (BD-Q3 Rule 1) while it waits.
+    for tip in [151; 3] {
         let effects = lifecycle.handle(WorldEvent::Tick(Box::new(dark(tip))));
         assert!(
             !effects.iter().any(|e| matches!(e, Effect::Save { .. })),
@@ -1011,7 +1018,7 @@ fn a_post_leaves_only_once_its_onion_is_up() {
             Stage::Unsent(_)
         ));
     }
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(154))));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(151))));
     let effects = answer_save(&mut lifecycle, &effects, true);
     assert_eq!(acts(&effects), 1, "the post is sent once the onion is up");
     lifecycle.handle(WorldEvent::Answered {
@@ -1039,6 +1046,7 @@ fn a_signed_post_is_kept_only_at_its_tip_and_on_its_funding() {
     let effects = moved.handle(WorldEvent::Proved {
         round,
         result: signed(11),
+        reading: None,
     });
     assert!(!effects.iter().any(|e| matches!(e, Effect::Save { .. })));
     assert!(matches!(
@@ -1050,6 +1058,7 @@ fn a_signed_post_is_kept_only_at_its_tip_and_on_its_funding() {
     let effects = other.handle(WorldEvent::Proved {
         round,
         result: signed(12),
+        reading: None,
     });
     assert!(effects.iter().any(|e| matches!(e, Effect::Defect { .. })));
     assert!(!effects.iter().any(|e| matches!(e, Effect::Save { .. })));

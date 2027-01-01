@@ -49,7 +49,7 @@ use super::fates::funding_fates;
 use super::ledger::ledger_ask;
 use super::post::{run_post_round, PostRoundParts, PostSubject};
 use super::reference::{round_reference, NoReference, ReferenceRule};
-use super::release::{run_release_round, ReleaseRoundParts, ReleaseSubject};
+use super::release::{run_release_round, ReleaseRound, ReleaseRoundParts, ReleaseSubject};
 use super::submit::submit_saved;
 use super::{Follow, OwnerWorld};
 
@@ -245,7 +245,7 @@ where
         claims_read_in: u64,
         reserved: Vec<GlobalOutputIndex>,
         reference: ReferenceBlock,
-    ) -> Boxed<'_, ProofResult> {
+    ) -> Boxed<'_, ReleaseRound> {
         Box::pin(async move {
             let services = &self.services;
             let waits = |cause: &dyn std::fmt::Display| {
@@ -253,7 +253,7 @@ where
                     %cause,
                     "staking: a stopped stake's release could not be built this tick; retrying"
                 );
-                ProofResult::Failed
+                ReleaseRound::failed()
             };
             let scanned = match load_pscan_state(services.files.clone()).await {
                 Ok(scanned) => scanned,

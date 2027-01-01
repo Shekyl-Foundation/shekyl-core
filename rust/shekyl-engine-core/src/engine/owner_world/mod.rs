@@ -49,6 +49,7 @@ use shekyl_types::{GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 
 use self::claim::ClaimRound;
 use self::reference::{NoReference, ReferenceRule};
+use self::release::ReleaseRound;
 use super::bond_funding_send::FundingNotFollowed;
 use super::drain_orchestrator::DrainCoins;
 use super::ledger_owner::LedgerStopped;
@@ -129,7 +130,7 @@ pub(crate) trait OwnerWorld: Send + Sync + 'static {
         claims_read_in: u64,
         reserved: Vec<GlobalOutputIndex>,
         reference: ReferenceBlock,
-    ) -> Boxed<'_, ProofResult>;
+    ) -> Boxed<'_, ReleaseRound>;
 
     /// The post round of the persona at `slot` over its set `posture` and
     /// its own funding `own`, at `reference`: a post at its due (`P3`) or

@@ -457,6 +457,8 @@ fn plan_save(
             },
             park: None,
             claims_read: None,
+            reading: None,
+            zero_kept: None,
         },
     );
     state.open = Open::None;

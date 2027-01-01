@@ -19,7 +19,9 @@ use shekyl_types::{
 };
 use shekyl_units::AtomicUnits;
 
+use crate::engine::emission_source::BondReading;
 use crate::engine::pscan::end_date::StakeScan;
+use crate::engine::refresh::LedgerSnapshot;
 
 /// A user ask. The owner answers each exactly once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -84,8 +86,15 @@ pub(crate) enum WorldEvent {
     FundingSettled { slot: PSlot, fate: FundingSent },
     /// `F4`: the funding was re-anchored before its submit.
     FundingRebound { slot: PSlot, funding_tx: TxHash },
-    /// `K1`, `K2`: a proof round's result.
-    Proved { round: RoundId, result: ProofResult },
+    /// `K1`, `K2`: a proof round's result, and the persona's bond record
+    /// as a claim or a release round read it, whatever the round came to
+    /// (`None` for a post's or a drain's round, or one that read none it
+    /// may act on).
+    Proved {
+        round: RoundId,
+        result: ProofResult,
+        reading: Option<BondReading>,
+    },
     /// `N1` to `N5`: the node's answer to a submit.
     Answered {
         slot: PSlot,
@@ -246,13 +255,11 @@ pub(crate) struct Tick {
     /// (`C6`). The end-date judge reads it for `C1`, `C2`, and `C3`; `C5`,
     /// `C7`, and `C10` read its coins and frontier.
     pub(crate) scan: StakeScan,
-    /// The wallet ledger's verified height, inclusive; `None` before its
-    /// first block. It judges nothing: the read reports an open record past
-    /// this height's end date as `confirming`. The daemon's claimed tip is
-    /// not used for that.
-    pub(crate) ledger: Option<BlockHeight>,
-    /// `C11`: personas whose bonded total read zero, final.
-    pub(crate) final_zero: BTreeSet<PCanonicalId>,
+    /// The wallet ledger's verified height and the hashes of its reorg
+    /// window. `C11` judges a kept zero reading's depth against it
+    /// ([`super::zero::slash_depth`]); the daemon's claimed tip is not used
+    /// for that.
+    pub(crate) ledger: LedgerSnapshot,
     /// The slots whose persona's onion the serving lane confirmed this tick,
     /// one reading per slot. A post, first sent or sent again, leaves only
     /// once its persona can be reached over Tor (`SINGLE_STAKE_ENTRY.md`

@@ -117,6 +117,7 @@ fn an_unsent_post_ages_at_exactly_the_tip_that_moves_its_reference() {
     let effects = lifecycle.handle(WorldEvent::Proved {
         round,
         result: signed(11),
+        reading: None,
     });
     answer_save(&mut lifecycle, &effects, true);
     assert!(matches!(

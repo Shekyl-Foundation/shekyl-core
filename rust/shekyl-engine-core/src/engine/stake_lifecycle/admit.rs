@@ -25,6 +25,7 @@ use super::deliver::{Delivery, OpenEvent, PersonaEvent, RecordEvent, WalletEvent
 use super::event::{Tick, WorldEvent};
 use super::rules;
 use super::state::{Drained, Heard, Kind, Open, PersonaPark, Record, Sealed, Stage, State};
+use super::zero;
 
 /// One piece of work in the owner's queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,7 +185,11 @@ pub(super) fn admit(state: &State, event: WorldEvent) -> Vec<Work> {
                 Vec::new()
             }
         }
-        WorldEvent::Proved { round, result } => {
+        WorldEvent::Proved {
+            round,
+            result,
+            reading,
+        } => {
             let tip = state.wallet.tip;
             match holder_of(state, round) {
                 Some(Holder::Persona(slot)) => deliver(Delivery::Persona(
@@ -199,7 +204,11 @@ pub(super) fn admit(state: &State, event: WorldEvent) -> Vec<Work> {
                 Some(Holder::Record(slot, kind)) => deliver(Delivery::Record(
                     slot,
                     kind,
-                    RecordEvent::Proved { round, result },
+                    RecordEvent::Proved {
+                        round,
+                        result,
+                        reading,
+                    },
                 )),
                 // A round no machine holds (`SLO-C4`).
                 None => Vec::new(),
@@ -489,7 +498,9 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                     out.push(Delivery::Persona(*slot, PersonaEvent::Released));
                     continue;
                 }
-                if !tick.release_ready.contains(slot)
+                // A kept zero reading waits for `C11`: nothing to release.
+                if p.zero_kept.is_some()
+                    || !tick.release_ready.contains(slot)
                     || rules::record_live(state, *slot, Kind::Release)
                     || !rules::claims_first(state, *slot, release_epoch)
                 {
@@ -531,10 +542,30 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
             }
             out
         }
+        // `C11`: a kept zero reading, judged against the wallet's chain the
+        // tick carries, at the session's reorg depth (§6.0). A verdict that
+        // keeps the same reading and is not final changes nothing.
         TickStage::FinalZero => personas
-            .filter(|(_, p)| tick.final_zero.contains(&p.id))
             .filter(|(_, p)| matches!(p.stage, Stage::Bonded | Stage::Stopped))
-            .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::FinalZero { at }))
+            .filter_map(|(slot, p)| {
+                let kept = p.zero_kept?;
+                let latest = p
+                    .reading
+                    .filter(|r| r.bonded_total_atomic == 0)
+                    .map_or(kept, |r| r.anchor);
+                let (keep, verdict) =
+                    zero::judge_zero(Some(kept), latest, &tick.ledger, state.wallet.reorg_depth);
+                (verdict == zero::SlashDepth::Final || keep != Some(kept)).then_some(
+                    Delivery::Persona(
+                        *slot,
+                        PersonaEvent::ZeroJudged {
+                            kept: keep,
+                            verdict,
+                            at,
+                        },
+                    ),
+                )
+            })
             .collect(),
     }
 }

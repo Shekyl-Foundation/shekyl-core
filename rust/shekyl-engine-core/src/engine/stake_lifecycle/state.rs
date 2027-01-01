@@ -21,6 +21,8 @@ use shekyl_engine_state::UnfundedStake;
 use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 
+use super::super::daemon::synced_chain_facts::ChainAnchor;
+use super::super::emission_source::BondReading;
 use super::event::{AskId, FundingId, OpeningId, RoundId, SaveSeq};
 
 /// The whole state the owner holds.
@@ -126,6 +128,14 @@ pub(super) struct Persona {
     /// persona has no reading, and its release and drain wait for one
     /// (rule 43).
     pub(super) claims_read: Option<u64>,
+    /// The persona's bond record as the last claim or release round read
+    /// it (§6.0). This session's only: after a load the first claim round
+    /// reads it again.
+    pub(super) reading: Option<BondReading>,
+    /// The block of the earliest zero reading since the record last read
+    /// non-zero, which `C11` judges against the wallet's chain. This
+    /// session's only, with the reading.
+    pub(super) zero_kept: Option<ChainAnchor>,
 }
 
 /// The stages of §5.2. `P4`, `P9` and `P15` are labels of the save slot and

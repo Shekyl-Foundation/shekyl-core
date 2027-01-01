@@ -104,6 +104,7 @@ fn a_failed_save_after_a_round_answered_puts_back_the_plan() {
         let effects = lifecycle.handle(WorldEvent::Proved {
             round,
             result: result.clone(),
+            reading: None,
         });
         let seq = save_of(&effects);
         lifecycle.handle(WorldEvent::Saved {

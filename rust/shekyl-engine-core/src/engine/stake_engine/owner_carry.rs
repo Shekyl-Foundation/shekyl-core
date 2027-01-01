@@ -41,12 +41,13 @@ use shekyl_types::{PCanonicalId, PSlot};
 
 use super::super::bond_orchestrator::StakeError;
 use super::super::owner_world::reference::ReferenceRule;
+use super::super::owner_world::release::ReleaseRound;
 use super::super::owner_world::OwnerWorld;
 use super::super::stake_lifecycle::{
     Effect, FundingBuild, Kind, LedgerAsk, ProofResult, RoundId, RoundKind, WorldEvent,
 };
 use super::open_stake::funding_wait;
-use super::owner::{Answers, Owner, OwnerMsg, RoundWork, Taken};
+use super::owner::{Answers, Owner, OwnerMsg, RoundDone, RoundWork, Taken};
 use super::{StakeEngine, StakeEngineError};
 
 impl Message<OwnerMsg> for StakeEngine {
@@ -240,6 +241,7 @@ fn start_owner_round(
         owner.host.event(WorldEvent::Proved {
             round,
             result: ProofResult::Failed,
+            reading: None,
         })
     };
     let Some(persona) = owner.host.persona_of(slot) else {
@@ -289,7 +291,7 @@ fn start_owner_round(
                     let result = world
                         .drain_round(stake, slot, persona, coins, reserved, block)
                         .await;
-                    (result, None)
+                    RoundDone::of(result)
                 })
             });
             (ReferenceRule::TwoSided, work)
@@ -303,10 +305,14 @@ fn start_owner_round(
             };
             let work: RoundWork = Box::new(move |block| {
                 Box::pin(async move {
-                    let result = world
+                    let ReleaseRound { result, reading } = world
                         .release_round(stake, slot, persona, claims_read_in, reserved, block)
                         .await;
-                    (result, None)
+                    RoundDone {
+                        result,
+                        claim: None,
+                        reading,
+                    }
                 })
             });
             (ReferenceRule::TwoSided, work)
@@ -331,7 +337,7 @@ fn post_work(
             let result = world
                 .post_round(stake, slot, persona, posture, own, block)
                 .await;
-            (result, None)
+            RoundDone::of(result)
         })
     })
 }

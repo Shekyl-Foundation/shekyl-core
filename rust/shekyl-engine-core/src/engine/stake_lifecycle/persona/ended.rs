@@ -26,7 +26,9 @@ pub(super) fn bonded(
             }])
         }
         // A final zero while serving (`SLO-C11`).
-        PersonaEvent::FinalZero { at } => note_slashed(state, slot, persona, *at),
+        PersonaEvent::ZeroJudged { kept, verdict, at } => {
+            zero_judged(state, slot, persona, *kept, *verdict, *at)
+        }
         PersonaEvent::ServingDown { .. }
         | PersonaEvent::Close
         | PersonaEvent::Fate { .. }
@@ -59,7 +61,9 @@ pub(super) fn stopped(
 ) -> Step {
     match event {
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::ExitInProgress),
-        PersonaEvent::FinalZero { at } => note_slashed(state, slot, persona, *at),
+        PersonaEvent::ZeroJudged { kept, verdict, at } => {
+            zero_judged(state, slot, persona, *kept, *verdict, *at)
+        }
         // The release confirmed and paid the exit keys: no persona drain
         // starts.
         PersonaEvent::Released => {
@@ -107,7 +111,7 @@ pub(super) fn exited(
         | PersonaEvent::Fates
         | PersonaEvent::Retired
         | PersonaEvent::Released
-        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::ZeroJudged { .. }
         | PersonaEvent::SpentElsewhere { .. } => Step::none(),
         PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
@@ -173,7 +177,7 @@ pub(super) fn ended_plan(
         | PersonaEvent::Close
         | PersonaEvent::Retired
         | PersonaEvent::Released
-        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::ZeroJudged { .. }
         | PersonaEvent::SpentElsewhere { .. } => Step::none(),
         PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
@@ -209,7 +213,7 @@ pub(super) fn slashed(
         | PersonaEvent::Close
         | PersonaEvent::Retired
         | PersonaEvent::Released
-        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::ZeroJudged { .. }
         | PersonaEvent::SpentElsewhere { .. } => Step::none(),
         PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
@@ -252,7 +256,7 @@ pub(super) fn drained_persona(
         | PersonaEvent::ServingDown { .. }
         | PersonaEvent::Close
         | PersonaEvent::Released
-        | PersonaEvent::FinalZero { .. }
+        | PersonaEvent::ZeroJudged { .. }
         | PersonaEvent::SpentElsewhere { .. } => Step::none(),
         PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
@@ -320,4 +324,24 @@ pub(super) fn parked(
         // waits for its commit.
         (PersonaPark::Stop { .. } | PersonaPark::Retire, _) => Step::none(),
     }
+}
+
+/// `C11` on `P8` or `P10`: keep the reading the judgment kept, and note the
+/// slash once it is final. The save's undo restores the persona as it was,
+/// its kept reading included, so a failed save is judged again.
+fn zero_judged(
+    state: &mut State,
+    slot: PSlot,
+    persona: Persona,
+    kept: Option<ChainAnchor>,
+    verdict: SlashDepth,
+    at: BlockHeight,
+) -> Step {
+    if verdict == SlashDepth::Final {
+        return note_slashed(state, slot, persona, at);
+    }
+    if let Some(p) = state.personas.get_mut(&slot) {
+        p.zero_kept = kept;
+    }
+    Step::none()
 }

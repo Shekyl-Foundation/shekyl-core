@@ -83,7 +83,7 @@ use super::emission_claim::{
     derive_claimable_epochs, emission_input_len, hold_below_own_fee, size_claims,
     EmissionClaimError,
 };
-use super::emission_source::{fetch_vouched_claim_source, EmissionSourceError};
+use super::emission_source::{fetch_vouched_claim_source, BondReading, EmissionSourceError};
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::p_lane_fee::{p_lane_estimates, PLaneLeg, PLaneShape};
 use super::prpc::WalletChainReader;
@@ -245,7 +245,14 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     block_hash_at: impl Fn(BlockHeight) -> Option<BlockHash>,
 ) -> Result<OrchestratedClaim, ClaimOrchestrationError> {
     let estimates = p_lane_estimates(estimates).map_err(ClaimOrchestrationError::Fee)?;
-    let anchored = anchor_claim(rpc, &ctx, p_slot, Anchor::Derived(&block_hash_at)).await?;
+    let anchored = anchor_claim(
+        rpc,
+        &ctx,
+        p_slot,
+        Anchor::Derived(&block_hash_at),
+        &mut None,
+    )
+    .await?;
     let assembled = build_claim(&anchored, p_slot, &ctx, estimates).await?;
     Ok(OrchestratedClaim {
         assembled,
@@ -261,6 +268,10 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
 /// gate would choose, and not past the re-anchor threshold. Otherwise the
 /// claim refuses [`ClaimOrchestrationError::ReferenceUnanchorable`] and
 /// nothing is proved; the next tick starts a round with a newer reference.
+///
+/// `read` is set to the persona's bond record as the claim read it, when
+/// it read one it may act on, whatever the claim then comes to: the
+/// stake lifecycle's owner judges a zero bond from it (§6.0).
 #[expect(
     dead_code,
     reason = "the stake engine's claim round carries it in a later commit of this change"
@@ -271,6 +282,7 @@ pub(crate) async fn claim_at_reference<R: WalletChainReader>(
     ctx: ClaimAssemblyContext<'_>,
     estimates: FeeEstimates,
     reference: (BlockHeight, BlockHash),
+    read: &mut Option<BondReading>,
 ) -> Result<OrchestratedClaim, ClaimOrchestrationError> {
     let estimates = p_lane_estimates(estimates).map_err(ClaimOrchestrationError::Fee)?;
     let anchored = anchor_claim(
@@ -278,6 +290,7 @@ pub(crate) async fn claim_at_reference<R: WalletChainReader>(
         &ctx,
         p_slot,
         Anchor::<fn(BlockHeight) -> Option<BlockHash>>::Given(reference),
+        read,
     )
     .await?;
     let assembled = build_claim(&anchored, p_slot, &ctx, estimates).await?;
@@ -350,6 +363,7 @@ async fn anchor_claim<R: WalletChainReader, F: Fn(BlockHeight) -> Option<BlockHa
     ctx: &ClaimAssemblyContext<'_>,
     p_slot: PSlot,
     anchor: Anchor<'_, F>,
+    read: &mut Option<BondReading>,
 ) -> Result<AnchoredClaim, ClaimOrchestrationError> {
     // 1+2a. Fetch the claim source (single-field query over the wallet's
     //    daemon, re-bounded for the read. The `WalletChainReader` bound is
@@ -377,6 +391,9 @@ async fn anchor_claim<R: WalletChainReader, F: Fn(BlockHeight) -> Option<BlockHa
         ctx.tree.ingested_tip_height()
     );
     let vouched = vouched?;
+    // The record as read, before anything below can refuse: a persona with
+    // nothing to claim is still a reading of its bond.
+    *read = vouched.bond_reading();
     let ingested = ingested.map_err(ClaimOrchestrationError::Tree)?;
     // This lane SIGNS against the record's own gather tip further down, so
     // it needs the record to be actionable, not merely the daemon to have

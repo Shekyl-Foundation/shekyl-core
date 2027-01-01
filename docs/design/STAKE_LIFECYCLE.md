@@ -493,13 +493,13 @@ the scanned height, and the evidence in the order today's Phase 1 reads it
 | `C8` | settled epochs a bonded persona has not claimed | the claim leg |
 | `C9` | a stopped persona still bonded and not exited | `release_candidates` |
 | `C10` | an exited or slashed persona holding coins | `drain_owed` |
-| `C11` | the bonded total of a stopped persona read zero, final | `note_if_final` |
+| `C11` | the ledger's window, against which the owner judges a bonded or stopped persona's kept zero reading final | `note_if_final` |
 
 **The tick carries observations, not conclusions** (Rick, 2027-01-01): the
 daemon tip; the scan's evidence (`pscan::end_date::StakeScan`: its frontier,
 every unspent coin with its paying transaction and heights, the stakes it
 confirmed, the releases it matched, the personas it retired); the ledger's
-verified height; the slots whose persona's onion the serving lane confirms,
+verified height and its reorg window's hashes; the slots whose persona's onion the serving lane confirms,
 one reading per slot, since a post leaves only once its persona can be
 reached over Tor (`SINGLE_STAKE_ENTRY.md` SV-Q4); and the dispersal draw.
 Every lifecycle judgment is made in the owner from these. `C4` is the
@@ -507,7 +507,16 @@ scan's coins that the plan's funding transaction paid its slot. A plan's
 due, entry gap, maximum wait and an unsent post's age are judged from the
 live plan and the tip (`bond_plan::plan_due`, `is_due`, `past_max_wait`,
 `canonical_reference`), with the session's reorg depth the owner takes at
-load. A scan that
+load. A claim round and a release round answer with the persona's bond
+record as they read it, and the block the reading rests on
+(`emission_source::BondReading`: bonded total, last served, settled epoch,
+interval count, registered exit hash); the owner keeps the latest, in
+memory only, and the first claim round after a load reads it again. A zero
+reading is kept from the earliest block it was read at until a non-zero
+reading replaces it; `C11` judges it final once the ledger's window shows
+that block with the session's reorg depth on top of it, and drops it when a
+reorg replaced the block (`stake_lifecycle::zero`). A stopped persona with a
+kept zero starts no release. A scan that
 halts on an exhaustiveness failure sends no tick (`pscan/task.rs:826-838`);
 the owner answers asks from its last state.
 

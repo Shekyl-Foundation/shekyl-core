@@ -64,7 +64,7 @@ use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::{PendingPostBlock, SlashedExit};
 use shekyl_operator_alarm::WatchedRows;
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, PCanonicalId};
+use shekyl_types::{BlockHeight, ChainCount, PCanonicalId};
 
 use super::super::backing_set::PersonaPairError;
 use super::super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
@@ -76,11 +76,11 @@ use super::super::fee_snapshot::map_daemon_engine_fee_error;
 use super::super::p_lane_fee::p_lane_estimates;
 use super::super::pending_post_gate::NoClaimOwed;
 use super::super::pscan::block_source::daemon_claimed_tip;
-use super::super::refresh::LedgerSnapshot;
 use super::super::release_dispatch::ReleaseRequestError;
 use super::super::signer::EngineSignerKind;
 use super::super::stake_engine::serving::lane::ServingLane;
 use super::super::stake_engine::{PSlot, ReleaseNotReady, StakeEngineError};
+use super::super::stake_lifecycle::zero::{judge_zero, SlashDepth};
 use super::super::staking_read::live_bonded_personas;
 use super::super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
@@ -203,78 +203,6 @@ fn not_taken(sent: &BroadcastSubmitError) -> bool {
             kind: AmbiguousErrorKind::NotTaken,
         })
     )
-}
-
-/// Where a fully slashed persona's slash stands in the wallet's own chain.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SlashDepth {
-    /// The block the zero record was read at is in the wallet's chain with
-    /// `max_reorg_depth` blocks or more on top of it: no reorg the wallet
-    /// tolerates can bring the bond back.
-    Final,
-    /// Not that deep yet, or the wallet has not reached the block.
-    Waiting,
-    /// The wallet's chain holds another block at that height: a reorg
-    /// replaced the block the zero was read at, so the reading is void.
-    Replaced,
-}
-
-/// How deep `seen`, the block a zero bond record was read at, sits in the
-/// wallet's chain, against `depth`, the session's `max_reorg_depth`.
-///
-/// The wallet's chain is its ledger: the tip it has ingested and the hashes
-/// of its reorg window. A block below that window is older than any reorg the
-/// wallet follows, so it counts as final once it is `depth` deep; a block the
-/// window should hold and does not is a wait, never a finding.
-fn slash_depth(seen: ChainAnchor, ledger: &LedgerSnapshot, depth: BlockCount) -> SlashDepth {
-    let Some(tip) = ledger.synced_height else {
-        return SlashDepth::Waiting;
-    };
-    let deep = tip
-        .to_raw()
-        .checked_sub(seen.height.to_raw())
-        .is_some_and(|above| above >= depth.to_raw());
-    match ledger.block_hash_at(seen.height) {
-        Some(hash) if hash != seen.hash => SlashDepth::Replaced,
-        Some(_) if deep => SlashDepth::Final,
-        Some(_) => SlashDepth::Waiting,
-        None => {
-            let below_window = ledger
-                .reorg_blocks
-                .blocks
-                .first()
-                .is_some_and(|(lowest, _)| seen.height < *lowest);
-            if deep && below_window {
-                SlashDepth::Final
-            } else {
-                SlashDepth::Waiting
-            }
-        }
-    }
-}
-
-/// Keep the earliest zero reading of `slot`'s record that the wallet's chain
-/// still holds, given `at`, this fire's reading, and say where it stands. A
-/// replaced reading gives way to this fire's, and a reading the wallet's chain
-/// does not hold either, read by a node on another branch, is not kept. The
-/// reading stays until the finding is saved.
-fn judge_slash(
-    sightings: &mut BTreeMap<PSlot, ChainAnchor>,
-    slot: PSlot,
-    at: ChainAnchor,
-    ledger: &LedgerSnapshot,
-    depth: BlockCount,
-) -> SlashDepth {
-    let seen = *sightings.entry(slot).or_insert(at);
-    let mut verdict = slash_depth(seen, ledger, depth);
-    if verdict == SlashDepth::Replaced && seen != at {
-        sightings.insert(slot, at);
-        verdict = slash_depth(at, ledger, depth);
-    }
-    if verdict == SlashDepth::Replaced {
-        sightings.remove(&slot);
-    }
-    verdict
 }
 
 /// Whether `id` has left: its `Release` is confirmed in the sealed scan, or
@@ -793,13 +721,15 @@ async fn note_if_final<S, D, L, E, R, P>(
     let Ok(ledger) = ledger.snapshot().await else {
         return;
     };
-    let verdict = judge_slash(
-        &mut state.lock().expect("release leg state lock").sightings,
-        slot,
-        at,
-        &ledger,
-        depth,
-    );
+    let verdict = {
+        let sightings = &mut state.lock().expect("release leg state lock").sightings;
+        let (keep, verdict) = judge_zero(sightings.get(&slot).copied(), at, &ledger, depth);
+        match keep {
+            Some(keep) => sightings.insert(slot, keep),
+            None => sightings.remove(&slot),
+        };
+        verdict
+    };
     match verdict {
         SlashDepth::Waiting => tracing::debug!(
             p_slot = slot.index(),

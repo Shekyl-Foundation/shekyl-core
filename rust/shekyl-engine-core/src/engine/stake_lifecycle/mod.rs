@@ -41,6 +41,7 @@ mod rules;
 mod save;
 mod state;
 mod wallet;
+pub(crate) mod zero;
 
 #[cfg(test)]
 mod edge_tests;
@@ -52,6 +53,8 @@ mod save_tests;
 mod tests;
 #[cfg(test)]
 mod timing_tests;
+#[cfg(test)]
+mod zero_step_tests;
 
 use std::collections::VecDeque;
 use std::sync::Arc;

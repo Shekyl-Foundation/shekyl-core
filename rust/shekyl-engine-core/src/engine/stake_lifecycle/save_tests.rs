@@ -125,6 +125,7 @@ fn post_send_save() -> (Lifecycle, Vec<Effect>) {
     let effects = lifecycle.handle(WorldEvent::Proved {
         round,
         result: signed(11),
+        reading: None,
     });
     answer_save(&mut lifecycle, &effects, true);
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(151))));
@@ -377,6 +378,7 @@ fn the_first_confirmed_probe_clears_the_hold_and_builds_again() {
     let effects = lifecycle.handle(WorldEvent::Proved {
         round,
         result: signed(11),
+        reading: None,
     });
     answer_save(&mut lifecycle, &effects, true);
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(151))));
@@ -427,7 +429,9 @@ fn a_tick_during_a_save_starts_nothing_the_undo_would_leave() {
     };
     for ok in [false, true] {
         let (mut lifecycle, started) = withdrawal_save();
-        let during = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(160))));
+        // Below the plan's due, so an undone withdrawal leaves the plan
+        // waiting, not proving.
+        let during = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(DUE - 1))));
         assert!(
             !drain_started(&during),
             "ok = {ok}: nothing starts mid-save"

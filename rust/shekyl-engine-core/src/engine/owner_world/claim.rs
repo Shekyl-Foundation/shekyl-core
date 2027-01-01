@@ -38,6 +38,7 @@ use super::super::claim_orchestrator::{
     claim_at_reference, ClaimAssemblyContext, ClaimOrchestrationError,
 };
 use super::super::emission_claim::EmissionClaimError;
+use super::super::emission_source::BondReading;
 use super::super::prpc::WalletChainReader;
 use super::super::stake_engine::{StakeEngine, StakeEngineError};
 use super::super::stake_lifecycle::ProofResult;
@@ -53,6 +54,10 @@ pub(crate) struct ClaimRound {
     /// blocks lift (the pair in flight or not yet provable, or the persona's
     /// round ended). The owner counts these toward the claims-behind alarm.
     pub(crate) fault: Option<String>,
+    /// The persona's bond record as the round read it, whatever the round
+    /// came to; `None` when it read none it may act on. The owner judges a
+    /// zero bond from it (`STAKE_LIFECYCLE.md` §6.0).
+    pub(crate) reading: Option<BondReading>,
 }
 
 impl ClaimRound {
@@ -62,6 +67,7 @@ impl ClaimRound {
         Self {
             result: ProofResult::Failed,
             fault: Some(cause.to_string()),
+            reading: None,
         }
     }
 }
@@ -106,6 +112,7 @@ pub(crate) async fn run_claim_round<R: WalletChainReader>(
         .map(|record| record.gindex)
         .filter(|gindex| !reserved.contains(gindex))
         .collect();
+    let mut reading = None;
     let built = claim_at_reference(
         parts.rpc,
         slot,
@@ -120,6 +127,7 @@ pub(crate) async fn run_claim_round<R: WalletChainReader>(
         },
         parts.estimates,
         reference,
+        &mut reading,
     )
     .await;
     match built {
@@ -130,15 +138,18 @@ pub(crate) async fn run_claim_round<R: WalletChainReader>(
                 spent: claim.assembled.spent_gindexes,
             },
             fault: None,
+            reading,
         },
         Err(refused) => match nothing_owed(&refused) {
             Some(read_in) => ClaimRound {
                 result: ProofResult::NoneOwed { read_in },
                 fault: None,
+                reading,
             },
             None => ClaimRound {
                 result: ProofResult::Failed,
                 fault: (!lifted_by_blocks(&refused)).then(|| refused.to_string()),
+                reading,
             },
         },
     }

@@ -9,6 +9,7 @@
 use shekyl_engine_state::pending_post_block::{record_was_sent, OutcomeKind, PendingPostState};
 use shekyl_types::{BlockHeight, PSlot};
 
+use super::super::emission_source::BondReading;
 use super::deliver::RecordEvent;
 use super::effect::{Effect, RoundKind};
 use super::event::{NodeAnswer, ProofResult};
@@ -95,73 +96,13 @@ fn proving(
         RecordEvent::Proved {
             round: seen,
             result,
-        } if seen == round => match result {
-            ProofResult::Signed {
-                tx_bytes,
-                reference_height,
-                spent,
-            } => {
-                let Some(persona) = state.personas.get(&slot).map(|p| p.id) else {
-                    return Step::defect("a record proved for a persona the owner does not hold");
-                };
-                if spent.is_empty() || !spent.iter().all(|g| reserved.contains(g)) {
-                    // The round spent an output it was not given: nothing is
-                    // sealed or sent, and the reservation is released.
-                    state.records.remove(&(slot, kind));
-                    return Step::defect("a record's round spent outside its reservation");
-                }
-                let at = state.wallet.tip;
-                let prior_outcomes = state.wallet.outcomes.clone();
-                state.wallet.replace_outcome(kind.record_kind(), &persona);
-                state.records.insert(
-                    (slot, kind),
-                    Record::Sealed(Sealed {
-                        persona,
-                        tx_bytes: tx_bytes.clone(),
-                        gindexes: spent,
-                        state: PendingPostState::Dispatched { at, attempts: 1 },
-                        reference_height,
-                        terminal: None,
-                        heard: Some(Heard::Unjudged),
-                    }),
-                );
-                // The commit submits; the undo releases the reservation.
-                save(
-                    slot,
-                    kind,
-                    None,
-                    Some(prior_outcomes),
-                    vec![Effect::Submit {
-                        slot,
-                        kind: kind.record_kind(),
-                        tx_bytes,
-                        delay: std::time::Duration::ZERO,
-                    }],
-                )
+            reading,
+        } if seen == round => {
+            if let Some(reading) = reading {
+                note_reading(state, slot, reading);
             }
-            // The round did not make a record: release, and the next tick
-            // that owes it starts again.
-            // The claim's reading: nothing to claim on the chain read in
-            // `read_in`. Claims first compares it (§6.6); nothing is sealed.
-            ProofResult::NoneOwed { read_in } => {
-                state.records.remove(&(slot, kind));
-                if kind != Kind::Claim {
-                    return Step::defect("a drain or a release round answered as a claim's");
-                }
-                if let Some(persona) = state.personas.get_mut(&slot) {
-                    persona.claims_read =
-                        Some(persona.claims_read.map_or(read_in, |r| r.max(read_in)));
-                }
-                Step::none()
-            }
-            ProofResult::Wait(_)
-            | ProofResult::Gap(_)
-            | ProofResult::Unbondable
-            | ProofResult::Failed => {
-                state.records.remove(&(slot, kind));
-                Step::none()
-            }
-        },
+            proved(state, slot, kind, reserved, result)
+        }
         RecordEvent::Reference { round: seen, block } if seen == round => {
             Step::effects(vec![Effect::HandReference { round, block }])
         }
@@ -180,6 +121,98 @@ fn proving(
             Step::defect("tick evidence for a record that is not sealed")
         }
     }
+}
+
+/// `R1`'s round answered: seal and submit a signed record, or release the
+/// reservation.
+fn proved(
+    state: &mut State,
+    slot: PSlot,
+    kind: Kind,
+    reserved: &[shekyl_types::GlobalOutputIndex],
+    result: ProofResult,
+) -> Step {
+    match result {
+        ProofResult::Signed {
+            tx_bytes,
+            reference_height,
+            spent,
+        } => {
+            let Some(persona) = state.personas.get(&slot).map(|p| p.id) else {
+                return Step::defect("a record proved for a persona the owner does not hold");
+            };
+            if spent.is_empty() || !spent.iter().all(|g| reserved.contains(g)) {
+                // The round spent an output it was not given: nothing is
+                // sealed or sent, and the reservation is released.
+                state.records.remove(&(slot, kind));
+                return Step::defect("a record's round spent outside its reservation");
+            }
+            let at = state.wallet.tip;
+            let prior_outcomes = state.wallet.outcomes.clone();
+            state.wallet.replace_outcome(kind.record_kind(), &persona);
+            state.records.insert(
+                (slot, kind),
+                Record::Sealed(Sealed {
+                    persona,
+                    tx_bytes: tx_bytes.clone(),
+                    gindexes: spent,
+                    state: PendingPostState::Dispatched { at, attempts: 1 },
+                    reference_height,
+                    terminal: None,
+                    heard: Some(Heard::Unjudged),
+                }),
+            );
+            // The commit submits; the undo releases the reservation.
+            save(
+                slot,
+                kind,
+                None,
+                Some(prior_outcomes),
+                vec![Effect::Submit {
+                    slot,
+                    kind: kind.record_kind(),
+                    tx_bytes,
+                    delay: std::time::Duration::ZERO,
+                }],
+            )
+        }
+        // The round did not make a record: release, and the next tick
+        // that owes it starts again.
+        // The claim's reading: nothing to claim on the chain read in
+        // `read_in`. Claims first compares it (§6.6); nothing is sealed.
+        ProofResult::NoneOwed { read_in } => {
+            state.records.remove(&(slot, kind));
+            if kind != Kind::Claim {
+                return Step::defect("a drain or a release round answered as a claim's");
+            }
+            if let Some(persona) = state.personas.get_mut(&slot) {
+                persona.claims_read = Some(persona.claims_read.map_or(read_in, |r| r.max(read_in)));
+            }
+            Step::none()
+        }
+        ProofResult::Wait(_)
+        | ProofResult::Gap(_)
+        | ProofResult::Unbondable
+        | ProofResult::Failed => {
+            state.records.remove(&(slot, kind));
+            Step::none()
+        }
+    }
+}
+
+/// Keep a bond record reading a round took (`STAKE_LIFECYCLE.md` §6.0): the
+/// persona's latest reading, and the earliest zero reading since the record
+/// last read non-zero, which `C11` judges against the wallet's chain.
+fn note_reading(state: &mut State, slot: PSlot, reading: BondReading) {
+    let Some(persona) = state.personas.get_mut(&slot) else {
+        return;
+    };
+    persona.zero_kept = if reading.bonded_total_atomic == 0 {
+        Some(persona.zero_kept.unwrap_or(reading.anchor))
+    } else {
+        None
+    };
+    persona.reading = Some(reading);
 }
 
 /// `R3 Offered`, `R4 Admitted`, `R5 Refused`.

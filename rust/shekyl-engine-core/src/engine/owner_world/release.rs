@@ -23,6 +23,7 @@ use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, PCanonicalId, PSl
 
 use super::super::bond_assembly::SpentRecordsDurablyPruned;
 use super::super::curve_tree_actor::CurveTreeHandle;
+use super::super::emission_source::BondReading;
 use super::super::fee_policy::ValidatedFeeEstimates;
 use super::super::prpc::WalletChainReader;
 use super::super::release_dispatch::{build_release, ReleaseAnchor, ReleaseBuild};
@@ -59,13 +60,34 @@ pub(crate) struct ReleaseSubject<'a> {
     pub(crate) reserved: &'a [GlobalOutputIndex],
 }
 
+/// What a release's round came to: its answer, and the persona's bond
+/// record as it read it.
+#[derive(Debug)]
+pub(crate) struct ReleaseRound {
+    /// The round's answer.
+    pub(crate) result: ProofResult,
+    /// The bond record as the round read it, whatever the round came to;
+    /// `None` when it read none it may act on (`STAKE_LIFECYCLE.md` §6.0).
+    pub(crate) reading: Option<BondReading>,
+}
+
+impl ReleaseRound {
+    /// A round that failed before it read the record.
+    pub(crate) fn failed() -> Self {
+        Self {
+            result: ProofResult::Failed,
+            reading: None,
+        }
+    }
+}
+
 /// Run a release's round at `reference`. A refusal is logged and answers
 /// `Failed`: the reservation is released, and a later tick releases again.
 pub(crate) async fn run_release_round<R: WalletChainReader, L: LedgerEngine>(
     parts: ReleaseRoundParts<'_, R, L>,
     subject: ReleaseSubject<'_>,
     reference: ReferenceBlock,
-) -> ProofResult {
+) -> ReleaseRound {
     let ReleaseSubject {
         slot,
         persona,
@@ -80,6 +102,7 @@ pub(crate) async fn run_release_round<R: WalletChainReader, L: LedgerEngine>(
         .map(|record| record.gindex)
         .filter(|gindex| !reserved.contains(gindex))
         .collect();
+    let mut reading = None;
     let built = build_release(
         parts.rpc,
         ReleaseBuild {
@@ -100,9 +123,10 @@ pub(crate) async fn run_release_round<R: WalletChainReader, L: LedgerEngine>(
             reference.height,
             BlockHash::from_bytes(reference.hash),
         ),
+        &mut reading,
     )
     .await;
-    match built {
+    let result = match built {
         Ok((assembled, reference_height)) if *assembled.bound_tx.persona() == persona => {
             ProofResult::Signed {
                 tx_bytes: assembled.bound_tx.bytes().to_vec(),
@@ -121,5 +145,6 @@ pub(crate) async fn run_release_round<R: WalletChainReader, L: LedgerEngine>(
             );
             ProofResult::Failed
         }
-    }
+    };
+    ReleaseRound { result, reading }
 }

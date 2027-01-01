@@ -100,6 +100,8 @@ pub(super) fn decode(
                 stage,
                 park: None,
                 claims_read: None,
+                reading: None,
+                zero_kept: None,
             },
         );
         Ok(())

@@ -15,12 +15,15 @@ use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PSlot
 use shekyl_units::AtomicUnits;
 
 use super::super::bond_plan::FundingPlace;
+use super::super::daemon::synced_chain_facts::ChainAnchor;
+use super::super::emission_source::BondReading;
 use super::effect::Refusal;
 use super::event::{
     AskId, FundingBuild, FundingFateSeen, FundingId, FundingSent, GatherResult, NodeAnswer,
     OpeningId, ProofResult, ReferenceBlock, RoundId, SaveOutcome, SaveSeq,
 };
 use super::state::Kind;
+use super::zero::SlashDepth;
 
 /// One delivery: a machine, and its event.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,8 +137,14 @@ pub(super) enum PersonaEvent {
     NoCoins,
     /// `C10` on `P10`: the release confirmed.
     Released,
-    /// `C11`: the bonded total read zero, final.
-    FinalZero { at: BlockHeight },
+    /// `C11`: the kept zero reading, judged against the wallet's chain:
+    /// the reading to keep (`None` once a reorg replaced it), and whether
+    /// it is final at `at`.
+    ZeroJudged {
+        kept: Option<ChainAnchor>,
+        verdict: SlashDepth,
+        at: BlockHeight,
+    },
     /// `due`: the tip, and where the scan holds each output the plan
     /// reserves. The persona judges its due, gap, wait and age from its live
     /// plan and these observations (Rick, 2027-01-01).
@@ -189,7 +198,11 @@ pub(super) enum RecordEvent {
     /// `C8`, `C9`, `C10` once §6.6 lets it start: the inputs to reserve.
     Start { reserved: Vec<GlobalOutputIndex> },
     /// `K1`, `K2`.
-    Proved { round: RoundId, result: ProofResult },
+    Proved {
+        round: RoundId,
+        result: ProofResult,
+        reading: Option<BondReading>,
+    },
     /// `D4`.
     Reference {
         round: RoundId,
