@@ -500,7 +500,7 @@ fn bootstrap_sentence(tor: &ManagedTor, progress: u8, unknown: &mut bool) -> Str
         (Pace::Stalled, _) => {
             format!("{fetching}, unchanged for {held}. Nothing arrived in the last {window}.")
         }
-        (Pace::Slow, None) | (Pace::Held, _) => format!("{fetching}, unchanged for {held}."),
+        (Pace::Slow, None) | (Pace::Unread, _) => format!("{fetching}, unchanged for {held}."),
         (Pace::Unknown { .. }, _) => {
             *unknown = true;
             format!("{fetching}.")

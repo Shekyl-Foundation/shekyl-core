@@ -2,8 +2,9 @@
 
 **Status:** OPEN — plan, Round 0 (drafted 2026-12-16, Rick; brought up to
 date 2026-12-24 against the merged work, the open pull requests and the
-lanes' rulings at the ground below; no pre-cut walk, ruled 2026-12-25,
-Rick; bond sizing after alpha.14, ruled 2026-12-26, Rick; seed funding, wallet ownership and the staking scan ruled
+lanes' rulings at the ground below; no pre-cut walk on the alpha.13
+testnet, ruled 2026-12-25, Rick; a pre-cut rehearsal on private chains,
+ruled 2027-01-01, Rick; bond sizing after alpha.14, ruled 2026-12-26, Rick; seed funding, wallet ownership and the staking scan ruled
 2026-12-30, Rick). It is the work plan for staking in
 alpha.14 and rules nothing: every ruling it cites lives in its owning
 document, and where this plan and an owning document disagree, the owning
@@ -22,7 +23,7 @@ Alpha.14 ships staking end to end: a user commits storage, an amount or a list o
 **The cut has a criterion, not a date** (Rick, 2026-12-19): alpha.14
 waits until the wallet's shared state has proper owners. Alpha.14 is
 complete when the build, design and owners gates pass, together with
-the two independent cut gates below:
+the three independent cut gates below:
 
 - **Build:** every row of the build table below is merged, and the local walk (SL-D15, on a Chain L snapshot) passes through `shekyl-wallet-rpc` with no state made by hand.
 - **Design:** every round under “Open design rounds” is ruled, and its rulings are in its design doc. Bond sizing is not one of them: it comes after alpha.14 (below).
@@ -64,7 +65,7 @@ Five wallet ownership packages remain, in the order shown below.
 | Work | Ruled in | Owner | State or blocker |
 | --- | --- | --- | --- |
 | Make wallet `stake` market-only and give complete-tree posting its own explicit command. Today a tree is still posted by `stake add --archival-complete-tree`. Check each command's own collateral and fees before funding. Recover remaining principal after slashes, restart and reorg as specified in ABS-D1 (#1932 covers only a post that never lands) | ABS-D1, SL-D10 | Wallet and CLI lane | Nothing. The alpha.14 seeds post their trees with this command |
-| Verify that a seed wallet funded with 120 SKL can make one clean complete-tree post. Check the funding send, post, release, collect and cover against the wallet quote | ABS-D1, NI-R5 | Genesis and release lane | The three genesis transactions pay 120 SKL (#2161). The post itself has not been walked. The quote is 108.533242999 to 108.889747999 SKL, below Rick’s 115 SKL stop. Later alpha.14 work leaves block zero in place |
+| Verify that a seed wallet funded with 120 SKL can make one clean complete-tree post. Check the funding send, post, release, collect and cover against the wallet quote | ABS-D1, NI-R5 | Genesis and release lane | The three genesis transactions pay 120 SKL (#2161). Measured on `dev` at `6027b4b5b7` (2027-01-01): a seed wallet restored from custody has the genesis address and reads 120 SKL at block zero of the alpha.14 testnet genesis, and its funding send paid 1.228685 SKL. The complete-tree exit walk (`exit_drain::a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal`) paid 2.281074 SKL for the post, 2.659637 SKL for the release and 1.969803 SKL for the collect. Each fee is under its quote (1.228738, 2.281172, 2.659866 and 1.969972 SKL), so a seed sends at most 108.889198999 SKL with the largest cover, below Rick’s 115 SKL stop. Not walked: a seed’s post through `shekyl-wallet-rpc` with its serving Tor up. Later alpha.14 work leaves block zero in place |
 | Who sends a delayed funding; confirmation at the next attended open | SL-D19 | Wallet lane | The staking service: the wallet works out the funding from the service's shard list (`STAKING_SERVICE.md` STS-Q9) |
 | `staking_info` shows bonded shards, claimed amount and accumulated balance. A stake past its end date reads `confirming` while the staking scan has yet to pass that date. A post found during catch-up follows the confirmed path | SL-D13, WR-Q1 amended 2026-12-30 in [`WALLET_RPC_STAKING_OUTCOMES.md`](WALLET_RPC_STAKING_OUTCOMES.md) | Wallet lane | The wire description and the readers are the build on #2135 |
 | Show and release terminal bond rejections and held posts (rule 82) | Ruled 2026-10-14, PR #1075 | `WI-RPC`, `wallet_alarm` | Nothing |
@@ -82,10 +83,15 @@ Two alpha.13 bugs blocked staking. Both are fixed on `dev`:
 - **No wallet scans block 0,** so a staker funded at genesis reads a zero balance. Fixed on `dev` by #1873 (merged 2026-12-16). Alpha.14’s seeds are funded at genesis again, so before the cut a seed wallet restored from custody on the release candidate must read its genesis balance.
 - **Nothing refreshed the wallet server on a timer.** The background gather, funding when every shard is held, and the wallet posting its own release all need it. Fixed on `dev` by #1875: the cadence driver's sync leg scans every open wallet on each new tip (`ENGINE_CADENCE_DRIVER.md` §3 leg 7).
 
-Two independent items also gate the cut:
+Three independent items also gate the cut:
 
 - **The embargo by transaction shape (`RV-Q1`, A6).** Each hop prices the transaction’s inputs and depth. A6 includes the relayed lane wait at design load in the floor’s verification term. Rick has yet to rule whether that wait also enters each hop’s price. Both terms come from one floor-device session (`POOL_OWNER_ROUND.md` §5e, ruled 2026-11-29). That derivation still gates the cut, and no lane has started it.
 - **Challenge reads after a holder’s Tor restarts (`SF-D14`).** The serving lane awaits Rick’s ruling on how a requester recovers from a stale descriptor before building the change (`FOLLOWUPS.md`, shard fetch).
+- **The stake rehearsal** (Rick, 2027-01-01). A complete-tree stake runs through `shekyl-cli` and `shekyl-wallet-rpc`, with the persona’s serving Tor up, on private chains of peered daemons. The release lane runs it, on a `dev` that carries #2185. It has two legs:
+  - On the alpha.14 testnet genesis, a seed wallet restored from custody funds and posts its bond. It passes when the post confirms.
+  - On regtest at the shipped schedule, a wallet holding one 120 SKL output posts, unstakes, releases, collects and drains. It passes when each transaction confirms.
+
+  Both legs check every fee against the wallet’s quote.
 
 Every persona transaction pays the standard tier's rate on its own weight (`P_LANE_TIER`, `MARKET_STAKE_ENTRY.md` §4): the bond post, the claim, the release and the exit drain. An ordinary send defaults to the same tier, so the exit drain's fee does not mark it.
 
@@ -116,6 +122,7 @@ No run on the alpha.13 chain holds the cut; the owners' packages and the staking
 | --- | --- | --- | --- |
 | Single-stake walk's remaining steps | alpha.13 testnet | Unstake, cooldown, release and drain as alpha.13 builds them | Block 20,000 (about 2027-01-12) |
 | Market walk, local | Re-pinned Chain L snapshot after `settled-on-discarded`, settled schedule | All of SL-D15, including claims, release and the exit drain | After the wallet rows above, on the Chain L pin that carries #2097 |
+| Stake rehearsal, before the cut | Private chains: the alpha.14 testnet genesis, and regtest at the shipped schedule | The seed’s funding and bond post; then the post, release, collect and drain on regtest | Once #2185 is on `dev` |
 | Market walk, after the cut | alpha.14 testnet, from its new genesis | Paid claims of the fixed shape, the release, the exit drain | Paid claims: one served epoch after a market bond posts on the new chain. The release and the exit drain: block 20,000 of the new chain, about 28 days after the cut |
 | Check the serving-cost prediction | Alpha.14 market personas | Compare the existing served total over an epoch with the persona’s economy draws in admitted bundles. Report the organic residual and its limits under ABS §9. | After the cut, once a market persona has served through a complete epoch |
 
@@ -123,7 +130,7 @@ A shard closes every 3,000,000 archival bytes, so a quiet chain closes few. With
 
 The testnet is wiped whenever a test needs it. The alpha.14 testnet needs its own traffic source from its genesis.
 
-Beyond the staking build, the cut waits for the owners gate, the local walk, the embargo derivation (RV-Q1) and the challenge-read ruling and build (SF-D14). If paid claims, the release or the exit drain fail on the alpha.14 testnet after the cut, the fix goes into alpha.15; alphas are not patched.
+Beyond the staking build, the cut waits for the owners gate, the local walk, the embargo derivation (RV-Q1), the challenge-read ruling and build (SF-D14) and the stake rehearsal. If paid claims, the release or the exit drain fail on the alpha.14 testnet after the cut, the fix goes into alpha.15; alphas are not patched.
 
 ## Order of work
 
@@ -158,6 +165,7 @@ flowchart TB
   cut[["Alpha.14 cut<br/>gates: build, design, owners"]]
   embargo["RV-Q1 embargo derivation"] --> cut
   challenge["SF-D14 ruling and build"] --> cut
+  rehearsal["Stake rehearsal<br/>after #2185"] --> cut
   service --> cut
   delayed --> cut
   walk --> cut
