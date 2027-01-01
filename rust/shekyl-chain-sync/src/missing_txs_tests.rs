@@ -1363,8 +1363,8 @@ impl World {
 /// counts as a source for it.
 ///
 /// Red edit: in `finish_announced`, start a fill for a short announce
-/// whatever its parent (leave out the `had` check). The child's fill
-/// starts and its announce is offered.
+/// whatever its parent (leave out the `parent_is_usable` check). The
+/// child's fill starts and its announce is offered.
 #[test]
 fn a_short_announce_above_a_block_the_node_lacks_is_fetched_whole() {
     let mut world = World::new();
@@ -1448,6 +1448,60 @@ fn a_short_announce_again_below_a_block_the_node_lacks_makes_a_source() {
         fetched_from,
         Some(2),
         "the child is fetched from its later announcer: {out:?}"
+    );
+}
+
+/// Rick's rule 3, second condition (2026-12-31): a short announce of a
+/// block whose parent the node has, but on which a valid header in `T`
+/// already stands, belongs to a catch-up. Session 3's announce does not
+/// bind, so the block is in `T` with no fill; session 4 announces its
+/// child and closes. Session 2 then announces the block short. No fill
+/// starts and nothing is offered or asked: the body planner fetches the
+/// block whole, from session 2, which counts as a source for it.
+///
+/// Red edit: in `finish_announced`, leave out the `is_tip` check. The
+/// block's fill starts from session 2's announce.
+#[test]
+fn a_short_announce_of_a_block_with_a_proven_child_makes_a_source() {
+    let mut world = World::new();
+    world.open(2);
+    world.open(3);
+    world.open(4);
+    let mut unbound = world.body(0);
+    unbound.txs = vec![world.txs[1].clone()];
+    let out = world.announce_as(3, unbound);
+    assert!(
+        matches!(closes(&out).as_slice(), [(3, CloseCause::Bind(_))]),
+        "{out:?}"
+    );
+    assert!(world.sync.tree.contains(world.hash), "the block is in T");
+    let (child, child_hash) = world.child();
+    world.announce_as(4, child);
+    assert!(world.sync.tree.contains(child_hash), "the child is in T");
+    world.drive(Event::SessionClosed { session: 4 });
+    let out = world.drive(Event::Room { seats: 4 });
+    assert!(
+        !fetched(&out, world.hash),
+        "no session is a source for the block yet: {out:?}"
+    );
+    let mut out = world.announce_as(2, world.body(0));
+    assert!(
+        world.sync.fills.is_empty(),
+        "the block is not filled: {out:?}"
+    );
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert!(offered(&out).is_empty(), "nothing is offered: {out:?}");
+    assert!(asked(&out).is_empty(), "no 2009 goes out: {out:?}");
+    let fetched_from = out.iter().find_map(|command| match command {
+        Command::RequestBodies {
+            session, request, ..
+        } if request.hashes.contains(world.hash.as_bytes()) => Some(*session),
+        _ => None,
+    });
+    assert_eq!(
+        fetched_from,
+        Some(2),
+        "the block is fetched from its announcer: {out:?}"
     );
 }
 

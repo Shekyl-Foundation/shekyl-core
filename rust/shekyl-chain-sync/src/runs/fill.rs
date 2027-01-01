@@ -59,10 +59,12 @@
 //! asker (`MissingTxsRefused::UnknownBlock`), where a 2013 comes back
 //! missed.
 //!
-//! **A short announce starts a fill only above a block the node has**:
-//! the block's parent is connected, or its body is on the entry's side.
-//! Below that, during a catch-up, the body planner fetches the block, and
-//! the announcer counts as a source for it (`runs::entry`).
+//! **A short announce starts a fill only for the newest block above one
+//! the node has**: the block's parent is connected, or its body is on the
+//! entry's side, and no valid header in `T` stands on the block. A block
+//! with a proven header above it belongs to a catch-up. Otherwise the body
+//! planner fetches the block, and the announcer counts as a source for it
+//! (`runs::entry`), so silent announcers can delay only the newest block.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};

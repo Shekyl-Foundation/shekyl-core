@@ -503,12 +503,16 @@ where
                 fill.announced_by(session);
                 return;
             }
-            // A fill starts only above a block the node has (Rick,
-            // 2026-12-31). Below that, in a catch-up, the entry could not
-            // use the block yet, and a silent announcer would hold it
-            // from the planner for `ASK_ANOTHER_AFTER` a block. The
-            // planner fetches it, and the announcer is a source for it.
-            if parent.is_none_or(|parent| !self.parent_is_usable(parent)) {
+            // A fill starts only above a block the node has, and only for
+            // a block no valid header in `T` stands on (Rick, 2026-12-31).
+            // Below the first, the entry could not use the block yet;
+            // under the second, the block belongs to a catch-up. Either
+            // way a silent announcer would hold it from the planner for
+            // `ASK_ANOTHER_AFTER` a block. The planner fetches it, and
+            // the announcer is a source for it. Silent announcers can
+            // delay only the newest block.
+            if parent.is_none_or(|parent| !self.parent_is_usable(parent)) || !self.tree.is_tip(hash)
+            {
                 self.announced_source(session, hash);
                 return;
             }
