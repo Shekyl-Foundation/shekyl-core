@@ -297,6 +297,9 @@ pub mod service;
 // view and the bundle producer.
 #[cfg(feature = "producer")]
 pub mod shard_facts;
+/// The slash-scan bench on Chain L's slash wave (`BA-I27`, `CF-E38`).
+#[cfg(all(test, feature = "pipeline"))]
+mod slash_wave_bench_tests;
 pub mod snapshot_json;
 pub mod source;
 pub mod substrate;
