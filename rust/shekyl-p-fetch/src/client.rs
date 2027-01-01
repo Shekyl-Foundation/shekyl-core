@@ -24,7 +24,7 @@ use tokio::time::timeout;
 
 use crate::body::{read_frame, BodyReader, Checker};
 use crate::error::{FetchError, Malformed, Stall};
-use crate::header::RequestHeader;
+use crate::header::{Dial, RequestHeader};
 use crate::target::{
     parse_envelope, verifies, ExpectedShard, FetchTarget, ServingEndpoint, TxSink, VerifiedShard,
     RECEIPT_ENVELOPE_LEN,
@@ -141,6 +141,39 @@ impl Default for Timeouts {
     }
 }
 
+/// The longest a requester waits for this node's Tor to fetch a holder's
+/// descriptor before a redial (`SF-D14`). The redial goes ahead when it
+/// passes, whatever the fetch did. The scheduler counts it once for each
+/// stall redial in a need's ceiling, and the challenge read's ceiling
+/// counts it with them.
+pub const DESCRIPTOR_FETCH_LIMIT: Duration = Duration::from_secs(60);
+
+/// How a fetch of a holder's descriptor ended, as the Tor that fetched it
+/// saw it. The redial after it goes ahead whichever it is; the value is for
+/// the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DescriptorFetched {
+    /// A directory returned the descriptor.
+    Received,
+    /// Tor launched no fetch: its cached descriptor was fresh enough, or
+    /// it had asked every directory for this onion lately.
+    NotLaunched,
+    /// Every directory Tor asked failed.
+    Failed,
+    /// No fetch was asked: this node's Tor had no control connection, or
+    /// refused the command.
+    NotAsked,
+}
+
+/// Asks this node's Tor to fetch the descriptor of the `.onion` host it is
+/// given, and ends when that fetch ends. The managed Tor's supervisor
+/// provides it; an operator's Tor, reached by SOCKS alone, has none.
+pub type DescriptorFetch = Arc<
+    dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = DescriptorFetched> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// Where a fetch's SOCKS dial goes.
 enum Proxy {
     /// One address for the client's life: an operator's Tor (`tor-socks`).
@@ -173,6 +206,8 @@ pub struct PFetchClient {
     /// check tasks — see [`Self::fetch`] on cancellation.
     slots: Arc<Semaphore>,
     timeouts: Timeouts,
+    /// This node's Tor's descriptor fetch, where it has one.
+    descriptor_fetch: Option<DescriptorFetch>,
 }
 
 impl std::fmt::Debug for PFetchClient {
@@ -181,6 +216,7 @@ impl std::fmt::Debug for PFetchClient {
             .field("proxy", &self.proxy.now())
             .field("available_slots", &self.slots.available_permits())
             .field("timeouts", &self.timeouts)
+            .field("descriptor_fetch", &self.descriptor_fetch.is_some())
             .finish()
     }
 }
@@ -235,7 +271,29 @@ impl PFetchClient {
             proxy,
             slots: Arc::new(Semaphore::new(MAX_INFLIGHT)),
             timeouts,
+            descriptor_fetch: None,
         }
+    }
+
+    /// This client with this node's Tor's descriptor fetch, which
+    /// [`Self::fetch_descriptor`] asks before a stall redial (`SF-D14`).
+    /// Without one, a stall redial takes a new password alone: the case of
+    /// an operator's Tor reached by SOCKS only.
+    #[must_use]
+    pub fn with_descriptor_fetch(mut self, fetch: DescriptorFetch) -> Self {
+        self.descriptor_fetch = Some(fetch);
+        self
+    }
+
+    /// Ask this node's Tor to fetch `endpoint`'s descriptor again, and wait
+    /// for that fetch to end, or for [`DESCRIPTOR_FETCH_LIMIT`]. `None` is
+    /// a client with no descriptor fetch, or a fetch that had not ended at
+    /// the limit. Whatever it returns, the caller's redial goes ahead.
+    pub async fn fetch_descriptor(&self, endpoint: &ServingEndpoint) -> Option<DescriptorFetched> {
+        let fetch = self.descriptor_fetch.as_ref()?;
+        timeout(DESCRIPTOR_FETCH_LIMIT, fetch(endpoint.onion_address()))
+            .await
+            .ok()
     }
 
     /// This client with `slots` in-flight slots in place of
@@ -313,11 +371,26 @@ impl PFetchClient {
     }
 
     /// [`Self::fetch`], and how long each of its steps took, whichever way
-    /// it ended. Cancelled, it has no times to give.
+    /// it ended. Cancelled, it has no times to give. It is the read's
+    /// first dial ([`Self::redial_timed`] for the others).
     pub async fn fetch_timed(
         &self,
         target: &FetchTarget,
         header: &RequestHeader,
+        expected: &ExpectedShard,
+        sink: Arc<dyn TxSink>,
+    ) -> Fetched {
+        self.redial_timed(target, header, Dial::FIRST, expected, sink)
+            .await
+    }
+
+    /// [`Self::fetch_timed`] as `dial` of the read `header` carries: the
+    /// read's username, and the password of that dial (`SF-D14`).
+    pub async fn redial_timed(
+        &self,
+        target: &FetchTarget,
+        header: &RequestHeader,
+        dial: Dial,
         expected: &ExpectedShard,
         sink: Arc<dyn TxSink>,
     ) -> Fetched {
@@ -327,7 +400,7 @@ impl PFetchClient {
             .expect("in-flight semaphore is never closed");
         let mut clock = StepClock::start();
         let outcome = self
-            .exchange(slot, &mut clock, target, header, expected, sink)
+            .exchange(slot, &mut clock, target, (header, dial), expected, sink)
             .await;
         Fetched {
             outcome,
@@ -341,12 +414,12 @@ impl PFetchClient {
         slot: OwnedSemaphorePermit,
         clock: &mut StepClock,
         target: &FetchTarget,
-        header: &RequestHeader,
+        (header, dial): (&RequestHeader, Dial),
         expected: &ExpectedShard,
         sink: Arc<dyn TxSink>,
     ) -> Result<VerifiedShard, FetchError> {
         let shard_id = expected.shard_id();
-        let mut stream = self.dial(&target.endpoint, header, clock).await?;
+        let mut stream = self.dial(&target.endpoint, header, dial, clock).await?;
         clock.enter(Step::Head);
         let request = request_bytes(shard_id.to_raw(), header);
         timeout(self.timeouts.head, stream.write_all(&request))
@@ -477,18 +550,21 @@ impl PFetchClient {
     /// deliberately so a future non-onion endpoint would not acquire one.
     ///
     /// The dial presents this read's SOCKS credentials, taken from its
-    /// header, as [`Isolation::Persona`]. Each read is on a circuit of its
-    /// own (`SF-D3`, as ruled 2026-10-07) because the header's nonce is a
-    /// username no other read presents. There is no caller argument for
-    /// the credentials: challenge and organic reads cannot differ here.
+    /// header and `dial`, as [`Isolation::Persona`]. Each read is on a
+    /// circuit of its own (`SF-D3`, as ruled 2026-10-07) because the
+    /// header's nonce is a username no other read presents, and each
+    /// redial on one of its own because its password is new (`SF-D14`).
+    /// There is no caller argument for the credentials: challenge and
+    /// organic reads cannot differ here.
     async fn dial(
         &self,
         endpoint: &ServingEndpoint,
         header: &RequestHeader,
+        dial: Dial,
         clock: &mut StepClock,
     ) -> Result<TcpStream, FetchError> {
         let host = endpoint.onion_address();
-        let credentials = header.socks_credentials();
+        let credentials = header.socks_credentials(dial);
         let Some(proxy) = self.proxy.now() else {
             return Err(FetchError::Stall(Stall::NoRoute(None)));
         };
