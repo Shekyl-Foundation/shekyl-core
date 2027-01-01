@@ -52,8 +52,23 @@ pub(crate) struct ClaimRound {
     /// A failed round's cause, when it is a fault and not a wait that
     /// blocks lift (the pair in flight or not yet provable, or the persona's
     /// round ended). The owner counts these toward the claims-behind alarm.
-    pub(crate) fault: Option<ClaimOrchestrationError>,
+    pub(crate) fault: Option<String>,
 }
+
+impl ClaimRound {
+    /// A round that failed before its claim was built, at a fault the
+    /// operator should hear about.
+    pub(crate) fn failed(cause: impl std::fmt::Display) -> Self {
+        Self {
+            result: ProofResult::Failed,
+            fault: Some(cause.to_string()),
+        }
+    }
+}
+
+/// How long a claim round waits on one read of the wallet's daemon
+/// (`EMISSION_CLAIM_BUILDER.md` §7.4).
+pub(crate) const CLAIM_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The parts a claim round reads, held by the owner's world.
 pub(crate) struct ClaimRoundParts<'a, R> {
@@ -123,7 +138,7 @@ pub(crate) async fn run_claim_round<R: WalletChainReader>(
             },
             None => ClaimRound {
                 result: ProofResult::Failed,
-                fault: (!lifted_by_blocks(&refused)).then_some(refused),
+                fault: (!lifted_by_blocks(&refused)).then(|| refused.to_string()),
             },
         },
     }

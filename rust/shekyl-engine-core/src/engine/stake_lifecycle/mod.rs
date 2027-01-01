@@ -63,6 +63,9 @@ pub(crate) use self::event::{
     NodeAnswer, OpeningId, PlanTime, ProofResult, ReferenceBlock, RoundId, SaveOutcome, SaveSeq,
     Tick, WorldEvent,
 };
+pub(crate) use self::host::{
+    spawn, write, Host, LoadSources, Reply, SaveCause, SaveReport, SpawnError,
+};
 pub(crate) use self::record::{LoadError, LoadFacts};
 pub(crate) use self::state::Kind;
 

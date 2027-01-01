@@ -12,6 +12,8 @@
 //!
 //! - [`reference`](mod@reference): the block a proof round is anchored to (`D4`);
 //! - [`claim`]: a claim round (`C8`, `R1`);
+//! - [`engine`]: the wallet engine's world, over which the stake engine
+//!   hosts the owner;
 //! - [`fates`]: the fates of plans' funding sends (`D3`);
 //! - [`ledger`]: the ledger owner's answer to a park (`D1`, `D2`);
 //! - [`submit`]: a saved record's submit, and the node's answer (`N1` to
@@ -23,7 +25,75 @@
 )]
 
 pub(crate) mod claim;
+pub(crate) mod engine;
 pub(crate) mod fates;
 pub(crate) mod ledger;
 pub(crate) mod reference;
 pub(crate) mod submit;
+
+use std::collections::BTreeMap;
+
+use kameo::actor::ActorRef;
+use shekyl_engine_file::Durability;
+use shekyl_engine_state::PendingPostBlock;
+use shekyl_types::{GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
+
+use self::claim::ClaimRound;
+use self::reference::{NoReference, ReferenceRule};
+use super::ledger_owner::LedgerStopped;
+use super::stake_engine::StakeEngine;
+use super::stake_lifecycle::{
+    FundingFateSeen, LedgerAsk, NodeAnswer, ReferenceBlock, SaveReport, SaveSeq,
+};
+use super::stake_services::{Boxed, StakeServices};
+
+/// What the owner reaches outside the stake engine: the object-safe face
+/// the actor holds, because the actor carries none of the engine's type
+/// parameters. Each call runs in a task the owner spawns, and its answer
+/// comes back to the owner as an event; none asks the stake engine
+/// anything but the claim round, which asks it from that task (`OW-R4`).
+pub(crate) trait OwnerWorld: Send + Sync + 'static {
+    /// The parts the open stake's gather and funding use.
+    fn services(&self) -> &dyn StakeServices;
+
+    /// Write `record`, the owner's sealed state, as save `seq` (`S1`,
+    /// `S2`).
+    fn save(&self, seq: SaveSeq, record: Box<PendingPostBlock>) -> Boxed<'_, SaveReport>;
+
+    /// The reference block `rule` names now (`D4`).
+    fn reference(&self, rule: ReferenceRule) -> Boxed<'_, Result<ReferenceBlock, NoReference>>;
+
+    /// The claim round of the persona at `slot` over `reserved`, at
+    /// `reference` (`C8`, `R1`). `stake` builds and signs the claim.
+    fn claim_round(
+        &self,
+        stake: ActorRef<StakeEngine>,
+        slot: PSlot,
+        persona: PCanonicalId,
+        reserved: Vec<GlobalOutputIndex>,
+        reference: ReferenceBlock,
+    ) -> Boxed<'_, ClaimRound>;
+
+    /// Submit `persona`'s saved record, whose save was `durability`
+    /// (`N1` to `N5`).
+    fn submit(
+        &self,
+        persona: PCanonicalId,
+        tx_bytes: Vec<u8>,
+        durability: Durability,
+    ) -> Boxed<'_, NodeAnswer>;
+
+    /// The fates of these plans' funding sends, by slot (`D3`).
+    fn fates(
+        &self,
+        sends: Vec<(PSlot, TxHash)>,
+    ) -> Boxed<'_, Result<BTreeMap<PSlot, FundingFateSeen>, LedgerStopped>>;
+
+    /// Offer the saved funding send `tx` to the node again, once this
+    /// session (`SINGLE_STAKE_ENTRY.md` SV-Q2, W2). A refusal is logged.
+    fn resend_funding(&self, tx: TxHash) -> Boxed<'_, ()>;
+
+    /// Ask the ledger owner to save `ask` for the persona at `slot` (`D1`,
+    /// `D2`).
+    fn ledger(&self, slot: PSlot, ask: LedgerAsk) -> Boxed<'_, bool>;
+}

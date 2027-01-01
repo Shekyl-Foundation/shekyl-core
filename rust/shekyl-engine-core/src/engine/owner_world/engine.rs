@@ -1,0 +1,192 @@
+// Copyright (c) 2027, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The wallet engine's world, over which the stake engine hosts the stake
+//! lifecycle's owner (`STAKE_LIFECYCLE.md` `SLO-6`).
+//!
+//! The stake actor carries none of the engine's type parameters, so it
+//! holds this as a [`OwnerWorld`] object. The parts are the ones an open
+//! stake already uses ([`EngineStakeServices`]); the engine itself is held
+//! weakly, for the one act that needs it, a funding send offered again, and
+//! a wallet closing meanwhile has nothing to offer.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Weak};
+
+use kameo::actor::ActorRef;
+use shekyl_engine_file::{Durability, WalletFile};
+use shekyl_engine_state::PendingPostBlock;
+use shekyl_types::{BlockHash, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
+use tokio::sync::RwLock;
+
+use super::super::error::IoError;
+use super::super::ledger_owner::LedgerStopped;
+use super::super::pscan::pending_file::WalletFilePendingSealStore;
+use super::super::pscan::start::load_pscan_state;
+use super::super::signer::EngineSignerKind;
+use super::super::stake_engine::StakeEngine;
+use super::super::stake_lifecycle::{
+    write, FundingFateSeen, LedgerAsk, NodeAnswer, ReferenceBlock, SaveReport, SaveSeq,
+};
+use super::super::stake_services::{Boxed, EngineStakeServices, StakeServices};
+use super::super::traits::{
+    DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
+};
+use super::super::Engine;
+use super::claim::{run_claim_round, ClaimRound, ClaimRoundParts, CLAIM_RPC_TIMEOUT};
+use super::fates::funding_fates;
+use super::ledger::ledger_ask;
+use super::reference::{round_reference, NoReference, ReferenceRule};
+use super::submit::submit_saved;
+use super::OwnerWorld;
+
+/// The engine a funding send is offered again through, held weakly: the
+/// engine holds the stake actor, which holds this.
+type WeakEngine<S, D, L, E, R, P> = Weak<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>;
+
+/// The wallet engine's [`OwnerWorld`].
+pub(crate) struct EngineOwnerWorld<S, D, L, E, R, P>
+where
+    S: EngineSignerKind,
+    D: DaemonEngine,
+    L: LedgerEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine,
+    P: PendingTxEngine,
+{
+    services: Arc<EngineStakeServices<D, P>>,
+    engine: WeakEngine<S, D, L, E, R, P>,
+}
+
+impl<S, D, L, E, R, P> EngineOwnerWorld<S, D, L, E, R, P>
+where
+    S: EngineSignerKind,
+    D: DaemonEngine,
+    L: LedgerEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine,
+    P: PendingTxEngine,
+{
+    /// The world over `services`, offering funding sends again through
+    /// `engine`.
+    pub(crate) fn new(
+        services: Arc<EngineStakeServices<D, P>>,
+        engine: WeakEngine<S, D, L, E, R, P>,
+    ) -> Self {
+        Self { services, engine }
+    }
+}
+
+impl<S, D, L, E, R, P> OwnerWorld for EngineOwnerWorld<S, D, L, E, R, P>
+where
+    S: EngineSignerKind + Send + Sync + 'static,
+    D: DaemonEngine,
+    L: LedgerEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine,
+    P: PendingTxEngine,
+    Engine<S, D, L, E, R, P, WalletFile>: Send + Sync,
+{
+    fn services(&self) -> &dyn StakeServices {
+        &*self.services
+    }
+
+    fn save(&self, seq: SaveSeq, record: Box<PendingPostBlock>) -> Boxed<'_, SaveReport> {
+        Box::pin(async move {
+            let store = WalletFilePendingSealStore::new(self.services.files.clone());
+            write(&store, seq, &record).await
+        })
+    }
+
+    fn reference(&self, rule: ReferenceRule) -> Boxed<'_, Result<ReferenceBlock, NoReference>> {
+        Box::pin(async move {
+            let rpc = self.services.daemon.bounded(CLAIM_RPC_TIMEOUT);
+            round_reference(&rpc, &self.services.curve_tree, &self.services.ledger, rule).await
+        })
+    }
+
+    fn claim_round(
+        &self,
+        stake: ActorRef<StakeEngine>,
+        slot: PSlot,
+        persona: PCanonicalId,
+        reserved: Vec<GlobalOutputIndex>,
+        reference: ReferenceBlock,
+    ) -> Boxed<'_, ClaimRound> {
+        Box::pin(async move {
+            let services = &self.services;
+            let scanned = match load_pscan_state(services.files.clone()).await {
+                Ok(scanned) => scanned,
+                Err(error) => return ClaimRound::failed(error),
+            };
+            let estimates = match services.daemon.get_fee_estimates().await {
+                Ok(estimates) => estimates,
+                Err(error) => return ClaimRound::failed(Into::<IoError>::into(error)),
+            };
+            let rpc = services.daemon.bounded(CLAIM_RPC_TIMEOUT);
+            let funding_records = scanned.as_ref().map_or(&[][..], |s| s.funding_outputs());
+            let parts = ClaimRoundParts {
+                rpc: &rpc,
+                stake: &stake,
+                tree: &services.curve_tree,
+                funding_records,
+                reorg_depth: services.files.file().effective_max_reorg_depth(),
+                estimates,
+            };
+            let reference = (reference.height, BlockHash::from_bytes(reference.hash));
+            run_claim_round(parts, slot, persona, &reserved, reference).await
+        })
+    }
+
+    fn submit(
+        &self,
+        persona: PCanonicalId,
+        tx_bytes: Vec<u8>,
+        durability: Durability,
+    ) -> Boxed<'_, NodeAnswer> {
+        let daemon = Arc::new(self.services.daemon.clone());
+        Box::pin(submit_saved(daemon, persona, tx_bytes, durability))
+    }
+
+    fn fates(
+        &self,
+        sends: Vec<(PSlot, TxHash)>,
+    ) -> Boxed<'_, Result<BTreeMap<PSlot, FundingFateSeen>, LedgerStopped>> {
+        Box::pin(async move { funding_fates(&self.services.ledger, &sends).await })
+    }
+
+    fn resend_funding(&self, tx: TxHash) -> Boxed<'_, ()> {
+        let engine = self.engine.clone();
+        Box::pin(async move {
+            let Some(engine) = engine.upgrade() else {
+                return;
+            };
+            let guard = engine.read().await;
+            let Some(host) = guard.pending.watchdog_host() else {
+                return;
+            };
+            // A wallet that closed meanwhile has nothing to resend.
+            let Ok(facts) = host.held_send_facts().await else {
+                return;
+            };
+            let carried_over = facts
+                .iter()
+                .any(|fact| fact.tx_hash == tx && !fact.dispatched_this_session);
+            if !carried_over {
+                return;
+            }
+            if let Err(error) = guard.resend_held(host, tx).await {
+                tracing::warn!(
+                    ?error,
+                    "staking: the payment that starts a stake could not be offered to the node again"
+                );
+            }
+        })
+    }
+
+    fn ledger(&self, slot: PSlot, ask: LedgerAsk) -> Boxed<'_, bool> {
+        Box::pin(async move { ledger_ask(&self.services.ledger, slot, &ask).await })
+    }
+}
