@@ -11,7 +11,7 @@
 
 use shekyl_engine_state::pending_post_block::{PendingBondPlan, PendingPostBlock, RecordKind};
 use shekyl_engine_state::UnfundedStake;
-use shekyl_types::{BlockCount, GlobalOutputIndex, PSlot, TxHash};
+use shekyl_types::{GlobalOutputIndex, PSlot, TxHash};
 use shekyl_units::AtomicUnits;
 
 use super::event::{AskId, FundingId, OpeningId, RoundId, SaveSeq};
@@ -77,12 +77,14 @@ pub(crate) enum Effect {
     },
     /// End a proof round; the prover skips it if it has not started.
     EndRound { round: RoundId },
-    /// Submit a saved record's bytes after `delay` blocks.
+    /// Submit a saved record's bytes after `delay`, the send-time
+    /// dispersal (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.2): a time below one
+    /// tick, so the send is not phase-locked to the sweep.
     Submit {
         slot: PSlot,
         kind: RecordKind,
         tx_bytes: Vec<u8>,
-        delay: BlockCount,
+        delay: std::time::Duration,
     },
     /// Show the reader of the open stake what it waits for.
     GatherShows {

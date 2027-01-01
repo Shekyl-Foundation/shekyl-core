@@ -115,7 +115,10 @@ pub(super) enum PersonaEvent {
     /// `aged`: an unsent post's reference aged, at this tip.
     Aged { tip: ChainCount },
     /// `select`: this tick's one send, after `delay`, at this tip.
-    Select { delay: BlockCount, tip: ChainCount },
+    Select {
+        delay: std::time::Duration,
+        tip: ChainCount,
+    },
     /// `fates`: ask the funding fates.
     Fates,
     /// `D3`.
@@ -171,7 +174,10 @@ pub(super) enum RecordEvent {
         at: BlockHeight,
     },
     /// `select`: offered again, after `delay`, at this tip.
-    Select { delay: BlockCount, tip: ChainCount },
+    Select {
+        delay: std::time::Duration,
+        tip: ChainCount,
+    },
     /// `L2`, `L3`.
     Close,
 }

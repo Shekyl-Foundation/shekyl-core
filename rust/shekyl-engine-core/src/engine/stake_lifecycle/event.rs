@@ -245,8 +245,10 @@ pub(crate) struct Tick {
     pub(crate) plan_times: BTreeMap<PSlot, PlanTime>,
     /// `C9`: stopped personas whose release cooldown has elapsed.
     pub(crate) release_ready: BTreeSet<PSlot>,
-    /// The dispersal delay of this tick's one send, drawn by the owner.
-    pub(crate) dispersal: BlockCount,
+    /// The dispersal delay of this tick's one send, drawn by the owner:
+    /// uniform below the tick interval, from the OS
+    /// (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.2).
+    pub(crate) dispersal: std::time::Duration,
 }
 
 /// `C4`: the output a plan's funding send paid.

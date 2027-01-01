@@ -135,7 +135,7 @@ fn proving(
                         slot,
                         kind: kind.record_kind(),
                         tx_bytes,
-                        delay: shekyl_types::BlockCount::from_raw(0),
+                        delay: std::time::Duration::ZERO,
                     }],
                 )
             }

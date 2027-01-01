@@ -681,7 +681,7 @@ fn plans(state: &State, tick: &Tick) -> Vec<Delivery> {
                     *slot,
                     *kind,
                     RecordEvent::Select {
-                        delay: shekyl_types::BlockCount::from_raw(0),
+                        delay: std::time::Duration::ZERO,
                         tip,
                     },
                 ));
