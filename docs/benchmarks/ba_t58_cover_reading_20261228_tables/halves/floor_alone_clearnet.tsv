@@ -17767,1122 +17767,1682 @@ type_auc.tsv	typical|sent|transaction|sync|upper|upper	auc_distance	0.5	1		0			0
 type_catch.tsv	high|received|combined|0.1|with	caught	0.36029	1		0			0	0.288657	1			3994	0.303207	0.537037							3350	0.254105	0.338583
 type_catch.tsv	high|received|combined|0.1|with	false_alarms_per_hour	0.333333	1		0			0	0.666667	1			3994									3350		
 type_catch.tsv	high|received|combined|0.1|with	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			3994									3350		
+type_catch.tsv	high|received|combined|0.1|with	mixed_with_tx	164	1		0			0	190	1			3994									3350		
+type_catch.tsv	high|received|combined|0.1|with	mixed_with_tx_caught	0.121951	1		0			0	0.00526316	1			3994									3350		
 type_catch.tsv	high|received|combined|0.1|with	unseen_left_out	0	1		0			0	0	1			3994									3350		
 type_catch.tsv	high|received|combined|0.1|without	caught	0.360742	1		0			0	0.289175	1			3989	0.303916	0.537623							3344	0.254325	0.340498
 type_catch.tsv	high|received|combined|0.1|without	false_alarms_per_hour	0.333333	1		0			0	0.666667	1			3989									3344		
 type_catch.tsv	high|received|combined|0.1|without	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			3989									3344		
+type_catch.tsv	high|received|combined|0.1|without	mixed_with_tx	164	1		0			0	190	1			3989									3344		
+type_catch.tsv	high|received|combined|0.1|without	mixed_with_tx_caught	0.121951	1		0			0	0.00526316	1			3989									3344		
 type_catch.tsv	high|received|combined|0.1|without	unseen_left_out	53	1		0			0	64	1			3989									3344		
 type_catch.tsv	high|received|combined|0.3|with	caught	0.3536	1		0			0	0.290018	1			3931	0.296099	0.54384							3286	0.253322	0.340935
 type_catch.tsv	high|received|combined|0.3|with	false_alarms_per_hour	0.333333	1		0			0	0.666667	1			3931									3286		
 type_catch.tsv	high|received|combined|0.3|with	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			3931									3286		
+type_catch.tsv	high|received|combined|0.3|with	mixed_with_tx	216	1		0			0	244	1			3931									3286		
+type_catch.tsv	high|received|combined|0.3|with	mixed_with_tx_caught	0.115741	1		0			0	0.00409836	1			3931									3286		
 type_catch.tsv	high|received|combined|0.3|with	unseen_left_out	0	1		0			0	0	1			3931									3286		
 type_catch.tsv	high|received|combined|0.3|without	caught	0.35396	1		0			0	0.29046	1			3927	0.296801	0.54384							3281	0.253322	0.34289
 type_catch.tsv	high|received|combined|0.3|without	false_alarms_per_hour	0.333333	1		0			0	0.666667	1			3927									3281		
 type_catch.tsv	high|received|combined|0.3|without	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			3927									3281		
+type_catch.tsv	high|received|combined|0.3|without	mixed_with_tx	216	1		0			0	244	1			3927									3281		
+type_catch.tsv	high|received|combined|0.3|without	mixed_with_tx_caught	0.115741	1		0			0	0.00409836	1			3927									3281		
 type_catch.tsv	high|received|combined|0.3|without	unseen_left_out	63	1		0			0	71	1			3927									3281		
 type_catch.tsv	high|received|combined|10|with	caught	0.852539	1		0			0	1	1			1024	0.732843	1							940	1	1
 type_catch.tsv	high|received|combined|10|with	false_alarms_per_hour	1.66667	1		0			0	0.666667	1			1024									940		
 type_catch.tsv	high|received|combined|10|with	mixed_no_tx_passing_per_hour	24.3333	1		0			0	108.167	1			1024									940		
+type_catch.tsv	high|received|combined|10|with	mixed_with_tx	1801	1		0			0	1519	1			1024									940		
+type_catch.tsv	high|received|combined|10|with	mixed_with_tx_caught	0.659634	1		0			0	1	1			1024									940		
 type_catch.tsv	high|received|combined|10|with	unseen_left_out	0	1		0			0	0	1			1024									940		
 type_catch.tsv	high|received|combined|10|without	caught	0.853346	1		0			0	1	1			1016	0.734644	1							937	1	1
 type_catch.tsv	high|received|combined|10|without	false_alarms_per_hour	1.33333	1		0			0	0	1			1016									937		
 type_catch.tsv	high|received|combined|10|without	mixed_no_tx_passing_per_hour	12.8333	1		0			0	61	1			1016									937		
+type_catch.tsv	high|received|combined|10|without	mixed_with_tx	1718	1		0			0	1220	1			1016									937		
+type_catch.tsv	high|received|combined|10|without	mixed_with_tx_caught	0.682771	1		0			0	1	1			1016									937		
 type_catch.tsv	high|received|combined|10|without	unseen_left_out	228	1		0			0	589	1			1016									937		
 type_catch.tsv	high|received|combined|1|with	caught	0.329536	1		0			0	0.262253	1			3687	0.106894	0.566082							3081	0	0.494737
 type_catch.tsv	high|received|combined|1|with	false_alarms_per_hour	0.333333	1		0			0	1	1			3687									3081		
 type_catch.tsv	high|received|combined|1|with	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			3687									3081		
+type_catch.tsv	high|received|combined|1|with	mixed_with_tx	421	1		0			0	404	1			3687									3081		
+type_catch.tsv	high|received|combined|1|with	mixed_with_tx_caught	0.144893	1		0			0	0.0544554	1			3687									3081		
 type_catch.tsv	high|received|combined|1|with	unseen_left_out	0	1		0			0	0	1			3687									3081		
 type_catch.tsv	high|received|combined|1|without	caught	0.329984	1		0			0	0.262593	1			3682	0.107234	0.566082							3077	0	0.494737
 type_catch.tsv	high|received|combined|1|without	false_alarms_per_hour	0.333333	1		0			0	1	1			3682									3077		
 type_catch.tsv	high|received|combined|1|without	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			3682									3077		
+type_catch.tsv	high|received|combined|1|without	mixed_with_tx	421	1		0			0	404	1			3682									3077		
+type_catch.tsv	high|received|combined|1|without	mixed_with_tx_caught	0.144893	1		0			0	0.0544554	1			3682									3077		
 type_catch.tsv	high|received|combined|1|without	unseen_left_out	88	1		0			0	99	1			3682									3077		
 type_catch.tsv	high|received|combined|3|with	caught	0.830085	1		0			0	0.994	1			2925	0.799193	0.856725							2500	0.987854	1
 type_catch.tsv	high|received|combined|3|with	false_alarms_per_hour	1.16667	1		0			0	1.16667	1			2925									2500		
 type_catch.tsv	high|received|combined|3|with	mixed_no_tx_passing_per_hour	7.66667	1		0			0	48.6667	1			2925									2500		
+type_catch.tsv	high|received|combined|3|with	mixed_with_tx	976	1		0			0	803	1			2925									2500		
+type_catch.tsv	high|received|combined|3|with	mixed_with_tx_caught	0.635246	1		0			0	0.995019	1			2925									2500		
 type_catch.tsv	high|received|combined|3|with	unseen_left_out	0	1		0			0	0	1			2925									2500		
 type_catch.tsv	high|received|combined|3|without	caught	0.830369	1		0			0	0.993993	1			2924	0.799193	0.856725							2497	0.987854	1
 type_catch.tsv	high|received|combined|3|without	false_alarms_per_hour	1.16667	1		0			0	0.833333	1			2924									2497		
 type_catch.tsv	high|received|combined|3|without	mixed_no_tx_passing_per_hour	7.66667	1		0			0	34.3333	1			2924									2497		
+type_catch.tsv	high|received|combined|3|without	mixed_with_tx	974	1		0			0	800	1			2924									2497		
+type_catch.tsv	high|received|combined|3|without	mixed_with_tx_caught	0.63655	1		0			0	0.99625	1			2924									2497		
 type_catch.tsv	high|received|combined|3|without	unseen_left_out	163	1		0			0	212	1			2924									2497		
 type_catch.tsv	high|received|combined|best|with	caught	0.869527	1		0			0	1	1			2284	0.84	1							1355	1	1
 type_catch.tsv	high|received|combined|best|with	false_alarms_per_hour	1.83333	1		0			0	0.833333	1			2284									1355		
 type_catch.tsv	high|received|combined|best|with	mixed_no_tx_passing_per_hour	27.6667	1		0			0	97.5	1			2284									1355		
+type_catch.tsv	high|received|combined|best|with	mixed_with_tx	1258	1		0			0	1304	1			2284									1355		
+type_catch.tsv	high|received|combined|best|with	mixed_with_tx_caught	0.790143	1		0			0	1	1			2284									1355		
 type_catch.tsv	high|received|combined|best|with	unseen_left_out	0	1		0			0	0	1			2284									1355		
 type_catch.tsv	high|received|combined|best|without	caught	0.869565	1		0			0	1	1			2277	0.840673	1							1350	1	1
 type_catch.tsv	high|received|combined|best|without	false_alarms_per_hour	1.5	1		0			0	0.333333	1			2277									1350		
 type_catch.tsv	high|received|combined|best|without	mixed_no_tx_passing_per_hour	16.1667	1		0			0	59	1			2277									1350		
+type_catch.tsv	high|received|combined|best|without	mixed_with_tx	1242	1		0			0	1113	1			2277									1350		
+type_catch.tsv	high|received|combined|best|without	mixed_with_tx_caught	0.788245	1		0			0	1	1			2277									1350		
 type_catch.tsv	high|received|combined|best|without	unseen_left_out	204	1		0			0	438	1			2277									1350		
 type_catch.tsv	high|received|combined|upper|with	caught	0.852539	1		0			0	1	1			1024	0.732843	1							940	1	1
 type_catch.tsv	high|received|combined|upper|with	false_alarms_per_hour	1.66667	1		0			0	0.666667	1			1024									940		
 type_catch.tsv	high|received|combined|upper|with	mixed_no_tx_passing_per_hour	24.3333	1		0			0	108.167	1			1024									940		
+type_catch.tsv	high|received|combined|upper|with	mixed_with_tx	1801	1		0			0	1519	1			1024									940		
+type_catch.tsv	high|received|combined|upper|with	mixed_with_tx_caught	0.659634	1		0			0	1	1			1024									940		
 type_catch.tsv	high|received|combined|upper|with	unseen_left_out	0	1		0			0	0	1			1024									940		
 type_catch.tsv	high|received|combined|upper|without	caught	0.853346	1		0			0	1	1			1016	0.734644	1							937	1	1
 type_catch.tsv	high|received|combined|upper|without	false_alarms_per_hour	1.33333	1		0			0	0	1			1016									937		
 type_catch.tsv	high|received|combined|upper|without	mixed_no_tx_passing_per_hour	12.8333	1		0			0	61	1			1016									937		
+type_catch.tsv	high|received|combined|upper|without	mixed_with_tx	1718	1		0			0	1220	1			1016									937		
+type_catch.tsv	high|received|combined|upper|without	mixed_with_tx_caught	0.682771	1		0			0	1	1			1016									937		
 type_catch.tsv	high|received|combined|upper|without	unseen_left_out	228	1		0			0	589	1			1016									937		
 type_catch.tsv	high|received|size|0.1|with	caught	0.312356	1		0			0	0.345692	1			3994	0.20867	0.467048							3350	0.222699	0.464567
 type_catch.tsv	high|received|size|0.1|with	false_alarms_per_hour	1.08333	1		0			0	1.33333	1			3994									3350		
 type_catch.tsv	high|received|size|0.1|with	mixed_no_tx_passing_per_hour	0.0416667	1		0			0	0	1			3994									3350		
+type_catch.tsv	high|received|size|0.1|with	mixed_with_tx	164	1		0			0	190	1			3994									3350		
+type_catch.tsv	high|received|size|0.1|with	mixed_with_tx_caught	0.151829	1		0			0	0.0491228	1			3994									3350		
 type_catch.tsv	high|received|size|0.1|with	unseen_left_out	0	1		0			0	0	1			3994									3350		
 type_catch.tsv	high|received|size|0.1|without	caught	0.312748	1		0			0	0.346312	1			3989	0.20867	0.467557							3344	0.222699	0.467195
 type_catch.tsv	high|received|size|0.1|without	false_alarms_per_hour	1.08333	1		0			0	1.33333	1			3989									3344		
 type_catch.tsv	high|received|size|0.1|without	mixed_no_tx_passing_per_hour	0.0416667	1		0			0	0	1			3989									3344		
+type_catch.tsv	high|received|size|0.1|without	mixed_with_tx	164	1		0			0	190	1			3989									3344		
+type_catch.tsv	high|received|size|0.1|without	mixed_with_tx_caught	0.151829	1		0			0	0.0491228	1			3989									3344		
 type_catch.tsv	high|received|size|0.1|without	unseen_left_out	53	1		0			0	64	1			3989									3344		
 type_catch.tsv	high|received|size|0.3|with	caught	0.375498	1		0			0	0.346297	1			3931	0.290234	0.500832							3286	0.223125	0.467123
 type_catch.tsv	high|received|size|0.3|with	false_alarms_per_hour	1.0625	1		0			0	1.33333	1			3931									3286		
 type_catch.tsv	high|received|size|0.3|with	mixed_no_tx_passing_per_hour	0.291667	1		0			0	0	1			3931									3286		
+type_catch.tsv	high|received|size|0.3|with	mixed_with_tx	216	1		0			0	244	1			3931									3286		
+type_catch.tsv	high|received|size|0.3|with	mixed_with_tx_caught	0.245177	1		0			0	0.0519126	1			3931									3286		
 type_catch.tsv	high|received|size|0.3|with	unseen_left_out	0	1		0			0	0	1			3931									3286		
 type_catch.tsv	high|received|size|0.3|without	caught	0.375881	1		0			0	0.346825	1			3927	0.290234	0.500832							3281	0.223125	0.469801
 type_catch.tsv	high|received|size|0.3|without	false_alarms_per_hour	1.0625	1		0			0	1.33333	1			3927									3281		
 type_catch.tsv	high|received|size|0.3|without	mixed_no_tx_passing_per_hour	0.291667	1		0			0	0	1			3927									3281		
+type_catch.tsv	high|received|size|0.3|without	mixed_with_tx	216	1		0			0	244	1			3927									3281		
+type_catch.tsv	high|received|size|0.3|without	mixed_with_tx_caught	0.245177	1		0			0	0.0519126	1			3927									3281		
 type_catch.tsv	high|received|size|0.3|without	unseen_left_out	63	1		0			0	71	1			3927									3281		
 type_catch.tsv	high|received|size|10|with	caught	0.905599	1		0			0	0.996816	1			1024	0.85049	0.982857							940	0.993917	1
 type_catch.tsv	high|received|size|10|with	false_alarms_per_hour	1.33333	1		0			0	1.00207	1			1024									940		
 type_catch.tsv	high|received|size|10|with	mixed_no_tx_passing_per_hour	6.5	1		0			0	14.8975	1			1024									940		
+type_catch.tsv	high|received|size|10|with	mixed_with_tx	1801	1		0			0	1519	1			1024									940		
+type_catch.tsv	high|received|size|10|with	mixed_with_tx_caught	0.748288	1		0			0	0.803644	1			1024									940		
 type_catch.tsv	high|received|size|10|with	unseen_left_out	0	1		0			0	0	1			1024									940		
 type_catch.tsv	high|received|size|10|without	caught	0.91273	1		0			0	1	1			1016	0.85258	1							937	1	1
 type_catch.tsv	high|received|size|10|without	false_alarms_per_hour	1.33333	1		0			0	1.00039	1			1016									937		
 type_catch.tsv	high|received|size|10|without	mixed_no_tx_passing_per_hour	6.5	1		0			0	14.7805	1			1016									937		
+type_catch.tsv	high|received|size|10|without	mixed_with_tx	1718	1		0			0	1220	1			1016									937		
+type_catch.tsv	high|received|size|10|without	mixed_with_tx_caught	0.784439	1		0			0	1	1			1016									937		
 type_catch.tsv	high|received|size|10|without	unseen_left_out	228	1		0			0	589	1			1016									937		
 type_catch.tsv	high|received|size|1|with	caught	0.390426	1		0			0	0.466488	1			3687	0.317346	0.532164							3081	0.332436	0.574163
 type_catch.tsv	high|received|size|1|with	false_alarms_per_hour	1	1		0			0	1.46667	1			3687									3081		
 type_catch.tsv	high|received|size|1|with	mixed_no_tx_passing_per_hour	0.25	1		0			0	0	1			3687									3081		
+type_catch.tsv	high|received|size|1|with	mixed_with_tx	421	1		0			0	404	1			3687									3081		
+type_catch.tsv	high|received|size|1|with	mixed_with_tx_caught	0.260095	1		0			0	0.163861	1			3687									3081		
 type_catch.tsv	high|received|size|1|with	unseen_left_out	0	1		0			0	0	1			3687									3081		
 type_catch.tsv	high|received|size|1|without	caught	0.390956	1		0			0	0.467095	1			3682	0.317346	0.532164							3077	0.332436	0.574163
 type_catch.tsv	high|received|size|1|without	false_alarms_per_hour	1	1		0			0	1.46667	1			3682									3077		
 type_catch.tsv	high|received|size|1|without	mixed_no_tx_passing_per_hour	0.25	1		0			0	0	1			3682									3077		
+type_catch.tsv	high|received|size|1|without	mixed_with_tx	421	1		0			0	404	1			3682									3077		
+type_catch.tsv	high|received|size|1|without	mixed_with_tx_caught	0.260095	1		0			0	0.163861	1			3682									3077		
 type_catch.tsv	high|received|size|1|without	unseen_left_out	88	1		0			0	99	1			3682									3077		
 type_catch.tsv	high|received|size|3|with	caught	0.769231	1		0			0	0.998801	1			2925	0.740666	0.807018							2500	0.995644	1
 type_catch.tsv	high|received|size|3|with	false_alarms_per_hour	1.16667	1		0			0	1.00787	1			2925									2500		
 type_catch.tsv	high|received|size|3|with	mixed_no_tx_passing_per_hour	5.83333	1		0			0	20.57	1			2925									2500		
+type_catch.tsv	high|received|size|3|with	mixed_with_tx	976	1		0			0	803	1			2925									2500		
+type_catch.tsv	high|received|size|3|with	mixed_with_tx_caught	0.611168	1		0			0	0.995022	1			2925									2500		
 type_catch.tsv	high|received|size|3|with	unseen_left_out	0	1		0			0	0	1			2925									2500		
 type_catch.tsv	high|received|size|3|without	caught	0.769494	1		0			0	1	1			2924	0.740666	0.807018							2497	1	1
 type_catch.tsv	high|received|size|3|without	false_alarms_per_hour	1.16667	1		0			0	1.00753	1			2924									2497		
 type_catch.tsv	high|received|size|3|without	mixed_no_tx_passing_per_hour	5.83333	1		0			0	20.5456	1			2924									2497		
+type_catch.tsv	high|received|size|3|without	mixed_with_tx	974	1		0			0	800	1			2924									2497		
+type_catch.tsv	high|received|size|3|without	mixed_with_tx_caught	0.612423	1		0			0	0.998751	1			2924									2497		
 type_catch.tsv	high|received|size|3|without	unseen_left_out	163	1		0			0	212	1			2924									2497		
 type_catch.tsv	high|received|size|best|with	caught	0.905599	1		0			0	0.998801	1			1024	0.85049	0.982857							2500	0.995644	1
 type_catch.tsv	high|received|size|best|with	false_alarms_per_hour	1.33333	1		0			0	1.00787	1			1024									2500		
 type_catch.tsv	high|received|size|best|with	mixed_no_tx_passing_per_hour	6.5	1		0			0	20.57	1			1024									2500		
+type_catch.tsv	high|received|size|best|with	mixed_with_tx	1801	1		0			0	803	1			1024									2500		
+type_catch.tsv	high|received|size|best|with	mixed_with_tx_caught	0.748288	1		0			0	0.995022	1			1024									2500		
 type_catch.tsv	high|received|size|best|with	unseen_left_out	0	1		0			0	0	1			1024									2500		
 type_catch.tsv	high|received|size|best|without	caught	0.91273	1		0			0	1	1			1016	0.85258	1							2497	1	1
 type_catch.tsv	high|received|size|best|without	false_alarms_per_hour	1.33333	1		0			0	1.00753	1			1016									2497		
 type_catch.tsv	high|received|size|best|without	mixed_no_tx_passing_per_hour	6.5	1		0			0	20.5456	1			1016									2497		
+type_catch.tsv	high|received|size|best|without	mixed_with_tx	1718	1		0			0	800	1			1016									2497		
+type_catch.tsv	high|received|size|best|without	mixed_with_tx_caught	0.784439	1		0			0	0.998751	1			1016									2497		
 type_catch.tsv	high|received|size|best|without	unseen_left_out	228	1		0			0	212	1			1016									2497		
 type_catch.tsv	high|received|size|upper|with	caught	0.905599	1		0			0	0.998801	1			1024	0.85049	0.982857							2500	0.995644	1
 type_catch.tsv	high|received|size|upper|with	false_alarms_per_hour	1.33333	1		0			0	1.00787	1			1024									2500		
 type_catch.tsv	high|received|size|upper|with	mixed_no_tx_passing_per_hour	6.5	1		0			0	20.57	1			1024									2500		
+type_catch.tsv	high|received|size|upper|with	mixed_with_tx	1801	1		0			0	803	1			1024									2500		
+type_catch.tsv	high|received|size|upper|with	mixed_with_tx_caught	0.748288	1		0			0	0.995022	1			1024									2500		
 type_catch.tsv	high|received|size|upper|with	unseen_left_out	0	1		0			0	0	1			1024									2500		
 type_catch.tsv	high|received|size|upper|without	caught	0.91273	1		0			0	1	1			1016	0.85258	1							2497	1	1
 type_catch.tsv	high|received|size|upper|without	false_alarms_per_hour	1.33333	1		0			0	1.00753	1			1016									2497		
 type_catch.tsv	high|received|size|upper|without	mixed_no_tx_passing_per_hour	6.5	1		0			0	20.5456	1			1016									2497		
+type_catch.tsv	high|received|size|upper|without	mixed_with_tx	1718	1		0			0	800	1			1016									2497		
+type_catch.tsv	high|received|size|upper|without	mixed_with_tx_caught	0.784439	1		0			0	0.998751	1			1016									2497		
 type_catch.tsv	high|received|size|upper|without	unseen_left_out	228	1		0			0	212	1			1016									2497		
 type_catch.tsv	high|sent|combined|0.1|with	caught	0.29345	1		0			0	0.482852	1			4672	0.0629171	0.421083							4053	0.337917	0.706152
 type_catch.tsv	high|sent|combined|0.1|with	false_alarms_per_hour	0.666667	1		0			0	1	1			4672									4053		
 type_catch.tsv	high|sent|combined|0.1|with	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0	1			4672									4053		
+type_catch.tsv	high|sent|combined|0.1|with	mixed_with_tx	270	1		0			0	26	1			4672									4053		
+type_catch.tsv	high|sent|combined|0.1|with	mixed_with_tx_caught	0.207407	1		0			0	0.307692	1			4672									4053		
 type_catch.tsv	high|sent|combined|0.1|with	unseen_left_out	0	1		0			0	0	1			4672									4053		
 type_catch.tsv	high|sent|combined|0.1|without	caught	0.293576	1		0			0	0.483807	1			4670	0.0629171	0.421329							4045	0.337917	0.706152
 type_catch.tsv	high|sent|combined|0.1|without	false_alarms_per_hour	0.666667	1		0			0	1	1			4670									4045		
 type_catch.tsv	high|sent|combined|0.1|without	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0	1			4670									4045		
+type_catch.tsv	high|sent|combined|0.1|without	mixed_with_tx	269	1		0			0	26	1			4670									4045		
+type_catch.tsv	high|sent|combined|0.1|without	mixed_with_tx_caught	0.208178	1		0			0	0.307692	1			4670									4045		
 type_catch.tsv	high|sent|combined|0.1|without	unseen_left_out	37	1		0			0	87	1			4670									4045		
 type_catch.tsv	high|sent|combined|0.3|with	caught	0.492681	1		0			0	0.603059	1			4577	0.0357488	0.642601							3988	0.38391	0.766113
 type_catch.tsv	high|sent|combined|0.3|with	false_alarms_per_hour	1.16667	1		0			0	1.16667	1			4577									3988		
 type_catch.tsv	high|sent|combined|0.3|with	mixed_no_tx_passing_per_hour	0.833333	1		0			0	0	1			4577									3988		
+type_catch.tsv	high|sent|combined|0.3|with	mixed_with_tx	341	1		0			0	81	1			4577									3988		
+type_catch.tsv	high|sent|combined|0.3|with	mixed_with_tx_caught	0.366569	1		0			0	0.160494	1			4577									3988		
 type_catch.tsv	high|sent|combined|0.3|with	unseen_left_out	0	1		0			0	0	1			4577									3988		
 type_catch.tsv	high|sent|combined|0.3|without	caught	0.492896	1		0			0	0.604271	1			4575	0.0357488	0.642985							3980	0.387064	0.766113
 type_catch.tsv	high|sent|combined|0.3|without	false_alarms_per_hour	1.16667	1		0			0	1.16667	1			4575									3980		
 type_catch.tsv	high|sent|combined|0.3|without	mixed_no_tx_passing_per_hour	0.833333	1		0			0	0	1			4575									3980		
+type_catch.tsv	high|sent|combined|0.3|without	mixed_with_tx	339	1		0			0	81	1			4575									3980		
+type_catch.tsv	high|sent|combined|0.3|without	mixed_with_tx_caught	0.368732	1		0			0	0.160494	1			4575									3980		
 type_catch.tsv	high|sent|combined|0.3|without	unseen_left_out	43	1		0			0	98	1			4575									3980		
 type_catch.tsv	high|sent|combined|10|with	caught	0.968401	1		0			0	1	1			1076	0.948052	1							1116	1	1
 type_catch.tsv	high|sent|combined|10|with	false_alarms_per_hour	1.33333	1		0			0	1	1			1076									1116		
 type_catch.tsv	high|sent|combined|10|with	mixed_no_tx_passing_per_hour	15	1		0			0	97	1			1076									1116		
+type_catch.tsv	high|sent|combined|10|with	mixed_with_tx	1960	1		0			0	1634	1			1076									1116		
+type_catch.tsv	high|sent|combined|10|with	mixed_with_tx_caught	0.846429	1		0			0	1	1			1076									1116		
 type_catch.tsv	high|sent|combined|10|with	unseen_left_out	0	1		0			0	0	1			1076									1116		
 type_catch.tsv	high|sent|combined|10|without	caught	0.969274	1		0			0	1	1			1074	0.948052	1							1112	1	1
 type_catch.tsv	high|sent|combined|10|without	false_alarms_per_hour	1.16667	1		0			0	0.5	1			1074									1112		
 type_catch.tsv	high|sent|combined|10|without	mixed_no_tx_passing_per_hour	4.83333	1		0			0	52.5	1			1074									1112		
+type_catch.tsv	high|sent|combined|10|without	mixed_with_tx	1765	1		0			0	1386	1			1074									1112		
+type_catch.tsv	high|sent|combined|10|without	mixed_with_tx_caught	0.87762	1		0			0	1	1			1074									1112		
 type_catch.tsv	high|sent|combined|10|without	unseen_left_out	454	1		0			0	522	1			1074									1112		
 type_catch.tsv	high|sent|combined|1|with	caught	0.614333	1		0			0	0.617788	1			4242	0.0429887	0.997105							3744	0.443262	0.803534
 type_catch.tsv	high|sent|combined|1|with	false_alarms_per_hour	1.66667	1		0			0	1	1			4242									3744		
 type_catch.tsv	high|sent|combined|1|with	mixed_no_tx_passing_per_hour	2.33333	1		0			0	0	1			4242									3744		
+type_catch.tsv	high|sent|combined|1|with	mixed_with_tx	572	1		0			0	283	1			4242									3744		
+type_catch.tsv	high|sent|combined|1|with	mixed_with_tx_caught	0.56993	1		0			0	0.0530035	1			4242									3744		
 type_catch.tsv	high|sent|combined|1|with	unseen_left_out	0	1		0			0	0	1			4242									3744		
 type_catch.tsv	high|sent|combined|1|without	caught	0.614623	1		0			0	0.61878	1			4240	0.0429887	0.997683							3738	0.443262	0.803534
 type_catch.tsv	high|sent|combined|1|without	false_alarms_per_hour	1.66667	1		0			0	1	1			4240									3738		
 type_catch.tsv	high|sent|combined|1|without	mixed_no_tx_passing_per_hour	2.33333	1		0			0	0	1			4240									3738		
+type_catch.tsv	high|sent|combined|1|without	mixed_with_tx	570	1		0			0	283	1			4240									3738		
+type_catch.tsv	high|sent|combined|1|without	mixed_with_tx_caught	0.57193	1		0			0	0.0530035	1			4240									3738		
 type_catch.tsv	high|sent|combined|1|without	unseen_left_out	162	1		0			0	114	1			4240									3738		
 type_catch.tsv	high|sent|combined|3|with	caught	0.781079	1		0			0	1	1			3298	0.372475	1							3051	1	1
 type_catch.tsv	high|sent|combined|3|with	false_alarms_per_hour	1.5	1		0			0	0.5	1			3298									3051		
 type_catch.tsv	high|sent|combined|3|with	mixed_no_tx_passing_per_hour	7.16667	1		0			0	68.8333	1			3298									3051		
+type_catch.tsv	high|sent|combined|3|with	mixed_with_tx	1157	1		0			0	780	1			3298									3051		
+type_catch.tsv	high|sent|combined|3|with	mixed_with_tx_caught	0.766638	1		0			0	1	1			3298									3051		
 type_catch.tsv	high|sent|combined|3|with	unseen_left_out	0	1		0			0	0	1			3298									3051		
 type_catch.tsv	high|sent|combined|3|without	caught	0.781487	1		0			0	1	1			3295	0.372946	1							3036	1	1
 type_catch.tsv	high|sent|combined|3|without	false_alarms_per_hour	1.5	1		0			0	0.5	1			3295									3036		
 type_catch.tsv	high|sent|combined|3|without	mixed_no_tx_passing_per_hour	2.83333	1		0			0	41.8333	1			3295									3036		
+type_catch.tsv	high|sent|combined|3|without	mixed_with_tx	1135	1		0			0	721	1			3295									3036		
+type_catch.tsv	high|sent|combined|3|without	mixed_with_tx_caught	0.777093	1		0			0	1	1			3295									3036		
 type_catch.tsv	high|sent|combined|3|without	unseen_left_out	429	1		0			0	262	1			3295									3036		
 type_catch.tsv	high|sent|combined|best|with	caught	0.983042	1		0			0	1	1			2005	0.948052	1							3051	1	1
 type_catch.tsv	high|sent|combined|best|with	false_alarms_per_hour	1.33333	1		0			0	0.5	1			2005									3051		
 type_catch.tsv	high|sent|combined|best|with	mixed_no_tx_passing_per_hour	7	1		0			0	68.8333	1			2005									3051		
+type_catch.tsv	high|sent|combined|best|with	mixed_with_tx	1684	1		0			0	780	1			2005									3051		
+type_catch.tsv	high|sent|combined|best|with	mixed_with_tx_caught	0.821259	1		0			0	1	1			2005									3051		
 type_catch.tsv	high|sent|combined|best|with	unseen_left_out	0	1		0			0	0	1			2005									3051		
 type_catch.tsv	high|sent|combined|best|without	caught	0.983525	1		0			0	1	1			2003	0.948052	1							3036	1	1
 type_catch.tsv	high|sent|combined|best|without	false_alarms_per_hour	1.33333	1		0			0	0.5	1			2003									3036		
 type_catch.tsv	high|sent|combined|best|without	mixed_no_tx_passing_per_hour	2.66667	1		0			0	41.8333	1			2003									3036		
+type_catch.tsv	high|sent|combined|best|without	mixed_with_tx	1572	1		0			0	721	1			2003									3036		
+type_catch.tsv	high|sent|combined|best|without	mixed_with_tx_caught	0.862595	1		0			0	1	1			2003									3036		
 type_catch.tsv	high|sent|combined|best|without	unseen_left_out	427	1		0			0	262	1			2003									3036		
 type_catch.tsv	high|sent|combined|upper|with	caught	0.968401	1		0			0	1	1			1076	0.948052	1							3051	1	1
 type_catch.tsv	high|sent|combined|upper|with	false_alarms_per_hour	1.33333	1		0			0	0.5	1			1076									3051		
 type_catch.tsv	high|sent|combined|upper|with	mixed_no_tx_passing_per_hour	15	1		0			0	68.8333	1			1076									3051		
+type_catch.tsv	high|sent|combined|upper|with	mixed_with_tx	1960	1		0			0	780	1			1076									3051		
+type_catch.tsv	high|sent|combined|upper|with	mixed_with_tx_caught	0.846429	1		0			0	1	1			1076									3051		
 type_catch.tsv	high|sent|combined|upper|with	unseen_left_out	0	1		0			0	0	1			1076									3051		
 type_catch.tsv	high|sent|combined|upper|without	caught	0.969274	1		0			0	1	1			1074	0.948052	1							3036	1	1
 type_catch.tsv	high|sent|combined|upper|without	false_alarms_per_hour	1.16667	1		0			0	0.5	1			1074									3036		
 type_catch.tsv	high|sent|combined|upper|without	mixed_no_tx_passing_per_hour	4.83333	1		0			0	41.8333	1			1074									3036		
+type_catch.tsv	high|sent|combined|upper|without	mixed_with_tx	1765	1		0			0	721	1			1074									3036		
+type_catch.tsv	high|sent|combined|upper|without	mixed_with_tx_caught	0.87762	1		0			0	1	1			1074									3036		
 type_catch.tsv	high|sent|combined|upper|without	unseen_left_out	454	1		0			0	262	1			1074									3036		
 type_catch.tsv	high|sent|size|0.1|with	caught	0.457727	1		0			0	0.321901	1			4672	0.443215	0.470448							4053	0.188482	0.487642
 type_catch.tsv	high|sent|size|0.1|with	false_alarms_per_hour	1.16667	1		0			0	0.961111	1			4672									4053		
 type_catch.tsv	high|sent|size|0.1|with	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			4672									4053		
+type_catch.tsv	high|sent|size|0.1|with	mixed_with_tx	270	1		0			0	26	1			4672									4053		
+type_catch.tsv	high|sent|size|0.1|with	mixed_with_tx_caught	0.190741	1		0			0	0.192308	1			4672									4053		
 type_catch.tsv	high|sent|size|0.1|with	unseen_left_out	0	1		0			0	0	1			4672									4053		
 type_catch.tsv	high|sent|size|0.1|without	caught	0.457923	1		0			0	0.322538	1			4670	0.443473	0.470448							4045	0.188482	0.491582
 type_catch.tsv	high|sent|size|0.1|without	false_alarms_per_hour	1.16667	1		0			0	0.961111	1			4670									4045		
 type_catch.tsv	high|sent|size|0.1|without	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			4670									4045		
+type_catch.tsv	high|sent|size|0.1|without	mixed_with_tx	269	1		0			0	26	1			4670									4045		
+type_catch.tsv	high|sent|size|0.1|without	mixed_with_tx_caught	0.19145	1		0			0	0.192308	1			4670									4045		
 type_catch.tsv	high|sent|size|0.1|without	unseen_left_out	37	1		0			0	87	1			4670									4045		
 type_catch.tsv	high|sent|size|0.3|with	caught	0.564999	1		0			0	0.322869	1			4577	0.4821	0.656039							3988	0.189767	0.48778
 type_catch.tsv	high|sent|size|0.3|with	false_alarms_per_hour	1.33333	1		0			0	0.961111	1			4577									3988		
 type_catch.tsv	high|sent|size|0.3|with	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0	1			4577									3988		
+type_catch.tsv	high|sent|size|0.3|with	mixed_with_tx	341	1		0			0	81	1			4577									3988		
+type_catch.tsv	high|sent|size|0.3|with	mixed_with_tx_caught	0.335777	1		0			0	0.135802	1			4577									3988		
 type_catch.tsv	high|sent|size|0.3|with	unseen_left_out	0	1		0			0	0	1			4577									3988		
 type_catch.tsv	high|sent|size|0.3|without	caught	0.565246	1		0			0	0.323518	1			4575	0.482388	0.656039							3980	0.189767	0.491786
 type_catch.tsv	high|sent|size|0.3|without	false_alarms_per_hour	1.33333	1		0			0	0.961111	1			4575									3980		
 type_catch.tsv	high|sent|size|0.3|without	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0	1			4575									3980		
+type_catch.tsv	high|sent|size|0.3|without	mixed_with_tx	339	1		0			0	81	1			4575									3980		
+type_catch.tsv	high|sent|size|0.3|without	mixed_with_tx_caught	0.337758	1		0			0	0.135802	1			4575									3980		
 type_catch.tsv	high|sent|size|0.3|without	unseen_left_out	43	1		0			0	98	1			4575									3980		
 type_catch.tsv	high|sent|size|10|with	caught	0.844797	1		0			0	0.996425	1			1076	0.678571	0.997516							1116	0.99346	0.997642
 type_catch.tsv	high|sent|size|10|with	false_alarms_per_hour	1.30355	1		0			0	1.00399	1			1076									1116		
 type_catch.tsv	high|sent|size|10|with	mixed_no_tx_passing_per_hour	1.19207	1		0			0	3.57741	1			1076									1116		
+type_catch.tsv	high|sent|size|10|with	mixed_with_tx	1960	1		0			0	1634	1			1076									1116		
+type_catch.tsv	high|sent|size|10|with	mixed_with_tx_caught	0.678122	1		0			0	0.848601	1			1076									1116		
 type_catch.tsv	high|sent|size|10|with	unseen_left_out	0	1		0			0	0	1			1076									1116		
 type_catch.tsv	high|sent|size|10|without	caught	0.846369	1		0			0	1	1			1074	0.678571	1							1112	1	1
 type_catch.tsv	high|sent|size|10|without	false_alarms_per_hour	1.30333	1		0			0	1.00272	1			1074									1112		
 type_catch.tsv	high|sent|size|10|without	mixed_no_tx_passing_per_hour	1.17723	1		0			0	3.46652	1			1074									1112		
+type_catch.tsv	high|sent|size|10|without	mixed_with_tx	1765	1		0			0	1386	1			1074									1112		
+type_catch.tsv	high|sent|size|10|without	mixed_with_tx_caught	0.752975	1		0			0	1	1			1074									1112		
 type_catch.tsv	high|sent|size|10|without	unseen_left_out	454	1		0			0	522	1			1074									1112		
 type_catch.tsv	high|sent|size|1|with	caught	0.743753	1		0			0	0.409255	1			4242	0.505202	0.999421							3744	0.236042	0.681175
 type_catch.tsv	high|sent|size|1|with	false_alarms_per_hour	1.66667	1		0			0	1.125	1			4242									3744		
 type_catch.tsv	high|sent|size|1|with	mixed_no_tx_passing_per_hour	2.66667	1		0			0	0	1			4242									3744		
+type_catch.tsv	high|sent|size|1|with	mixed_with_tx	572	1		0			0	283	1			4242									3744		
+type_catch.tsv	high|sent|size|1|with	mixed_with_tx_caught	0.702797	1		0			0	0.155477	1			4242									3744		
 type_catch.tsv	high|sent|size|1|with	unseen_left_out	0	1		0			0	0	1			4242									3744		
 type_catch.tsv	high|sent|size|1|without	caught	0.744104	1		0			0	0.409912	1			4240	0.50553	1							3738	0.236042	0.685652
 type_catch.tsv	high|sent|size|1|without	false_alarms_per_hour	1.66667	1		0			0	1.125	1			4240									3738		
 type_catch.tsv	high|sent|size|1|without	mixed_no_tx_passing_per_hour	2.66667	1		0			0	0	1			4240									3738		
+type_catch.tsv	high|sent|size|1|without	mixed_with_tx	570	1		0			0	283	1			4240									3738		
+type_catch.tsv	high|sent|size|1|without	mixed_with_tx_caught	0.705263	1		0			0	0.155477	1			4240									3738		
 type_catch.tsv	high|sent|size|1|without	unseen_left_out	162	1		0			0	114	1			4240									3738		
 type_catch.tsv	high|sent|size|3|with	caught	0.851122	1		0			0	0.995089	1			3298	0.732323	0.999249							3051	0.992022	0.996513
 type_catch.tsv	high|sent|size|3|with	false_alarms_per_hour	1.41168	1		0			0	1.00588	1			3298									3051		
 type_catch.tsv	high|sent|size|3|with	mixed_no_tx_passing_per_hour	2.50955	1		0			0	5.12553	1			3298									3051		
+type_catch.tsv	high|sent|size|3|with	mixed_with_tx	1157	1		0			0	780	1			3298									3051		
+type_catch.tsv	high|sent|size|3|with	mixed_with_tx_caught	0.803804	1		0			0	0.924435	1			3298									3051		
 type_catch.tsv	high|sent|size|3|with	unseen_left_out	0	1		0			0	0	1			3298									3051		
 type_catch.tsv	high|sent|size|3|without	caught	0.851897	1		0			0	1	1			3295	0.733249	1							3036	1	1
 type_catch.tsv	high|sent|size|3|without	false_alarms_per_hour	1.41162	1		0			0	1.00588	1			3295									3036		
 type_catch.tsv	high|sent|size|3|without	mixed_no_tx_passing_per_hour	2.50222	1		0			0	5.0898	1			3295									3036		
+type_catch.tsv	high|sent|size|3|without	mixed_with_tx	1135	1		0			0	721	1			3295									3036		
+type_catch.tsv	high|sent|size|3|without	mixed_with_tx_caught	0.819383	1		0			0	1	1			3295									3036		
 type_catch.tsv	high|sent|size|3|without	unseen_left_out	429	1		0			0	262	1			3295									3036		
 type_catch.tsv	high|sent|size|best|with	caught	0.902946	1		0			0	0.995089	1			2885	0.732323	0.999421							3051	0.992022	0.996513
 type_catch.tsv	high|sent|size|best|with	false_alarms_per_hour	1.66667	1		0			0	1.00588	1			2885									3051		
 type_catch.tsv	high|sent|size|best|with	mixed_no_tx_passing_per_hour	2.83333	1		0			0	5.12553	1			2885									3051		
+type_catch.tsv	high|sent|size|best|with	mixed_with_tx	1186	1		0			0	780	1			2885									3051		
+type_catch.tsv	high|sent|size|best|with	mixed_with_tx_caught	0.722597	1		0			0	0.924435	1			2885									3051		
 type_catch.tsv	high|sent|size|best|with	unseen_left_out	0	1		0			0	0	1			2885									3051		
 type_catch.tsv	high|sent|size|best|without	caught	0.903886	1		0			0	1	1			2882	0.733249	1							3036	1	1
 type_catch.tsv	high|sent|size|best|without	false_alarms_per_hour	1.66667	1		0			0	1.00588	1			2882									3036		
 type_catch.tsv	high|sent|size|best|without	mixed_no_tx_passing_per_hour	2.83333	1		0			0	5.0898	1			2882									3036		
+type_catch.tsv	high|sent|size|best|without	mixed_with_tx	1111	1		0			0	721	1			2882									3036		
+type_catch.tsv	high|sent|size|best|without	mixed_with_tx_caught	0.771377	1		0			0	1	1			2882									3036		
 type_catch.tsv	high|sent|size|best|without	unseen_left_out	328	1		0			0	262	1			2882									3036		
 type_catch.tsv	high|sent|size|upper|with	caught	0.851122	1		0			0	0.996425	1			3298	0.732323	0.999249							1116	0.99346	0.997642
 type_catch.tsv	high|sent|size|upper|with	false_alarms_per_hour	1.41168	1		0			0	1.00399	1			3298									1116		
 type_catch.tsv	high|sent|size|upper|with	mixed_no_tx_passing_per_hour	2.50955	1		0			0	3.57741	1			3298									1116		
+type_catch.tsv	high|sent|size|upper|with	mixed_with_tx	1157	1		0			0	1634	1			3298									1116		
+type_catch.tsv	high|sent|size|upper|with	mixed_with_tx_caught	0.803804	1		0			0	0.848601	1			3298									1116		
 type_catch.tsv	high|sent|size|upper|with	unseen_left_out	0	1		0			0	0	1			3298									1116		
 type_catch.tsv	high|sent|size|upper|without	caught	0.851897	1		0			0	1	1			3295	0.733249	1							3036	1	1
 type_catch.tsv	high|sent|size|upper|without	false_alarms_per_hour	1.41162	1		0			0	1.00588	1			3295									3036		
 type_catch.tsv	high|sent|size|upper|without	mixed_no_tx_passing_per_hour	2.50222	1		0			0	5.0898	1			3295									3036		
+type_catch.tsv	high|sent|size|upper|without	mixed_with_tx	1135	1		0			0	721	1			3295									3036		
+type_catch.tsv	high|sent|size|upper|without	mixed_with_tx_caught	0.819383	1		0			0	1	1			3295									3036		
 type_catch.tsv	high|sent|size|upper|without	unseen_left_out	429	1		0			0	262	1			3295									3036		
 type_catch.tsv	idle|received|combined|0.1|with	caught	0.152091	1		0			0	0.568762	1			1052	0	0.283654							1018	0	0.961702
 type_catch.tsv	idle|received|combined|0.1|with	false_alarms_per_hour	0.718886	1		0			0	0.736083	1			1052									1018		
 type_catch.tsv	idle|received|combined|0.1|with	mixed_no_tx_passing_per_hour	0	1		0			0	0.368042	1			1052									1018		
+type_catch.tsv	idle|received|combined|0.1|with	mixed_with_tx	35	1		0			0	41	1			1052									1018		
+type_catch.tsv	idle|received|combined|0.1|with	mixed_with_tx_caught	0	1		0			0	0.0243902	1			1052									1018		
 type_catch.tsv	idle|received|combined|0.1|with	unseen_left_out	0	1		0			0	0	1			1052									1018		
 type_catch.tsv	idle|received|combined|0.1|without	caught	0.154143	1		0			0	0.583082	1			1038	0	0.283654							993	0	0.965812
 type_catch.tsv	idle|received|combined|0.1|without	false_alarms_per_hour	0.718886	1		0			0	0.736083	1			1038									993		
 type_catch.tsv	idle|received|combined|0.1|without	mixed_no_tx_passing_per_hour	0	1		0			0	0.368042	1			1038									993		
+type_catch.tsv	idle|received|combined|0.1|without	mixed_with_tx	35	1		0			0	38	1			1038									993		
+type_catch.tsv	idle|received|combined|0.1|without	mixed_with_tx_caught	0	1		0			0	0.0263158	1			1038									993		
 type_catch.tsv	idle|received|combined|0.1|without	unseen_left_out	58	1		0			0	288	1			1038									993		
 type_catch.tsv	idle|received|combined|0.3|with	caught	0.15856	1		0			0	0.925224	1			1028	0	0.295							1003	0.917989	0.934211
 type_catch.tsv	idle|received|combined|0.3|with	false_alarms_per_hour	0.718886	1		0			0	1.28815	1			1028									1003		
 type_catch.tsv	idle|received|combined|0.3|with	mixed_no_tx_passing_per_hour	0	1		0			0	1.65619	1			1028									1003		
+type_catch.tsv	idle|received|combined|0.3|with	mixed_with_tx	57	1		0			0	55	1			1028									1003		
+type_catch.tsv	idle|received|combined|0.3|with	mixed_with_tx_caught	0	1		0			0	0.0363636	1			1028									1003		
 type_catch.tsv	idle|received|combined|0.3|with	unseen_left_out	0	1		0			0	0	1			1028									1003		
 type_catch.tsv	idle|received|combined|0.3|without	caught	0.160591	1		0			0	0.948875	1			1015	0	0.295							978	0.938326	0.955844
 type_catch.tsv	idle|received|combined|0.3|without	false_alarms_per_hour	0.718886	1		0			0	0.920104	1			1015									978		
 type_catch.tsv	idle|received|combined|0.3|without	mixed_no_tx_passing_per_hour	0	1		0			0	0.552063	1			1015									978		
+type_catch.tsv	idle|received|combined|0.3|without	mixed_with_tx	56	1		0			0	52	1			1015									978		
+type_catch.tsv	idle|received|combined|0.3|without	mixed_with_tx_caught	0	1		0			0	0.0384615	1			1015									978		
 type_catch.tsv	idle|received|combined|0.3|without	unseen_left_out	71	1		0			0	330	1			1015									978		
 type_catch.tsv	idle|received|combined|10|with	caught	1	1		0			0	1	1			395	1	1							398	1	1
 type_catch.tsv	idle|received|combined|10|with	false_alarms_per_hour	0.359443	1		0			0	0.920104	1			395									398		
 type_catch.tsv	idle|received|combined|10|with	mixed_no_tx_passing_per_hour	156.537	1		0			0	116.301	1			395									398		
+type_catch.tsv	idle|received|combined|10|with	mixed_with_tx	607	1		0			0	585	1			395									398		
+type_catch.tsv	idle|received|combined|10|with	mixed_with_tx_caught	1	1		0			0	1	1			395									398		
 type_catch.tsv	idle|received|combined|10|with	unseen_left_out	0	1		0			0	0	1			395									398		
 type_catch.tsv	idle|received|combined|10|without	caught	1	1		0			0	1	1			390	1	1							386	1	1
 type_catch.tsv	idle|received|combined|10|without	false_alarms_per_hour	0	1		0			0	0.736083	1			390									386		
 type_catch.tsv	idle|received|combined|10|without	mixed_no_tx_passing_per_hour	78.5383	1		0			0	34.964	1			390									386		
+type_catch.tsv	idle|received|combined|10|without	mixed_with_tx	343	1		0			0	525	1			390									386		
+type_catch.tsv	idle|received|combined|10|without	mixed_with_tx_caught	1	1		0			0	1	1			390									386		
 type_catch.tsv	idle|received|combined|10|without	unseen_left_out	705	1		0			0	556	1			390									386		
 type_catch.tsv	idle|received|combined|1|with	caught	0.228601	1		0			0	0.933824	1			958	0.200565	0.28022							952	0.918768	0.962791
 type_catch.tsv	idle|received|combined|1|with	false_alarms_per_hour	0.359443	1		0			0	0.920104	1			958									952		
 type_catch.tsv	idle|received|combined|1|with	mixed_no_tx_passing_per_hour	0	1		0			0	2.39227	1			958									952		
+type_catch.tsv	idle|received|combined|1|with	mixed_with_tx	126	1		0			0	103	1			958									952		
+type_catch.tsv	idle|received|combined|1|with	mixed_with_tx_caught	0.031746	1		0			0	0.15534	1			958									952		
 type_catch.tsv	idle|received|combined|1|with	unseen_left_out	0	1		0			0	0	1			958									952		
 type_catch.tsv	idle|received|combined|1|without	caught	0.231257	1		0			0	0.956943	1			947	0.204023	0.28022							929	0.950725	0.96729
 type_catch.tsv	idle|received|combined|1|without	false_alarms_per_hour	0.359443	1		0			0	0.736083	1			947									929		
 type_catch.tsv	idle|received|combined|1|without	mixed_no_tx_passing_per_hour	0	1		0			0	1.10413	1			947									929		
+type_catch.tsv	idle|received|combined|1|without	mixed_with_tx	124	1		0			0	99	1			947									929		
+type_catch.tsv	idle|received|combined|1|without	mixed_with_tx_caught	0.0322581	1		0			0	0.161616	1			947									929		
 type_catch.tsv	idle|received|combined|1|without	unseen_left_out	107	1		0			0	466	1			947									929		
 type_catch.tsv	idle|received|combined|3|with	caught	1	1		0			0	1	1			805	1	1							799	1	1
 type_catch.tsv	idle|received|combined|3|with	false_alarms_per_hour	0.898607	1		0			0	0.552063	1			805									799		
 type_catch.tsv	idle|received|combined|3|with	mixed_no_tx_passing_per_hour	137.307	1		0			0	126.974	1			805									799		
+type_catch.tsv	idle|received|combined|3|with	mixed_with_tx	273	1		0			0	243	1			805									799		
+type_catch.tsv	idle|received|combined|3|with	mixed_with_tx_caught	1	1		0			0	1	1			805									799		
 type_catch.tsv	idle|received|combined|3|with	unseen_left_out	0	1		0			0	0	1			805									799		
 type_catch.tsv	idle|received|combined|3|without	caught	1	1		0			0	1	1			790	1	1							780	1	1
 type_catch.tsv	idle|received|combined|3|without	false_alarms_per_hour	0.898607	1		0			0	0.552063	1			790									780		
 type_catch.tsv	idle|received|combined|3|without	mixed_no_tx_passing_per_hour	94.174	1		0			0	12.8815	1			790									780		
+type_catch.tsv	idle|received|combined|3|without	mixed_with_tx	200	1		0			0	228	1			790									780		
+type_catch.tsv	idle|received|combined|3|without	mixed_with_tx_caught	1	1		0			0	1	1			790									780		
 type_catch.tsv	idle|received|combined|3|without	unseen_left_out	328	1		0			0	654	1			790									780		
 type_catch.tsv	idle|received|combined|best|with	caught	1	1		0			0	1	1			805	1	1							799	1	1
 type_catch.tsv	idle|received|combined|best|with	false_alarms_per_hour	0.898607	1		0			0	0.552063	1			805									799		
 type_catch.tsv	idle|received|combined|best|with	mixed_no_tx_passing_per_hour	137.307	1		0			0	126.974	1			805									799		
+type_catch.tsv	idle|received|combined|best|with	mixed_with_tx	273	1		0			0	243	1			805									799		
+type_catch.tsv	idle|received|combined|best|with	mixed_with_tx_caught	1	1		0			0	1	1			805									799		
 type_catch.tsv	idle|received|combined|best|with	unseen_left_out	0	1		0			0	0	1			805									799		
 type_catch.tsv	idle|received|combined|best|without	caught	1	1		0			0	1	1			790	1	1							780	1	1
 type_catch.tsv	idle|received|combined|best|without	false_alarms_per_hour	0.898607	1		0			0	0.552063	1			790									780		
 type_catch.tsv	idle|received|combined|best|without	mixed_no_tx_passing_per_hour	94.174	1		0			0	12.8815	1			790									780		
+type_catch.tsv	idle|received|combined|best|without	mixed_with_tx	200	1		0			0	228	1			790									780		
+type_catch.tsv	idle|received|combined|best|without	mixed_with_tx_caught	1	1		0			0	1	1			790									780		
 type_catch.tsv	idle|received|combined|best|without	unseen_left_out	328	1		0			0	654	1			790									780		
 type_catch.tsv	idle|received|combined|upper|with	caught	1	1		0			0	1	1			805	1	1							799	1	1
 type_catch.tsv	idle|received|combined|upper|with	false_alarms_per_hour	0.898607	1		0			0	0.552063	1			805									799		
 type_catch.tsv	idle|received|combined|upper|with	mixed_no_tx_passing_per_hour	137.307	1		0			0	126.974	1			805									799		
+type_catch.tsv	idle|received|combined|upper|with	mixed_with_tx	273	1		0			0	243	1			805									799		
+type_catch.tsv	idle|received|combined|upper|with	mixed_with_tx_caught	1	1		0			0	1	1			805									799		
 type_catch.tsv	idle|received|combined|upper|with	unseen_left_out	0	1		0			0	0	1			805									799		
 type_catch.tsv	idle|received|combined|upper|without	caught	1	1		0			0	1	1			790	1	1							780	1	1
 type_catch.tsv	idle|received|combined|upper|without	false_alarms_per_hour	0.898607	1		0			0	0.552063	1			790									780		
 type_catch.tsv	idle|received|combined|upper|without	mixed_no_tx_passing_per_hour	94.174	1		0			0	12.8815	1			790									780		
+type_catch.tsv	idle|received|combined|upper|without	mixed_with_tx	200	1		0			0	228	1			790									780		
+type_catch.tsv	idle|received|combined|upper|without	mixed_with_tx_caught	1	1		0			0	1	1			790									780		
 type_catch.tsv	idle|received|combined|upper|without	unseen_left_out	328	1		0			0	654	1			790									780		
 type_catch.tsv	idle|received|size|0.1|with	caught	0.259653	1		0			0	0.840864	1			1052	0.225225	0.36014							1018	0.691729	0.961702
 type_catch.tsv	idle|received|size|0.1|with	false_alarms_per_hour	0.910861	1		0			0	1.02466	1			1052									1018		
 type_catch.tsv	idle|received|size|0.1|with	mixed_no_tx_passing_per_hour	0.0490149	1		0			0	0	1			1052									1018		
+type_catch.tsv	idle|received|size|0.1|with	mixed_with_tx	35	1		0			0	41	1			1052									1018		
+type_catch.tsv	idle|received|size|0.1|with	mixed_with_tx_caught	0.230519	1		0			0	0.00221729	1			1052									1018		
 type_catch.tsv	idle|received|size|0.1|with	unseen_left_out	0	1		0			0	0	1			1052									1018		
 type_catch.tsv	idle|received|size|0.1|without	caught	0.263155	1		0			0	0.862034	1			1038	0.22779	0.36014							993	0.713178	0.965812
 type_catch.tsv	idle|received|size|0.1|without	false_alarms_per_hour	0.910861	1		0			0	1.02466	1			1038									993		
 type_catch.tsv	idle|received|size|0.1|without	mixed_no_tx_passing_per_hour	0.0490149	1		0			0	0	1			1038									993		
+type_catch.tsv	idle|received|size|0.1|without	mixed_with_tx	35	1		0			0	38	1			1038									993		
+type_catch.tsv	idle|received|size|0.1|without	mixed_with_tx_caught	0.230519	1		0			0	0.00239234	1			1038									993		
 type_catch.tsv	idle|received|size|0.1|without	unseen_left_out	58	1		0			0	288	1			1038									993		
 type_catch.tsv	idle|received|size|0.3|with	caught	0.29615	1		0			0	0.931406	1			1028	0.246334	0.396							1003	0.919395	0.964912
 type_catch.tsv	idle|received|size|0.3|with	false_alarms_per_hour	0.914945	1		0			0	1.06732	1			1028									1003		
 type_catch.tsv	idle|received|size|0.3|with	mixed_no_tx_passing_per_hour	0.108922	1		0			0	0	1			1028									1003		
+type_catch.tsv	idle|received|size|0.3|with	mixed_with_tx	57	1		0			0	55	1			1028									1003		
+type_catch.tsv	idle|received|size|0.3|with	mixed_with_tx_caught	0.222541	1		0			0	0.00363636	1			1028									1003		
 type_catch.tsv	idle|received|size|0.3|with	unseen_left_out	0	1		0			0	0	1			1028									1003		
 type_catch.tsv	idle|received|size|0.3|without	caught	0.299943	1		0			0	0.955215	1			1015	0.248626	0.396							978	0.948052	0.969163
 type_catch.tsv	idle|received|size|0.3|without	false_alarms_per_hour	0.914945	1		0			0	1.06732	1			1015									978		
 type_catch.tsv	idle|received|size|0.3|without	mixed_no_tx_passing_per_hour	0.108922	1		0			0	0	1			1015									978		
+type_catch.tsv	idle|received|size|0.3|without	mixed_with_tx	56	1		0			0	52	1			1015									978		
+type_catch.tsv	idle|received|size|0.3|without	mixed_with_tx_caught	0.226515	1		0			0	0.00384615	1			1015									978		
 type_catch.tsv	idle|received|size|0.3|without	unseen_left_out	71	1		0			0	330	1			1015									978		
 type_catch.tsv	idle|received|size|10|with	caught	0.987361	1		0			0	0.969897	1			395	0.981395	1							398	0.944143	0.989709
 type_catch.tsv	idle|received|size|10|with	false_alarms_per_hour	0.882087	1		0			0	0.906958	1			395									398		
 type_catch.tsv	idle|received|size|10|with	mixed_no_tx_passing_per_hour	2.94731	1		0			0	9.77782	1			395									398		
+type_catch.tsv	idle|received|size|10|with	mixed_with_tx	607	1		0			0	585	1			395									398		
+type_catch.tsv	idle|received|size|10|with	mixed_with_tx_caught	0.56577	1		0			0	0.897597	1			395									398		
 type_catch.tsv	idle|received|size|10|with	unseen_left_out	0	1		0			0	0	1			395									398		
 type_catch.tsv	idle|received|size|10|without	caught	1	1		0			0	1	1			390	1	1							386	1	1
 type_catch.tsv	idle|received|size|10|without	false_alarms_per_hour	0.88154	1		0			0	0.906667	1			390									386		
 type_catch.tsv	idle|received|size|10|without	mixed_no_tx_passing_per_hour	2.82535	1		0			0	9.6326	1			390									386		
+type_catch.tsv	idle|received|size|10|without	mixed_with_tx	343	1		0			0	525	1			390									386		
+type_catch.tsv	idle|received|size|10|without	mixed_with_tx_caught	1	1		0			0	1	1			390									386		
 type_catch.tsv	idle|received|size|10|without	unseen_left_out	705	1		0			0	556	1			390									386		
 type_catch.tsv	idle|received|size|1|with	caught	0.420915	1		0			0	0.93241	1			958	0.385292	0.466102							952	0.922249	0.963721
 type_catch.tsv	idle|received|size|1|with	false_alarms_per_hour	0.91715	1		0			0	1.0004	1			958									952		
 type_catch.tsv	idle|received|size|1|with	mixed_no_tx_passing_per_hour	0.166884	1		0			0	0.0122681	1			958									952		
+type_catch.tsv	idle|received|size|1|with	mixed_with_tx	126	1		0			0	103	1			958									952		
+type_catch.tsv	idle|received|size|1|with	mixed_with_tx_caught	0.308768	1		0			0	0.00541336	1			958									952		
 type_catch.tsv	idle|received|size|1|with	unseen_left_out	0	1		0			0	0	1			958									952		
 type_catch.tsv	idle|received|size|1|without	caught	0.425804	1		0			0	0.955495	1			947	0.38816	0.474138							929	0.947174	0.968224
 type_catch.tsv	idle|received|size|1|without	false_alarms_per_hour	0.91715	1		0			0	1.0004	1			947									929		
 type_catch.tsv	idle|received|size|1|without	mixed_no_tx_passing_per_hour	0.166884	1		0			0	0.0122681	1			947									929		
+type_catch.tsv	idle|received|size|1|without	mixed_with_tx	124	1		0			0	99	1			947									929		
+type_catch.tsv	idle|received|size|1|without	mixed_with_tx_caught	0.313748	1		0			0	0.00563208	1			947									929		
 type_catch.tsv	idle|received|size|1|without	unseen_left_out	107	1		0			0	466	1			947									929		
 type_catch.tsv	idle|received|size|3|with	caught	0.981377	1		0			0	0.976246	1			805	0.983114	1							799	0.969523	0.994482
 type_catch.tsv	idle|received|size|3|with	false_alarms_per_hour	0.868536	1		0			0	0.907115	1			805									799		
 type_catch.tsv	idle|received|size|3|with	mixed_no_tx_passing_per_hour	4.21409	1		0			0	13.0072	1			805									799		
+type_catch.tsv	idle|received|size|3|with	mixed_with_tx	273	1		0			0	243	1			805									799		
+type_catch.tsv	idle|received|size|3|with	mixed_with_tx_caught	0.73277	1		0			0	0.938337	1			805									799		
 type_catch.tsv	idle|received|size|3|with	unseen_left_out	0	1		0			0	0	1			805									799		
 type_catch.tsv	idle|received|size|3|without	caught	1	1		0			0	1	1			790	1	1							780	1	1
 type_catch.tsv	idle|received|size|3|without	false_alarms_per_hour	0.868536	1		0			0	0.907115	1			790									780		
 type_catch.tsv	idle|received|size|3|without	mixed_no_tx_passing_per_hour	4.18909	1		0			0	12.8819	1			790									780		
+type_catch.tsv	idle|received|size|3|without	mixed_with_tx	200	1		0			0	228	1			790									780		
+type_catch.tsv	idle|received|size|3|without	mixed_with_tx_caught	1	1		0			0	1	1			790									780		
 type_catch.tsv	idle|received|size|3|without	unseen_left_out	328	1		0			0	654	1			790									780		
 type_catch.tsv	idle|received|size|best|with	caught	0.981377	1		0			0	0.976246	1			805	0.983114	1							799	0.969523	0.994482
 type_catch.tsv	idle|received|size|best|with	false_alarms_per_hour	0.868536	1		0			0	0.907115	1			805									799		
 type_catch.tsv	idle|received|size|best|with	mixed_no_tx_passing_per_hour	4.21409	1		0			0	13.0072	1			805									799		
+type_catch.tsv	idle|received|size|best|with	mixed_with_tx	273	1		0			0	243	1			805									799		
+type_catch.tsv	idle|received|size|best|with	mixed_with_tx_caught	0.73277	1		0			0	0.938337	1			805									799		
 type_catch.tsv	idle|received|size|best|with	unseen_left_out	0	1		0			0	0	1			805									799		
 type_catch.tsv	idle|received|size|best|without	caught	1	1		0			0	1	1			790	1	1							780	1	1
 type_catch.tsv	idle|received|size|best|without	false_alarms_per_hour	0.868536	1		0			0	0.907115	1			790									780		
 type_catch.tsv	idle|received|size|best|without	mixed_no_tx_passing_per_hour	4.18909	1		0			0	12.8819	1			790									780		
+type_catch.tsv	idle|received|size|best|without	mixed_with_tx	200	1		0			0	228	1			790									780		
+type_catch.tsv	idle|received|size|best|without	mixed_with_tx_caught	1	1		0			0	1	1			790									780		
 type_catch.tsv	idle|received|size|best|without	unseen_left_out	328	1		0			0	654	1			790									780		
 type_catch.tsv	idle|received|size|upper|with	caught	0.987361	1		0			0	0.976246	1			395	0.981395	1							799	0.969523	0.994482
 type_catch.tsv	idle|received|size|upper|with	false_alarms_per_hour	0.882087	1		0			0	0.907115	1			395									799		
 type_catch.tsv	idle|received|size|upper|with	mixed_no_tx_passing_per_hour	2.94731	1		0			0	13.0072	1			395									799		
+type_catch.tsv	idle|received|size|upper|with	mixed_with_tx	607	1		0			0	243	1			395									799		
+type_catch.tsv	idle|received|size|upper|with	mixed_with_tx_caught	0.56577	1		0			0	0.938337	1			395									799		
 type_catch.tsv	idle|received|size|upper|with	unseen_left_out	0	1		0			0	0	1			395									799		
 type_catch.tsv	idle|received|size|upper|without	caught	1	1		0			0	1	1			790	1	1							780	1	1
 type_catch.tsv	idle|received|size|upper|without	false_alarms_per_hour	0.868536	1		0			0	0.907115	1			790									780		
 type_catch.tsv	idle|received|size|upper|without	mixed_no_tx_passing_per_hour	4.18909	1		0			0	12.8819	1			790									780		
+type_catch.tsv	idle|received|size|upper|without	mixed_with_tx	200	1		0			0	228	1			790									780		
+type_catch.tsv	idle|received|size|upper|without	mixed_with_tx_caught	1	1		0			0	1	1			790									780		
 type_catch.tsv	idle|received|size|upper|without	unseen_left_out	328	1		0			0	654	1			790									780		
 type_catch.tsv	idle|sent|combined|0.1|with	caught	0.526261	1		0			0	0.414097	1			952	0	1							908	0.283912	0.79717
 type_catch.tsv	idle|sent|combined|0.1|with	false_alarms_per_hour	1.07833	1		0			0	1.10413	1			952									908		
 type_catch.tsv	idle|sent|combined|0.1|with	mixed_no_tx_passing_per_hour	1.25805	1		0			0	0	1			952									908		
+type_catch.tsv	idle|sent|combined|0.1|with	mixed_with_tx	25	1		0			0	7	1			952									908		
+type_catch.tsv	idle|sent|combined|0.1|with	mixed_with_tx_caught	0.32	1		0			0		0			952									908		
 type_catch.tsv	idle|sent|combined|0.1|with	unseen_left_out	0	1		0			0	0	1			952									908		
 type_catch.tsv	idle|sent|combined|0.1|without	caught	0.541622	1		0			0	0.417778	1			925	0	1							900	0.291262	0.79717
 type_catch.tsv	idle|sent|combined|0.1|without	false_alarms_per_hour	1.07833	1		0			0	1.10413	1			925									900		
 type_catch.tsv	idle|sent|combined|0.1|without	mixed_no_tx_passing_per_hour	0.898607	1		0			0	0	1			925									900		
+type_catch.tsv	idle|sent|combined|0.1|without	mixed_with_tx	20	1		0			0	7	1			925									900		
+type_catch.tsv	idle|sent|combined|0.1|without	mixed_with_tx_caught	0.4	1		0			0		0			925									900		
 type_catch.tsv	idle|sent|combined|0.1|without	unseen_left_out	225	1		0			0	425	1			925									900		
 type_catch.tsv	idle|sent|combined|0.3|with	caught	0.52897	1		0			0	0.383669	1			932	0	1							894	0	0.892683
 type_catch.tsv	idle|sent|combined|0.3|with	false_alarms_per_hour	0.718886	1		0			0	1.28815	1			932									894		
 type_catch.tsv	idle|sent|combined|0.3|with	mixed_no_tx_passing_per_hour	2.69582	1		0			0	0	1			932									894		
+type_catch.tsv	idle|sent|combined|0.3|with	mixed_with_tx	45	1		0			0	21	1			932									894		
+type_catch.tsv	idle|sent|combined|0.3|with	mixed_with_tx_caught	0.444444	1		0			0	0.047619	1			932									894		
 type_catch.tsv	idle|sent|combined|0.3|with	unseen_left_out	0	1		0			0	0	1			932									894		
 type_catch.tsv	idle|sent|combined|0.3|without	caught	0.542541	1		0			0	0.386697	1			905	0	1							887	0	0.892683
 type_catch.tsv	idle|sent|combined|0.3|without	false_alarms_per_hour	0.718886	1		0			0	1.28815	1			905									887		
 type_catch.tsv	idle|sent|combined|0.3|without	mixed_no_tx_passing_per_hour	2.69582	1		0			0	0	1			905									887		
+type_catch.tsv	idle|sent|combined|0.3|without	mixed_with_tx	40	1		0			0	20	1			905									887		
+type_catch.tsv	idle|sent|combined|0.3|without	mixed_with_tx_caught	0.5	1		0			0	0.05	1			905									887		
 type_catch.tsv	idle|sent|combined|0.3|without	unseen_left_out	520	1		0			0	234	1			905									887		
 type_catch.tsv	idle|sent|combined|10|with	caught	1	1		0			0	1	1			380	1	1							359	1	1
 type_catch.tsv	idle|sent|combined|10|with	false_alarms_per_hour	0.539164	1		0			0	0.920104	1			380									359		
 type_catch.tsv	idle|sent|combined|10|with	mixed_no_tx_passing_per_hour	149.888	1		0			0	86.8578	1			380									359		
+type_catch.tsv	idle|sent|combined|10|with	mixed_with_tx	527	1		0			0	495	1			380									359		
+type_catch.tsv	idle|sent|combined|10|with	mixed_with_tx_caught	1	1		0			0	1	1			380									359		
 type_catch.tsv	idle|sent|combined|10|with	unseen_left_out	0	1		0			0	0	1			380									359		
 type_catch.tsv	idle|sent|combined|10|without	caught	1	1		0			0	1	1			364	1	1							352	1	1
 type_catch.tsv	idle|sent|combined|10|without	false_alarms_per_hour	0	1		0			0	0.552063	1			364									352		
 type_catch.tsv	idle|sent|combined|10|without	mixed_no_tx_passing_per_hour	35.2254	1		0			0	57.9666	1			364									352		
+type_catch.tsv	idle|sent|combined|10|without	mixed_with_tx	410	1		0			0	55	1			364									352		
+type_catch.tsv	idle|sent|combined|10|without	mixed_with_tx_caught	1	1		0			0	1	1			364									352		
 type_catch.tsv	idle|sent|combined|10|without	unseen_left_out	776	1		0			0	621	1			364									352		
 type_catch.tsv	idle|sent|combined|1|with	caught	1	1		0			0	0.333722	1			884	1	1							857	0	1
 type_catch.tsv	idle|sent|combined|1|with	false_alarms_per_hour	0.898607	1		0			0	1.28815	1			884									857		
 type_catch.tsv	idle|sent|combined|1|with	mixed_no_tx_passing_per_hour	86.0866	1		0			0	13.4335	1			884									857		
+type_catch.tsv	idle|sent|combined|1|with	mixed_with_tx	91	1		0			0	56	1			884									857		
+type_catch.tsv	idle|sent|combined|1|with	mixed_with_tx_caught	1	1		0			0	0.303571	1			884									857		
 type_catch.tsv	idle|sent|combined|1|with	unseen_left_out	0	1		0			0	0	1			884									857		
 type_catch.tsv	idle|sent|combined|1|without	caught	1	1		0			0	0.337264	1			858	1	1							848	0	1
 type_catch.tsv	idle|sent|combined|1|without	false_alarms_per_hour	0.539164	1		0			0	1.28815	1			858									848		
 type_catch.tsv	idle|sent|combined|1|without	mixed_no_tx_passing_per_hour	9.16579	1		0			0	0.552063	1			858									848		
+type_catch.tsv	idle|sent|combined|1|without	mixed_with_tx	81	1		0			0	55	1			858									848		
+type_catch.tsv	idle|sent|combined|1|without	mixed_with_tx_caught	1	1		0			0	0.309091	1			858									848		
 type_catch.tsv	idle|sent|combined|1|without	unseen_left_out	588	1		0			0	556	1			858									848		
 type_catch.tsv	idle|sent|combined|3|with	caught	1	1		0			0	1	1			751	1	1							724	1	1
 type_catch.tsv	idle|sent|combined|3|with	false_alarms_per_hour	0.539164	1		0			0	0.736083	1			751									724		
 type_catch.tsv	idle|sent|combined|3|with	mixed_no_tx_passing_per_hour	131.376	1		0			0	103.788	1			751									724		
+type_catch.tsv	idle|sent|combined|3|with	mixed_with_tx	215	1		0			0	183	1			751									724		
+type_catch.tsv	idle|sent|combined|3|with	mixed_with_tx_caught	1	1		0			0	1	1			751									724		
 type_catch.tsv	idle|sent|combined|3|with	unseen_left_out	0	1		0			0	0	1			751									724		
 type_catch.tsv	idle|sent|combined|3|without	caught	1	1		0			0	1	1			723	1	1							717	1	1
 type_catch.tsv	idle|sent|combined|3|without	false_alarms_per_hour	0	1		0			0	0.736083	1			723									717		
 type_catch.tsv	idle|sent|combined|3|without	mixed_no_tx_passing_per_hour	22.2855	1		0			0	1.65619	1			723									717		
+type_catch.tsv	idle|sent|combined|3|without	mixed_with_tx	189	1		0			0	12	1			723									717		
+type_catch.tsv	idle|sent|combined|3|without	mixed_with_tx_caught	1	1		0			0		0			723									717		
 type_catch.tsv	idle|sent|combined|3|without	unseen_left_out	664	1		0			0	812	1			723									717		
 type_catch.tsv	idle|sent|combined|best|with	caught	1	1		0			0	1	1			884	1	1							724	1	1
 type_catch.tsv	idle|sent|combined|best|with	false_alarms_per_hour	0.898607	1		0			0	0.736083	1			884									724		
 type_catch.tsv	idle|sent|combined|best|with	mixed_no_tx_passing_per_hour	86.0866	1		0			0	103.788	1			884									724		
+type_catch.tsv	idle|sent|combined|best|with	mixed_with_tx	91	1		0			0	183	1			884									724		
+type_catch.tsv	idle|sent|combined|best|with	mixed_with_tx_caught	1	1		0			0	1	1			884									724		
 type_catch.tsv	idle|sent|combined|best|with	unseen_left_out	0	1		0			0	0	1			884									724		
 type_catch.tsv	idle|sent|combined|best|without	caught	1	1		0			0	1	1			858	1	1							717	1	1
 type_catch.tsv	idle|sent|combined|best|without	false_alarms_per_hour	0.539164	1		0			0	0.736083	1			858									717		
 type_catch.tsv	idle|sent|combined|best|without	mixed_no_tx_passing_per_hour	9.16579	1		0			0	1.65619	1			858									717		
+type_catch.tsv	idle|sent|combined|best|without	mixed_with_tx	81	1		0			0	12	1			858									717		
+type_catch.tsv	idle|sent|combined|best|without	mixed_with_tx_caught	1	1		0			0		0			858									717		
 type_catch.tsv	idle|sent|combined|best|without	unseen_left_out	588	1		0			0	812	1			858									717		
 type_catch.tsv	idle|sent|combined|upper|with	caught	1	1		0			0	1	1			884	1	1							724	1	1
 type_catch.tsv	idle|sent|combined|upper|with	false_alarms_per_hour	0.898607	1		0			0	0.736083	1			884									724		
 type_catch.tsv	idle|sent|combined|upper|with	mixed_no_tx_passing_per_hour	86.0866	1		0			0	103.788	1			884									724		
+type_catch.tsv	idle|sent|combined|upper|with	mixed_with_tx	91	1		0			0	183	1			884									724		
+type_catch.tsv	idle|sent|combined|upper|with	mixed_with_tx_caught	1	1		0			0	1	1			884									724		
 type_catch.tsv	idle|sent|combined|upper|with	unseen_left_out	0	1		0			0	0	1			884									724		
 type_catch.tsv	idle|sent|combined|upper|without	caught	1	1		0			0	1	1			858	1	1							717	1	1
 type_catch.tsv	idle|sent|combined|upper|without	false_alarms_per_hour	0.539164	1		0			0	0.736083	1			858									717		
 type_catch.tsv	idle|sent|combined|upper|without	mixed_no_tx_passing_per_hour	9.16579	1		0			0	1.65619	1			858									717		
+type_catch.tsv	idle|sent|combined|upper|without	mixed_with_tx	81	1		0			0	12	1			858									717		
+type_catch.tsv	idle|sent|combined|upper|without	mixed_with_tx_caught	1	1		0			0		0			858									717		
 type_catch.tsv	idle|sent|combined|upper|without	unseen_left_out	588	1		0			0	812	1			858									717		
 type_catch.tsv	idle|sent|size|0.1|with	caught	0.770798	1		0			0	0.293257	1			952	0.547765	1							908	0.201543	0.533693
 type_catch.tsv	idle|sent|size|0.1|with	false_alarms_per_hour	1.16819	1		0			0	1.25781	1			952									908		
 type_catch.tsv	idle|sent|size|0.1|with	mixed_no_tx_passing_per_hour	1.5456	1		0			0	0	1			952									908		
+type_catch.tsv	idle|sent|size|0.1|with	mixed_with_tx	25	1		0			0	7	1			952									908		
+type_catch.tsv	idle|sent|size|0.1|with	mixed_with_tx_caught	0.584	1		0			0		0			952									908		
 type_catch.tsv	idle|sent|size|0.1|with	unseen_left_out	0	1		0			0	0	1			952									908		
 type_catch.tsv	idle|sent|size|0.1|without	caught	0.793297	1		0			0	0.295864	1			925	0.555609	1							900	0.201543	0.533693
 type_catch.tsv	idle|sent|size|0.1|without	false_alarms_per_hour	1.16819	1		0			0	1.25781	1			925									900		
 type_catch.tsv	idle|sent|size|0.1|without	mixed_no_tx_passing_per_hour	1.5456	1		0			0	0	1			925									900		
+type_catch.tsv	idle|sent|size|0.1|without	mixed_with_tx	20	1		0			0	7	1			925									900		
+type_catch.tsv	idle|sent|size|0.1|without	mixed_with_tx_caught	0.73	1		0			0		0			925									900		
 type_catch.tsv	idle|sent|size|0.1|without	unseen_left_out	225	1		0			0	425	1			925									900		
 type_catch.tsv	idle|sent|size|0.3|with	caught	0.830472	1		0			0	0.324463	1			932	0.683453	1							894	0.238003	0.532404
 type_catch.tsv	idle|sent|size|0.3|with	false_alarms_per_hour	0.808746	1		0			0	1.10747	1			932									894		
 type_catch.tsv	idle|sent|size|0.3|with	mixed_no_tx_passing_per_hour	1.75228	1		0			0	0	1			932									894		
+type_catch.tsv	idle|sent|size|0.3|with	mixed_with_tx	45	1		0			0	21	1			932									894		
+type_catch.tsv	idle|sent|size|0.3|with	mixed_with_tx_caught	0.716667	1		0			0	0	1			932									894		
 type_catch.tsv	idle|sent|size|0.3|with	unseen_left_out	0	1		0			0	0	1			932									894		
 type_catch.tsv	idle|sent|size|0.3|without	caught	0.855249	1		0			0	0.327024	1			905	0.693431	1							887	0.238003	0.532404
 type_catch.tsv	idle|sent|size|0.3|without	false_alarms_per_hour	0.808746	1		0			0	1.10747	1			905									887		
 type_catch.tsv	idle|sent|size|0.3|without	mixed_no_tx_passing_per_hour	1.75228	1		0			0	0	1			905									887		
+type_catch.tsv	idle|sent|size|0.3|without	mixed_with_tx	40	1		0			0	20	1			905									887		
+type_catch.tsv	idle|sent|size|0.3|without	mixed_with_tx_caught	0.80625	1		0			0	0	1			905									887		
 type_catch.tsv	idle|sent|size|0.3|without	unseen_left_out	520	1		0			0	234	1			905									887		
 type_catch.tsv	idle|sent|size|10|with	caught	0.957958	1		0			0	0.980531	1			380	0.945536	1							359	0.972831	1
 type_catch.tsv	idle|sent|size|10|with	false_alarms_per_hour	0.883661	1		0			0	0.906895	1			380									359		
 type_catch.tsv	idle|sent|size|10|with	mixed_no_tx_passing_per_hour	3.65304	1		0			0	0.757649	1			380									359		
+type_catch.tsv	idle|sent|size|10|with	mixed_with_tx	527	1		0			0	495	1			380									359		
+type_catch.tsv	idle|sent|size|10|with	mixed_with_tx_caught	0.778319	1		0			0	0.112514	1			380									359		
 type_catch.tsv	idle|sent|size|10|with	unseen_left_out	0	1		0			0	0	1			380									359		
 type_catch.tsv	idle|sent|size|10|without	caught	1	1		0			0	1	1			364	1	1							352	1	1
 type_catch.tsv	idle|sent|size|10|without	false_alarms_per_hour	0.882833	1		0			0	0.906335	1			364									352		
 type_catch.tsv	idle|sent|size|10|without	mixed_no_tx_passing_per_hour	3.47245	1		0			0	0.707604	1			364									352		
+type_catch.tsv	idle|sent|size|10|without	mixed_with_tx	410	1		0			0	55	1			364									352		
+type_catch.tsv	idle|sent|size|10|without	mixed_with_tx_caught	1	1		0			0	1	1			364									352		
 type_catch.tsv	idle|sent|size|10|without	unseen_left_out	776	1		0			0	621	1			364									352		
 type_catch.tsv	idle|sent|size|1|with	caught	0.964948	1		0			0	0.582847	1			884	0.962341	1							857	0.43454	1
 type_catch.tsv	idle|sent|size|1|with	false_alarms_per_hour	0.978795	1		0			0	1.60314	1			884									857		
 type_catch.tsv	idle|sent|size|1|with	mixed_no_tx_passing_per_hour	4.18601	1		0			0	0.566527	1			884									857		
+type_catch.tsv	idle|sent|size|1|with	mixed_with_tx	91	1		0			0	56	1			884									857		
+type_catch.tsv	idle|sent|size|1|with	mixed_with_tx_caught	0.879161	1		0			0	0.303571	1			884									857		
 type_catch.tsv	idle|sent|size|1|with	unseen_left_out	0	1		0			0	0	1			884									857		
 type_catch.tsv	idle|sent|size|1|without	caught	0.994174	1		0			0	0.589033	1			858	0.987409	1							848	0.436975	1
 type_catch.tsv	idle|sent|size|1|without	false_alarms_per_hour	0.978618	1		0			0	1.60314	1			858									848		
 type_catch.tsv	idle|sent|size|1|without	mixed_no_tx_passing_per_hour	4.14007	1		0			0	0.552558	1			858									848		
+type_catch.tsv	idle|sent|size|1|without	mixed_with_tx	81	1		0			0	55	1			858									848		
+type_catch.tsv	idle|sent|size|1|without	mixed_with_tx_caught	0.987658	1		0			0	0.309091	1			858									848		
 type_catch.tsv	idle|sent|size|1|without	unseen_left_out	588	1		0			0	556	1			858									848		
 type_catch.tsv	idle|sent|size|3|with	caught	0.962755	1		0			0	0.98758	1			751	0.963001	1							724	0.979522	1
 type_catch.tsv	idle|sent|size|3|with	false_alarms_per_hour	0.882081	1		0			0	0.987146	1			751									724		
 type_catch.tsv	idle|sent|size|3|with	mixed_no_tx_passing_per_hour	4.45149	1		0			0	0.667459	1			751									724		
+type_catch.tsv	idle|sent|size|3|with	mixed_with_tx	215	1		0			0	183	1			751									724		
+type_catch.tsv	idle|sent|size|3|with	mixed_with_tx_caught	0.879191	1		0			0	0.0664513	1			751									724		
 type_catch.tsv	idle|sent|size|3|with	unseen_left_out	0	1		0			0	0	1			751									724		
 type_catch.tsv	idle|sent|size|3|without	caught	1	1		0			0	0.997214	1			723	1	1							717	0.993617	1
 type_catch.tsv	idle|sent|size|3|without	false_alarms_per_hour	0.881524	1		0			0	0.987018	1			723									717		
 type_catch.tsv	idle|sent|size|3|without	mixed_no_tx_passing_per_hour	4.33549	1		0			0	0.555926	1			723									717		
+type_catch.tsv	idle|sent|size|3|without	mixed_with_tx	189	1		0			0	12	1			723									717		
+type_catch.tsv	idle|sent|size|3|without	mixed_with_tx_caught	1	1		0			0		0			723									717		
 type_catch.tsv	idle|sent|size|3|without	unseen_left_out	664	1		0			0	812	1			723									717		
 type_catch.tsv	idle|sent|size|best|with	caught	0.964948	1		0			0	0.988121	1			884	0.962341	1							757	0.979522	1
 type_catch.tsv	idle|sent|size|best|with	false_alarms_per_hour	0.978795	1		0			0	1.95672	1			884									757		
 type_catch.tsv	idle|sent|size|best|with	mixed_no_tx_passing_per_hour	4.18601	1		0			0	1.19596	1			884									757		
+type_catch.tsv	idle|sent|size|best|with	mixed_with_tx	91	1		0			0	153	1			884									757		
+type_catch.tsv	idle|sent|size|best|with	mixed_with_tx_caught	0.879161	1		0			0	0.170637	1			884									757		
 type_catch.tsv	idle|sent|size|best|with	unseen_left_out	0	1		0			0	0	1			884									757		
 type_catch.tsv	idle|sent|size|best|without	caught	0.994174	1		0			0	0.997336	1			858	0.987409	1							750	0.993617	1
 type_catch.tsv	idle|sent|size|best|without	false_alarms_per_hour	0.978618	1		0			0	1.95659	1			858									750		
 type_catch.tsv	idle|sent|size|best|without	mixed_no_tx_passing_per_hour	4.14007	1		0			0	1.10715	1			858									750		
+type_catch.tsv	idle|sent|size|best|without	mixed_with_tx	81	1		0			0	26	1			858									750		
+type_catch.tsv	idle|sent|size|best|without	mixed_with_tx_caught	0.987658	1		0			0	1	1			858									750		
 type_catch.tsv	idle|sent|size|best|without	unseen_left_out	588	1		0			0	744	1			858									750		
 type_catch.tsv	idle|sent|size|upper|with	caught	0.964948	1		0			0	0.98758	1			884	0.962341	1							724	0.979522	1
 type_catch.tsv	idle|sent|size|upper|with	false_alarms_per_hour	0.978795	1		0			0	0.987146	1			884									724		
 type_catch.tsv	idle|sent|size|upper|with	mixed_no_tx_passing_per_hour	4.18601	1		0			0	0.667459	1			884									724		
+type_catch.tsv	idle|sent|size|upper|with	mixed_with_tx	91	1		0			0	183	1			884									724		
+type_catch.tsv	idle|sent|size|upper|with	mixed_with_tx_caught	0.879161	1		0			0	0.0664513	1			884									724		
 type_catch.tsv	idle|sent|size|upper|with	unseen_left_out	0	1		0			0	0	1			884									724		
 type_catch.tsv	idle|sent|size|upper|without	caught	1	1		0			0	1	1			723	1	1							352	1	1
 type_catch.tsv	idle|sent|size|upper|without	false_alarms_per_hour	0.881524	1		0			0	0.906335	1			723									352		
 type_catch.tsv	idle|sent|size|upper|without	mixed_no_tx_passing_per_hour	4.33549	1		0			0	0.707604	1			723									352		
+type_catch.tsv	idle|sent|size|upper|without	mixed_with_tx	189	1		0			0	55	1			723									352		
+type_catch.tsv	idle|sent|size|upper|without	mixed_with_tx_caught	1	1		0			0	1	1			723									352		
 type_catch.tsv	idle|sent|size|upper|without	unseen_left_out	664	1		0			0	621	1			723									352		
 type_catch.tsv	low|received|combined|0.1|with	caught	0.337594	1		0			0	0.87831	1			1721	0.112403	0.744108							1586	0.855442	0.915033
 type_catch.tsv	low|received|combined|0.1|with	false_alarms_per_hour	0.5	1		0			0	1.16667	1			1721									1586		
 type_catch.tsv	low|received|combined|0.1|with	mixed_no_tx_passing_per_hour	0.166667	1		0			0	0.666667	1			1721									1586		
+type_catch.tsv	low|received|combined|0.1|with	mixed_with_tx	68	1		0			0	49	1			1721									1586		
+type_catch.tsv	low|received|combined|0.1|with	mixed_with_tx_caught	0.205882	1		0			0	0.102041	1			1721									1586		
 type_catch.tsv	low|received|combined|0.1|with	unseen_left_out	0	1		0			0	0	1			1721									1586		
 type_catch.tsv	low|received|combined|0.1|without	caught	0.337791	1		0			0	0.878864	1			1720	0.112403	0.744108							1585	0.855442	0.915033
 type_catch.tsv	low|received|combined|0.1|without	false_alarms_per_hour	0.5	1		0			0	1.16667	1			1720									1585		
 type_catch.tsv	low|received|combined|0.1|without	mixed_no_tx_passing_per_hour	0.166667	1		0			0	0.666667	1			1720									1585		
+type_catch.tsv	low|received|combined|0.1|without	mixed_with_tx	68	1		0			0	48	1			1720									1585		
+type_catch.tsv	low|received|combined|0.1|without	mixed_with_tx_caught	0.205882	1		0			0	0.104167	1			1720									1585		
 type_catch.tsv	low|received|combined|0.1|without	unseen_left_out	28	1		0			0	125	1			1720									1585		
 type_catch.tsv	low|received|combined|0.3|with	caught	0.338462	1		0			0	0.876835	1			1690	0.111765	0.748276							1567	0.854452	0.914989
 type_catch.tsv	low|received|combined|0.3|with	false_alarms_per_hour	0.5	1		0			0	1.16667	1			1690									1567		
 type_catch.tsv	low|received|combined|0.3|with	mixed_no_tx_passing_per_hour	0.166667	1		0			0	0.833333	1			1690									1567		
+type_catch.tsv	low|received|combined|0.3|with	mixed_with_tx	95	1		0			0	68	1			1690									1567		
+type_catch.tsv	low|received|combined|0.3|with	mixed_with_tx_caught	0.136842	1		0			0	0.117647	1			1690									1567		
 type_catch.tsv	low|received|combined|0.3|with	unseen_left_out	0	1		0			0	0	1			1690									1567		
 type_catch.tsv	low|received|combined|0.3|without	caught	0.338863	1		0			0	0.877395	1			1688	0.111765	0.748276							1566	0.854452	0.914989
 type_catch.tsv	low|received|combined|0.3|without	false_alarms_per_hour	0.5	1		0			0	1.16667	1			1688									1566		
 type_catch.tsv	low|received|combined|0.3|without	mixed_no_tx_passing_per_hour	0.166667	1		0			0	0.833333	1			1688									1566		
+type_catch.tsv	low|received|combined|0.3|without	mixed_with_tx	95	1		0			0	67	1			1688									1566		
+type_catch.tsv	low|received|combined|0.3|without	mixed_with_tx_caught	0.136842	1		0			0	0.119403	1			1688									1566		
 type_catch.tsv	low|received|combined|0.3|without	unseen_left_out	44	1		0			0	163	1			1688									1566		
 type_catch.tsv	low|received|combined|10|with	caught	1	1		0			0	1	1			604	1	1							563	1	1
 type_catch.tsv	low|received|combined|10|with	false_alarms_per_hour	1	1		0			0	0.5	1			604									563		
 type_catch.tsv	low|received|combined|10|with	mixed_no_tx_passing_per_hour	109.667	1		0			0	127.5	1			604									563		
+type_catch.tsv	low|received|combined|10|with	mixed_with_tx	1016	1		0			0	897	1			604									563		
+type_catch.tsv	low|received|combined|10|with	mixed_with_tx_caught	1	1		0			0	1	1			604									563		
 type_catch.tsv	low|received|combined|10|with	unseen_left_out	0	1		0			0	0	1			604									563		
 type_catch.tsv	low|received|combined|10|without	caught	1	1		0			0	1	1			594	1	1							560	1	1
 type_catch.tsv	low|received|combined|10|without	false_alarms_per_hour	1	1		0			0	0.166667	1			594									560		
 type_catch.tsv	low|received|combined|10|without	mixed_no_tx_passing_per_hour	32.3333	1		0			0	72.6667	1			594									560		
+type_catch.tsv	low|received|combined|10|without	mixed_with_tx	912	1		0			0	629	1			594									560		
+type_catch.tsv	low|received|combined|10|without	mixed_with_tx_caught	1	1		0			0	1	1			594									560		
 type_catch.tsv	low|received|combined|10|without	unseen_left_out	578	1		0			0	602	1			594									560		
 type_catch.tsv	low|received|combined|1|with	caught	0.749054	1		0			0	0.879404	1			1586	0.736014	0.767932							1476	0.865613	0.912114
 type_catch.tsv	low|received|combined|1|with	false_alarms_per_hour	1	1		0			0	0.833333	1			1586									1476		
 type_catch.tsv	low|received|combined|1|with	mixed_no_tx_passing_per_hour	0.5	1		0			0	1	1			1586									1476		
+type_catch.tsv	low|received|combined|1|with	mixed_with_tx	197	1		0			0	156	1			1586									1476		
+type_catch.tsv	low|received|combined|1|with	mixed_with_tx_caught	0.314721	1		0			0	0.0897436	1			1586									1476		
 type_catch.tsv	low|received|combined|1|with	unseen_left_out	0	1		0			0	0	1			1586									1476		
 type_catch.tsv	low|received|combined|1|without	caught	0.75	1		0			0	0.88	1			1584	0.738596	0.767932							1475	0.867031	0.912114
 type_catch.tsv	low|received|combined|1|without	false_alarms_per_hour	1	1		0			0	0.833333	1			1584									1475		
 type_catch.tsv	low|received|combined|1|without	mixed_no_tx_passing_per_hour	0.5	1		0			0	1	1			1584									1475		
+type_catch.tsv	low|received|combined|1|without	mixed_with_tx	197	1		0			0	155	1			1584									1475		
+type_catch.tsv	low|received|combined|1|without	mixed_with_tx_caught	0.314721	1		0			0	0.0903226	1			1584									1475		
 type_catch.tsv	low|received|combined|1|without	unseen_left_out	91	1		0			0	241	1			1584									1475		
 type_catch.tsv	low|received|combined|3|with	caught	1	1		0			0	1	1			1323	1	1							1262	1	1
 type_catch.tsv	low|received|combined|3|with	false_alarms_per_hour	1	1		0			0	0.833333	1			1323									1262		
 type_catch.tsv	low|received|combined|3|with	mixed_no_tx_passing_per_hour	121.5	1		0			0	131	1			1323									1262		
+type_catch.tsv	low|received|combined|3|with	mixed_with_tx	433	1		0			0	337	1			1323									1262		
+type_catch.tsv	low|received|combined|3|with	mixed_with_tx_caught	1	1		0			0	1	1			1323									1262		
 type_catch.tsv	low|received|combined|3|with	unseen_left_out	0	1		0			0	0	1			1323									1262		
 type_catch.tsv	low|received|combined|3|without	caught	1	1		0			0	1	1			1307	1	1							1254	1	1
 type_catch.tsv	low|received|combined|3|without	false_alarms_per_hour	1	1		0			0	0.666667	1			1307									1254		
 type_catch.tsv	low|received|combined|3|without	mixed_no_tx_passing_per_hour	30.6667	1		0			0	75.3333	1			1307									1254		
+type_catch.tsv	low|received|combined|3|without	mixed_with_tx	409	1		0			0	326	1			1307									1254		
+type_catch.tsv	low|received|combined|3|without	mixed_with_tx_caught	1	1		0			0	1	1			1307									1254		
 type_catch.tsv	low|received|combined|3|without	unseen_left_out	585	1		0			0	354	1			1307									1254		
 type_catch.tsv	low|received|combined|best|with	caught	1	1		0			0	1	1			1323	1	1							1262	1	1
 type_catch.tsv	low|received|combined|best|with	false_alarms_per_hour	1	1		0			0	0.833333	1			1323									1262		
 type_catch.tsv	low|received|combined|best|with	mixed_no_tx_passing_per_hour	121.5	1		0			0	131	1			1323									1262		
+type_catch.tsv	low|received|combined|best|with	mixed_with_tx	433	1		0			0	337	1			1323									1262		
+type_catch.tsv	low|received|combined|best|with	mixed_with_tx_caught	1	1		0			0	1	1			1323									1262		
 type_catch.tsv	low|received|combined|best|with	unseen_left_out	0	1		0			0	0	1			1323									1262		
 type_catch.tsv	low|received|combined|best|without	caught	1	1		0			0	1	1			1307	1	1							1254	1	1
 type_catch.tsv	low|received|combined|best|without	false_alarms_per_hour	1	1		0			0	0.666667	1			1307									1254		
 type_catch.tsv	low|received|combined|best|without	mixed_no_tx_passing_per_hour	30.6667	1		0			0	75.3333	1			1307									1254		
+type_catch.tsv	low|received|combined|best|without	mixed_with_tx	409	1		0			0	326	1			1307									1254		
+type_catch.tsv	low|received|combined|best|without	mixed_with_tx_caught	1	1		0			0	1	1			1307									1254		
 type_catch.tsv	low|received|combined|best|without	unseen_left_out	585	1		0			0	354	1			1307									1254		
 type_catch.tsv	low|received|combined|upper|with	caught	1	1		0			0	1	1			1323	1	1							1262	1	1
 type_catch.tsv	low|received|combined|upper|with	false_alarms_per_hour	1	1		0			0	0.833333	1			1323									1262		
 type_catch.tsv	low|received|combined|upper|with	mixed_no_tx_passing_per_hour	121.5	1		0			0	131	1			1323									1262		
+type_catch.tsv	low|received|combined|upper|with	mixed_with_tx	433	1		0			0	337	1			1323									1262		
+type_catch.tsv	low|received|combined|upper|with	mixed_with_tx_caught	1	1		0			0	1	1			1323									1262		
 type_catch.tsv	low|received|combined|upper|with	unseen_left_out	0	1		0			0	0	1			1323									1262		
 type_catch.tsv	low|received|combined|upper|without	caught	1	1		0			0	1	1			1307	1	1							1254	1	1
 type_catch.tsv	low|received|combined|upper|without	false_alarms_per_hour	1	1		0			0	0.666667	1			1307									1254		
 type_catch.tsv	low|received|combined|upper|without	mixed_no_tx_passing_per_hour	30.6667	1		0			0	75.3333	1			1307									1254		
+type_catch.tsv	low|received|combined|upper|without	mixed_with_tx	409	1		0			0	326	1			1307									1254		
+type_catch.tsv	low|received|combined|upper|without	mixed_with_tx_caught	1	1		0			0	1	1			1307									1254		
 type_catch.tsv	low|received|combined|upper|without	unseen_left_out	585	1		0			0	354	1			1307									1254		
 type_catch.tsv	low|received|size|0.1|with	caught	0.646833	1		0			0	0.90662	1			1721	0.572177	0.750842							1586	0.878231	0.947712
 type_catch.tsv	low|received|size|0.1|with	false_alarms_per_hour	1.03333	1		0			0	1.58333	1			1721									1586		
 type_catch.tsv	low|received|size|0.1|with	mixed_no_tx_passing_per_hour	0.566667	1		0			0	1.4	1			1721									1586		
+type_catch.tsv	low|received|size|0.1|with	mixed_with_tx	68	1		0			0	49	1			1721									1586		
+type_catch.tsv	low|received|size|0.1|with	mixed_with_tx_caught	0.467647	1		0			0	0.14898	1			1721									1586		
 type_catch.tsv	low|received|size|0.1|with	unseen_left_out	0	1		0			0	0	1			1721									1586		
 type_catch.tsv	low|received|size|0.1|without	caught	0.647209	1		0			0	0.907192	1			1720	0.573115	0.750842							1585	0.878231	0.947712
 type_catch.tsv	low|received|size|0.1|without	false_alarms_per_hour	1.03333	1		0			0	1.58333	1			1720									1585		
 type_catch.tsv	low|received|size|0.1|without	mixed_no_tx_passing_per_hour	0.566667	1		0			0	1.4	1			1720									1585		
+type_catch.tsv	low|received|size|0.1|without	mixed_with_tx	68	1		0			0	48	1			1720									1585		
+type_catch.tsv	low|received|size|0.1|without	mixed_with_tx_caught	0.467647	1		0			0	0.152083	1			1720									1585		
 type_catch.tsv	low|received|size|0.1|without	unseen_left_out	28	1		0			0	125	1			1720									1585		
 type_catch.tsv	low|received|size|0.3|with	caught	0.646864	1		0			0	0.906765	1			1690	0.574667	0.748276							1567	0.87911	0.948546
 type_catch.tsv	low|received|size|0.3|with	false_alarms_per_hour	1.03333	1		0			0	1.58333	1			1690									1567		
 type_catch.tsv	low|received|size|0.3|with	mixed_no_tx_passing_per_hour	0.566667	1		0			0	1.48333	1			1690									1567		
+type_catch.tsv	low|received|size|0.3|with	mixed_with_tx	95	1		0			0	68	1			1690									1567		
+type_catch.tsv	low|received|size|0.3|with	mixed_with_tx_caught	0.427368	1		0			0	0.151471	1			1690									1567		
 type_catch.tsv	low|received|size|0.3|with	unseen_left_out	0	1		0			0	0	1			1690									1567		
 type_catch.tsv	low|received|size|0.3|without	caught	0.64763	1		0			0	0.907344	1			1688	0.576589	0.748276							1566	0.87911	0.948546
 type_catch.tsv	low|received|size|0.3|without	false_alarms_per_hour	1.03333	1		0			0	1.58333	1			1688									1566		
 type_catch.tsv	low|received|size|0.3|without	mixed_no_tx_passing_per_hour	0.566667	1		0			0	1.48333	1			1688									1566		
+type_catch.tsv	low|received|size|0.3|without	mixed_with_tx	95	1		0			0	67	1			1688									1566		
+type_catch.tsv	low|received|size|0.3|without	mixed_with_tx_caught	0.427368	1		0			0	0.153731	1			1688									1566		
 type_catch.tsv	low|received|size|0.3|without	unseen_left_out	44	1		0			0	163	1			1688									1566		
 type_catch.tsv	low|received|size|10|with	caught	0.983472	1		0			0	0.994679	1			604	0.972264	1							563	0.991004	1
 type_catch.tsv	low|received|size|10|with	false_alarms_per_hour	1.00123	1		0			0	1.00015	1			604									563		
 type_catch.tsv	low|received|size|10|with	mixed_no_tx_passing_per_hour	9.68592	1		0			0	6.69284	1			604									563		
+type_catch.tsv	low|received|size|10|with	mixed_with_tx	1016	1		0			0	897	1			604									563		
+type_catch.tsv	low|received|size|10|with	mixed_with_tx_caught	0.897795	1		0			0	0.701671	1			604									563		
 type_catch.tsv	low|received|size|10|with	unseen_left_out	0	1		0			0	0	1			604									563		
 type_catch.tsv	low|received|size|10|without	caught	1	1		0			0	1	1			594	1	1							560	1	1
 type_catch.tsv	low|received|size|10|without	false_alarms_per_hour	1.00123	1		0			0	0.999602	1			594									560		
 type_catch.tsv	low|received|size|10|without	mixed_no_tx_passing_per_hour	9.55687	1		0			0	6.60532	1			594									560		
+type_catch.tsv	low|received|size|10|without	mixed_with_tx	912	1		0			0	629	1			594									560		
+type_catch.tsv	low|received|size|10|without	mixed_with_tx_caught	1	1		0			0	1	1			594									560		
 type_catch.tsv	low|received|size|10|without	unseen_left_out	578	1		0			0	602	1			594									560		
 type_catch.tsv	low|received|size|1|with	caught	0.748424	1		0			0	0.919106	1			1586	0.723776	0.772152							1476	0.889982	0.957245
 type_catch.tsv	low|received|size|1|with	false_alarms_per_hour	1	1		0			0	1.33333	1			1586									1476		
 type_catch.tsv	low|received|size|1|with	mixed_no_tx_passing_per_hour	0.333333	1		0			0	1.93333	1			1586									1476		
+type_catch.tsv	low|received|size|1|with	mixed_with_tx	197	1		0			0	156	1			1586									1476		
+type_catch.tsv	low|received|size|1|with	mixed_with_tx_caught	0.472081	1		0			0	0.116667	1			1586									1476		
 type_catch.tsv	low|received|size|1|with	unseen_left_out	0	1		0			0	0	1			1586									1476		
 type_catch.tsv	low|received|size|1|without	caught	0.749369	1		0			0	0.919729	1			1584	0.726316	0.772152							1475	0.889982	0.957245
 type_catch.tsv	low|received|size|1|without	false_alarms_per_hour	1	1		0			0	1.33333	1			1584									1475		
 type_catch.tsv	low|received|size|1|without	mixed_no_tx_passing_per_hour	0.333333	1		0			0	1.93333	1			1584									1475		
+type_catch.tsv	low|received|size|1|without	mixed_with_tx	197	1		0			0	155	1			1584									1475		
+type_catch.tsv	low|received|size|1|without	mixed_with_tx_caught	0.472081	1		0			0	0.117419	1			1584									1475		
 type_catch.tsv	low|received|size|1|without	unseen_left_out	91	1		0			0	241	1			1584									1475		
 type_catch.tsv	low|received|size|3|with	caught	0.987918	1		0			0	0.993668	1			1323	0.968974	1							1262	0.990688	1
 type_catch.tsv	low|received|size|3|with	false_alarms_per_hour	1.00008	1		0			0	1.00053	1			1323									1262		
 type_catch.tsv	low|received|size|3|with	mixed_no_tx_passing_per_hour	11.1217	1		0			0	11.4595	1			1323									1262		
+type_catch.tsv	low|received|size|3|with	mixed_with_tx	433	1		0			0	337	1			1323									1262		
+type_catch.tsv	low|received|size|3|with	mixed_with_tx_caught	0.944626	1		0			0	0.967395	1			1323									1262		
 type_catch.tsv	low|received|size|3|with	unseen_left_out	0	1		0			0	0	1			1323									1262		
 type_catch.tsv	low|received|size|3|without	caught	1	1		0			0	1	1			1307	1	1							1254	1	1
 type_catch.tsv	low|received|size|3|without	false_alarms_per_hour	1.00008	1		0			0	1.00037	1			1307									1254		
 type_catch.tsv	low|received|size|3|without	mixed_no_tx_passing_per_hour	11.0243	1		0			0	11.4048	1			1307									1254		
+type_catch.tsv	low|received|size|3|without	mixed_with_tx	409	1		0			0	326	1			1307									1254		
+type_catch.tsv	low|received|size|3|without	mixed_with_tx_caught	1	1		0			0	1	1			1307									1254		
 type_catch.tsv	low|received|size|3|without	unseen_left_out	585	1		0			0	354	1			1307									1254		
 type_catch.tsv	low|received|size|best|with	caught	0.987918	1		0			0	0.993668	1			1323	0.968974	1							1262	0.990688	1
 type_catch.tsv	low|received|size|best|with	false_alarms_per_hour	1.00008	1		0			0	1.00053	1			1323									1262		
 type_catch.tsv	low|received|size|best|with	mixed_no_tx_passing_per_hour	11.1217	1		0			0	11.4595	1			1323									1262		
+type_catch.tsv	low|received|size|best|with	mixed_with_tx	433	1		0			0	337	1			1323									1262		
+type_catch.tsv	low|received|size|best|with	mixed_with_tx_caught	0.944626	1		0			0	0.967395	1			1323									1262		
 type_catch.tsv	low|received|size|best|with	unseen_left_out	0	1		0			0	0	1			1323									1262		
 type_catch.tsv	low|received|size|best|without	caught	1	1		0			0	1	1			1307	1	1							1254	1	1
 type_catch.tsv	low|received|size|best|without	false_alarms_per_hour	1.00008	1		0			0	1.00037	1			1307									1254		
 type_catch.tsv	low|received|size|best|without	mixed_no_tx_passing_per_hour	11.0243	1		0			0	11.4048	1			1307									1254		
+type_catch.tsv	low|received|size|best|without	mixed_with_tx	409	1		0			0	326	1			1307									1254		
+type_catch.tsv	low|received|size|best|without	mixed_with_tx_caught	1	1		0			0	1	1			1307									1254		
 type_catch.tsv	low|received|size|best|without	unseen_left_out	585	1		0			0	354	1			1307									1254		
 type_catch.tsv	low|received|size|upper|with	caught	0.987918	1		0			0	0.994679	1			1323	0.968974	1							563	0.991004	1
 type_catch.tsv	low|received|size|upper|with	false_alarms_per_hour	1.00008	1		0			0	1.00015	1			1323									563		
 type_catch.tsv	low|received|size|upper|with	mixed_no_tx_passing_per_hour	11.1217	1		0			0	6.69284	1			1323									563		
+type_catch.tsv	low|received|size|upper|with	mixed_with_tx	433	1		0			0	897	1			1323									563		
+type_catch.tsv	low|received|size|upper|with	mixed_with_tx_caught	0.944626	1		0			0	0.701671	1			1323									563		
 type_catch.tsv	low|received|size|upper|with	unseen_left_out	0	1		0			0	0	1			1323									563		
 type_catch.tsv	low|received|size|upper|without	caught	1	1		0			0	1	1			1307	1	1							1254	1	1
 type_catch.tsv	low|received|size|upper|without	false_alarms_per_hour	1.00008	1		0			0	1.00037	1			1307									1254		
 type_catch.tsv	low|received|size|upper|without	mixed_no_tx_passing_per_hour	11.0243	1		0			0	11.4048	1			1307									1254		
+type_catch.tsv	low|received|size|upper|without	mixed_with_tx	409	1		0			0	326	1			1307									1254		
+type_catch.tsv	low|received|size|upper|without	mixed_with_tx_caught	1	1		0			0	1	1			1307									1254		
 type_catch.tsv	low|received|size|upper|without	unseen_left_out	585	1		0			0	354	1			1307									1254		
 type_catch.tsv	low|sent|combined|0.1|with	caught	0.572634	1		0			0	0.612343	1			1659	0.0266393	0.914654							1669	0.15	0.853357
 type_catch.tsv	low|sent|combined|0.1|with	false_alarms_per_hour	0.833333	1		0			0	1	1			1659									1669		
 type_catch.tsv	low|sent|combined|0.1|with	mixed_no_tx_passing_per_hour	0.666667	1		0			0	0.166667	1			1659									1669		
+type_catch.tsv	low|sent|combined|0.1|with	mixed_with_tx	76	1		0			0	16	1			1659									1669		
+type_catch.tsv	low|sent|combined|0.1|with	mixed_with_tx_caught	0.434211	1		0			0		0			1659									1669		
 type_catch.tsv	low|sent|combined|0.1|with	unseen_left_out	0	1		0			0	0	1			1659									1669		
 type_catch.tsv	low|sent|combined|0.1|without	caught	0.575758	1		0			0	0.619394	1			1650	0.0266393	0.928105							1650	0.15	0.856383
 type_catch.tsv	low|sent|combined|0.1|without	false_alarms_per_hour	0.833333	1		0			0	1	1			1650									1650		
 type_catch.tsv	low|sent|combined|0.1|without	mixed_no_tx_passing_per_hour	0.666667	1		0			0	0.166667	1			1650									1650		
+type_catch.tsv	low|sent|combined|0.1|without	mixed_with_tx	75	1		0			0	10	1			1650									1650		
+type_catch.tsv	low|sent|combined|0.1|without	mixed_with_tx_caught	0.44	1		0			0		0			1650									1650		
 type_catch.tsv	low|sent|combined|0.1|without	unseen_left_out	132	1		0			0	480	1			1650									1650		
 type_catch.tsv	low|sent|combined|0.3|with	caught	0.862637	1		0			0	0.551408	1			1638	0.829044	0.914894							1634	0.0690423	0.746835
 type_catch.tsv	low|sent|combined|0.3|with	false_alarms_per_hour	0.833333	1		0			0	0.833333	1			1638									1634		
 type_catch.tsv	low|sent|combined|0.3|with	mixed_no_tx_passing_per_hour	1.66667	1		0			0	0	1			1638									1634		
+type_catch.tsv	low|sent|combined|0.3|with	mixed_with_tx	97	1		0			0	48	1			1638									1634		
+type_catch.tsv	low|sent|combined|0.3|with	mixed_with_tx_caught	0.773196	1		0			0	0	1			1638									1634		
 type_catch.tsv	low|sent|combined|0.3|with	unseen_left_out	0	1		0			0	0	1			1638									1634		
 type_catch.tsv	low|sent|combined|0.3|without	caught	0.867403	1		0			0	0.552083	1			1629	0.829044	0.928571							1632	0.0690423	0.749546
 type_catch.tsv	low|sent|combined|0.3|without	false_alarms_per_hour	0.833333	1		0			0	0.833333	1			1629									1632		
 type_catch.tsv	low|sent|combined|0.3|without	mixed_no_tx_passing_per_hour	1.66667	1		0			0	0	1			1629									1632		
+type_catch.tsv	low|sent|combined|0.3|without	mixed_with_tx	96	1		0			0	31	1			1629									1632		
+type_catch.tsv	low|sent|combined|0.3|without	mixed_with_tx_caught	0.78125	1		0			0	0	1			1629									1632		
 type_catch.tsv	low|sent|combined|0.3|without	unseen_left_out	145	1		0			0	529	1			1629									1632		
 type_catch.tsv	low|sent|combined|10|with	caught	1	1		0			0	1	1			622	1	1							622	1	1
 type_catch.tsv	low|sent|combined|10|with	false_alarms_per_hour	0.833333	1		0			0	1.66667	1			622									622		
 type_catch.tsv	low|sent|combined|10|with	mixed_no_tx_passing_per_hour	80.6667	1		0			0	97.3333	1			622									622		
+type_catch.tsv	low|sent|combined|10|with	mixed_with_tx	947	1		0			0	893	1			622									622		
+type_catch.tsv	low|sent|combined|10|with	mixed_with_tx_caught	1	1		0			0	1	1			622									622		
 type_catch.tsv	low|sent|combined|10|with	unseen_left_out	0	1		0			0	0	1			622									622		
 type_catch.tsv	low|sent|combined|10|without	caught	1	1		0			0	1	1			615	1	1							596	1	1
 type_catch.tsv	low|sent|combined|10|without	false_alarms_per_hour	0.333333	1		0			0	1.33333	1			615									596		
 type_catch.tsv	low|sent|combined|10|without	mixed_no_tx_passing_per_hour	14.8333	1		0			0	27.8333	1			615									596		
+type_catch.tsv	low|sent|combined|10|without	mixed_with_tx	839	1		0			0	625	1			615									596		
+type_catch.tsv	low|sent|combined|10|without	mixed_with_tx_caught	1	1		0			0	1	1			615									596		
 type_catch.tsv	low|sent|combined|10|without	unseen_left_out	542	1		0			0	713	1			615									596		
 type_catch.tsv	low|sent|combined|1|with	caught	1	1		0			0	0.960645	1			1557	1	1							1550	0.912046	1
 type_catch.tsv	low|sent|combined|1|with	false_alarms_per_hour	1	1		0			0	1.5	1			1557									1550		
 type_catch.tsv	low|sent|combined|1|with	mixed_no_tx_passing_per_hour	92.6667	1		0			0	28.1667	1			1557									1550		
+type_catch.tsv	low|sent|combined|1|with	mixed_with_tx	173	1		0			0	129	1			1557									1550		
+type_catch.tsv	low|sent|combined|1|with	mixed_with_tx_caught	1	1		0			0	0.348837	1			1557									1550		
 type_catch.tsv	low|sent|combined|1|with	unseen_left_out	0	1		0			0	0	1			1557									1550		
 type_catch.tsv	low|sent|combined|1|without	caught	1	1		0			0	0.962508	1			1549	1	1							1547	0.915547	1
 type_catch.tsv	low|sent|combined|1|without	false_alarms_per_hour	0.666667	1		0			0	1.5	1			1549									1547		
 type_catch.tsv	low|sent|combined|1|without	mixed_no_tx_passing_per_hour	10.5	1		0			0	1.66667	1			1549									1547		
+type_catch.tsv	low|sent|combined|1|without	mixed_with_tx	166	1		0			0	90	1			1549									1547		
+type_catch.tsv	low|sent|combined|1|without	mixed_with_tx_caught	1	1		0			0	0.477778	1			1549									1547		
 type_catch.tsv	low|sent|combined|1|without	unseen_left_out	544	1		0			0	645	1			1549									1547		
 type_catch.tsv	low|sent|combined|3|with	caught	1	1		0			0	1	1			1298	1	1							1331	1	1
 type_catch.tsv	low|sent|combined|3|with	false_alarms_per_hour	1.16667	1		0			0	0.833333	1			1298									1331		
 type_catch.tsv	low|sent|combined|3|with	mixed_no_tx_passing_per_hour	99.8333	1		0			0	84.3333	1			1298									1331		
+type_catch.tsv	low|sent|combined|3|with	mixed_with_tx	412	1		0			0	325	1			1298									1331		
+type_catch.tsv	low|sent|combined|3|with	mixed_with_tx_caught	1	1		0			0	1	1			1298									1331		
 type_catch.tsv	low|sent|combined|3|with	unseen_left_out	0	1		0			0	0	1			1298									1331		
 type_catch.tsv	low|sent|combined|3|without	caught	1	1		0			0	1	1			1290	1	1							1329	1	1
 type_catch.tsv	low|sent|combined|3|without	false_alarms_per_hour	1	1		0			0	0.666667	1			1290									1329		
 type_catch.tsv	low|sent|combined|3|without	mixed_no_tx_passing_per_hour	19	1		0			0	40	1			1290									1329		
+type_catch.tsv	low|sent|combined|3|without	mixed_with_tx	388	1		0			0	229	1			1290									1329		
+type_catch.tsv	low|sent|combined|3|without	mixed_with_tx_caught	1	1		0			0	1	1			1290									1329		
 type_catch.tsv	low|sent|combined|3|without	unseen_left_out	564	1		0			0	411	1			1290									1329		
 type_catch.tsv	low|sent|combined|best|with	caught	1	1		0			0	1	1			1557	1	1							1412	1	1
 type_catch.tsv	low|sent|combined|best|with	false_alarms_per_hour	1	1		0			0	2	1			1557									1412		
 type_catch.tsv	low|sent|combined|best|with	mixed_no_tx_passing_per_hour	92.6667	1		0			0	82	1			1557									1412		
+type_catch.tsv	low|sent|combined|best|with	mixed_with_tx	173	1		0			0	253	1			1557									1412		
+type_catch.tsv	low|sent|combined|best|with	mixed_with_tx_caught	1	1		0			0	1	1			1557									1412		
 type_catch.tsv	low|sent|combined|best|with	unseen_left_out	0	1		0			0	0	1			1557									1412		
 type_catch.tsv	low|sent|combined|best|without	caught	1	1		0			0	1	1			1549	1	1							1410	1	1
 type_catch.tsv	low|sent|combined|best|without	false_alarms_per_hour	0.666667	1		0			0	1.83333	1			1549									1410		
 type_catch.tsv	low|sent|combined|best|without	mixed_no_tx_passing_per_hour	10.5	1		0			0	39.1667	1			1549									1410		
+type_catch.tsv	low|sent|combined|best|without	mixed_with_tx	166	1		0			0	159	1			1549									1410		
+type_catch.tsv	low|sent|combined|best|without	mixed_with_tx_caught	1	1		0			0	1	1			1549									1410		
 type_catch.tsv	low|sent|combined|best|without	unseen_left_out	544	1		0			0	398	1			1549									1410		
 type_catch.tsv	low|sent|combined|upper|with	caught	1	1		0			0	1	1			1557	1	1							1331	1	1
 type_catch.tsv	low|sent|combined|upper|with	false_alarms_per_hour	1	1		0			0	0.833333	1			1557									1331		
 type_catch.tsv	low|sent|combined|upper|with	mixed_no_tx_passing_per_hour	92.6667	1		0			0	84.3333	1			1557									1331		
+type_catch.tsv	low|sent|combined|upper|with	mixed_with_tx	173	1		0			0	325	1			1557									1331		
+type_catch.tsv	low|sent|combined|upper|with	mixed_with_tx_caught	1	1		0			0	1	1			1557									1331		
 type_catch.tsv	low|sent|combined|upper|with	unseen_left_out	0	1		0			0	0	1			1557									1331		
 type_catch.tsv	low|sent|combined|upper|without	caught	1	1		0			0	1	1			1549	1	1							1329	1	1
 type_catch.tsv	low|sent|combined|upper|without	false_alarms_per_hour	0.666667	1		0			0	0.666667	1			1549									1329		
 type_catch.tsv	low|sent|combined|upper|without	mixed_no_tx_passing_per_hour	10.5	1		0			0	40	1			1549									1329		
+type_catch.tsv	low|sent|combined|upper|without	mixed_with_tx	166	1		0			0	229	1			1549									1329		
+type_catch.tsv	low|sent|combined|upper|without	mixed_with_tx_caught	1	1		0			0	1	1			1549									1329		
 type_catch.tsv	low|sent|combined|upper|without	unseen_left_out	544	1		0			0	411	1			1549									1329		
 type_catch.tsv	low|sent|size|0.1|with	caught	0.807535	1		0			0	0.77839	1			1659	0.629508	0.936364							1669	0.601739	0.85159
 type_catch.tsv	low|sent|size|0.1|with	false_alarms_per_hour	0.833333	1		0			0	1.13333	1			1659									1669		
 type_catch.tsv	low|sent|size|0.1|with	mixed_no_tx_passing_per_hour	1.46667	1		0			0	0	1			1659									1669		
+type_catch.tsv	low|sent|size|0.1|with	mixed_with_tx	76	1		0			0	16	1			1659									1669		
+type_catch.tsv	low|sent|size|0.1|with	mixed_with_tx_caught	0.678947	1		0			0		0			1659									1669		
 type_catch.tsv	low|sent|size|0.1|with	unseen_left_out	0	1		0			0	0	1			1659									1669		
 type_catch.tsv	low|sent|size|0.1|without	caught	0.811939	1		0			0	0.787354	1			1650	0.629508	0.936364							1650	0.601739	0.863152
 type_catch.tsv	low|sent|size|0.1|without	false_alarms_per_hour	0.833333	1		0			0	1.13333	1			1650									1650		
 type_catch.tsv	low|sent|size|0.1|without	mixed_no_tx_passing_per_hour	1.46667	1		0			0	0	1			1650									1650		
+type_catch.tsv	low|sent|size|0.1|without	mixed_with_tx	75	1		0			0	10	1			1650									1650		
+type_catch.tsv	low|sent|size|0.1|without	mixed_with_tx_caught	0.688	1		0			0		0			1650									1650		
 type_catch.tsv	low|sent|size|0.1|without	unseen_left_out	132	1		0			0	480	1			1650									1650		
 type_catch.tsv	low|sent|size|0.3|with	caught	0.90293	1		0			0	0.765687	1			1638	0.834697	0.970588							1634	0.598664	0.84991
 type_catch.tsv	low|sent|size|0.3|with	false_alarms_per_hour	1	1		0			0	1.02222	1			1638									1634		
 type_catch.tsv	low|sent|size|0.3|with	mixed_no_tx_passing_per_hour	1.66667	1		0			0	0.277778	1			1638									1634		
+type_catch.tsv	low|sent|size|0.3|with	mixed_with_tx	97	1		0			0	48	1			1638									1634		
+type_catch.tsv	low|sent|size|0.3|with	mixed_with_tx_caught	0.78866	1		0			0	0.0277778	1			1638									1634		
 type_catch.tsv	low|sent|size|0.3|with	unseen_left_out	0	1		0			0	0	1			1638									1634		
 type_catch.tsv	low|sent|size|0.3|without	caught	0.907919	1		0			0	0.766626	1			1629	0.847176	0.970588							1632	0.598664	0.852995
 type_catch.tsv	low|sent|size|0.3|without	false_alarms_per_hour	1	1		0			0	1.02222	1			1629									1632		
 type_catch.tsv	low|sent|size|0.3|without	mixed_no_tx_passing_per_hour	1.66667	1		0			0	0.277778	1			1629									1632		
+type_catch.tsv	low|sent|size|0.3|without	mixed_with_tx	96	1		0			0	31	1			1629									1632		
+type_catch.tsv	low|sent|size|0.3|without	mixed_with_tx_caught	0.796875	1		0			0	0.0430108	1			1629									1632		
 type_catch.tsv	low|sent|size|0.3|without	unseen_left_out	145	1		0			0	529	1			1629									1632		
 type_catch.tsv	low|sent|size|10|with	caught	0.983946	1		0			0	0.958276	1			622	0.953339	1							622	0.919502	0.995247
 type_catch.tsv	low|sent|size|10|with	false_alarms_per_hour	1.08505	1		0			0	1.00104	1			622									622		
 type_catch.tsv	low|sent|size|10|with	mixed_no_tx_passing_per_hour	2.32947	1		0			0	3.21228	1			622									622		
+type_catch.tsv	low|sent|size|10|with	mixed_with_tx	947	1		0			0	893	1			622									622		
+type_catch.tsv	low|sent|size|10|with	mixed_with_tx_caught	0.67735	1		0			0	0.700447	1			622									622		
 type_catch.tsv	low|sent|size|10|with	unseen_left_out	0	1		0			0	0	1			622									622		
 type_catch.tsv	low|sent|size|10|without	caught	0.995129	1		0			0	1	1			615	0.985528	1							596	1	1
 type_catch.tsv	low|sent|size|10|without	false_alarms_per_hour	1.08416	1		0			0	1.00044	1			615									596		
 type_catch.tsv	low|sent|size|10|without	mixed_no_tx_passing_per_hour	2.22442	1		0			0	3.08338	1			615									596		
+type_catch.tsv	low|sent|size|10|without	mixed_with_tx	839	1		0			0	625	1			615									596		
+type_catch.tsv	low|sent|size|10|without	mixed_with_tx_caught	0.764355	1		0			0	1	1			615									596		
 type_catch.tsv	low|sent|size|10|without	unseen_left_out	542	1		0			0	713	1			615									596		
 type_catch.tsv	low|sent|size|1|with	caught	0.987804	1		0			0	0.962903	1			1557	0.967484	1							1550	0.910134	1
 type_catch.tsv	low|sent|size|1|with	false_alarms_per_hour	1.08231	1		0			0	1.49636	1			1557									1550		
 type_catch.tsv	low|sent|size|1|with	mixed_no_tx_passing_per_hour	3.37894	1		0			0	1.85159	1			1557									1550		
+type_catch.tsv	low|sent|size|1|with	mixed_with_tx	173	1		0			0	129	1			1557									1550		
+type_catch.tsv	low|sent|size|1|with	mixed_with_tx_caught	0.953783	1		0			0	0.406981	1			1557									1550		
 type_catch.tsv	low|sent|size|1|with	unseen_left_out	0	1		0			0	0	1			1557									1550		
 type_catch.tsv	low|sent|size|1|without	caught	0.992903	1		0			0	0.964771	1			1549	0.980913	1							1547	0.913628	1
 type_catch.tsv	low|sent|size|1|without	false_alarms_per_hour	1.08203	1		0			0	1.49636	1			1549									1547		
 type_catch.tsv	low|sent|size|1|without	mixed_no_tx_passing_per_hour	3.33848	1		0			0	1.83396	1			1549									1547		
+type_catch.tsv	low|sent|size|1|without	mixed_with_tx	166	1		0			0	90	1			1549									1547		
+type_catch.tsv	low|sent|size|1|without	mixed_with_tx_caught	0.993979	1		0			0	0.583333	1			1549									1547		
 type_catch.tsv	low|sent|size|1|without	unseen_left_out	544	1		0			0	645	1			1549									1547		
 type_catch.tsv	low|sent|size|3|with	caught	0.986915	1		0			0	0.998499	1			1298	0.965339	1							1331	0.997179	1
 type_catch.tsv	low|sent|size|3|with	false_alarms_per_hour	0.914361	1		0			0	1.00005	1			1298									1331		
 type_catch.tsv	low|sent|size|3|with	mixed_no_tx_passing_per_hour	3.58497	1		0			0	3.97557	1			1298									1331		
+type_catch.tsv	low|sent|size|3|with	mixed_with_tx	412	1		0			0	325	1			1298									1331		
+type_catch.tsv	low|sent|size|3|with	mixed_with_tx_caught	0.934529	1		0			0	0.704982	1			1298									1331		
 type_catch.tsv	low|sent|size|3|with	unseen_left_out	0	1		0			0	0	1			1298									1331		
 type_catch.tsv	low|sent|size|3|without	caught	0.99303	1		0			0	1	1			1290	0.981346	1							1329	1	1
 type_catch.tsv	low|sent|size|3|without	false_alarms_per_hour	0.913882	1		0			0	0.999636	1			1290									1329		
 type_catch.tsv	low|sent|size|3|without	mixed_no_tx_passing_per_hour	3.51929	1		0			0	3.91165	1			1290									1329		
+type_catch.tsv	low|sent|size|3|without	mixed_with_tx	388	1		0			0	229	1			1290									1329		
+type_catch.tsv	low|sent|size|3|without	mixed_with_tx_caught	0.992275	1		0			0	1	1			1290									1329		
 type_catch.tsv	low|sent|size|3|without	unseen_left_out	564	1		0			0	411	1			1290									1329		
 type_catch.tsv	low|sent|size|best|with	caught	0.987804	1		0			0	0.998585	1			1557	0.967484	1							1412	0.997179	1
 type_catch.tsv	low|sent|size|best|with	false_alarms_per_hour	1.08231	1		0			0	1.83538	1			1557									1412		
 type_catch.tsv	low|sent|size|best|with	mixed_no_tx_passing_per_hour	3.37894	1		0			0	3.11664	1			1557									1412		
+type_catch.tsv	low|sent|size|best|with	mixed_with_tx	173	1		0			0	253	1			1557									1412		
+type_catch.tsv	low|sent|size|best|with	mixed_with_tx_caught	0.953783	1		0			0	0.628917	1			1557									1412		
 type_catch.tsv	low|sent|size|best|with	unseen_left_out	0	1		0			0	0	1			1557									1412		
 type_catch.tsv	low|sent|size|best|without	caught	0.992903	1		0			0	1	1			1549	0.980913	1							1410	1	1
 type_catch.tsv	low|sent|size|best|without	false_alarms_per_hour	1.08203	1		0			0	1.83517	1			1549									1410		
 type_catch.tsv	low|sent|size|best|without	mixed_no_tx_passing_per_hour	3.33848	1		0			0	3.07731	1			1549									1410		
+type_catch.tsv	low|sent|size|best|without	mixed_with_tx	166	1		0			0	159	1			1549									1410		
+type_catch.tsv	low|sent|size|best|without	mixed_with_tx_caught	0.993979	1		0			0	1	1			1549									1410		
 type_catch.tsv	low|sent|size|best|without	unseen_left_out	544	1		0			0	398	1			1549									1410		
 type_catch.tsv	low|sent|size|upper|with	caught	0.987804	1		0			0	0.998499	1			1557	0.967484	1							1331	0.997179	1
 type_catch.tsv	low|sent|size|upper|with	false_alarms_per_hour	1.08231	1		0			0	1.00005	1			1557									1331		
 type_catch.tsv	low|sent|size|upper|with	mixed_no_tx_passing_per_hour	3.37894	1		0			0	3.97557	1			1557									1331		
+type_catch.tsv	low|sent|size|upper|with	mixed_with_tx	173	1		0			0	325	1			1557									1331		
+type_catch.tsv	low|sent|size|upper|with	mixed_with_tx_caught	0.953783	1		0			0	0.704982	1			1557									1331		
 type_catch.tsv	low|sent|size|upper|with	unseen_left_out	0	1		0			0	0	1			1557									1331		
 type_catch.tsv	low|sent|size|upper|without	caught	0.995129	1		0			0	1	1			615	0.985528	1							1329	1	1
 type_catch.tsv	low|sent|size|upper|without	false_alarms_per_hour	1.08416	1		0			0	0.999636	1			615									1329		
 type_catch.tsv	low|sent|size|upper|without	mixed_no_tx_passing_per_hour	2.22442	1		0			0	3.91165	1			615									1329		
+type_catch.tsv	low|sent|size|upper|without	mixed_with_tx	839	1		0			0	229	1			615									1329		
+type_catch.tsv	low|sent|size|upper|without	mixed_with_tx_caught	0.764355	1		0			0	1	1			615									1329		
 type_catch.tsv	low|sent|size|upper|without	unseen_left_out	542	1		0			0	411	1			615									1329		
 type_catch.tsv	start|received|combined|0.1|with	caught	0	1		0			0	0.842857	1			174	0	0							70	0.842857	0.842857
 type_catch.tsv	start|received|combined|0.1|with	false_alarms_per_hour	0	1		0			0	2	1			174									70		
 type_catch.tsv	start|received|combined|0.1|with	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			174									70		
+type_catch.tsv	start|received|combined|0.1|with	mixed_with_tx	3	1		0			0	4	1			174									70		
+type_catch.tsv	start|received|combined|0.1|with	mixed_with_tx_caught		0		0			0		0			174									70		
 type_catch.tsv	start|received|combined|0.1|with	unseen_left_out	0	1		0			0	0	1			174									70		
 type_catch.tsv	start|received|combined|0.1|without	caught	0	1		0			0	0.842857	1			174	0	0							70	0.842857	0.842857
 type_catch.tsv	start|received|combined|0.1|without	false_alarms_per_hour	0	1		0			0	2	1			174									70		
 type_catch.tsv	start|received|combined|0.1|without	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			174									70		
+type_catch.tsv	start|received|combined|0.1|without	mixed_with_tx	3	1		0			0	4	1			174									70		
+type_catch.tsv	start|received|combined|0.1|without	mixed_with_tx_caught		0		0			0		0			174									70		
 type_catch.tsv	start|received|combined|0.1|without	unseen_left_out	17	1		0			0	5	1			174									70		
 type_catch.tsv	start|received|combined|0.3|with	caught	0.732558	1		0			0	0.84058	1			172	0.732558	0.732558							69	0.84058	0.84058
 type_catch.tsv	start|received|combined|0.3|with	false_alarms_per_hour	0	1		0			0	2	1			172									69		
 type_catch.tsv	start|received|combined|0.3|with	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			172									69		
+type_catch.tsv	start|received|combined|0.3|with	mixed_with_tx	5	1		0			0	5	1			172									69		
+type_catch.tsv	start|received|combined|0.3|with	mixed_with_tx_caught		0		0			0		0			172									69		
 type_catch.tsv	start|received|combined|0.3|with	unseen_left_out	0	1		0			0	0	1			172									69		
 type_catch.tsv	start|received|combined|0.3|without	caught	0.732558	1		0			0	0.84058	1			172	0.732558	0.732558							69	0.84058	0.84058
 type_catch.tsv	start|received|combined|0.3|without	false_alarms_per_hour	0	1		0			0	2	1			172									69		
 type_catch.tsv	start|received|combined|0.3|without	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			172									69		
+type_catch.tsv	start|received|combined|0.3|without	mixed_with_tx	5	1		0			0	5	1			172									69		
+type_catch.tsv	start|received|combined|0.3|without	mixed_with_tx_caught		0		0			0		0			172									69		
 type_catch.tsv	start|received|combined|0.3|without	unseen_left_out	17	1		0			0	5	1			172									69		
 type_catch.tsv	start|received|combined|10|with	caught	1	1		0			0	1	1			74	1	1							27	1	1
 type_catch.tsv	start|received|combined|10|with	false_alarms_per_hour	10	1		0			0	0	1			74									27		
 type_catch.tsv	start|received|combined|10|with	mixed_no_tx_passing_per_hour	78	1		0			0	122	1			74									27		
+type_catch.tsv	start|received|combined|10|with	mixed_with_tx	85	1		0			0	46	1			74									27		
+type_catch.tsv	start|received|combined|10|with	mixed_with_tx_caught	1	1		0			0	1	1			74									27		
 type_catch.tsv	start|received|combined|10|with	unseen_left_out	0	1		0			0	0	1			74									27		
 type_catch.tsv	start|received|combined|10|without	caught	1	1		0			0	1	1			74	1	1							27	1	1
 type_catch.tsv	start|received|combined|10|without	false_alarms_per_hour	10	1		0			0	0	1			74									27		
 type_catch.tsv	start|received|combined|10|without	mixed_no_tx_passing_per_hour	64	1		0			0	110	1			74									27		
+type_catch.tsv	start|received|combined|10|without	mixed_with_tx	84	1		0			0	46	1			74									27		
+type_catch.tsv	start|received|combined|10|without	mixed_with_tx_caught	1	1		0			0	1	1			74									27		
 type_catch.tsv	start|received|combined|10|without	unseen_left_out	8	1		0			0	6	1			74									27		
 type_catch.tsv	start|received|combined|1|with	caught	0.224242	1		0			0	0.970588	1			165	0.224242	0.224242							68	0.970588	0.970588
 type_catch.tsv	start|received|combined|1|with	false_alarms_per_hour	0	1		0			0	2	1			165									68		
 type_catch.tsv	start|received|combined|1|with	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			165									68		
+type_catch.tsv	start|received|combined|1|with	mixed_with_tx	11	1		0			0	6	1			165									68		
+type_catch.tsv	start|received|combined|1|with	mixed_with_tx_caught		0		0			0		0			165									68		
 type_catch.tsv	start|received|combined|1|with	unseen_left_out	0	1		0			0	0	1			165									68		
 type_catch.tsv	start|received|combined|1|without	caught	0.224242	1		0			0	0.970588	1			165	0.224242	0.224242							68	0.970588	0.970588
 type_catch.tsv	start|received|combined|1|without	false_alarms_per_hour	0	1		0			0	2	1			165									68		
 type_catch.tsv	start|received|combined|1|without	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			165									68		
+type_catch.tsv	start|received|combined|1|without	mixed_with_tx	11	1		0			0	6	1			165									68		
+type_catch.tsv	start|received|combined|1|without	mixed_with_tx_caught		0		0			0		0			165									68		
 type_catch.tsv	start|received|combined|1|without	unseen_left_out	22	1		0			0	6	1			165									68		
 type_catch.tsv	start|received|combined|3|with	caught	0.993056	1		0			0	1	1			144	0.993056	0.993056							59	1	1
 type_catch.tsv	start|received|combined|3|with	false_alarms_per_hour	0	1		0			0	8	1			144									59		
 type_catch.tsv	start|received|combined|3|with	mixed_no_tx_passing_per_hour	8	1		0			0	100	1			144									59		
+type_catch.tsv	start|received|combined|3|with	mixed_with_tx	31	1		0			0	15	1			144									59		
+type_catch.tsv	start|received|combined|3|with	mixed_with_tx_caught	0.967742	1		0			0		0			144									59		
 type_catch.tsv	start|received|combined|3|with	unseen_left_out	0	1		0			0	0	1			144									59		
 type_catch.tsv	start|received|combined|3|without	caught	0.993056	1		0			0	1	1			144	0.993056	0.993056							59	1	1
 type_catch.tsv	start|received|combined|3|without	false_alarms_per_hour	0	1		0			0	8	1			144									59		
 type_catch.tsv	start|received|combined|3|without	mixed_no_tx_passing_per_hour	6	1		0			0	62	1			144									59		
+type_catch.tsv	start|received|combined|3|without	mixed_with_tx	30	1		0			0	15	1			144									59		
+type_catch.tsv	start|received|combined|3|without	mixed_with_tx_caught	1	1		0			0		0			144									59		
 type_catch.tsv	start|received|combined|3|without	unseen_left_out	16	1		0			0	19	1			144									59		
 type_catch.tsv	start|received|combined|best|with	caught	1	1		0			0	1	1			74	1	1							59	1	1
 type_catch.tsv	start|received|combined|best|with	false_alarms_per_hour	10	1		0			0	8	1			74									59		
 type_catch.tsv	start|received|combined|best|with	mixed_no_tx_passing_per_hour	78	1		0			0	100	1			74									59		
+type_catch.tsv	start|received|combined|best|with	mixed_with_tx	85	1		0			0	15	1			74									59		
+type_catch.tsv	start|received|combined|best|with	mixed_with_tx_caught	1	1		0			0		0			74									59		
 type_catch.tsv	start|received|combined|best|with	unseen_left_out	0	1		0			0	0	1			74									59		
 type_catch.tsv	start|received|combined|best|without	caught	1	1		0			0	1	1			74	1	1							59	1	1
 type_catch.tsv	start|received|combined|best|without	false_alarms_per_hour	10	1		0			0	8	1			74									59		
 type_catch.tsv	start|received|combined|best|without	mixed_no_tx_passing_per_hour	64	1		0			0	62	1			74									59		
+type_catch.tsv	start|received|combined|best|without	mixed_with_tx	84	1		0			0	15	1			74									59		
+type_catch.tsv	start|received|combined|best|without	mixed_with_tx_caught	1	1		0			0		0			74									59		
 type_catch.tsv	start|received|combined|best|without	unseen_left_out	8	1		0			0	19	1			74									59		
 type_catch.tsv	start|received|combined|upper|with	caught	1	1		0			0	1	1			74	1	1							59	1	1
 type_catch.tsv	start|received|combined|upper|with	false_alarms_per_hour	10	1		0			0	8	1			74									59		
 type_catch.tsv	start|received|combined|upper|with	mixed_no_tx_passing_per_hour	78	1		0			0	100	1			74									59		
+type_catch.tsv	start|received|combined|upper|with	mixed_with_tx	85	1		0			0	15	1			74									59		
+type_catch.tsv	start|received|combined|upper|with	mixed_with_tx_caught	1	1		0			0		0			74									59		
 type_catch.tsv	start|received|combined|upper|with	unseen_left_out	0	1		0			0	0	1			74									59		
 type_catch.tsv	start|received|combined|upper|without	caught	1	1		0			0	1	1			74	1	1							59	1	1
 type_catch.tsv	start|received|combined|upper|without	false_alarms_per_hour	10	1		0			0	8	1			74									59		
 type_catch.tsv	start|received|combined|upper|without	mixed_no_tx_passing_per_hour	64	1		0			0	62	1			74									59		
+type_catch.tsv	start|received|combined|upper|without	mixed_with_tx	84	1		0			0	15	1			74									59		
+type_catch.tsv	start|received|combined|upper|without	mixed_with_tx_caught	1	1		0			0		0			74									59		
 type_catch.tsv	start|received|combined|upper|without	unseen_left_out	8	1		0			0	19	1			74									59		
 type_catch.tsv	start|received|size|0.1|with	caught	0.596716	1		0			0	1	1			174	0.596716	0.596716							70	1	1
 type_catch.tsv	start|received|size|0.1|with	false_alarms_per_hour	0	1		0			0	2	1			174									70		
 type_catch.tsv	start|received|size|0.1|with	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			174									70		
+type_catch.tsv	start|received|size|0.1|with	mixed_with_tx	3	1		0			0	4	1			174									70		
+type_catch.tsv	start|received|size|0.1|with	mixed_with_tx_caught		0		0			0		0			174									70		
 type_catch.tsv	start|received|size|0.1|with	unseen_left_out	0	1		0			0	0	1			174									70		
 type_catch.tsv	start|received|size|0.1|without	caught	0.596716	1		0			0	1	1			174	0.596716	0.596716							70	1	1
 type_catch.tsv	start|received|size|0.1|without	false_alarms_per_hour	0	1		0			0	2	1			174									70		
 type_catch.tsv	start|received|size|0.1|without	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			174									70		
+type_catch.tsv	start|received|size|0.1|without	mixed_with_tx	3	1		0			0	4	1			174									70		
+type_catch.tsv	start|received|size|0.1|without	mixed_with_tx_caught		0		0			0		0			174									70		
 type_catch.tsv	start|received|size|0.1|without	unseen_left_out	17	1		0			0	5	1			174									70		
 type_catch.tsv	start|received|size|0.3|with	caught	0.672918	1		0			0	1	1			172	0.672918	0.672918							69	1	1
 type_catch.tsv	start|received|size|0.3|with	false_alarms_per_hour	0	1		0			0	2	1			172									69		
 type_catch.tsv	start|received|size|0.3|with	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			172									69		
+type_catch.tsv	start|received|size|0.3|with	mixed_with_tx	5	1		0			0	5	1			172									69		
+type_catch.tsv	start|received|size|0.3|with	mixed_with_tx_caught		0		0			0		0			172									69		
 type_catch.tsv	start|received|size|0.3|with	unseen_left_out	0	1		0			0	0	1			172									69		
 type_catch.tsv	start|received|size|0.3|without	caught	0.672918	1		0			0	1	1			172	0.672918	0.672918							69	1	1
 type_catch.tsv	start|received|size|0.3|without	false_alarms_per_hour	0	1		0			0	2	1			172									69		
 type_catch.tsv	start|received|size|0.3|without	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			172									69		
+type_catch.tsv	start|received|size|0.3|without	mixed_with_tx	5	1		0			0	5	1			172									69		
+type_catch.tsv	start|received|size|0.3|without	mixed_with_tx_caught		0		0			0		0			172									69		
 type_catch.tsv	start|received|size|0.3|without	unseen_left_out	17	1		0			0	5	1			172									69		
 type_catch.tsv	start|received|size|10|with	caught	1	1		0			0	1	1			74	1	1							27	1	1
 type_catch.tsv	start|received|size|10|with	false_alarms_per_hour	0.53935	1		0			0	1.14366	1			74									27		
 type_catch.tsv	start|received|size|10|with	mixed_no_tx_passing_per_hour	6.09167	1		0			0	10.2164	1			74									27		
+type_catch.tsv	start|received|size|10|with	mixed_with_tx	85	1		0			0	46	1			74									27		
+type_catch.tsv	start|received|size|10|with	mixed_with_tx_caught	0.988248	1		0			0	1	1			74									27		
 type_catch.tsv	start|received|size|10|with	unseen_left_out	0	1		0			0	0	1			74									27		
 type_catch.tsv	start|received|size|10|without	caught	1	1		0			0	1	1			74	1	1							27	1	1
 type_catch.tsv	start|received|size|10|without	false_alarms_per_hour	0.53935	1		0			0	1.14366	1			74									27		
 type_catch.tsv	start|received|size|10|without	mixed_no_tx_passing_per_hour	6.07675	1		0			0	10.1932	1			74									27		
+type_catch.tsv	start|received|size|10|without	mixed_with_tx	84	1		0			0	46	1			74									27		
+type_catch.tsv	start|received|size|10|without	mixed_with_tx_caught	1	1		0			0	1	1			74									27		
 type_catch.tsv	start|received|size|10|without	unseen_left_out	8	1		0			0	6	1			74									27		
 type_catch.tsv	start|received|size|1|with	caught	0.89697	1		0			0	1	1			165	0.89697	0.89697							68	1	1
 type_catch.tsv	start|received|size|1|with	false_alarms_per_hour	0	1		0			0	2	1			165									68		
 type_catch.tsv	start|received|size|1|with	mixed_no_tx_passing_per_hour	0.111111	1		0			0	0	1			165									68		
+type_catch.tsv	start|received|size|1|with	mixed_with_tx	11	1		0			0	6	1			165									68		
+type_catch.tsv	start|received|size|1|with	mixed_with_tx_caught		0		0			0		0			165									68		
 type_catch.tsv	start|received|size|1|with	unseen_left_out	0	1		0			0	0	1			165									68		
 type_catch.tsv	start|received|size|1|without	caught	0.89697	1		0			0	1	1			165	0.89697	0.89697							68	1	1
 type_catch.tsv	start|received|size|1|without	false_alarms_per_hour	0	1		0			0	2	1			165									68		
 type_catch.tsv	start|received|size|1|without	mixed_no_tx_passing_per_hour	0.111111	1		0			0	0	1			165									68		
+type_catch.tsv	start|received|size|1|without	mixed_with_tx	11	1		0			0	6	1			165									68		
+type_catch.tsv	start|received|size|1|without	mixed_with_tx_caught		0		0			0		0			165									68		
 type_catch.tsv	start|received|size|1|without	unseen_left_out	22	1		0			0	6	1			165									68		
 type_catch.tsv	start|received|size|3|with	caught	1	1		0			0	1	1			144	1	1							59	1	1
 type_catch.tsv	start|received|size|3|with	false_alarms_per_hour	0.0445097	1		0			0	0.7784	1			144									59		
 type_catch.tsv	start|received|size|3|with	mixed_no_tx_passing_per_hour	8.00468	1		0			0	10.0924	1			144									59		
+type_catch.tsv	start|received|size|3|with	mixed_with_tx	31	1		0			0	15	1			144									59		
+type_catch.tsv	start|received|size|3|with	mixed_with_tx_caught	0.967744	1		0			0		0			144									59		
 type_catch.tsv	start|received|size|3|with	unseen_left_out	0	1		0			0	0	1			144									59		
 type_catch.tsv	start|received|size|3|without	caught	1	1		0			0	1	1			144	1	1							59	1	1
 type_catch.tsv	start|received|size|3|without	false_alarms_per_hour	0.0434215	1		0			0	0.7784	1			144									59		
 type_catch.tsv	start|received|size|3|without	mixed_no_tx_passing_per_hour	8.00414	1		0			0	10.0573	1			144									59		
+type_catch.tsv	start|received|size|3|without	mixed_with_tx	30	1		0			0	15	1			144									59		
+type_catch.tsv	start|received|size|3|without	mixed_with_tx_caught	1	1		0			0		0			144									59		
 type_catch.tsv	start|received|size|3|without	unseen_left_out	16	1		0			0	19	1			144									59		
 type_catch.tsv	start|received|size|best|with	caught	1	1		0			0	1	1			144	1	1							59	1	1
 type_catch.tsv	start|received|size|best|with	false_alarms_per_hour	0.0445097	1		0			0	0.7784	1			144									59		
 type_catch.tsv	start|received|size|best|with	mixed_no_tx_passing_per_hour	8.00468	1		0			0	10.0924	1			144									59		
+type_catch.tsv	start|received|size|best|with	mixed_with_tx	31	1		0			0	15	1			144									59		
+type_catch.tsv	start|received|size|best|with	mixed_with_tx_caught	0.967744	1		0			0		0			144									59		
 type_catch.tsv	start|received|size|best|with	unseen_left_out	0	1		0			0	0	1			144									59		
 type_catch.tsv	start|received|size|best|without	caught	1	1		0			0	1	1			144	1	1							59	1	1
 type_catch.tsv	start|received|size|best|without	false_alarms_per_hour	0.0434215	1		0			0	0.7784	1			144									59		
 type_catch.tsv	start|received|size|best|without	mixed_no_tx_passing_per_hour	8.00414	1		0			0	10.0573	1			144									59		
+type_catch.tsv	start|received|size|best|without	mixed_with_tx	30	1		0			0	15	1			144									59		
+type_catch.tsv	start|received|size|best|without	mixed_with_tx_caught	1	1		0			0		0			144									59		
 type_catch.tsv	start|received|size|best|without	unseen_left_out	16	1		0			0	19	1			144									59		
 type_catch.tsv	start|received|size|upper|with	caught	1	1		0			0	1	1			144	1	1							70	1	1
 type_catch.tsv	start|received|size|upper|with	false_alarms_per_hour	0.0445097	1		0			0	2	1			144									70		
 type_catch.tsv	start|received|size|upper|with	mixed_no_tx_passing_per_hour	8.00468	1		0			0	0	1			144									70		
+type_catch.tsv	start|received|size|upper|with	mixed_with_tx	31	1		0			0	4	1			144									70		
+type_catch.tsv	start|received|size|upper|with	mixed_with_tx_caught	0.967744	1		0			0		0			144									70		
 type_catch.tsv	start|received|size|upper|with	unseen_left_out	0	1		0			0	0	1			144									70		
 type_catch.tsv	start|received|size|upper|without	caught	1	1		0			0	1	1			144	1	1							70	1	1
 type_catch.tsv	start|received|size|upper|without	false_alarms_per_hour	0.0434215	1		0			0	2	1			144									70		
 type_catch.tsv	start|received|size|upper|without	mixed_no_tx_passing_per_hour	8.00414	1		0			0	0	1			144									70		
+type_catch.tsv	start|received|size|upper|without	mixed_with_tx	30	1		0			0	4	1			144									70		
+type_catch.tsv	start|received|size|upper|without	mixed_with_tx_caught	1	1		0			0		0			144									70		
 type_catch.tsv	start|received|size|upper|without	unseen_left_out	16	1		0			0	5	1			144									70		
 type_catch.tsv	start|sent|combined|0.1|with	caught	0.0075188	1		0			0	0.653846	1			133	0.0075188	0.0075188							52	0.653846	0.653846
 type_catch.tsv	start|sent|combined|0.1|with	false_alarms_per_hour	0	1		0			0	0	1			133									52		
 type_catch.tsv	start|sent|combined|0.1|with	mixed_no_tx_passing_per_hour	2	1		0			0	0	1			133									52		
+type_catch.tsv	start|sent|combined|0.1|with	mixed_with_tx	9	1		0			0	2	1			133									52		
+type_catch.tsv	start|sent|combined|0.1|with	mixed_with_tx_caught		0		0			0		0			133									52		
 type_catch.tsv	start|sent|combined|0.1|with	unseen_left_out	0	1		0			0	0	1			133									52		
 type_catch.tsv	start|sent|combined|0.1|without	caught	0.0075188	1		0			0	0.653846	1			133	0.0075188	0.0075188							52	0.653846	0.653846
 type_catch.tsv	start|sent|combined|0.1|without	false_alarms_per_hour	0	1		0			0	0	1			133									52		
 type_catch.tsv	start|sent|combined|0.1|without	mixed_no_tx_passing_per_hour	2	1		0			0	0	1			133									52		
+type_catch.tsv	start|sent|combined|0.1|without	mixed_with_tx	9	1		0			0	2	1			133									52		
+type_catch.tsv	start|sent|combined|0.1|without	mixed_with_tx_caught		0		0			0		0			133									52		
 type_catch.tsv	start|sent|combined|0.1|without	unseen_left_out	1	1		0			0	5	1			133									52		
 type_catch.tsv	start|sent|combined|0.3|with	caught	0.900763	1		0			0	0.86	1			131	0.900763	0.900763							50	0.86	0.86
 type_catch.tsv	start|sent|combined|0.3|with	false_alarms_per_hour	0	1		0			0	2	1			131									50		
 type_catch.tsv	start|sent|combined|0.3|with	mixed_no_tx_passing_per_hour	2	1		0			0	0	1			131									50		
+type_catch.tsv	start|sent|combined|0.3|with	mixed_with_tx	11	1		0			0	4	1			131									50		
+type_catch.tsv	start|sent|combined|0.3|with	mixed_with_tx_caught		0		0			0		0			131									50		
 type_catch.tsv	start|sent|combined|0.3|with	unseen_left_out	0	1		0			0	0	1			131									50		
 type_catch.tsv	start|sent|combined|0.3|without	caught	0.900763	1		0			0	0.86	1			131	0.900763	0.900763							50	0.86	0.86
 type_catch.tsv	start|sent|combined|0.3|without	false_alarms_per_hour	0	1		0			0	2	1			131									50		
 type_catch.tsv	start|sent|combined|0.3|without	mixed_no_tx_passing_per_hour	2	1		0			0	0	1			131									50		
+type_catch.tsv	start|sent|combined|0.3|without	mixed_with_tx	11	1		0			0	4	1			131									50		
+type_catch.tsv	start|sent|combined|0.3|without	mixed_with_tx_caught		0		0			0		0			131									50		
 type_catch.tsv	start|sent|combined|0.3|without	unseen_left_out	1	1		0			0	6	1			131									50		
 type_catch.tsv	start|sent|combined|10|with	caught	1	1		0			0		0			50	1	1							18		
 type_catch.tsv	start|sent|combined|10|with	false_alarms_per_hour	2	1		0			0	4	1			50									18		
 type_catch.tsv	start|sent|combined|10|with	mixed_no_tx_passing_per_hour	82	1		0			0	98	1			50									18		
+type_catch.tsv	start|sent|combined|10|with	mixed_with_tx	82	1		0			0	36	1			50									18		
+type_catch.tsv	start|sent|combined|10|with	mixed_with_tx_caught	1	1		0			0	1	1			50									18		
 type_catch.tsv	start|sent|combined|10|with	unseen_left_out	0	1		0			0	0	1			50									18		
 type_catch.tsv	start|sent|combined|10|without	caught	1	1		0			0		0			50	1	1							18		
 type_catch.tsv	start|sent|combined|10|without	false_alarms_per_hour	0	1		0			0	4	1			50									18		
 type_catch.tsv	start|sent|combined|10|without	mixed_no_tx_passing_per_hour	28	1		0			0	80	1			50									18		
+type_catch.tsv	start|sent|combined|10|without	mixed_with_tx	82	1		0			0	36	1			50									18		
+type_catch.tsv	start|sent|combined|10|without	mixed_with_tx_caught	1	1		0			0	1	1			50									18		
 type_catch.tsv	start|sent|combined|10|without	unseen_left_out	28	1		0			0	9	1			50									18		
 type_catch.tsv	start|sent|combined|1|with	caught	1	1		0			0	0.851064	1			125	1	1							47	0.851064	0.851064
 type_catch.tsv	start|sent|combined|1|with	false_alarms_per_hour	0	1		0			0	2	1			125									47		
 type_catch.tsv	start|sent|combined|1|with	mixed_no_tx_passing_per_hour	6	1		0			0	0	1			125									47		
+type_catch.tsv	start|sent|combined|1|with	mixed_with_tx	17	1		0			0	7	1			125									47		
+type_catch.tsv	start|sent|combined|1|with	mixed_with_tx_caught		0		0			0		0			125									47		
 type_catch.tsv	start|sent|combined|1|with	unseen_left_out	0	1		0			0	0	1			125									47		
 type_catch.tsv	start|sent|combined|1|without	caught	1	1		0			0	0.851064	1			125	1	1							47	0.851064	0.851064
 type_catch.tsv	start|sent|combined|1|without	false_alarms_per_hour	0	1		0			0	2	1			125									47		
 type_catch.tsv	start|sent|combined|1|without	mixed_no_tx_passing_per_hour	6	1		0			0	0	1			125									47		
+type_catch.tsv	start|sent|combined|1|without	mixed_with_tx	17	1		0			0	7	1			125									47		
+type_catch.tsv	start|sent|combined|1|without	mixed_with_tx_caught		0		0			0		0			125									47		
 type_catch.tsv	start|sent|combined|1|without	unseen_left_out	1	1		0			0	5	1			125									47		
 type_catch.tsv	start|sent|combined|3|with	caught	1	1		0			0	1	1			106	1	1							40	1	1
 type_catch.tsv	start|sent|combined|3|with	false_alarms_per_hour	10	1		0			0	6	1			106									40		
 type_catch.tsv	start|sent|combined|3|with	mixed_no_tx_passing_per_hour	68	1		0			0	92	1			106									40		
+type_catch.tsv	start|sent|combined|3|with	mixed_with_tx	36	1		0			0	14	1			106									40		
+type_catch.tsv	start|sent|combined|3|with	mixed_with_tx_caught	1	1		0			0		0			106									40		
 type_catch.tsv	start|sent|combined|3|with	unseen_left_out	0	1		0			0	0	1			106									40		
 type_catch.tsv	start|sent|combined|3|without	caught	1	1		0			0	1	1			106	1	1							40	1	1
 type_catch.tsv	start|sent|combined|3|without	false_alarms_per_hour	4	1		0			0	6	1			106									40		
 type_catch.tsv	start|sent|combined|3|without	mixed_no_tx_passing_per_hour	12	1		0			0	58	1			106									40		
+type_catch.tsv	start|sent|combined|3|without	mixed_with_tx	36	1		0			0	14	1			106									40		
+type_catch.tsv	start|sent|combined|3|without	mixed_with_tx_caught	1	1		0			0		0			106									40		
 type_catch.tsv	start|sent|combined|3|without	unseen_left_out	32	1		0			0	17	1			106									40		
 type_catch.tsv	start|sent|combined|best|with	caught	1	1		0			0	1	1			106	1	1							40	1	1
 type_catch.tsv	start|sent|combined|best|with	false_alarms_per_hour	10	1		0			0	6	1			106									40		
 type_catch.tsv	start|sent|combined|best|with	mixed_no_tx_passing_per_hour	68	1		0			0	92	1			106									40		
+type_catch.tsv	start|sent|combined|best|with	mixed_with_tx	36	1		0			0	14	1			106									40		
+type_catch.tsv	start|sent|combined|best|with	mixed_with_tx_caught	1	1		0			0		0			106									40		
 type_catch.tsv	start|sent|combined|best|with	unseen_left_out	0	1		0			0	0	1			106									40		
 type_catch.tsv	start|sent|combined|best|without	caught	1	1		0			0	1	1			106	1	1							40	1	1
 type_catch.tsv	start|sent|combined|best|without	false_alarms_per_hour	4	1		0			0	6	1			106									40		
 type_catch.tsv	start|sent|combined|best|without	mixed_no_tx_passing_per_hour	12	1		0			0	58	1			106									40		
+type_catch.tsv	start|sent|combined|best|without	mixed_with_tx	36	1		0			0	14	1			106									40		
+type_catch.tsv	start|sent|combined|best|without	mixed_with_tx_caught	1	1		0			0		0			106									40		
 type_catch.tsv	start|sent|combined|best|without	unseen_left_out	32	1		0			0	17	1			106									40		
 type_catch.tsv	start|sent|combined|upper|with	caught	1	1		0			0	1	1			125	1	1							40	1	1
 type_catch.tsv	start|sent|combined|upper|with	false_alarms_per_hour	0	1		0			0	6	1			125									40		
 type_catch.tsv	start|sent|combined|upper|with	mixed_no_tx_passing_per_hour	6	1		0			0	92	1			125									40		
+type_catch.tsv	start|sent|combined|upper|with	mixed_with_tx	17	1		0			0	14	1			125									40		
+type_catch.tsv	start|sent|combined|upper|with	mixed_with_tx_caught		0		0			0		0			125									40		
 type_catch.tsv	start|sent|combined|upper|with	unseen_left_out	0	1		0			0	0	1			125									40		
 type_catch.tsv	start|sent|combined|upper|without	caught	1	1		0			0	1	1			125	1	1							40	1	1
 type_catch.tsv	start|sent|combined|upper|without	false_alarms_per_hour	0	1		0			0	6	1			125									40		
 type_catch.tsv	start|sent|combined|upper|without	mixed_no_tx_passing_per_hour	6	1		0			0	58	1			125									40		
+type_catch.tsv	start|sent|combined|upper|without	mixed_with_tx	17	1		0			0	14	1			125									40		
+type_catch.tsv	start|sent|combined|upper|without	mixed_with_tx_caught		0		0			0		0			125									40		
 type_catch.tsv	start|sent|combined|upper|without	unseen_left_out	1	1		0			0	17	1			125									40		
 type_catch.tsv	start|sent|size|0.1|with	caught	0.902256	1		0			0	0.704928	1			133	0.902256	0.902256							52	0.704928	0.704928
 type_catch.tsv	start|sent|size|0.1|with	false_alarms_per_hour	0	1		0			0	2.875	1			133									52		
 type_catch.tsv	start|sent|size|0.1|with	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			133									52		
+type_catch.tsv	start|sent|size|0.1|with	mixed_with_tx	9	1		0			0	2	1			133									52		
+type_catch.tsv	start|sent|size|0.1|with	mixed_with_tx_caught		0		0			0		0			133									52		
 type_catch.tsv	start|sent|size|0.1|with	unseen_left_out	0	1		0			0	0	1			133									52		
 type_catch.tsv	start|sent|size|0.1|without	caught	0.902256	1		0			0	0.704928	1			133	0.902256	0.902256							52	0.704928	0.704928
 type_catch.tsv	start|sent|size|0.1|without	false_alarms_per_hour	0	1		0			0	2.875	1			133									52		
 type_catch.tsv	start|sent|size|0.1|without	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			133									52		
+type_catch.tsv	start|sent|size|0.1|without	mixed_with_tx	9	1		0			0	2	1			133									52		
+type_catch.tsv	start|sent|size|0.1|without	mixed_with_tx_caught		0		0			0		0			133									52		
 type_catch.tsv	start|sent|size|0.1|without	unseen_left_out	1	1		0			0	5	1			133									52		
 type_catch.tsv	start|sent|size|0.3|with	caught	0.946565	1		0			0	0.751333	1			131	0.946565	0.946565							50	0.751333	0.751333
 type_catch.tsv	start|sent|size|0.3|with	false_alarms_per_hour	0	1		0			0	3.06667	1			131									50		
 type_catch.tsv	start|sent|size|0.3|with	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			131									50		
+type_catch.tsv	start|sent|size|0.3|with	mixed_with_tx	11	1		0			0	4	1			131									50		
+type_catch.tsv	start|sent|size|0.3|with	mixed_with_tx_caught		0		0			0		0			131									50		
 type_catch.tsv	start|sent|size|0.3|with	unseen_left_out	0	1		0			0	0	1			131									50		
 type_catch.tsv	start|sent|size|0.3|without	caught	0.946565	1		0			0	0.751333	1			131	0.946565	0.946565							50	0.751333	0.751333
 type_catch.tsv	start|sent|size|0.3|without	false_alarms_per_hour	0	1		0			0	3.06667	1			131									50		
 type_catch.tsv	start|sent|size|0.3|without	mixed_no_tx_passing_per_hour	0	1		0			0	0	1			131									50		
+type_catch.tsv	start|sent|size|0.3|without	mixed_with_tx	11	1		0			0	4	1			131									50		
+type_catch.tsv	start|sent|size|0.3|without	mixed_with_tx_caught		0		0			0		0			131									50		
 type_catch.tsv	start|sent|size|0.3|without	unseen_left_out	1	1		0			0	6	1			131									50		
 type_catch.tsv	start|sent|size|10|with	caught	1	1		0			0		0			50	1	1							18		
 type_catch.tsv	start|sent|size|10|with	false_alarms_per_hour	0.596744	1		0			0	1.2051	1			50									18		
 type_catch.tsv	start|sent|size|10|with	mixed_no_tx_passing_per_hour	2.10871	1		0			0	6.24578	1			50									18		
+type_catch.tsv	start|sent|size|10|with	mixed_with_tx	82	1		0			0	36	1			50									18		
+type_catch.tsv	start|sent|size|10|with	mixed_with_tx_caught	1	1		0			0	1	1			50									18		
 type_catch.tsv	start|sent|size|10|with	unseen_left_out	0	1		0			0	0	1			50									18		
 type_catch.tsv	start|sent|size|10|without	caught	1	1		0			0		0			50	1	1							18		
 type_catch.tsv	start|sent|size|10|without	false_alarms_per_hour	0.594431	1		0			0	1.2051	1			50									18		
 type_catch.tsv	start|sent|size|10|without	mixed_no_tx_passing_per_hour	2.04626	1		0			0	6.2101	1			50									18		
+type_catch.tsv	start|sent|size|10|without	mixed_with_tx	82	1		0			0	36	1			50									18		
+type_catch.tsv	start|sent|size|10|without	mixed_with_tx_caught	1	1		0			0	1	1			50									18		
 type_catch.tsv	start|sent|size|10|without	unseen_left_out	28	1		0			0	9	1			50									18		
 type_catch.tsv	start|sent|size|1|with	caught	1	1		0			0	0.978723	1			125	1	1							47	0.978723	0.978723
 type_catch.tsv	start|sent|size|1|with	false_alarms_per_hour	0.0834319	1		0			0	6	1			125									47		
 type_catch.tsv	start|sent|size|1|with	mixed_no_tx_passing_per_hour	2.00851	1		0			0	0	1			125									47		
+type_catch.tsv	start|sent|size|1|with	mixed_with_tx	17	1		0			0	7	1			125									47		
+type_catch.tsv	start|sent|size|1|with	mixed_with_tx_caught		0		0			0		0			125									47		
 type_catch.tsv	start|sent|size|1|with	unseen_left_out	0	1		0			0	0	1			125									47		
 type_catch.tsv	start|sent|size|1|without	caught	1	1		0			0	0.978723	1			125	1	1							47	0.978723	0.978723
 type_catch.tsv	start|sent|size|1|without	false_alarms_per_hour	0.0832427	1		0			0	6	1			125									47		
 type_catch.tsv	start|sent|size|1|without	mixed_no_tx_passing_per_hour	2.00851	1		0			0	0	1			125									47		
+type_catch.tsv	start|sent|size|1|without	mixed_with_tx	17	1		0			0	7	1			125									47		
+type_catch.tsv	start|sent|size|1|without	mixed_with_tx_caught		0		0			0		0			125									47		
 type_catch.tsv	start|sent|size|1|without	unseen_left_out	1	1		0			0	5	1			125									47		
 type_catch.tsv	start|sent|size|3|with	caught	1	1		0			0	1	1			106	1	1							40	1	1
 type_catch.tsv	start|sent|size|3|with	false_alarms_per_hour	0.443488	1		0			0	4.84764	1			106									40		
 type_catch.tsv	start|sent|size|3|with	mixed_no_tx_passing_per_hour	2.04633	1		0			0	2.10698	1			106									40		
+type_catch.tsv	start|sent|size|3|with	mixed_with_tx	36	1		0			0	14	1			106									40		
+type_catch.tsv	start|sent|size|3|with	mixed_with_tx_caught	1	1		0			0		0			106									40		
 type_catch.tsv	start|sent|size|3|with	unseen_left_out	0	1		0			0	0	1			106									40		
 type_catch.tsv	start|sent|size|3|without	caught	1	1		0			0	1	1			106	1	1							40	1	1
 type_catch.tsv	start|sent|size|3|without	false_alarms_per_hour	0.440179	1		0			0	4.84764	1			106									40		
 type_catch.tsv	start|sent|size|3|without	mixed_no_tx_passing_per_hour	2.01434	1		0			0	2.07201	1			106									40		
+type_catch.tsv	start|sent|size|3|without	mixed_with_tx	36	1		0			0	14	1			106									40		
+type_catch.tsv	start|sent|size|3|without	mixed_with_tx_caught	1	1		0			0		0			106									40		
 type_catch.tsv	start|sent|size|3|without	unseen_left_out	32	1		0			0	17	1			106									40		
 type_catch.tsv	start|sent|size|best|with	caught	1	1		0			0	1	1			125	1	1							40	1	1
 type_catch.tsv	start|sent|size|best|with	false_alarms_per_hour	0.0834319	1		0			0	4.84764	1			125									40		
 type_catch.tsv	start|sent|size|best|with	mixed_no_tx_passing_per_hour	2.00851	1		0			0	2.10698	1			125									40		
+type_catch.tsv	start|sent|size|best|with	mixed_with_tx	17	1		0			0	14	1			125									40		
+type_catch.tsv	start|sent|size|best|with	mixed_with_tx_caught		0		0			0		0			125									40		
 type_catch.tsv	start|sent|size|best|with	unseen_left_out	0	1		0			0	0	1			125									40		
 type_catch.tsv	start|sent|size|best|without	caught	1	1		0			0	1	1			125	1	1							40	1	1
 type_catch.tsv	start|sent|size|best|without	false_alarms_per_hour	0.0832427	1		0			0	4.84764	1			125									40		
 type_catch.tsv	start|sent|size|best|without	mixed_no_tx_passing_per_hour	2.00851	1		0			0	2.07201	1			125									40		
+type_catch.tsv	start|sent|size|best|without	mixed_with_tx	17	1		0			0	14	1			125									40		
+type_catch.tsv	start|sent|size|best|without	mixed_with_tx_caught		0		0			0		0			125									40		
 type_catch.tsv	start|sent|size|best|without	unseen_left_out	1	1		0			0	17	1			125									40		
 type_catch.tsv	start|sent|size|upper|with	caught	1	1		0			0	1	1			125	1	1							40	1	1
 type_catch.tsv	start|sent|size|upper|with	false_alarms_per_hour	0.0834319	1		0			0	4.84764	1			125									40		
 type_catch.tsv	start|sent|size|upper|with	mixed_no_tx_passing_per_hour	2.00851	1		0			0	2.10698	1			125									40		
+type_catch.tsv	start|sent|size|upper|with	mixed_with_tx	17	1		0			0	14	1			125									40		
+type_catch.tsv	start|sent|size|upper|with	mixed_with_tx_caught		0		0			0		0			125									40		
 type_catch.tsv	start|sent|size|upper|with	unseen_left_out	0	1		0			0	0	1			125									40		
 type_catch.tsv	start|sent|size|upper|without	caught	1	1		0			0	1	1			125	1	1							40	1	1
 type_catch.tsv	start|sent|size|upper|without	false_alarms_per_hour	0.0832427	1		0			0	4.84764	1			125									40		
 type_catch.tsv	start|sent|size|upper|without	mixed_no_tx_passing_per_hour	2.00851	1		0			0	2.07201	1			125									40		
+type_catch.tsv	start|sent|size|upper|without	mixed_with_tx	17	1		0			0	14	1			125									40		
+type_catch.tsv	start|sent|size|upper|without	mixed_with_tx_caught		0		0			0		0			125									40		
 type_catch.tsv	start|sent|size|upper|without	unseen_left_out	1	1		0			0	17	1			125									40		
 type_catch.tsv	typical|received|combined|0.1|with	caught	0.408672	1		0			0	0.52381	1			2168	0.0310559	0.620979							2394	0.452482	0.595628
 type_catch.tsv	typical|received|combined|0.1|with	false_alarms_per_hour	1.66667	1		0			0	0.666667	1			2168									2394		
 type_catch.tsv	typical|received|combined|0.1|with	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0.166667	1			2168									2394		
+type_catch.tsv	typical|received|combined|0.1|with	mixed_with_tx	76	1		0			0	116	1			2168									2394		
+type_catch.tsv	typical|received|combined|0.1|with	mixed_with_tx_caught	0.157895	1		0			0	0.0172414	1			2168									2394		
 type_catch.tsv	typical|received|combined|0.1|with	unseen_left_out	0	1		0			0	0	1			2168									2394		
 type_catch.tsv	typical|received|combined|0.1|without	caught	0.408672	1		0			0	0.524028	1			2168	0.0310559	0.620979							2393	0.453125	0.595628
 type_catch.tsv	typical|received|combined|0.1|without	false_alarms_per_hour	1.66667	1		0			0	0.666667	1			2168									2393		
 type_catch.tsv	typical|received|combined|0.1|without	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0.166667	1			2168									2393		
+type_catch.tsv	typical|received|combined|0.1|without	mixed_with_tx	76	1		0			0	116	1			2168									2393		
+type_catch.tsv	typical|received|combined|0.1|without	mixed_with_tx_caught	0.157895	1		0			0	0.0172414	1			2168									2393		
 type_catch.tsv	typical|received|combined|0.1|without	unseen_left_out	30	1		0			0	28	1			2168									2393		
 type_catch.tsv	typical|received|combined|0.3|with	caught	0.409434	1		0			0	0.532169	1			2120	0.0335463	0.613409							2347	0.484848	0.595106
 type_catch.tsv	typical|received|combined|0.3|with	false_alarms_per_hour	1.33333	1		0			0	1	1			2120									2347		
 type_catch.tsv	typical|received|combined|0.3|with	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0.166667	1			2120									2347		
+type_catch.tsv	typical|received|combined|0.3|with	mixed_with_tx	119	1		0			0	156	1			2120									2347		
+type_catch.tsv	typical|received|combined|0.3|with	mixed_with_tx_caught	0.159664	1		0			0	0.0320513	1			2120									2347		
 type_catch.tsv	typical|received|combined|0.3|with	unseen_left_out	0	1		0			0	0	1			2120									2347		
 type_catch.tsv	typical|received|combined|0.3|without	caught	0.409434	1		0			0	0.532396	1			2120	0.0335463	0.613409							2346	0.485549	0.595106
 type_catch.tsv	typical|received|combined|0.3|without	false_alarms_per_hour	1.33333	1		0			0	1	1			2120									2346		
 type_catch.tsv	typical|received|combined|0.3|without	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0.166667	1			2120									2346		
+type_catch.tsv	typical|received|combined|0.3|without	mixed_with_tx	119	1		0			0	156	1			2120									2346		
+type_catch.tsv	typical|received|combined|0.3|without	mixed_with_tx_caught	0.159664	1		0			0	0.0320513	1			2120									2346		
 type_catch.tsv	typical|received|combined|0.3|without	unseen_left_out	37	1		0			0	37	1			2120									2346		
 type_catch.tsv	typical|received|combined|10|with	caught	1	1		0			0	1	1			682	1	1							762	1	1
 type_catch.tsv	typical|received|combined|10|with	false_alarms_per_hour	1.16667	1		0			0	0.333333	1			682									762		
 type_catch.tsv	typical|received|combined|10|with	mixed_no_tx_passing_per_hour	76	1		0			0	107.333	1			682									762		
+type_catch.tsv	typical|received|combined|10|with	mixed_with_tx	1193	1		0			0	1281	1			682									762		
+type_catch.tsv	typical|received|combined|10|with	mixed_with_tx_caught	1	1		0			0	1	1			682									762		
 type_catch.tsv	typical|received|combined|10|with	unseen_left_out	0	1		0			0	0	1			682									762		
 type_catch.tsv	typical|received|combined|10|without	caught	1	1		0			0	1	1			681	1	1							760	1	1
 type_catch.tsv	typical|received|combined|10|without	false_alarms_per_hour	0.666667	1		0			0	0.333333	1			681									760		
 type_catch.tsv	typical|received|combined|10|without	mixed_no_tx_passing_per_hour	49.5	1		0			0	12.3333	1			681									760		
+type_catch.tsv	typical|received|combined|10|without	mixed_with_tx	1167	1		0			0	1248	1			681									760		
+type_catch.tsv	typical|received|combined|10|without	mixed_with_tx_caught	1	1		0			0	1	1			681									760		
 type_catch.tsv	typical|received|combined|10|without	unseen_left_out	288	1		0			0	605	1			681									760		
 type_catch.tsv	typical|received|combined|1|with	caught	0.568125	1		0			0	0.587466	1			1989	0.516239	0.626506							2218	0.504178	0.641304
 type_catch.tsv	typical|received|combined|1|with	false_alarms_per_hour	0.833333	1		0			0	1.16667	1			1989									2218		
 type_catch.tsv	typical|received|combined|1|with	mixed_no_tx_passing_per_hour	0.166667	1		0			0	0.166667	1			1989									2218		
+type_catch.tsv	typical|received|combined|1|with	mixed_with_tx	238	1		0			0	266	1			1989									2218		
+type_catch.tsv	typical|received|combined|1|with	mixed_with_tx_caught	0.260504	1		0			0	0.109023	1			1989									2218		
 type_catch.tsv	typical|received|combined|1|with	unseen_left_out	0	1		0			0	0	1			1989									2218		
 type_catch.tsv	typical|received|combined|1|without	caught	0.568125	1		0			0	0.587731	1			1989	0.516239	0.626506							2217	0.504178	0.642302
 type_catch.tsv	typical|received|combined|1|without	false_alarms_per_hour	0.833333	1		0			0	1.16667	1			1989									2217		
 type_catch.tsv	typical|received|combined|1|without	mixed_no_tx_passing_per_hour	0.166667	1		0			0	0.166667	1			1989									2217		
+type_catch.tsv	typical|received|combined|1|without	mixed_with_tx	238	1		0			0	266	1			1989									2217		
+type_catch.tsv	typical|received|combined|1|without	mixed_with_tx_caught	0.260504	1		0			0	0.109023	1			1989									2217		
 type_catch.tsv	typical|received|combined|1|without	unseen_left_out	70	1		0			0	84	1			1989									2217		
 type_catch.tsv	typical|received|combined|3|with	caught	0.95058	1		0			0	1	1			1639	0.907598	1							1836	1	1
 type_catch.tsv	typical|received|combined|3|with	false_alarms_per_hour	1.33333	1		0			0	0.833333	1			1639									1836		
 type_catch.tsv	typical|received|combined|3|with	mixed_no_tx_passing_per_hour	50.5	1		0			0	116.333	1			1639									1836		
+type_catch.tsv	typical|received|combined|3|with	mixed_with_tx	531	1		0			0	583	1			1639									1836		
+type_catch.tsv	typical|received|combined|3|with	mixed_with_tx_caught	0.822976	1		0			0	1	1			1639									1836		
 type_catch.tsv	typical|received|combined|3|with	unseen_left_out	0	1		0			0	0	1			1639									1836		
 type_catch.tsv	typical|received|combined|3|without	caught	0.95058	1		0			0	1	1			1639	0.907598	1							1832	1	1
 type_catch.tsv	typical|received|combined|3|without	false_alarms_per_hour	0.833333	1		0			0	0.666667	1			1639									1832		
 type_catch.tsv	typical|received|combined|3|without	mixed_no_tx_passing_per_hour	40.3333	1		0			0	66.5	1			1639									1832		
+type_catch.tsv	typical|received|combined|3|without	mixed_with_tx	530	1		0			0	583	1			1639									1832		
+type_catch.tsv	typical|received|combined|3|without	mixed_with_tx_caught	0.822642	1		0			0	1	1			1639									1832		
 type_catch.tsv	typical|received|combined|3|without	unseen_left_out	334	1		0			0	304	1			1639									1832		
 type_catch.tsv	typical|received|combined|best|with	caught	1	1		0			0	1	1			1003	1	1							1836	1	1
 type_catch.tsv	typical|received|combined|best|with	false_alarms_per_hour	1.16667	1		0			0	0.833333	1			1003									1836		
 type_catch.tsv	typical|received|combined|best|with	mixed_no_tx_passing_per_hour	84.1667	1		0			0	116.333	1			1003									1836		
+type_catch.tsv	typical|received|combined|best|with	mixed_with_tx	970	1		0			0	583	1			1003									1836		
+type_catch.tsv	typical|received|combined|best|with	mixed_with_tx_caught	1	1		0			0	1	1			1003									1836		
 type_catch.tsv	typical|received|combined|best|with	unseen_left_out	0	1		0			0	0	1			1003									1836		
 type_catch.tsv	typical|received|combined|best|without	caught	1	1		0			0	1	1			1002	1	1							1832	1	1
 type_catch.tsv	typical|received|combined|best|without	false_alarms_per_hour	0.666667	1		0			0	0.666667	1			1002									1832		
 type_catch.tsv	typical|received|combined|best|without	mixed_no_tx_passing_per_hour	56.5	1		0			0	66.5	1			1002									1832		
+type_catch.tsv	typical|received|combined|best|without	mixed_with_tx	948	1		0			0	583	1			1002									1832		
+type_catch.tsv	typical|received|combined|best|without	mixed_with_tx_caught	1	1		0			0	1	1			1002									1832		
 type_catch.tsv	typical|received|combined|best|without	unseen_left_out	291	1		0			0	304	1			1002									1832		
 type_catch.tsv	typical|received|combined|upper|with	caught	1	1		0			0	1	1			682	1	1							1836	1	1
 type_catch.tsv	typical|received|combined|upper|with	false_alarms_per_hour	1.16667	1		0			0	0.833333	1			682									1836		
 type_catch.tsv	typical|received|combined|upper|with	mixed_no_tx_passing_per_hour	76	1		0			0	116.333	1			682									1836		
+type_catch.tsv	typical|received|combined|upper|with	mixed_with_tx	1193	1		0			0	583	1			682									1836		
+type_catch.tsv	typical|received|combined|upper|with	mixed_with_tx_caught	1	1		0			0	1	1			682									1836		
 type_catch.tsv	typical|received|combined|upper|with	unseen_left_out	0	1		0			0	0	1			682									1836		
 type_catch.tsv	typical|received|combined|upper|without	caught	1	1		0			0	1	1			681	1	1							1832	1	1
 type_catch.tsv	typical|received|combined|upper|without	false_alarms_per_hour	0.666667	1		0			0	0.666667	1			681									1832		
 type_catch.tsv	typical|received|combined|upper|without	mixed_no_tx_passing_per_hour	49.5	1		0			0	66.5	1			681									1832		
+type_catch.tsv	typical|received|combined|upper|without	mixed_with_tx	1167	1		0			0	583	1			681									1832		
+type_catch.tsv	typical|received|combined|upper|without	mixed_with_tx_caught	1	1		0			0	1	1			681									1832		
 type_catch.tsv	typical|received|combined|upper|without	unseen_left_out	288	1		0			0	304	1			681									1832		
 type_catch.tsv	typical|received|size|0.1|with	caught	0.464545	1		0			0	0.648705	1			2168	0.367702	0.552914							2394	0.58156	0.696382
 type_catch.tsv	typical|received|size|0.1|with	false_alarms_per_hour	1.02222	1		0			0	1.04167	1			2168									2394		
 type_catch.tsv	typical|received|size|0.1|with	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0.333333	1			2168									2394		
+type_catch.tsv	typical|received|size|0.1|with	mixed_with_tx	76	1		0			0	116	1			2168									2394		
+type_catch.tsv	typical|received|size|0.1|with	mixed_with_tx_caught	0.282018	1		0			0	0.137931	1			2168									2394		
 type_catch.tsv	typical|received|size|0.1|with	unseen_left_out	0	1		0			0	0	1			2168									2394		
 type_catch.tsv	typical|received|size|0.1|without	caught	0.464545	1		0			0	0.648976	1			2168	0.367702	0.552914							2393	0.582386	0.696382
 type_catch.tsv	typical|received|size|0.1|without	false_alarms_per_hour	1.02222	1		0			0	1.04167	1			2168									2393		
 type_catch.tsv	typical|received|size|0.1|without	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0.333333	1			2168									2393		
+type_catch.tsv	typical|received|size|0.1|without	mixed_with_tx	76	1		0			0	116	1			2168									2393		
+type_catch.tsv	typical|received|size|0.1|without	mixed_with_tx_caught	0.282018	1		0			0	0.137931	1			2168									2393		
 type_catch.tsv	typical|received|size|0.1|without	unseen_left_out	30	1		0			0	28	1			2168									2393		
 type_catch.tsv	typical|received|size|0.3|with	caught	0.465645	1		0			0	0.64934	1			2120	0.370607	0.55088							2347	0.579365	0.699338
 type_catch.tsv	typical|received|size|0.3|with	false_alarms_per_hour	1.02222	1		0			0	1.04167	1			2120									2347		
 type_catch.tsv	typical|received|size|0.3|with	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0.333333	1			2120									2347		
+type_catch.tsv	typical|received|size|0.3|with	mixed_with_tx	119	1		0			0	156	1			2120									2347		
+type_catch.tsv	typical|received|size|0.3|with	mixed_with_tx_caught	0.292437	1		0			0	0.129808	1			2120									2347		
 type_catch.tsv	typical|received|size|0.3|with	unseen_left_out	0	1		0			0	0	1			2120									2347		
 type_catch.tsv	typical|received|size|0.3|without	caught	0.465645	1		0			0	0.649616	1			2120	0.370607	0.55088							2346	0.580202	0.699338
 type_catch.tsv	typical|received|size|0.3|without	false_alarms_per_hour	1.02222	1		0			0	1.04167	1			2120									2346		
 type_catch.tsv	typical|received|size|0.3|without	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0.333333	1			2120									2346		
+type_catch.tsv	typical|received|size|0.3|without	mixed_with_tx	119	1		0			0	156	1			2120									2346		
+type_catch.tsv	typical|received|size|0.3|without	mixed_with_tx_caught	0.292437	1		0			0	0.129808	1			2120									2346		
 type_catch.tsv	typical|received|size|0.3|without	unseen_left_out	37	1		0			0	37	1			2120									2346		
 type_catch.tsv	typical|received|size|10|with	caught	0.998535	1		0			0	0.997381	1			682	0.99558	1							762	0.993325	1
 type_catch.tsv	typical|received|size|10|with	false_alarms_per_hour	1.00106	1		0			0	1.00098	1			682									762		
 type_catch.tsv	typical|received|size|10|with	mixed_no_tx_passing_per_hour	12.4932	1		0			0	12.5389	1			682									762		
+type_catch.tsv	typical|received|size|10|with	mixed_with_tx	1193	1		0			0	1281	1			682									762		
+type_catch.tsv	typical|received|size|10|with	mixed_with_tx_caught	0.978233	1		0			0	0.974294	1			682									762		
 type_catch.tsv	typical|received|size|10|with	unseen_left_out	0	1		0			0	0	1			682									762		
 type_catch.tsv	typical|received|size|10|without	caught	1	1		0			0	1	1			681	1	1							760	1	1
 type_catch.tsv	typical|received|size|10|without	false_alarms_per_hour	0.999658	1		0			0	1.00098	1			681									760		
 type_catch.tsv	typical|received|size|10|without	mixed_no_tx_passing_per_hour	12.44	1		0			0	12.3333	1			681									760		
+type_catch.tsv	typical|received|size|10|without	mixed_with_tx	1167	1		0			0	1248	1			681									760		
+type_catch.tsv	typical|received|size|10|without	mixed_with_tx_caught	1	1		0			0	1	1			681									760		
 type_catch.tsv	typical|received|size|10|without	unseen_left_out	288	1		0			0	605	1			681									760		
 type_catch.tsv	typical|received|size|1|with	caught	0.543137	1		0			0	0.663661	1			1989	0.478291	0.601657							2218	0.60559	0.704735
 type_catch.tsv	typical|received|size|1|with	false_alarms_per_hour	0.966667	1		0			0	1	1			1989									2218		
 type_catch.tsv	typical|received|size|1|with	mixed_no_tx_passing_per_hour	0.233333	1		0			0	0.833333	1			1989									2218		
+type_catch.tsv	typical|received|size|1|with	mixed_with_tx	238	1		0			0	266	1			1989									2218		
+type_catch.tsv	typical|received|size|1|with	mixed_with_tx_caught	0.355042	1		0			0	0.165414	1			1989									2218		
 type_catch.tsv	typical|received|size|1|with	unseen_left_out	0	1		0			0	0	1			1989									2218		
 type_catch.tsv	typical|received|size|1|without	caught	0.543137	1		0			0	0.66396	1			1989	0.478291	0.601657							2217	0.606532	0.704735
 type_catch.tsv	typical|received|size|1|without	false_alarms_per_hour	0.966667	1		0			0	1	1			1989									2217		
 type_catch.tsv	typical|received|size|1|without	mixed_no_tx_passing_per_hour	0.233333	1		0			0	0.833333	1			1989									2217		
+type_catch.tsv	typical|received|size|1|without	mixed_with_tx	238	1		0			0	266	1			1989									2217		
+type_catch.tsv	typical|received|size|1|without	mixed_with_tx_caught	0.355042	1		0			0	0.165414	1			1989									2217		
 type_catch.tsv	typical|received|size|1|without	unseen_left_out	70	1		0			0	84	1			1989									2217		
 type_catch.tsv	typical|received|size|3|with	caught	0.99939	1		0			0	0.997823	1			1639	0.997947	1							1836	0.99492	1
 type_catch.tsv	typical|received|size|3|with	false_alarms_per_hour	1.08191	1		0			0	1.00238	1			1639									1836		
 type_catch.tsv	typical|received|size|3|with	mixed_no_tx_passing_per_hour	15.5341	1		0			0	16.9192	1			1639									1836		
+type_catch.tsv	typical|received|size|3|with	mixed_with_tx	531	1		0			0	583	1			1639									1836		
+type_catch.tsv	typical|received|size|3|with	mixed_with_tx_caught	0.994352	1		0			0	1	1			1639									1836		
 type_catch.tsv	typical|received|size|3|with	unseen_left_out	0	1		0			0	0	1			1639									1836		
 type_catch.tsv	typical|received|size|3|without	caught	0.99939	1		0			0	1	1			1639	0.997947	1							1832	1	1
 type_catch.tsv	typical|received|size|3|without	false_alarms_per_hour	1.08143	1		0			0	1.00222	1			1639									1832		
 type_catch.tsv	typical|received|size|3|without	mixed_no_tx_passing_per_hour	15.5258	1		0			0	16.8739	1			1639									1832		
+type_catch.tsv	typical|received|size|3|without	mixed_with_tx	530	1		0			0	583	1			1639									1832		
+type_catch.tsv	typical|received|size|3|without	mixed_with_tx_caught	0.996226	1		0			0	1	1			1639									1832		
 type_catch.tsv	typical|received|size|3|without	unseen_left_out	334	1		0			0	304	1			1639									1832		
 type_catch.tsv	typical|received|size|best|with	caught	1	1		0			0	0.997823	1			1386	1	1							1836	0.99492	1
 type_catch.tsv	typical|received|size|best|with	false_alarms_per_hour	1.25784	1		0			0	1.00238	1			1386									1836		
 type_catch.tsv	typical|received|size|best|with	mixed_no_tx_passing_per_hour	14.7471	1		0			0	16.9192	1			1386									1836		
+type_catch.tsv	typical|received|size|best|with	mixed_with_tx	711	1		0			0	583	1			1386									1836		
+type_catch.tsv	typical|received|size|best|with	mixed_with_tx_caught	0.99719	1		0			0	1	1			1386									1836		
 type_catch.tsv	typical|received|size|best|with	unseen_left_out	0	1		0			0	0	1			1386									1836		
 type_catch.tsv	typical|received|size|best|without	caught	1	1		0			0	1	1			1386	1	1							1832	1	1
 type_catch.tsv	typical|received|size|best|without	false_alarms_per_hour	1.25719	1		0			0	1.00222	1			1386									1832		
 type_catch.tsv	typical|received|size|best|without	mixed_no_tx_passing_per_hour	14.7068	1		0			0	16.8739	1			1386									1832		
+type_catch.tsv	typical|received|size|best|without	mixed_with_tx	709	1		0			0	583	1			1386									1832		
+type_catch.tsv	typical|received|size|best|without	mixed_with_tx_caught	1	1		0			0	1	1			1386									1832		
 type_catch.tsv	typical|received|size|best|without	unseen_left_out	276	1		0			0	304	1			1386									1832		
 type_catch.tsv	typical|received|size|upper|with	caught	0.99939	1		0			0	0.997823	1			1639	0.997947	1							1836	0.99492	1
 type_catch.tsv	typical|received|size|upper|with	false_alarms_per_hour	1.08191	1		0			0	1.00238	1			1639									1836		
 type_catch.tsv	typical|received|size|upper|with	mixed_no_tx_passing_per_hour	15.5341	1		0			0	16.9192	1			1639									1836		
+type_catch.tsv	typical|received|size|upper|with	mixed_with_tx	531	1		0			0	583	1			1639									1836		
+type_catch.tsv	typical|received|size|upper|with	mixed_with_tx_caught	0.994352	1		0			0	1	1			1639									1836		
 type_catch.tsv	typical|received|size|upper|with	unseen_left_out	0	1		0			0	0	1			1639									1836		
 type_catch.tsv	typical|received|size|upper|without	caught	1	1		0			0	1	1			681	1	1							1832	1	1
 type_catch.tsv	typical|received|size|upper|without	false_alarms_per_hour	0.999658	1		0			0	1.00222	1			681									1832		
 type_catch.tsv	typical|received|size|upper|without	mixed_no_tx_passing_per_hour	12.44	1		0			0	16.8739	1			681									1832		
+type_catch.tsv	typical|received|size|upper|without	mixed_with_tx	1167	1		0			0	583	1			681									1832		
+type_catch.tsv	typical|received|size|upper|without	mixed_with_tx_caught	1	1		0			0	1	1			681									1832		
 type_catch.tsv	typical|received|size|upper|without	unseen_left_out	288	1		0			0	304	1			681									1832		
 type_catch.tsv	typical|sent|combined|0.1|with	caught	0.412691	1		0			0	0.707493	1			2096	0.155738	0.629771							2629	0.609569	0.792771
 type_catch.tsv	typical|sent|combined|0.1|with	false_alarms_per_hour	0.833333	1		0			0	1	1			2096									2629		
 type_catch.tsv	typical|sent|combined|0.1|with	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0.166667	1			2096									2629		
+type_catch.tsv	typical|sent|combined|0.1|with	mixed_with_tx	108	1		0			0	21	1			2096									2629		
+type_catch.tsv	typical|sent|combined|0.1|with	mixed_with_tx_caught	0.425926	1		0			0	0.190476	1			2096									2629		
 type_catch.tsv	typical|sent|combined|0.1|with	unseen_left_out	0	1		0			0	0	1			2096									2629		
 type_catch.tsv	typical|sent|combined|0.1|without	caught	0.413085	1		0			0	0.708302	1			2094	0.155738	0.629771							2626	0.609569	0.795647
 type_catch.tsv	typical|sent|combined|0.1|without	false_alarms_per_hour	0.833333	1		0			0	1	1			2094									2626		
 type_catch.tsv	typical|sent|combined|0.1|without	mixed_no_tx_passing_per_hour	0.333333	1		0			0	0.166667	1			2094									2626		
+type_catch.tsv	typical|sent|combined|0.1|without	mixed_with_tx	107	1		0			0	21	1			2094									2626		
+type_catch.tsv	typical|sent|combined|0.1|without	mixed_with_tx_caught	0.429907	1		0			0	0.190476	1			2094									2626		
 type_catch.tsv	typical|sent|combined|0.1|without	unseen_left_out	458	1		0			0	62	1			2094									2626		
 type_catch.tsv	typical|sent|combined|0.3|with	caught	0.999032	1		0			0	0.729489	1			2066	0.997097	1							2584	0.61531	0.808589
 type_catch.tsv	typical|sent|combined|0.3|with	false_alarms_per_hour	1.33333	1		0			0	1.16667	1			2066									2584		
 type_catch.tsv	typical|sent|combined|0.3|with	mixed_no_tx_passing_per_hour	4.83333	1		0			0	0	1			2066									2584		
+type_catch.tsv	typical|sent|combined|0.3|with	mixed_with_tx	136	1		0			0	61	1			2066									2584		
+type_catch.tsv	typical|sent|combined|0.3|with	mixed_with_tx_caught	0.992647	1		0			0	0.147541	1			2066									2584		
 type_catch.tsv	typical|sent|combined|0.3|with	unseen_left_out	0	1		0			0	0	1			2066									2584		
 type_catch.tsv	typical|sent|combined|0.3|without	caught	1	1		0			0	0.730337	1			2064	1	1							2581	0.61531	0.811576
 type_catch.tsv	typical|sent|combined|0.3|without	false_alarms_per_hour	1	1		0			0	1.16667	1			2064									2581		
 type_catch.tsv	typical|sent|combined|0.3|without	mixed_no_tx_passing_per_hour	2.83333	1		0			0	0	1			2064									2581		
+type_catch.tsv	typical|sent|combined|0.3|without	mixed_with_tx	135	1		0			0	61	1			2064									2581		
+type_catch.tsv	typical|sent|combined|0.3|without	mixed_with_tx_caught	1	1		0			0	0.147541	1			2064									2581		
 type_catch.tsv	typical|sent|combined|0.3|without	unseen_left_out	496	1		0			0	76	1			2064									2581		
 type_catch.tsv	typical|sent|combined|10|with	caught	1	1		0			0	1	1			621	1	1							938	1	1
 type_catch.tsv	typical|sent|combined|10|with	false_alarms_per_hour	0.833333	1		0			0	1.66667	1			621									938		
 type_catch.tsv	typical|sent|combined|10|with	mixed_no_tx_passing_per_hour	91.3333	1		0			0	84.5	1			621									938		
+type_catch.tsv	typical|sent|combined|10|with	mixed_with_tx	1088	1		0			0	1265	1			621									938		
+type_catch.tsv	typical|sent|combined|10|with	mixed_with_tx_caught	1	1		0			0	1	1			621									938		
 type_catch.tsv	typical|sent|combined|10|with	unseen_left_out	0	1		0			0	0	1			621									938		
 type_catch.tsv	typical|sent|combined|10|without	caught	1	1		0			0	1	1			614	1	1							933	1	1
 type_catch.tsv	typical|sent|combined|10|without	false_alarms_per_hour	0.333333	1		0			0	0.833333	1			614									933		
 type_catch.tsv	typical|sent|combined|10|without	mixed_no_tx_passing_per_hour	28.1667	1		0			0	42.3333	1			614									933		
+type_catch.tsv	typical|sent|combined|10|without	mixed_with_tx	1023	1		0			0	1205	1			614									933		
+type_catch.tsv	typical|sent|combined|10|without	mixed_with_tx_caught	1	1		0			0	1	1			614									933		
 type_catch.tsv	typical|sent|combined|10|without	unseen_left_out	514	1		0			0	323	1			614									933		
 type_catch.tsv	typical|sent|combined|1|with	caught	1	1		0			0	0.722245	1			1930	1	1							2441	0.6762	0.804286
 type_catch.tsv	typical|sent|combined|1|with	false_alarms_per_hour	0.833333	1		0			0	1.16667	1			1930									2441		
 type_catch.tsv	typical|sent|combined|1|with	mixed_no_tx_passing_per_hour	80.3333	1		0			0	0	1			1930									2441		
+type_catch.tsv	typical|sent|combined|1|with	mixed_with_tx	245	1		0			0	192	1			1930									2441		
+type_catch.tsv	typical|sent|combined|1|with	mixed_with_tx_caught	1	1		0			0	0.0364583	1			1930									2441		
 type_catch.tsv	typical|sent|combined|1|with	unseen_left_out	0	1		0			0	0	1			1930									2441		
 type_catch.tsv	typical|sent|combined|1|without	caught	1	1		0			0	0.723727	1			1928	1	1							2436	0.6762	0.804286
 type_catch.tsv	typical|sent|combined|1|without	false_alarms_per_hour	0.333333	1		0			0	1.16667	1			1928									2436		
 type_catch.tsv	typical|sent|combined|1|without	mixed_no_tx_passing_per_hour	7.83333	1		0			0	0	1			1928									2436		
+type_catch.tsv	typical|sent|combined|1|without	mixed_with_tx	244	1		0			0	192	1			1928									2436		
+type_catch.tsv	typical|sent|combined|1|without	mixed_with_tx_caught	1	1		0			0	0.0364583	1			1928									2436		
 type_catch.tsv	typical|sent|combined|1|without	unseen_left_out	572	1		0			0	264	1			1928									2436		
 type_catch.tsv	typical|sent|combined|3|with	caught	1	1		0			0	1	1			1605	1	1							2034	1	1
 type_catch.tsv	typical|sent|combined|3|with	false_alarms_per_hour	0.666667	1		0			0	2	1			1605									2034		
 type_catch.tsv	typical|sent|combined|3|with	mixed_no_tx_passing_per_hour	120	1		0			0	89.3333	1			1605									2034		
+type_catch.tsv	typical|sent|combined|3|with	mixed_with_tx	494	1		0			0	532	1			1605									2034		
+type_catch.tsv	typical|sent|combined|3|with	mixed_with_tx_caught	1	1		0			0	1	1			1605									2034		
 type_catch.tsv	typical|sent|combined|3|with	unseen_left_out	0	1		0			0	0	1			1605									2034		
 type_catch.tsv	typical|sent|combined|3|without	caught	1	1		0			0	1	1			1604	1	1							2029	1	1
 type_catch.tsv	typical|sent|combined|3|without	false_alarms_per_hour	0.166667	1		0			0	1.33333	1			1604									2029		
 type_catch.tsv	typical|sent|combined|3|without	mixed_no_tx_passing_per_hour	15.3333	1		0			0	38.1667	1			1604									2029		
+type_catch.tsv	typical|sent|combined|3|without	mixed_with_tx	492	1		0			0	529	1			1604									2029		
+type_catch.tsv	typical|sent|combined|3|without	mixed_with_tx_caught	1	1		0			0	1	1			1604									2029		
 type_catch.tsv	typical|sent|combined|3|without	unseen_left_out	634	1		0			0	321	1			1604									2029		
 type_catch.tsv	typical|sent|combined|best|with	caught	0.999014	1		0			0	1	1			2029	0.997097	1							2034	1	1
 type_catch.tsv	typical|sent|combined|best|with	false_alarms_per_hour	1	1		0			0	2	1			2029									2034		
 type_catch.tsv	typical|sent|combined|best|with	mixed_no_tx_passing_per_hour	12.6667	1		0			0	89.3333	1			2029									2034		
+type_catch.tsv	typical|sent|combined|best|with	mixed_with_tx	168	1		0			0	532	1			2029									2034		
+type_catch.tsv	typical|sent|combined|best|with	mixed_with_tx_caught	1	1		0			0	1	1			2029									2034		
 type_catch.tsv	typical|sent|combined|best|with	unseen_left_out	0	1		0			0	0	1			2029									2034		
 type_catch.tsv	typical|sent|combined|best|without	caught	1	1		0			0	1	1			2027	1	1							2029	1	1
 type_catch.tsv	typical|sent|combined|best|without	false_alarms_per_hour	0.666667	1		0			0	1.33333	1			2027									2029		
 type_catch.tsv	typical|sent|combined|best|without	mixed_no_tx_passing_per_hour	5	1		0			0	38.1667	1			2027									2029		
+type_catch.tsv	typical|sent|combined|best|without	mixed_with_tx	167	1		0			0	529	1			2027									2029		
+type_catch.tsv	typical|sent|combined|best|without	mixed_with_tx_caught	1	1		0			0	1	1			2027									2029		
 type_catch.tsv	typical|sent|combined|best|without	unseen_left_out	509	1		0			0	321	1			2027									2029		
 type_catch.tsv	typical|sent|combined|upper|with	caught	1	1		0			0	1	1			1930	1	1							2034	1	1
 type_catch.tsv	typical|sent|combined|upper|with	false_alarms_per_hour	0.833333	1		0			0	2	1			1930									2034		
 type_catch.tsv	typical|sent|combined|upper|with	mixed_no_tx_passing_per_hour	80.3333	1		0			0	89.3333	1			1930									2034		
+type_catch.tsv	typical|sent|combined|upper|with	mixed_with_tx	245	1		0			0	532	1			1930									2034		
+type_catch.tsv	typical|sent|combined|upper|with	mixed_with_tx_caught	1	1		0			0	1	1			1930									2034		
 type_catch.tsv	typical|sent|combined|upper|with	unseen_left_out	0	1		0			0	0	1			1930									2034		
 type_catch.tsv	typical|sent|combined|upper|without	caught	1	1		0			0	1	1			2064	1	1							2029	1	1
 type_catch.tsv	typical|sent|combined|upper|without	false_alarms_per_hour	1	1		0			0	1.33333	1			2064									2029		
 type_catch.tsv	typical|sent|combined|upper|without	mixed_no_tx_passing_per_hour	2.83333	1		0			0	38.1667	1			2064									2029		
+type_catch.tsv	typical|sent|combined|upper|without	mixed_with_tx	135	1		0			0	529	1			2064									2029		
+type_catch.tsv	typical|sent|combined|upper|without	mixed_with_tx_caught	1	1		0			0	1	1			2064									2029		
 type_catch.tsv	typical|sent|combined|upper|without	unseen_left_out	496	1		0			0	321	1			2064									2029		
 type_catch.tsv	typical|sent|size|0.1|with	caught	0.665076	1		0			0	0.685812	1			2096	0.452459	0.896947							2629	0.550602	0.850133
 type_catch.tsv	typical|sent|size|0.1|with	false_alarms_per_hour	1	1		0			0	1.41667	1			2096									2629		
 type_catch.tsv	typical|sent|size|0.1|with	mixed_no_tx_passing_per_hour	0.5	1		0			0	0.333333	1			2096									2629		
+type_catch.tsv	typical|sent|size|0.1|with	mixed_with_tx	108	1		0			0	21	1			2096									2629		
+type_catch.tsv	typical|sent|size|0.1|with	mixed_with_tx_caught	0.5	1		0			0	0.166667	1			2096									2629		
 type_catch.tsv	typical|sent|size|0.1|with	unseen_left_out	0	1		0			0	0	1			2096									2629		
 type_catch.tsv	typical|sent|size|0.1|without	caught	0.665712	1		0			0	0.686596	1			2094	0.452459	0.896947							2626	0.5526	0.850133
 type_catch.tsv	typical|sent|size|0.1|without	false_alarms_per_hour	1	1		0			0	1.41667	1			2094									2626		
 type_catch.tsv	typical|sent|size|0.1|without	mixed_no_tx_passing_per_hour	0.5	1		0			0	0.333333	1			2094									2626		
+type_catch.tsv	typical|sent|size|0.1|without	mixed_with_tx	107	1		0			0	21	1			2094									2626		
+type_catch.tsv	typical|sent|size|0.1|without	mixed_with_tx_caught	0.504673	1		0			0	0.166667	1			2094									2626		
 type_catch.tsv	typical|sent|size|0.1|without	unseen_left_out	458	1		0			0	62	1			2094									2626		
 type_catch.tsv	typical|sent|size|0.3|with	caught	0.999032	1		0			0	0.778251	1			2066	0.997097	1							2584	0.674419	0.895522
 type_catch.tsv	typical|sent|size|0.3|with	false_alarms_per_hour	1	1		0			0	1.66667	1			2066									2584		
 type_catch.tsv	typical|sent|size|0.3|with	mixed_no_tx_passing_per_hour	2.66667	1		0			0	0.666667	1			2066									2584		
+type_catch.tsv	typical|sent|size|0.3|with	mixed_with_tx	136	1		0			0	61	1			2066									2584		
+type_catch.tsv	typical|sent|size|0.3|with	mixed_with_tx_caught	0.992647	1		0			0	0.278689	1			2066									2584		
 type_catch.tsv	typical|sent|size|0.3|with	unseen_left_out	0	1		0			0	0	1			2066									2584		
 type_catch.tsv	typical|sent|size|0.3|without	caught	1	1		0			0	0.779155	1			2064	1	1							2581	0.674419	0.895522
 type_catch.tsv	typical|sent|size|0.3|without	false_alarms_per_hour	1	1		0			0	1.66667	1			2064									2581		
 type_catch.tsv	typical|sent|size|0.3|without	mixed_no_tx_passing_per_hour	2.66667	1		0			0	0.666667	1			2064									2581		
+type_catch.tsv	typical|sent|size|0.3|without	mixed_with_tx	135	1		0			0	61	1			2064									2581		
+type_catch.tsv	typical|sent|size|0.3|without	mixed_with_tx_caught	1	1		0			0	0.278689	1			2064									2581		
 type_catch.tsv	typical|sent|size|0.3|without	unseen_left_out	496	1		0			0	76	1			2064									2581		
 type_catch.tsv	typical|sent|size|10|with	caught	0.988751	1		0			0	0.994681	1			621	0.967204	1							938	0.981988	1
 type_catch.tsv	typical|sent|size|10|with	false_alarms_per_hour	1.00089	1		0			0	1.00272	1			621									938		
 type_catch.tsv	typical|sent|size|10|with	mixed_no_tx_passing_per_hour	3.58382	1		0			0	3.7058	1			621									938		
+type_catch.tsv	typical|sent|size|10|with	mixed_with_tx	1088	1		0			0	1265	1			621									938		
+type_catch.tsv	typical|sent|size|10|with	mixed_with_tx_caught	0.940381	1		0			0	0.952669	1			621									938		
 type_catch.tsv	typical|sent|size|10|with	unseen_left_out	0	1		0			0	0	1			621									938		
 type_catch.tsv	typical|sent|size|10|without	caught	1	1		0			0	1	1			614	1	1							933	1	1
 type_catch.tsv	typical|sent|size|10|without	false_alarms_per_hour	0.999886	1		0			0	1.00101	1			614									933		
 type_catch.tsv	typical|sent|size|10|without	mixed_no_tx_passing_per_hour	3.43513	1		0			0	3.61714	1			614									933		
+type_catch.tsv	typical|sent|size|10|without	mixed_with_tx	1023	1		0			0	1205	1			614									933		
+type_catch.tsv	typical|sent|size|10|without	mixed_with_tx_caught	1	1		0			0	1	1			614									933		
 type_catch.tsv	typical|sent|size|10|without	unseen_left_out	514	1		0			0	323	1			614									933		
 type_catch.tsv	typical|sent|size|1|with	caught	0.998964	1		0			0	0.821958	1			1930	0.996852	1							2441	0.787538	0.891429
 type_catch.tsv	typical|sent|size|1|with	false_alarms_per_hour	0.999827	1		0			0	1.33333	1			1930									2441		
 type_catch.tsv	typical|sent|size|1|with	mixed_no_tx_passing_per_hour	3.24323	1		0			0	1	1			1930									2441		
+type_catch.tsv	typical|sent|size|1|with	mixed_with_tx	245	1		0			0	192	1			1930									2441		
+type_catch.tsv	typical|sent|size|1|with	mixed_with_tx_caught	0.995921	1		0			0	0.330208	1			1930									2441		
 type_catch.tsv	typical|sent|size|1|with	unseen_left_out	0	1		0			0	0	1			1930									2441		
 type_catch.tsv	typical|sent|size|1|without	caught	1	1		0			0	0.823645	1			1928	1	1							2436	0.787538	0.891429
 type_catch.tsv	typical|sent|size|1|without	false_alarms_per_hour	0.99937	1		0			0	1.33333	1			1928									2436		
 type_catch.tsv	typical|sent|size|1|without	mixed_no_tx_passing_per_hour	3.17351	1		0			0	1	1			1928									2436		
+type_catch.tsv	typical|sent|size|1|without	mixed_with_tx	244	1		0			0	192	1			1928									2436		
+type_catch.tsv	typical|sent|size|1|without	mixed_with_tx_caught	1	1		0			0	0.330208	1			1928									2436		
 type_catch.tsv	typical|sent|size|1|without	unseen_left_out	572	1		0			0	264	1			1928									2436		
 type_catch.tsv	typical|sent|size|3|with	caught	0.999378	1		0			0	0.997544	1			1605	0.99814	1							2034	0.992121	1
 type_catch.tsv	typical|sent|size|3|with	false_alarms_per_hour	0.998039	1		0			0	1.00163	1			1605									2034		
 type_catch.tsv	typical|sent|size|3|with	mixed_no_tx_passing_per_hour	3.45906	1		0			0	4.9425	1			1605									2034		
+type_catch.tsv	typical|sent|size|3|with	mixed_with_tx	494	1		0			0	532	1			1605									2034		
+type_catch.tsv	typical|sent|size|3|with	mixed_with_tx_caught	0.995955	1		0			0	0.994367	1			1605									2034		
 type_catch.tsv	typical|sent|size|3|with	unseen_left_out	0	1		0			0	0	1			1605									2034		
 type_catch.tsv	typical|sent|size|3|without	caught	1	1		0			0	1	1			1604	1	1							2029	1	1
 type_catch.tsv	typical|sent|size|3|without	false_alarms_per_hour	0.997465	1		0			0	1.00099	1			1604									2029		
 type_catch.tsv	typical|sent|size|3|without	mixed_no_tx_passing_per_hour	3.34943	1		0			0	4.89071	1			1604									2029		
+type_catch.tsv	typical|sent|size|3|without	mixed_with_tx	492	1		0			0	529	1			1604									2029		
+type_catch.tsv	typical|sent|size|3|without	mixed_with_tx_caught	1	1		0			0	1	1			1604									2029		
 type_catch.tsv	typical|sent|size|3|without	unseen_left_out	634	1		0			0	321	1			1604									2029		
 type_catch.tsv	typical|sent|size|best|with	caught	0.999032	1		0			0	0.997544	1			2066	0.997097	1							2034	0.992121	1
 type_catch.tsv	typical|sent|size|best|with	false_alarms_per_hour	1	1		0			0	1.00163	1			2066									2034		
 type_catch.tsv	typical|sent|size|best|with	mixed_no_tx_passing_per_hour	2.66667	1		0			0	4.9425	1			2066									2034		
+type_catch.tsv	typical|sent|size|best|with	mixed_with_tx	136	1		0			0	532	1			2066									2034		
+type_catch.tsv	typical|sent|size|best|with	mixed_with_tx_caught	0.992647	1		0			0	0.994367	1			2066									2034		
 type_catch.tsv	typical|sent|size|best|with	unseen_left_out	0	1		0			0	0	1			2066									2034		
 type_catch.tsv	typical|sent|size|best|without	caught	1	1		0			0	1	1			2064	1	1							2029	1	1
 type_catch.tsv	typical|sent|size|best|without	false_alarms_per_hour	1	1		0			0	1.00099	1			2064									2029		
 type_catch.tsv	typical|sent|size|best|without	mixed_no_tx_passing_per_hour	2.66667	1		0			0	4.89071	1			2064									2029		
+type_catch.tsv	typical|sent|size|best|without	mixed_with_tx	135	1		0			0	529	1			2064									2029		
+type_catch.tsv	typical|sent|size|best|without	mixed_with_tx_caught	1	1		0			0	1	1			2064									2029		
 type_catch.tsv	typical|sent|size|best|without	unseen_left_out	496	1		0			0	321	1			2064									2029		
 type_catch.tsv	typical|sent|size|upper|with	caught	0.999378	1		0			0	0.997544	1			1605	0.99814	1							2034	0.992121	1
 type_catch.tsv	typical|sent|size|upper|with	false_alarms_per_hour	0.998039	1		0			0	1.00163	1			1605									2034		
 type_catch.tsv	typical|sent|size|upper|with	mixed_no_tx_passing_per_hour	3.45906	1		0			0	4.9425	1			1605									2034		
+type_catch.tsv	typical|sent|size|upper|with	mixed_with_tx	494	1		0			0	532	1			1605									2034		
+type_catch.tsv	typical|sent|size|upper|with	mixed_with_tx_caught	0.995955	1		0			0	0.994367	1			1605									2034		
 type_catch.tsv	typical|sent|size|upper|with	unseen_left_out	0	1		0			0	0	1			1605									2034		
 type_catch.tsv	typical|sent|size|upper|without	caught	1	1		0			0	1	1			2064	1	1							2029	1	1
 type_catch.tsv	typical|sent|size|upper|without	false_alarms_per_hour	1	1		0			0	1.00099	1			2064									2029		
 type_catch.tsv	typical|sent|size|upper|without	mixed_no_tx_passing_per_hour	2.66667	1		0			0	4.89071	1			2064									2029		
+type_catch.tsv	typical|sent|size|upper|without	mixed_with_tx	135	1		0			0	529	1			2064									2029		
+type_catch.tsv	typical|sent|size|upper|without	mixed_with_tx_caught	1	1		0			0	1	1			2064									2029		
 type_catch.tsv	typical|sent|size|upper|without	unseen_left_out	496	1		0			0	321	1			2064									2029		
 stem_bursts.tsv	high||0.1|duration	auc_distance	0.0827614	1		0			0	0.202812	1			91	0.00865385	0.0697821							190	0.13742	0.254999
 stem_bursts.tsv	high||0.1|duration	caught	0	1		0			0	0	1			91									190		
