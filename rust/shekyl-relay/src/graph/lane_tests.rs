@@ -15,7 +15,7 @@ use shekyl_relay_privacy::schedule::Millis;
 
 use super::embargo_tests::{id, lane_zone, originate, sessions, stem_of, stem_zone, tx};
 use super::transit_ms;
-use crate::graph::{EmbargoWork, NodeSync, Relay, RelayPlan, StemWork, TxBlob};
+use crate::graph::{EmbargoWork, Relay, RelayPlan, StemWork, SyncPosition, TxBlob};
 use crate::stem_watch::TxId;
 use crate::{ConnectionId, ConnectorId};
 
@@ -74,9 +74,9 @@ impl Unsent {
         let mut rng = SplitMix64::new(0xD1);
         let mut z = lane_zone(&[1, 2, 3], &mut rng);
         sessions(&mut z, [8, 9], &mut rng);
-        z.set_node_sync(NodeSync::Synchronised, 0);
+        z.set_node_sync(SyncPosition::Synced, 0);
         let source = (!own).then_some(id(9));
-        let RelayPlan::Stem(planned) = z.plan_relay(source, own, NodeSync::Synchronised, &mut rng)
+        let RelayPlan::Stem(planned) = z.plan_relay(source, own, SyncPosition::Synced, &mut rng)
         else {
             panic!("a stem epoch stems");
         };
@@ -517,7 +517,7 @@ fn a_fire_whose_alternate_has_no_lane_fluffs_at_that_fire() {
 fn a_notice_in_flight_is_not_restemmed_and_its_embargo_is_drawn_at_its_last_window() {
     let mut rng = SplitMix64::new(0xF3);
     let mut z = lane_zone(&[1, 2], &mut rng);
-    z.set_node_sync(NodeSync::Synchronised, 0);
+    z.set_node_sync(SyncPosition::Synced, 0);
     let lane = z.stem_slots()[0].expect("a slot");
     let subject = tx(1);
     let stem = stem_of(&subject, lane, Some(id(9)));
@@ -567,7 +567,7 @@ fn a_notice_in_flight_is_not_restemmed_and_its_embargo_is_drawn_at_its_last_wind
 fn a_source_past_its_bound_takes_the_fire_path_and_other_sources_still_wait() {
     let mut rng = SplitMix64::new(0xF4);
     let mut z = lane_zone(&[1, 2], &mut rng);
-    z.set_node_sync(NodeSync::Synchronised, 0);
+    z.set_node_sync(SyncPosition::Synced, 0);
     let lane = z.stem_slots()[0].expect("a slot");
     let bound = z.source_bound(lane);
     assert_eq!(z.lane_total(lane), bound * bound);
@@ -615,7 +615,7 @@ fn a_source_past_its_bound_takes_the_fire_path_and_other_sources_still_wait() {
 fn a_queue_at_its_total_takes_no_new_source() {
     let mut rng = SplitMix64::new(0xF5);
     let mut z = lane_zone(&[1, 2], &mut rng);
-    z.set_node_sync(NodeSync::Synchronised, 0);
+    z.set_node_sync(SyncPosition::Synced, 0);
     let lane = z.stem_slots()[0].expect("a slot");
     let bound = z.source_bound(lane);
     assert!(bound < 200, "the sources below are told apart by one byte");
@@ -649,7 +649,7 @@ fn a_queue_at_its_total_takes_no_new_source() {
 fn a_host_that_reconnects_holds_one_turn_for_all_it_left_waiting() {
     let mut rng = SplitMix64::new(0xF8);
     let mut z = lane_zone(&[1, 2], &mut rng);
-    z.set_node_sync(NodeSync::Synchronised, 0);
+    z.set_node_sync(SyncPosition::Synced, 0);
     let lane = z.stem_slots()[0].expect("a slot");
     let mut n = 0;
     let mut waits = |z: &mut Relay, source: Option<ConnectionId>, rng: &mut SplitMix64| {
@@ -695,7 +695,7 @@ fn a_host_that_reconnects_holds_one_turn_for_all_it_left_waiting() {
 fn the_closed_sessions_source_is_bounded_as_one_source() {
     let mut rng = SplitMix64::new(0xF9);
     let mut z = lane_zone(&[1, 2], &mut rng);
-    z.set_node_sync(NodeSync::Synchronised, 0);
+    z.set_node_sync(SyncPosition::Synced, 0);
     let lane = z.stem_slots()[0].expect("a slot");
     let bound = z.source_bound(lane);
     sessions(&mut z, [20, 21, 22], &mut rng);
@@ -738,7 +738,7 @@ fn the_closed_sessions_source_is_bounded_as_one_source() {
 fn an_open_sessions_stem_is_served_ahead_of_what_the_closed_ones_left() {
     let mut rng = SplitMix64::new(0xFA);
     let mut z = lane_zone(&[1, 2], &mut rng);
-    z.set_node_sync(NodeSync::Synchronised, 0);
+    z.set_node_sync(SyncPosition::Synced, 0);
     let lane = z.stem_slots()[0].expect("a slot");
     sessions(&mut z, [20, 9], &mut rng);
     for n in 0..20 {
@@ -769,7 +769,7 @@ fn an_open_sessions_stem_is_served_ahead_of_what_the_closed_ones_left() {
 fn a_stem_that_already_waits_takes_one_place_in_its_queue() {
     let mut rng = SplitMix64::new(0xF2);
     let mut z = lane_zone(&[1, 2], &mut rng);
-    z.set_node_sync(NodeSync::Synchronised, 0);
+    z.set_node_sync(SyncPosition::Synced, 0);
     let lane = z.stem_slots()[0].expect("a slot");
     let source = Some(id(9));
     let bound = z.source_bound(lane);
@@ -820,7 +820,7 @@ fn a_stem_that_already_waits_takes_one_place_in_its_queue() {
 fn a_sources_stem_that_waited_is_taken_before_its_stem_that_arrives_when_the_lane_has_room() {
     let mut rng = SplitMix64::new(0xF1);
     let mut z = lane_zone(&[1, 2], &mut rng);
-    z.set_node_sync(NodeSync::Synchronised, 0);
+    z.set_node_sync(SyncPosition::Synced, 0);
     let lane = z.stem_slots()[0].expect("a slot");
     let (in_flight, waited, newcomer) = (tx(1), tx(2), tx(3));
     for (sent, at) in [(&in_flight, 0), (&waited, 10)] {
@@ -1028,7 +1028,7 @@ fn a_relayed_stem_whose_successor_closes_is_fluffed_at_its_deadline() {
     }
     let forwarded = tx(18);
     let RelayPlan::Stem(successor) =
-        relay.plan_relay(Some(id(9)), false, NodeSync::Synchronised, &mut rng)
+        relay.plan_relay(Some(id(9)), false, SyncPosition::Synced, &mut rng)
     else {
         panic!("a stem epoch stems");
     };

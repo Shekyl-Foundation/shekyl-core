@@ -274,10 +274,10 @@ async fn claim_of(
 ///    epoch is a function of height, so only a pop past the epoch's first
 ///    block lowers the floor: the next block is in epoch `t − 1`, whose
 ///    floor is `E_old`, and `E_old` is claimable again by the window.
-/// 4. A fresh claim of `E_old` there is refused at CEN-J25, the verify's
-///    `EpochAlreadyClaimed`: the pop restored the record's pre-image (the
-///    undo journal's `archival_bond` row), `E_old` and the first paying
-///    height with it.
+/// 4. A fresh claim of `E_old` there is refused at CEN-J23, the record's
+///    `EpochAlreadyClaimed` (`CLAIM_VERIFY_PERSONA_VIEW.md` §4, step 4):
+///    the pop restored the record's pre-image (the undo journal's
+///    `archival_bond` row), `E_old` and the first paying height with it.
 ///
 /// Supersedes `archival_substrate_lmdb`'s
 /// `emission_claim_prune_straddle_no_double_mint` (at `eb5be7767`).
@@ -461,7 +461,7 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
     let again = claim_of(&mut scenario, &spender, &mined, &again_claim).await;
     match scenario.mine_listing(vec![again]).await {
         Err(StepOutcome::Refused(refused)) => {
-            assert_eq!(refused.rule, CenRow::J25, "refused by: {refused}");
+            assert_eq!(refused.rule, CenRow::J23, "refused by: {refused}");
             assert_eq!(
                 refused.locus,
                 Locus::Tx {
@@ -473,7 +473,7 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
             "double mint: E_old, paid at {first_connecting}, was claimed again at {}",
             block.height
         ),
-        Err(other) => panic!("expected J25's refusal, got {other}"),
+        Err(other) => panic!("expected J23's refusal, got {other}"),
     }
     let restored = record_of(&scenario, &persona).await;
     assert_eq!(

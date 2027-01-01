@@ -180,7 +180,7 @@ What crosses the FFI after the cutover, and nothing else:
    and not written (`marker::read`), whether the account could create the
    log directory and open the log file (`log_location_creatable`), the
    owner values judged and not latched (`check_seed_epoch`,
-   `check_settlement_schedule`), and the managed Tor's pin read and not
+   `ScheduleLevers::new`), and the managed Tor's pin read and not
    started (`tor::pin_warning`, a warning under TB-2, in the posture's
    install sentence and its held sentence for a link that is not up; a
    missed discovery names the paths it searched).

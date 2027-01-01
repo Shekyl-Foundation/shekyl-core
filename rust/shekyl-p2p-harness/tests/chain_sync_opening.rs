@@ -27,25 +27,30 @@ use support::{claim, claim_of, logs, rng, session_rng, source, spend, wait_synce
 /// plus `HEADERS_RESPONSE_BYTES / SYNC_RATE_FLOOR` (256 s).
 const PAST_THE_HEADER_DEADLINE: Duration = Duration::from_secs(600);
 
+/// A state by kind. `Arriving` is recorded as `Synced`: the wire reads
+/// it so (Rick 2026-12-31), and whether a catch-up's last block passes
+/// through it, and whether the watch shows that, is timing. The opening's
+/// sequences are about the view, not about the next block.
+fn kind_of(state: SyncState) -> &'static str {
+    match state {
+        SyncState::NoView => "NoView",
+        SyncState::Behind { .. } => "Behind",
+        SyncState::Following { .. } => "Following",
+        SyncState::Arriving | SyncState::Synced => "Synced",
+    }
+}
+
 /// A recorder of every state the node's handle publishes, by kind,
 /// consecutive repeats folded (a `Behind` moves its counts as blocks
 /// connect, and that is one stretch of `Behind`).
 fn record(node: &Node) -> (Arc<Mutex<Vec<&'static str>>>, tokio::task::JoinHandle<()>) {
-    fn kind(state: SyncState) -> &'static str {
-        match state {
-            SyncState::NoView => "NoView",
-            SyncState::Behind { .. } => "Behind",
-            SyncState::Following { .. } => "Following",
-            SyncState::Synced => "Synced",
-        }
-    }
     let mut handle = node.state.subscribe();
-    let kinds = Arc::new(Mutex::new(vec![kind(*handle.borrow_and_update())]));
+    let kinds = Arc::new(Mutex::new(vec![kind_of(*handle.borrow_and_update())]));
     let watcher = {
         let kinds = Arc::clone(&kinds);
         tokio::spawn(async move {
             while handle.changed().await.is_ok() {
-                let now = kind(*handle.borrow_and_update());
+                let now = kind_of(*handle.borrow_and_update());
                 let mut kinds = kinds.lock().expect("kinds");
                 if kinds.last() != Some(&now) {
                     kinds.push(now);
@@ -65,12 +70,7 @@ fn history(
 ) -> Vec<&'static str> {
     watcher.abort();
     let mut kinds = kinds.lock().expect("kinds").clone();
-    let now = match node.state() {
-        SyncState::NoView => "NoView",
-        SyncState::Behind { .. } => "Behind",
-        SyncState::Following { .. } => "Following",
-        SyncState::Synced => "Synced",
-    };
+    let now = kind_of(node.state());
     if kinds.last() != Some(&now) {
         kinds.push(now);
     }

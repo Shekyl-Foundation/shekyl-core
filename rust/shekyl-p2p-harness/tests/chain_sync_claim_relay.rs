@@ -116,6 +116,74 @@ async fn a_connected_announcement_is_relayed_to_every_other_session() {
     held.stop().await;
 }
 
+/// **A block arriving does not show as a catch-up** (#2141; Rick
+/// 2026-12-31). A synced node is announced its next block, which it
+/// proves, fetches and connects. Every state its handle publishes across
+/// that arrival is recorded: none is `Behind`, so nothing that reads the
+/// state (the wire's `synchronized`, the miner, the pool, the relay's
+/// turns) sees the node fall behind for one block.
+///
+/// Red edit: return `Behind` for every heavier best header in `state_at`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_synced_node_is_never_behind_across_an_announced_block() {
+    logs();
+    let (corpus, steps) = spend();
+    let held = source("arrive-src", &corpus, &steps).await;
+    let (count, _, _) = held.tip().expect("a chain");
+    let mut node = Node::start(
+        "arrive",
+        corpus.rules(),
+        &steps[..steps.len() - 1],
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let (_, work, top) = node.chain.tip().expect("a chain");
+    let (peer, _asked) = ServingPeer::new(Arc::clone(&held.store), Bodies::Honest);
+    let id = node
+        .connect(Box::new(peer), Some(claim(count - 1, work, top)))
+        .await;
+    assert!(
+        node.wait(LIMIT, |node| node.state() == SyncState::Synced)
+            .await,
+        "state {:?}",
+        node.state()
+    );
+    let mut handle = node.state.subscribe();
+    handle.borrow_and_update();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let watcher = {
+        let seen = Arc::clone(&seen);
+        tokio::spawn(async move {
+            while handle.changed().await.is_ok() {
+                let state = *handle.borrow_and_update();
+                seen.lock().expect("seen").push(state);
+            }
+        })
+    };
+    assert!(node.inject(id, announcement(&held.store, count - 1)).await);
+    assert!(
+        node.wait(LIMIT, |node| node.count() == count
+            && node.state() == SyncState::Synced)
+            .await,
+        "the announcement did not connect: {:?}",
+        node.state()
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    watcher.abort();
+    let seen = seen.lock().expect("seen").clone();
+    assert!(
+        !seen
+            .iter()
+            .any(|state| matches!(state, SyncState::Behind { .. })),
+        "the node read Behind across one block: {seen:?}"
+    );
+    node.stop().await;
+    held.stop().await;
+}
+
 /// A session holds `PLACES_A_NOTICE` places for 2008s, and each comes back
 /// to the owner once its notice is taken (`LO-1`, `LO-2`): three blocks
 /// announced in turn are each relayed to every other session, the third in

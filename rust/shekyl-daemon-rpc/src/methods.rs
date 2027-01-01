@@ -943,7 +943,7 @@ pub(crate) mod tests {
                 sessions: vec![SyncSessionFacts {
                     connection_id: connection_facts().connection_id,
                     claimed_height: Some(1_234_567),
-                    mode: SyncMode::Reachable,
+                    mode: SyncMode::InCap,
                     header_request: Some(RequestTiming {
                         age_ms: 250,
                         due_in_ms: 257_750,
@@ -1110,7 +1110,7 @@ pub(crate) mod tests {
         assert_eq!(c.download_speed_current, Rate(4096));
         assert_eq!(c.upload_speed_current, Rate(2048));
         assert_eq!(c.id.0, "151c232a31383f464d545b626970777e");
-        assert_eq!(c.mode.0, Some(SyncMode::Reachable));
+        assert_eq!(c.mode.0, Some(SyncMode::InCap));
         // The claim's count as the tip it claims (IG-Q45).
         assert_eq!(c.height.0, Some(Height(1_234_566)));
         assert!(c.inbound && c.local);
@@ -1281,7 +1281,7 @@ pub(crate) mod tests {
         assert_eq!(session.connection.0, "151c232a31383f464d545b626970777e");
         assert_eq!(session.endpoint.0, "192.0.2.7:18080");
         assert_eq!(session.height.0, Some(Height(1_234_566)));
-        assert_eq!(session.mode, SyncMode::Reachable);
+        assert_eq!(session.mode, SyncMode::InCap);
         let header = session.header.0.clone().expect("a header read");
         assert_eq!((header.age, header.due), (Duration(0), Duration(258)));
         assert_eq!(session.span[0].from, Height(1_234_568));

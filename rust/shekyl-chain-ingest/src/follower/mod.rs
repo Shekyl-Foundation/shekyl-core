@@ -353,8 +353,8 @@ pub struct MinerFeed {
     /// ends it too.
     pub found: FoundInbox,
     /// Chain sync's state. The follower posts a job only while it reads
-    /// [`SyncState::Synced`]; a closed watch reads as
-    /// [`SyncState::NoView`].
+    /// [`SyncState::Synced`] or [`SyncState::Arriving`]; a closed watch
+    /// reads as [`SyncState::NoView`].
     pub sync: watch::Receiver<SyncState>,
 }
 
@@ -544,7 +544,9 @@ pub(crate) async fn follow<P>(
             let mut again = false;
             match (&seat.keys, state) {
                 (None, _) => seat.withdraw(NoJob::NoAddress),
-                (Some(_), SyncState::Synced) => {
+                // The miner keeps its job while the next block is arriving
+                // (Rick 2026-12-31): it is on the best chain.
+                (Some(_), SyncState::Synced | SyncState::Arriving) => {
                     awaited = post(&shared, seat, &postings, asked).await;
                     // [`Unbuilt::Retry`]: one more build at this tip. The
                     // pass reconciles the pool on the way in, and a body
@@ -560,7 +562,12 @@ pub(crate) async fn follow<P>(
                         }
                     }
                 }
-                (Some(_), behind) => seat.withdraw(NoJob::NotSynced(behind)),
+                (
+                    Some(_),
+                    behind @ (SyncState::NoView
+                    | SyncState::Behind { .. }
+                    | SyncState::Following { .. }),
+                ) => seat.withdraw(NoJob::NotSynced(behind)),
             }
             if again {
                 extra_for = Some(tip.seq);

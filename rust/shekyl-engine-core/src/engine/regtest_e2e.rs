@@ -188,13 +188,9 @@ fn the_read_window_pace_keeps_the_persona_inside_its_anchor_gate() {
     );
 }
 
-/// The regtest-only schedule levers, as one value so the pair cannot be
-/// set apart: the daemon's `dev-settlement-epoch-blocks` and
-/// `dev-archival-reorg-depth` rows, which the wallet process still reads
-/// as `SHEKYL_SETTLEMENT_EPOCH_BLOCKS` and `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS`
-/// (FOLLOWUPS: the wallet engine's lever). The daemon refuses
-/// `seb ≤ reorg_cap` at arm (`SEB > D_max` on every nettype); a harness
-/// that shortens the epoch lowers the cap with it.
+/// A regtest schedule as an operator writes it: the two `dev-` rows a test
+/// hands its daemon, its wallet server and its own process, so all three
+/// run one schedule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RegtestSchedule {
     pub(super) seb: u64,
@@ -202,15 +198,28 @@ pub(super) struct RegtestSchedule {
 }
 
 impl RegtestSchedule {
-    /// Set both levers on this process's environment, for the wallet's
-    /// in-process arm that must match the spawned daemon's schedule. The
-    /// daemon itself takes the pair as rows (`spawn`).
-    pub(super) fn set_in_process_env(self) {
-        std::env::set_var("SHEKYL_SETTLEMENT_EPOCH_BLOCKS", self.seb.to_string());
-        std::env::set_var(
-            "SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS",
-            self.reorg_cap.to_string(),
-        );
+    /// The pair checked as a start checks its rows.
+    fn levers(self) -> shekyl_archival_retention::ScheduleLevers {
+        shekyl_archival_retention::ScheduleLevers::new(Some(self.seb), Some(self.reorg_cap))
+            .expect("a harness schedule is a pair the rows admit")
+    }
+
+    /// Arm this test process, as the wallet server arms itself, before its
+    /// first epoch calculation.
+    fn arm(self) {
+        self.levers()
+            .arm()
+            .expect("the test process arms its schedule before any epoch arithmetic");
+    }
+
+    /// Pass the two rows on a spawned binary's command line.
+    fn pass_rows_to(self, command: &mut Command) {
+        command.args([
+            "--dev-settlement-epoch-blocks",
+            &self.seb.to_string(),
+            "--dev-archival-reorg-depth",
+            &self.reorg_cap.to_string(),
+        ]);
     }
 }
 
@@ -1412,12 +1421,7 @@ impl RegtestDaemon {
         // The daemon reads no environment, so `None` has nothing to scrub:
         // a lever in the developer's or CI's shell cannot reach it.
         if let Some(schedule) = schedule {
-            cmd.args([
-                "--dev-settlement-epoch-blocks",
-                &schedule.seb.to_string(),
-                "--dev-archival-reorg-depth",
-                &schedule.reorg_cap.to_string(),
-            ]);
+            schedule.pass_rows_to(&mut cmd);
         }
         let recipe: Vec<std::ffi::OsString> = cmd.get_args().map(ToOwned::to_owned).collect();
         let child = shekyl_spawn::spawn_lock::spawn(&mut cmd)
@@ -7069,7 +7073,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // interleave with the arming below — then arm the settlement-epoch
     // lever in THIS process before any of ITS epoch arithmetic latches
     // the genesis schedule (the daemon child is a separate process; its
-    // FAKECHAIN arming reads the env at startup and is not in this race).
+    // regtest arm reads its rows at startup and is not in this race).
     //
     // Containment is honest, not perfect: the schedule is a process-wide
     // irreversible `OnceLock`, so serialization cannot UNDO a latch — if a
@@ -7088,18 +7092,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
     // not hand it to.
     let tor = RegtestDaemon::live_tor_binary();
     let (daemon, _relays) = RegtestDaemon::start_tor_mesh(&seed, Some(SCHEDULE), tor.clone()).await;
-    // The levers are set and deliberately NOT restored afterwards: they are the
-    // only input `arm` reads, and once armed the schedule latch is
-    // irreversible, so leaving the variable set keeps the process's two
-    // views of the schedule CONSISTENT (env says levered, latch is
-    // levered). Scrubbing it on the way out would leave the more dangerous
-    // state — a levered process that reports no lever. Child processes do
-    // not inherit it by accident: the spawn seam sets it explicitly for
-    // `Some(schedule)` and `env_remove`s them for `None`.
-    SCHEDULE.set_in_process_env();
-    let armed = shekyl_archival_retention::arm_settlement_epoch_override_for_regtest()
-        .expect("the schedule levers must arm before any epoch arithmetic latches the schedule");
-    assert_eq!(armed, SEB, "armed schedule must be the lever value");
+    SCHEDULE.arm();
 
     // The shard the market bond names must be closed, final and priced
     // before the join (CEN-J15, `shekyl-chain-rules` `tx_bond.rs`): fill
@@ -7735,10 +7728,7 @@ async fn e2e_release_accepted_and_connected() {
     // latch is irreversible and per-process — run this walk alone).
     let seed = [0x66u8; shekyl_crypto_pq::account::SEED_BYTES];
     let daemon = RegtestDaemon::start_for_seed_with_schedule(&seed, Some(SCHEDULE)).await;
-    SCHEDULE.set_in_process_env();
-    let armed = shekyl_archival_retention::arm_settlement_epoch_override_for_regtest()
-        .expect("the schedule levers must arm before any epoch arithmetic latches the schedule");
-    assert_eq!(armed, SEB, "armed schedule must be the lever value");
+    SCHEDULE.arm();
     let slot = PSlot::from_raw(SLOT);
 
     // The shard the market bond names must be closed, final and priced
@@ -8011,7 +8001,7 @@ async fn e2e_release_accepted_and_connected() {
 /// close. Every height below is relative to the exit, so the fill moves
 /// nothing else.
 ///
-/// The `SHEKYL_SETTLEMENT_EPOCH_BLOCKS = 8` lever is what makes the claim
+/// The eight-block regtest epoch lever is what makes the claim
 /// window affordable (`MAX_CLAIM_AGE_W` = 26 epochs ⇒ ~250 blocks; at the
 /// genesis SEB the wait would be tens of thousands). Eight rather than
 /// two: the retention prune discards the filled shard's bodies two epochs
@@ -8076,10 +8066,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     // latch is irreversible and per-process — run this walk alone).
     let seed = [0x77u8; shekyl_crypto_pq::account::SEED_BYTES];
     let daemon = RegtestDaemon::start_for_seed_with_schedule(&seed, Some(SCHEDULE)).await;
-    SCHEDULE.set_in_process_env();
-    let armed = shekyl_archival_retention::arm_settlement_epoch_override_for_regtest()
-        .expect("the schedule levers must arm before any epoch arithmetic latches the schedule");
-    assert_eq!(armed, SEB, "armed schedule must be the lever value");
+    SCHEDULE.arm();
     let slot = PSlot::from_raw(SLOT);
 
     // The shard the market bond names must be closed, final and priced

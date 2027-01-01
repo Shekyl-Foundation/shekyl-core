@@ -8,11 +8,10 @@
 //! and the `Blockchain::init` check that consumed it).
 //!
 //! Persisted epoch-derived state — bond join epochs, serve-credit windows —
-//! is only meaningful under the schedule it was written with. The C++ pinned
-//! the schedule on FAKECHAIN only, because that is the one network where the
-//! lever (`SHEKYL_SETTLEMENT_EPOCH_BLOCKS`) can move it; here the pin is
-//! written on every network (rule 171: the store sees a datum, never a
-//! nettype), which on a public network is a constant matching a constant.
+//! is only meaningful under the schedule it was written with. The C++ store pinned
+//! the schedule on FAKECHAIN only. The daemon's `dev-settlement-epoch-blocks`
+//! row can change the epoch length on regtest. This store writes the pin on
+//! every network (rule 171).
 //! What the store owns is **record at create, compare at open, refuse
 //! loudly on mismatch** — the same shape as `schema_version` — and, since
 //! DRS-E4 `ARW-15` put the schedule on the rule set, **compare at every

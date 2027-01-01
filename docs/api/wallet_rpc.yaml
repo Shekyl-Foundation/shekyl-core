@@ -1159,7 +1159,10 @@ info:
   # old name is accepted: a client that calls the old names calls the new
   # ones with this version. The notes above name the methods as they were
   # at their version. api_version stays 1.
-  version: 0.68.0
+  #
+  # 0.69.0 (follows 0.68.0): -29002's data.file is one of keys, tx-keys;
+  # wallet went with save_as (Rick, 2026-12-31). api_version stays 1.
+  version: 0.69.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1664,8 +1667,8 @@ components:
           -29001 WALLET_CLOSED            lifecycle: no wallet open
           -29002 WALLET_FILE_EXISTS       create, restore: refusing to
                                           overwrite. data: {"file": "..."},
-                                          the file in the way: wallet,
-                                          keys, or tx-keys, a .txkeys file
+                                          the file in the way: keys, or
+                                          tx-keys, a .txkeys file
                                           under the new wallet's name that
                                           is not that wallet's (another
                                           seed's, no store, or a version

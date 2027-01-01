@@ -350,6 +350,16 @@ is ignored (`engine/lifecycle/assemble.rs`). So a wallet server reading a
 daemon on the settled schedule computes a different epoch length from the
 chain it follows.
 
+**As built (2026-12-31, #2165).** `shekyl-wallet-rpc` holds the daemon's
+two rows, `dev-settlement-epoch-blocks` and `dev-archival-reorg-depth`,
+which only regtest admits. Both programs judge them with one check,
+`ScheduleLevers::new` (`shekyl-archival-retention/src/schedule_latch.rs`),
+so `--config-verify` and a start refuse the same values by the same row.
+A wallet server start arms the pair before any wallet opens. The engine's
+warning about an ignored environment lever is gone with the lever. On Chain
+L's `body-fill-market` snapshot, a wallet server's `stake_quote` reads the
+snapshot's 300-block epoch (`a_wallet_server_quotes_the_chain_l_epoch`).
+
 ### 3.16 Chain L carries what the test needs
 
 Chain L ([`CHAIN_FORGE.md`](CHAIN_FORGE.md) §4) is the lifecycle chain on

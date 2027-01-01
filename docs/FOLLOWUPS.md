@@ -19,6 +19,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane, [shard fetch](design/ARCHIVAL_SHARD_FETCH.md) (`SF-D14`)
   - Target: pre-genesis (due: before alpha.14)
 
+- **Repeat `SH-14`'s check under the staking service's own Windows account (Rick, 2026-12-25).** On Windows the serving host serves only the Tor it launched, found by the owning process of each connection's other end ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.2). It was verified under a user account and as `LocalService`. The staking service's install test repeats it under the service's own account, and that account is not named yet: `shekyl-service-install` makes no staking service on Windows. Blocked until the account is named. *Falsifier:* the Windows staking service installs under a named account and its install test has no check of the serving host's Tor.
+  - Owner: serving lane, with the staking service lane for the account ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.2)
+  - Target: pre-genesis
+
 - **The GUI says nothing when the serving socket is refused (Rick, 2026-12-29).** A host that cannot make its socket raises `serve-socket-refused {cause}` on the wallet's alarm board ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.6), and the GUI shows no alarm for it. The refusal's advice, in `shekyl-cli`'s alarm words (`serve_socket_cause`) and the host's start error, names `rpc-socket-file`, which a GUI user cannot set.
   - Owner: GUI lane, with the serving lane for the advice ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.6)
   - Target: pre-genesis
@@ -26,6 +30,10 @@ There is no V3.1 / V3.2 / V3.x release train.
 - **Run the e2e tests on Windows (Rick, 2026-12-29).** The regtest harness (`shekyl-engine-core`'s `regtest_e2e`) gives each daemon its own owner's socket directory with `--rpc-socket-dir`, which `shekyld` refuses on Windows, where the owner's leg is a pipe named in the one rendezvous directory (`shekyl-daemon-config`'s `owner_socket.rs`; Rick, 2026-11-14). So no e2e test runs on Windows, and CI runs the live-daemon gates on Ubuntu only. Give the harness a way to start a test daemon on Windows that keeps one daemon's owner leg from meeting another's, so the e2e tests run on a Windows host. *Falsifier:* at the alpha.14 cut, the harness still passes `--rpc-socket-dir` on Windows, or `e2e_fcmp_spend_reorg_restores_pool_and_fee` cannot start its daemon there.
   - Owner: RPC lane; [RPC channel](design/RPC_CHANNEL.md) §7.1
   - Target: pre-genesis (trigger: before the alpha.14 cut)
+
+- **The wallet's daemon identity check refuses a daemon on another settlement schedule (Rick, 2026-12-31).** On regtest a wallet server takes its settlement schedule from its own `dev-settlement-epoch-blocks` and `dev-archival-reorg-depth` rows (SL-D15, #2165), and nothing compares them with its daemon's. A wallet server whose rows differ from its daemon's works out every epoch, quote and claim window on a schedule the chain does not run, and says nothing. The identity check (`VC-4`, `DaemonEngine::verify_identity`) refuses such a daemon, and its refusal names the settlement schedule. *Falsifier:* a regtest wallet server started with `--dev-settlement-epoch-blocks 300` against a daemon on 400 opens a wallet and answers `stake_quote`.
+  - Owner: RPC lane; [market stake entry](design/MARKET_STAKE_ENTRY.md) §3.15
+  - Target: pre-genesis
 
 - **Correct the comment on `Owner::drain` in the next sync-owner PR (Rick, 2026-12-29).** It says "Only the loop publishes" and gives a refused offer and its room sample as the line a publish between them would get wrong. The warnings wake also publishes the view, from the input loop, between loops; and a refusal for room holds the arrival, so the stall line published between the two reads the same as the one published after both. `SESSION_OWNER_ROUND.md` §9 was corrected in #2145; the comment carries the same sentence and example. *Falsifier:* `rg -n 'Only the loop publishes' rust/shekyl-chain-sync-runtime/src/owner.rs` still matching after the next PR that changes `owner.rs`.
   - Owner: DRS chain lane; [`SESSION_OWNER_ROUND.md`](design/SESSION_OWNER_ROUND.md) §9
@@ -59,12 +67,16 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: [settlement writer](design/ARCHIVAL_SETTLEMENT_WRITER.md) with [CVP-Q4](design/CLAIM_VERIFY_PERSONA_VIEW.md)
   - Target: pre-genesis
 
-- **Show that a member's work sum fits, or refuse overflow.** `WorkMilli::from_terms` sums micro-units with `saturating_add`. A member has at most 4,096 shards and each `EpochClock::shard_micro` term fits in a `u32`. After the open PRs land, pin the upper bound on the `u64` sum with a test at both maxima, or return and propagate an overflow error. [CVP-D1](design/CLAIM_VERIFY_PERSONA_VIEW.md), ruled 2026-12-28.
-  - Owner: `CVP-` — [`CLAIM_VERIFY_PERSONA_VIEW.md`](design/CLAIM_VERIFY_PERSONA_VIEW.md) CVP-D1
-  - Target: pre-genesis
-
 - **One wire name for a shard's close: `closing_height`.** The claim source's old shard element and `shard_coverage`'s shard element still call it `freeze_height`, while `shard_fetch`, `shard_coverage`'s `unfinal` and the claim source's new epoch view (#2132) call the same height `closing_height`: one fact, two names (rule 83). Rename both to `closing_height`, rule `frozen_count`'s name with them, and delete the glossary's `freeze` row under `shard` once nothing uses it ([INPUT_GRAMMAR](design/INPUT_GRAMMAR.md) §18, §19; Rick, 2026-12-28). Falsify by a wire `freeze_height` on `dev`.
   - Owner: RPC wire lane, [RPC wire](design/RPC_WIRE.md)
+  - Target: pre-genesis
+
+- **Sweep every glossary word with more than one row; each extra row may only narrow (Rick, 2026-12-31).** A term's later rows (§19's gains table, or a row in another glossary section) add a parent and say what the term names there; none may give the term a second meaning, as `failure` under `bond` and `claim` did beside `slash`'s, renamed to `interval` in #2171. Falsify by: each term with more than one row read against its defining row, and every second meaning renamed or ruled, or a walk-gate check that holds it.
+  - Owner: grammar lane, [input grammar](design/INPUT_GRAMMAR.md) glossary
+  - Target: pre-genesis
+
+- **Say what stops a bond record's interval log reaching `MAX_BOND_BAD_INTERVALS` while it still has a bond to release (Rick, 2026-12-31).** The release verify refuses `IntervalLogFull` once the log holds 256 entries, and each failed interval appends one, so a record that fails that often while still bonded could never release its bond. Name the bound that keeps a bonded record below the cap, or a release that needs no room in the log. Falsify by: that bound stated in §3.5 with a test at the cap.
+  - Owner: DRS lane, [archival bond gate 4](design/ARCHIVAL_BOND_GATE4.md) §3.5
   - Target: pre-genesis
 
 - **Take the holdings and constant serve credit byte off the emission claim in the STS-Q3 round.** Before genesis remove both from the claim wire and signed messages. This PR removes only the Rust credit field. The encoder and signing messages write `1` and the parser requires it. Rick ruled the holdings round on 2026-12-26 and added the credit byte on 2026-12-30 ([CVP-Q5](design/CLAIM_VERIFY_PERSONA_VIEW.md)). [STS-Q3](design/STAKING_SERVICE.md) asks whether a claim can be a credit rather than a spend. Nothing but CEN-J23's equality check (`HoldingsMismatch`) decides on the claim's holdings: the parse bounds them, the encoder writes them and the hybrid auth signs their bytes; no other code reads them. Four builders write them (the wallet's and the stake engine's from the record, chain-ingest's assembly from its terms, the chain forge from its held shards), and the round changes all four ([CVP §10](design/CLAIM_VERIFY_PERSONA_VIEW.md)).
@@ -177,7 +189,7 @@ There is no V3.1 / V3.2 / V3.x release train.
 - **The stake engine's tip poller explains its sync predicate by a C++ flag that no longer exists.** `stake_engine/serving/daemon_tip.rs` (the reading's docs, and the F2 test block's comment) says `synchronized` is sticky because `m_synchronized` is written once and never cleared. CS-5 (#1237) deleted that flag: `synchronized` is now chain sync's `Synced` (`shekyl_node_is_synchronized`), which drops to `Behind` or `NoView` when the node falls behind or loses its peers. The predicate's other checks may still be wanted; the rationale must be rewritten against the new source, and the F2 cases re-read against it.
   - Owner: P's tip poller — [`DAEMON_RPC_KV_GET_INFO.md`](design/DAEMON_RPC_KV_GET_INFO.md) (the `daemon_tip.rs` row)
   - Target: pre-genesis
-- **The long-lived secret types are not locked in memory or excluded from core dumps (rule 35's OS-level section is unmet).** The locked arena exists (`shekyl-locked-pages`) and no long-lived type is held in it yet; the binaries' `harden_process` covers core dumps at process scope, not swap. Ruled 2026-12-28 (`LS-R2`): every long-lived secret is held in one shared type whose storage is locked and dump-excluded, on every platform, before genesis; the 60 long-lived fields are `docs/ci/inline-secret-fields.tsv`'s `long` rows. The same PR set moves the two key reductions the rule-36 inventory still lists behind `derive_output_secrets` (`x = ho + b`, `SSR-Q4`), which empties the inventory. Rules 35 and 135 carry their ruled text, and `check_binaries_start_first.py` holds every release-matrix binary to rule 135's first bullet (`SECRET_STORAGE.md` §12). Next: `shekyl-heap-secret` onto the arena, then each `long` row onto that (`SECRET_STORAGE.md` §15).
+- **The long-lived secret types are not locked in memory or excluded from core dumps (rule 35's OS-level section is unmet).** The locked arena exists (`shekyl-locked-pages`) and no long-lived type is held in it yet; the binaries' `harden_process` covers core dumps at process scope, not swap. Ruled 2026-12-28 (`LS-R2`): every long-lived secret is held in one shared type whose storage is locked and dump-excluded, on every platform, before genesis; the 60 long-lived fields are `docs/ci/inline-secret-fields.tsv`'s `long` rows. The same PR set moves the two key reductions the rule-36 inventory still lists behind `derive_output_secrets` (`x = ho + b`, `SSR-Q4`), which empties the inventory. Rules 35 and 135 carry their ruled text, and `check_binaries_start_first.py` holds every release-matrix binary to rule 135's first bullet (`SECRET_STORAGE.md` §12). Next: `shekyl-heap-secret` onto the arena, then each `long` row onto that (`SECRET_STORAGE.md` §15). The tunnel's lock check (`LS-Q9`, §8) runs in CI when `contrib/packaging/` changes (`check_unit_filter_locks.py`), and on systemd 251 in the real-systemd install run owed on #2111, from the next release build.
   - Owner: `LS-R2` — [`SECRET_STORAGE.md`](design/SECRET_STORAGE.md)
   - Target: pre-genesis
 - **No gate holds rule 44's "Bound a count before it sizes an allocation".** A source scan refuses an allocation sized by a count decoded from untrusted bytes with no bound before it. The `unsafe` scoping the 2026-11-08 ruling paired with it landed in #1629, ahead of the secrets-storage PR (Rick, 2026-12-05). Blocker: ruled to follow the secrets-storage PR (Rick, 2026-11-08).
@@ -1147,10 +1159,6 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **Restore semantic thread labels in the Rust subscriber ().**
-  - Target: pre-genesis
-
-- **The wallet engine's settlement-schedule lever still reads the environment.** The daemon arms the schedule from its `dev-settlement-epoch-blocks` and `dev-archival-reorg-depth` rows (`DAEMON_CONFIG_CUTOVER.md` §4.2) and reads no environment; the wallet engine (`shekyl-engine-core` `lifecycle/assemble.rs`) and its regtest harness (`regtest_e2e.rs`) still arm through `arm_settlement_epoch_override_for_regtest`, which reads `SHEKYL_SETTLEMENT_EPOCH_BLOCKS` and `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS`, and the harness spawns the daemon with those variables and the old spellings. Blocked on the engine lane: the daemon-configuration cutover does not change a wallet reader (rule 15, every consumer served first); the harness's launcher is commit (f)'s. Falsify by `rg -n 'env::var\("SHEKYL_SETTLEMENT' rust` returning nothing.
-  - Owner: [`DAEMON_CONFIG_CUTOVER.md`](design/DAEMON_CONFIG_CUTOVER.md) §4
   - Target: pre-genesis
 
 - **MSVC / Windows build-debt cluster (migrated from `STRUCTURAL_TODO.md`, 2026-05-30).**

@@ -618,6 +618,8 @@ A command's last term is a verb or a view, and a command that changes state ends
 | `network` | `network` | one-of | `mainnet` | CLI | | K |
 | — | `config-file` | path | the account root (IG-13) + `shekyl-wallet-rpc-<network>.toml` | CLI | | N (IG-Q29) |
 | — | `config-verify` | switch | | CLI | | N (IG-Q63): the checks a start makes, then the effective configuration; binds nothing and creates nothing |
+| — | `dev-settlement-epoch-blocks` | integer | unset | both | | N (SL-D15), regtest |
+| — | `dev-archival-reorg-depth` | integer | unset | both | | N (SL-D15), regtest |
 | `wallet-dir` | `wallet-dir` | path | the account root + `wallets/<network>` | both | | K; the default is no longer the working directory (IG-Q9) |
 | — | `wallet-file` | path | unset | both | | N (SWR-Q1; Rick, 2026-12-13): the wallet opened at start, as `shekyl-cli`'s row; its folder is the wallet directory, and a `wallet-dir` that differs is refused. Set with `wallet-password-file`. A wallet or password file the open refuses ends the start, and `config-verify`, with status 4 (`EXIT_WALLET_REFUSED`) |
 | — | `wallet-password-file` | path, or `stdin` | unset | both | | N (SWR-Q2; Rick, 2026-12-13): the row and owner-only checks of `shekyl-cli`'s (IG-Q24, §12.1); `stdin` is refused at a terminal. Set with `wallet-file` |
@@ -631,6 +633,12 @@ A command's last term is a verb or a view, and a command that changes state ends
 | `proxy` | `daemon-socks` | endpoint | unset | both | | R |
 | `log-file` | `log-file`, with `log-level`, `log-category`, `log-size-max` | as §5 | `log-file` unset: **no file**; the others as §5 | both | | K; the daemon's rows apply, as `shekyl-cli`'s (Rick, 2026-11-23) |
 | (`device.tor_binary_path`, the deleted prefs file) | `tor-file` | path | unset: discovery, as the daemon's `tor-file` | both | | N (Rick, 2026-11-21): the Tor binary a serving wallet runs; as `shekyl-cli`'s row (`WALLET_SETTINGS.md` §4) |
+
+The wallet server shares the daemon’s two settlement rows (§5). Both take
+positive block counts on the command line or in the configuration file. Only
+regtest admits them. An omitted row takes its genesis value. The epoch must
+exceed the selected reorg cap, and each count must fit within its genesis
+value. `config-verify` checks the pair. Startup arms it before any wallet opens.
 
 ## 13. The daemon console
 
@@ -986,7 +994,7 @@ The keys of the transactions a wallet sends are in `<name>.wallet.txkeys`, besid
 | every method that refuses `-29023 WALLET_FILE_UNUSABLE` | `data.file` | value added: `tx-keys` | the `.txkeys` file (IG-Q141) |
 | `get_tx_proof` | — | refusal `PROOF_TX_KEYS_UNAVAILABLE` added (`data.cause`: `missing`, `damaged`, `unrecorded`) | the key an outbound proof needs cannot be read (IG-Q142): with the store missing or damaged the wallet cannot tell whether it sent the transaction; with the store open and no record, `unrecorded` when the ledger holds the send, else `-29301` |
 | `get_wallet_info` | `tx_keys` | added: `{state, unprovable_count}` | `state` one keyword, `present`, `missing` or `damaged`; `unprovable_count` how many of the wallet's own sends have no key it can read (IG-Q143) |
-| `create_wallet`, `restore_wallet` | `-29002`'s `data.file` | added: one of `wallet`, `keys`, `tx-keys` | the file of this name that is in the way; a leftover `.txkeys` whose header does not verify under the new wallet's seal key, is no store, or is a version this build does not read (Rick, 2026-12-29: never deleted or renamed) |
+| `create_wallet`, `restore_wallet` | `-29002`'s `data.file` | added: one of `keys`, `tx-keys` | the file of this name that is in the way; a leftover `.txkeys` whose header does not verify under the new wallet's seal key, is no store, or is a version this build does not read (Rick, 2026-12-29: never deleted or renamed) |
 | `submit_pending_tx` | — | refusal `TX_KEY_UNSTORED` added (`data.cause`: `damaged`, `torn`, `undrawn`, `capped`) | the send's key was not stored, so nothing was sent (IG-Q144). A disk error at the write stays a save code |
 
 ### 16.17 The wallet's alarm board
@@ -1097,7 +1105,7 @@ Each shape's fields today, and their names under this Part. The names the types 
 
 **Curve tree** (`curve_show`): `root` (free-length hex today) → `root` (hash); `depth` → `layers`; `leaf_count` → `leaf_count`; `height` (`chain_height - 1` in one method) and `block_height` (the other) → `height`, ordinal.
 
-**Archival claim source** (`archival_claim_show`): `p_id` → `persona`; `chain_height` → `height` (ordinal, IG-Q45); — → `hash`, the hash of the block at `height`, read in the same snapshot (IG-Q84); `current_settled_epoch` → `settled_epoch`; `has_bond_record`, `join_settlement_epoch` → `joined_epoch` (`null`: no bond record); `holdings_kind` (0, 1) → `holding`, one-of `shards`, `complete-tree`; `held_shard_ids` → `shard` (a list); `claimed_settlement_epochs` → `claimed` (a list of epochs); `bonded_total_atomic` → `bond_total` (amount); `bad_interval_count` → `failure_count`; `has_last_served_epoch`, `last_served_epoch` → `served_epoch`, the last epoch the record passed a draw inside the release cooldown's window (`null`: no pass in the window; 4.3); — → `exit_outputs`, the hash of the release outputs the join registered (`null`: no bond record; 4.28); `epochs` → `epoch` (a list).
+**Archival claim source** (`archival_claim_show`): `p_id` → `persona`; `chain_height` → `height` (ordinal, IG-Q45); — → `hash`, the hash of the block at `height`, read in the same snapshot (IG-Q84); `current_settled_epoch` → `settled_epoch`; `has_bond_record`, `join_settlement_epoch` → `joined_epoch` (`null`: no bond record); `holdings_kind` (0, 1) → `holding`, one-of `shards`, `complete-tree`; `held_shard_ids` → `shard` (a list); `claimed_settlement_epochs` → `claimed` (a list of epochs); `bonded_total_atomic` → `bond_total` (amount); `bad_interval_count` → `interval_count`, the bond record's interval-log length, a clean release's zero-length entry included: the length the release check reads, not slash progress (4.30, Rick 2026-12-31); `has_last_served_epoch`, `last_served_epoch` → `served_epoch`, the last epoch the record passed a draw inside the release cooldown's window (`null`: no pass in the window; 4.3); — → `exit_outputs`, the hash of the release outputs the join registered (`null`: no bond record; 4.28); `epochs` → `epoch` (a list).
 - From 4.29, each unclaimed member epoch carries its `id`, `closing_height`, stored `work` (milli), stored `budget` (amount), and a `shard` list ordered by id. Its length is the persona's recorded served count.
 - Each served shard carries its `id`, `served_count` (the number of market members on that shard), and `closing_height` (null when open at the epoch).
 
@@ -1246,7 +1254,8 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | verdict | tx | the daemon's verdict on a submitted transaction | |
 | cause | tx, tor, mine, onion | why a rejected transaction was refused, one object with one key (IG-Q76); under `tor`, the supervisor's cause variant, one object or null (IG-Q70); under `onion`, why it is unreachable, one object or null (IG-Q96); under `mine`, why no job is posted, a diagnostic or null (IG-Q77) | |
 | claimed | claim | the epochs this persona has claimed | |
-| failure | bond, claim | an interval the bond failed, `{from, to}`; with `count`, how many | |
+| failure | slash | an epoch the shard's service was checked and failed | |
+| interval | bond, claim | an entry of the bond record's interval log, `{from, to}`: an interval the bond failed, or the zero-length one a clean release writes; with `count`, how many: the length the release check reads (`IntervalLogFull`), not slash progress | |
 | offline | daemon | P2P is off (IG-Q3's offline state) | |
 | economy | fee | the `economy` tier's fee per unit of weight | |
 | standard | fee | the `standard` tier's | |
@@ -1315,7 +1324,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | retired | txpool | RETIRED: no name uses it. The pool has no file (Rick, 2026-11-28; #1581), so nothing retires it (IG-Q74) | |
 | publication | tx | where the caller's own transaction stands with the relay: one-of `held`, `overdue`, `public`, `untracked` (IG-Q75) | |
 | session | sync | a peer session chain sync holds (IG-Q80) | |
-| mode | session, connection | what chain sync's header run is doing with the session: one-of `idle`, `reachable`, `slot`, `challenging`, `past-cap`, `evidence-candidate`, `evidence` | |
+| mode | session, connection | what chain sync's header run is doing with the session: one-of `idle`, `in-cap` (inside the reorg cap: a proved header joins the tree), `slot`, `challenging`, `past-cap`, `evidence-candidate`, `evidence` (4.31, Rick 2027-01-01: `reachable` keeps the onion's meaning) | |
 | due | header, span | until the response is late, a duration; `0` once it is | |
 | stalled | sync | behind, with nothing moving toward the target | |
 | writer | chain, daemon | the chain store's writer: `live`, or `halted` on an invariant (IG-Q92) | |
@@ -1332,7 +1341,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | directory | onion | how the directories answered in the check that found the onion reachable: one-of `held`, `unmatched`, or null unless `reachable` (RPC 4.16, `TSR-Q24`) | |
 | quiet | tor | the quiet line: no Tor peer known, or none answering through Tor (IG-Q99) | |
 | needed | disk | the space Tor needs there, in bytes (IG-Q97) | |
-| pace | bootstrap | the reading of a bootstrap against the supervisor's own window: one-of `advancing`, `slow`, `stalled`, `held` (IG-Q98) | |
+| pace | bootstrap | the reading of a bootstrap against the supervisor's own window: one-of `advancing`, `slow`, `stalled`, `unread` (the percent still and the pace not yet callable: no byte count, or nothing arrived over a window shorter than the policy's; 4.31, Rick 2027-01-01) (IG-Q98) | |
 | quote | stake | *view* — what a market stake would commit to, shown before it is made (IG-Q126) | stake:view |
 | post | quote | the bond's posting; with `fee`, what it costs | |
 | admissible | quote | a block can carry the bond; with `height`, the first that can | |
@@ -1465,7 +1474,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | offset | nonce | where its bytes start | |
 | body | block, template, tx, section, shard | a block's, transaction's, bundle's or shard's serialized bytes, kind `bytes`; a shard's is its frame | |
 | complete | bond | the whole corpus | |
-| count | alt, block, bonded, chain, epoch, failure, frozen, gray, inbound, leaf, outbound, private, sender, served, speed, tx, txpool, white, respawn | how many | |
+| count | alt, block, bonded, chain, epoch, failure, frozen, gray, inbound, interval, leaf, outbound, private, sender, served, speed, tx, txpool, white, respawn | how many | |
 | depth | header | a depth in blocks | |
 | difficulty | alt, daemon, header, mine, template | a mining difficulty (`HexU128`) | |
 | download | connection, session, bootstrap | bytes we receive | |
@@ -1491,7 +1500,6 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | release | quote | the bond's exit, with `fee` | |
 | collect | quote | bringing the released bond back to the wallet's balance, with `fee` | |
 | slash | quote | the rule that takes a shard's share of the bond: `slash_failure_count` failed epochs of the last `slash_epoch_count` checked | |
-| failure | slash | an epoch the shard's service was checked and failed | |
 | profit | quote | the expected profit of the set over one epoch, an amount | |
 | cause | stake | why there is nothing to bond: what every shard still is | |
 | expected | file | beside `found`, the format version this binary reads | |
@@ -1714,7 +1722,7 @@ Each carries its recommendation, ruled as recommended on 2026-10-22 (Rick). The 
 | `tor.flagged` | status | switch: the consensus does not recommend this Tor. Independent of `state` and of `cause`, so it stands while `state` is `usable` | §5 |
 | `tor.fix` | status | a list of one-of `restore-managed`, `system-package`, `upgrade-shekyl`, `operator`, `clearnet-on`, `clearnet-only`. Empty unless `cause` is an install variant or `flagged` is set. `system-package` stands in place of `restore-managed` on a target that runs the system's tor (TB-14). `clearnet-on` is offered only when the clearnet setting is off. With `flagged`, the list holds the remedy for where this Tor comes from: `upgrade-shekyl`, or `system-package` on a system-tor target (Rick, 2026-12-24; RPC 4.25) | `ManagedTorFix` |
 | `tor.onion` | status | null when no onion is offered, else `{state, age, cause, directory}`: `state` one-of `publishing` (offered, and not proven reachable: no probe has come back on this Tor, or no Tor runs), `reachable`, `unreachable`; `age` the awake time the state has stood (for `reachable`, since the last probe arrived, with the machine's sleep since counted, from RPC 4.14); `cause` null unless `unreachable`, then one key: `probe-missed`, `uploads-refused`, `descriptor-missing`, `published-elsewhere`, `guards-refused`, `guards-unfilled`, `network-down` (each null; `network-down` from RPC 4.15, while Tor says it cannot reach its network), or `clock-behind` (a duration, a lower bound); `directory` null unless `reachable`, then `held` (more than half of the directories the check counted hold this node's descriptor) or `unmatched` (the check counted no directory, so the probe alone decided), from RPC 4.16 (IG-Q96, IG-Q113, IG-Q114, `TSR-Q24`) | `Inbound` |
-| `tor.bootstrap` | status | null before the first window, else `{pace, unchanged, download, window}`: `pace` one-of `advancing`, `slow`, `stalled`, `held`; `unchanged` how long the percent has not moved, a duration; `download` the bytes that arrived in the window, or null when they cannot be read; `window` a duration (IG-Q98) | `BootstrapLine` |
+| `tor.bootstrap` | status | null before the first window, else `{pace, unchanged, download, window}`: `pace` one-of `advancing`, `slow`, `stalled`, `unread`; `unchanged` how long the percent has not moved, a duration; `download` the bytes that arrived in the window, or null when they cannot be read; `window` a duration (IG-Q98) | `BootstrapLine` |
 | `tor.carriage` | status | one-of `carries`, `open-only`, `gone`: what the link still carries (IG-Q100) | `Carriage` |
 | `tor_quiet` (`daemon_status`) | status | null when no quiet line stands; `{"unreached": {"age": s}}` when peers are known, the Tor Manager's onion-path reading has been impaired for `s` seconds of awake time, and a Tor dial launched since failed. Under every `tor` setting (IG-Q99, amended 2026-11-15) | `TorQuiet` |
 
@@ -1753,7 +1761,7 @@ These fields are in the generated schema from `CORE_RPC_VERSION` 4.2, and the wa
 
 `offline` is already the term "P2P is off" (IG-Q3). The origination keyword uses it with that meaning: Tor off and clearnet off.
 
-Value keywords: `restarting`, `waiting`, `bootstrapping`, `usable`, `impaired` (state); the cause keys in the table above; `measured`, `minimum` (`clock-skew`'s payload); `unwritable`, `exhausted` (`unusable`'s payload); `publishing`, `reachable`, `unreachable`, `probe-missed`, `uploads-refused`, `descriptor-missing`, `published-elsewhere`, `guards-refused`, `guards-unfilled`, `network-down`, `clock-behind` (the onion); `held`, `unmatched` (the onion's `directory`); `advancing`, `slow`, `stalled`, `held` (the bootstrap's pace); `carries`, `open-only`, `gone` (carriage); `unreached` (the quiet line); `address-hiding`, `connecting`, `rebuilding`, `clearnet-only`, `offline` (origination); `restore-managed`, `system-package`, `upgrade-shekyl`, `clearnet-on` (fix). `operator` and `clearnet-only` are the settings those fixes name, with the same meaning as in `posture` and `origination`.
+Value keywords: `restarting`, `waiting`, `bootstrapping`, `usable`, `impaired` (state); the cause keys in the table above; `measured`, `minimum` (`clock-skew`'s payload); `unwritable`, `exhausted` (`unusable`'s payload); `publishing`, `reachable`, `unreachable`, `probe-missed`, `uploads-refused`, `descriptor-missing`, `published-elsewhere`, `guards-refused`, `guards-unfilled`, `network-down`, `clock-behind` (the onion); `held`, `unmatched` (the onion's `directory`); `advancing`, `slow`, `stalled`, `unread` (the bootstrap's pace); `carries`, `open-only`, `gone` (carriage); `unreached` (the quiet line); `address-hiding`, `connecting`, `rebuilding`, `clearnet-only`, `offline` (origination); `restore-managed`, `system-package`, `upgrade-shekyl`, `clearnet-on` (fix). `operator` and `clearnet-only` are the settings those fixes name, with the same meaning as in `posture` and `origination`.
 
 ## 24. Questions for Part E
 
@@ -1904,7 +1912,7 @@ The `pow` switch on a header read has no code (IG-F24), and a bounded `chain_coi
 | — `connection_id` | `connection` | the connection's id, as `peer_connections` gives it |
 | — `address` | `endpoint` | peer-endpoint |
 | — `claimed_height` (a count) | `height` | integer, the ordinal of the tip the peer claims; `null` before it has claimed |
-| — `mode` | `mode` | one-of `idle`, `reachable`, `slot`, `challenging`, `past-cap`, `evidence-candidate`, `evidence` |
+| — `mode` | `mode` | one-of `idle`, `in-cap`, `slot`, `challenging`, `past-cap`, `evidence-candidate`, `evidence` |
 | — `header_request` | `header` | the header read in flight to the session, `{age, due}`, or `null` when none is |
 | — `body_requests` | `span` | a list of the body spans in flight; `[]` when none |
 | — — `start_height`, `count` | `from`, `blocks` | the span's first height, and its length |
@@ -2016,7 +2024,7 @@ Each is ruled (Rick, 2026-11-11). Each states the problem, then the question, th
 
 **IG-Q97 — the storage hold's payload — RULED 2026-11-11, as recommended; amends §23's `unusable` row.** `Cause::DirectoryUnusable { path, space }` (`P/posture.rs:211`, `Space`: `:253`) carries the free and the needed space when the pre-spawn check found too little, and nothing when the directory could not be used otherwise. §23 rules the payload a keyword, `unwritable` or `exhausted`, or `null`. The supervisor produces `unwritable` nowhere today. *Question:* does `exhausted` carry its figures, and in what form? *Recommended:* the payload takes IG-Q70's form one level down: `{"exhausted": {"free": b, "needed": b}}` (both bytes), `{"unwritable": null}`, or `null` for any other failure. The path stays off the payload, as §23 rules: it is `data-dir`, under the `config` grant, so a renderer whose caller holds `config` names it and one whose caller does not says "Tor's data directory". `free` is §19's term under `disk`, which the payload's holder is; `needed` is a new term under `disk`, "the space Tor needs there". The alternative is the supervisor lane's `{kind: exhausted, available, needed}`, which puts a keyword field inside a payload that a one-key state already names.
 
-**IG-Q98 — how a bootstrap is going — RULED 2026-11-11, as recommended.** The supervisor classifies a bootstrap (`BootstrapLine`, `BootstrapPace`, `P/posture.rs:302`, `:335`) against `Policy::alive_every`, a daemon-side span the client cannot see (`BootstrapReading::classify`, `P/posture.rs:663-690`). So the reading cannot be derived on the client, and Rick ruled the word a client shows (2026-10-24). It has a fourth reading the current `pace` field omits: the percent held and the bytes cannot be called. *Question:* the field. *Recommended:* `tor.bootstrap`, `null` before the first window, else `{pace, unchanged, download, window}`: `pace` one-of `advancing`, `slow`, `stalled`, `held`; `unchanged`, how long the percent has not moved, a duration; `download`, the bytes that arrived in the window, or `null` when they cannot be read; `window`, the window, a duration. `tor.progress` stays as ruled. The renderer reads all four (`P/posture.rs:704-733`). Names: the supervisor lane's `held` for the duration would give §11's view `held` a second meaning, which IG-2 refuses, so the duration is `unchanged`; its `received` is §3's `download`, "bytes we receive". New terms: `bootstrap` under `tor`; `unchanged` under `bootstrap`; `pace`, `download` and `window` gain the parent `bootstrap` (Part F, IG-Q80, removes the sync span's `pace`, so the term keeps one meaning once both land).
+**IG-Q98 — how a bootstrap is going — RULED 2026-11-11, as recommended.** The supervisor classifies a bootstrap (`BootstrapLine`, `BootstrapPace`, `P/posture.rs:302`, `:335`) against `Policy::alive_every`, a daemon-side span the client cannot see (`BootstrapReading::classify`, `P/posture.rs:663-690`). So the reading cannot be derived on the client, and Rick ruled the word a client shows (2026-10-24). It has a fourth reading the current `pace` field omits: the percent held and the bytes cannot be called. *Question:* the field. *Recommended:* `tor.bootstrap`, `null` before the first window, else `{pace, unchanged, download, window}`: `pace` one-of `advancing`, `slow`, `stalled`, `held`; `unchanged`, how long the percent has not moved, a duration; `download`, the bytes that arrived in the window, or `null` when they cannot be read; `window`, the window, a duration. `tor.progress` stays as ruled. The renderer reads all four (`P/posture.rs:704-733`). Names: the supervisor lane's `held` for the duration would give §11's view `held` a second meaning, which IG-2 refuses, so the duration is `unchanged`; its `received` is §3's `download`, "bytes we receive". New terms: `bootstrap` under `tor`; `unchanged` under `bootstrap`; `pace`, `download` and `window` gain the parent `bootstrap` (Part F, IG-Q80, removes the sync span's `pace`, so the term keeps one meaning once both land). *Amended 2027-01-01 (Rick):* the value `held` is `unread` (RPC 4.31), the percent still and the pace not yet callable from the window (no byte count was reported, or nothing arrived over a window shorter than the policy's; `download` and `window` say which), so `held` keeps its one meaning, holding, as `unchanged` already kept it for the duration.
 
 **IG-Q99 — the quiet line — RULED 2026-11-11, as recommended.** The dialer's Tor census can hold no address at all, so nothing can be dialled; or it holds peers and none has answered through Tor for a span in which a Tor dial failed (`TorQuiet`, `P/posture.rs:504`; quiet after 120 s). Its facts, the dialer's census and its last sign of life through Tor, exist under every `tor` setting, an operator's included; today only the managed projection computes the line (`core/mod.rs:1012`). Rick's ruling of 2026-11-10 runs the status actor under every `tor` setting, so the line is computed under every setting; and a fact of the connector belongs beside the connector's other facts, not inside an object that is `null` unless the posture is `managed`. `no-peers` is refused by IG-4, and is not `unpeered` (IG-Q80), which is about handshakes. *Question:* the field and its states. *Recommended:* `tor_quiet` on `daemon_status`, beside `sync_connector`: `null` when no quiet line stands, `{"empty": null}` when the census holds no Tor peer, `{"failing": {"age": s}}` when peers are known and none has answered for `s` seconds. It walks by reference, `tor` then a new term `quiet`, "no peer has answered through Tor". The alternative is the supervisor lane's `unknown-peers` and `{"unanswered": s}`; `unanswered` is already §23's control-reply cause, and a keyword keeps one meaning.
 

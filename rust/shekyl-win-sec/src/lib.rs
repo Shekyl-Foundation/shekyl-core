@@ -53,6 +53,8 @@
 //! - [`free_bytes_available`] — the disk probe's Windows half (WP-D9).
 //! - [`cap_syn_retransmissions`] — the clearnet dial socket's SYN retry cap,
 //!   so a refused connect is reported inside the dial deadline.
+//! - [`ServedTor`] — the one Tor a serving host's loopback listener serves,
+//!   found by the owning process of a connection's other end (`SH-14`).
 //!
 //! # Verification status
 //!
@@ -83,6 +85,8 @@ mod peer;
 #[cfg(windows)]
 mod pipe;
 #[cfg(windows)]
+mod process;
+#[cfg(windows)]
 pub mod registry;
 #[cfg(windows)]
 pub mod rendezvous;
@@ -90,6 +94,8 @@ pub mod rendezvous;
 pub mod replace;
 #[cfg(windows)]
 mod sddl;
+#[cfg(windows)]
+mod served_tor;
 #[cfg(windows)]
 pub mod service;
 #[cfg(windows)]
@@ -130,6 +136,8 @@ pub use pipe::{
 };
 #[cfg(windows)]
 pub use sddl::{OwnerOnlyDescriptor, SddlError};
+#[cfg(windows)]
+pub use served_tor::{Admission, ServedTor, TorHold};
 #[cfg(windows)]
 pub use sid::{account_name, current_logon_sid, current_user_sid, named, SidError, SidString};
 #[cfg(windows)]

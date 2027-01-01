@@ -48,7 +48,7 @@ pub use shekyl_relay::owner::{
     Admit, Answered, Arrival, Charged, ComplementAnswer, Intake, PoolDoor, RelayHandle,
     RelayStopped, SessionDoor, SessionIntake, ShownAnswer, VerdictSink,
 };
-pub use shekyl_relay::{NodeSync, OriginVerdict, TxId};
+pub use shekyl_relay::{OriginVerdict, SyncPosition, TxId};
 pub use shekyl_transport_layer::{
     clearnet_linger_descriptors, dial_profile, BanLeft, ConnectorId, DownCause, InboundCause,
     InboundFacet, Ipv4Subnet, ListedBan, NetworkAddress, PathReading, SocketId, Sockets,
