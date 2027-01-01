@@ -113,8 +113,11 @@ pub(crate) struct StakeEngine {
     /// message.
     pub(super) progress: tokio::sync::watch::Sender<Option<StakeProgress>>,
     /// The stake lifecycle's owner this engine hosts (`owner.rs`). Taken
-    /// out while a handler carries its effects, and put back.
-    pub(super) owner: Option<super::owner::Owner>,
+    /// out while a handler carries its effects, and put back. Boxed: the
+    /// owner is over a kilobyte and a half, and every future that holds the
+    /// engine would carry it inline (a debug build's test thread overflowed
+    /// its stack when it was not).
+    pub(super) owner: Option<Box<super::owner::Owner>>,
 }
 
 impl StakeEngine {
