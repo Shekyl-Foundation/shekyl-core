@@ -119,9 +119,10 @@ impl std::fmt::Debug for LoadedSeal {
 /// - **P-1 — single mint site.** The constructor ([`Self::bind`]) is private
 ///   to this module: production bytes are minted exactly once, by the
 ///   assemble/finalize path, from the transaction it just encoded. The only
-///   other production path is [`Self::read_from`], which re-lifts a
-///   [`SealedRecord`] this module's bytes were sealed in. Tests use
-///   `Self::bind_for_test`.
+///   other production paths re-lift a stored value: [`Self::read_from`],
+///   a [`SealedRecord`] this module's bytes were sealed in, and
+///   [`Self::saved_by_owner`], a record the stake lifecycle's owner holds and
+///   has just saved. Tests use `Self::bind_for_test`.
 /// - **P-2 — retries re-send the stored value.** The pending record persists
 ///   the pairing's fields (`persona`, `tx_bytes`); F31/watchdog resubmits
 ///   re-lift and re-send the stored bytes through the same `submit_bound`
@@ -157,6 +158,17 @@ impl PBoundBytes {
         ReadSeal {
             bound: Self::bind(*record.persona, record.tx_bytes.to_vec()),
         }
+    }
+
+    /// Re-lift the pairing of a record the stake lifecycle's owner holds
+    /// and has just saved (pin P-2: an offer sends the stored value). The
+    /// owner emits a submit only on the confirmed save of the record that
+    /// describes it (`STAKE_LIFECYCLE.md` `SLO-4`), and its submit hands
+    /// this pairing on with that save's durability
+    /// ([`BoundForSend::Fresh`](super::transaction_submitter::BoundForSend::Fresh)),
+    /// so bytes the owner has not saved cannot be sent.
+    pub(in crate::engine) fn saved_by_owner(persona: PCanonicalId, bytes: Vec<u8>) -> Self {
+        Self::bind(persona, bytes)
     }
 
     /// The persona these bytes are bound to.

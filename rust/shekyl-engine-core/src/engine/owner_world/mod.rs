@@ -11,7 +11,9 @@
 //! to the owner as an event. This module is that work, one file a kind:
 //!
 //! - [`reference`]: the block a proof round is anchored to (`D4`);
-//! - [`claim`]: a claim round (`C8`, `R1`).
+//! - [`claim`]: a claim round (`C8`, `R1`);
+//! - [`submit`]: a saved record's submit, and the node's answer (`N1` to
+//!   `N5`).
 
 #![expect(
     dead_code,
@@ -20,3 +22,4 @@
 
 pub(crate) mod claim;
 pub(crate) mod reference;
+pub(crate) mod submit;
