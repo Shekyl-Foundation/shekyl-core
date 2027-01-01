@@ -34,6 +34,25 @@ pub(super) enum Delivery {
     Saved { seq: SaveSeq, outcome: SaveOutcome },
 }
 
+impl Delivery {
+    /// Whether this is a user's ask (`U1` to `U4`, `U6`). An ask is
+    /// answered from the state as it stands (§6.0, "While the slot is
+    /// full"): the machine refuses what the slot's save forbids, and an
+    /// ask that acts saves, so it waits behind the slot like any save.
+    pub(super) fn is_ask(&self) -> bool {
+        matches!(
+            self,
+            Self::Open(
+                OpenEvent::Stake { .. }
+                    | OpenEvent::Confirm { .. }
+                    | OpenEvent::Cancel { .. }
+                    | OpenEvent::Unstake { .. }
+            ) | Self::Persona(_, PersonaEvent::Unstake { .. })
+                | Self::Wallet(WalletEvent::Acknowledge { .. })
+        )
+    }
+}
+
 /// What reaches `O` (§5.6: `U1`–`U3`, `G1`, `G2`, `F1`, `F2`, `poke`, a
 /// `U4` for a persona that does not exist yet, the bond park's `D1`/`D2`,
 /// `L1`–`L3`).

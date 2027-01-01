@@ -19,8 +19,8 @@ use shekyl_units::AtomicUnits;
 
 use super::state::{Open, Stage};
 use super::tests::{
-    answer_save, claim_tick, empty, funded, gathering, persona, plan_tick, planned, proving_post,
-    save_of, sent, written, DUE, SLOT,
+    answer_save, claim_tick, empty, funded, persona, plan_tick, planned, proving_post, save_of,
+    sent, stake, written, DUE, SLOT,
 };
 use super::*;
 use crate::engine::pscan::end_date::test_scan::scanned_through;
@@ -272,14 +272,30 @@ fn the_load_keeps_the_ledgers_stop_for_a_kept_post() {
 /// §6.0: a gather result that arrives while the confirm's save is in flight
 /// waits for the save's outcome. Run at once it would start the funding and
 /// end the gather, and the confirm's undo would then put back a gathering
-/// stake with its funding running and its gather ended. Red edit: drop the
-/// undo's `covers` wait in `Lifecycle::run_one`, and the funding starts
-/// before the save answers.
+/// stake not agreed to, with its funding running and its gather ended. The
+/// stake asks 500 and the gather holds a need of 1,000, so only the
+/// confirm's commit lets it fund. Red edit: drop the undo's `covers` wait
+/// in `Lifecycle::run_one`, and the funding starts before the save answers.
 #[test]
 fn a_delivery_to_a_machine_a_save_may_undo_waits_for_it() {
     for ok in [true, false] {
         let mut lifecycle = empty();
-        let opening = gathering(&mut lifecycle);
+        let effects = lifecycle.handle(WorldEvent::Stake {
+            ask: AskId(1),
+            stake: stake(500),
+        });
+        let seq = save_of(&effects);
+        let effects = lifecycle.handle(WorldEvent::Saved {
+            seq,
+            outcome: SaveOutcome::Confirmed,
+        });
+        let opening = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::StartGather { opening, .. } => Some(*opening),
+                _ => None,
+            })
+            .expect("the gather starts on the commit");
         let held = || WorldEvent::Gathered {
             opening,
             result: GatherResult::Held {

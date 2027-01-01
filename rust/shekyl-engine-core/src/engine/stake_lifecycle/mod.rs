@@ -248,15 +248,17 @@ impl Lifecycle {
             effects.extend(self.saved(seq, outcome));
             return false;
         }
-        if self
-            .state
-            .save
-            .as_ref()
-            .is_some_and(|slot| slot.subject.undo.covers(&delivery))
+        if !delivery.is_ask()
+            && self
+                .state
+                .save
+                .as_ref()
+                .is_some_and(|slot| slot.subject.undo.covers(&delivery))
         {
             // The save in flight would put this machine back on its undo,
             // over whatever this changed: the delivery waits for the
-            // outcome, and reads the state that outcome leaves.
+            // outcome, and reads the state that outcome leaves. A user's
+            // ask does not: it is answered now (§6.0).
             self.queue.push_front(if staged {
                 Work::Staged(delivery)
             } else {
