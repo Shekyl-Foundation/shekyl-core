@@ -1761,10 +1761,14 @@ four `shekyl_daemon_tor_*` exports, their header declarations and the blocking
 facade they wrapped are deleted (Rick, 2026-10-17; §9). The Rust `main()` starts
 and stops the managed Tor (#1088).
 
-### 4.13 A host's descriptor fetch (`SF-D14`, Rick 2027-01-01)
+### 4.13 A host's descriptor fetch (`SF-D14`)
 
-After a failed dial or a stall, the shard fetch client has this Tor fetch
-the holder's descriptor, then redials whatever comes back. The host asks
+Rick ruled the rule (2027-01-01, `ARCHIVAL_SHARD_FETCH.md` `SF-D14`):
+after a failed dial or a stall, the requester's Tor fetches the holder's
+descriptor, under the requester's own time limit, and the redial goes
+ahead whatever the fetch returns. What follows is how this supervisor
+carries it out, built by the Tor and Shard lanes; it is not part of the
+ruling. The host asks
 through `InstancePoster::fetch_descriptor(onion, done)`. This is not one of
 the core's host inputs (LIFT_ROUND §3.4): the core does not see it, and it
 is answered beside the status read. The driver sends `HSFETCH <onion>` off
