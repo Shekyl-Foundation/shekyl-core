@@ -99,7 +99,8 @@ async fn a_claim_chain_pops_and_reconnects_at_every_block_from_the_joins_on() {
         settled_schedule(),
         first_admissible_compact_join(&rules, *closed),
         1,
-    );
+    )
+    .expect("the join window fits in an epoch");
     mine_to(&mut scenario, &mut mined, join_height).await;
     let mut drive = Driven::begin(scenario, mined);
     drive.round_trip_from_here().await;
@@ -299,7 +300,8 @@ async fn a_popped_claim_restores_the_epoch_its_prune_dropped_and_a_second_claim_
         settled_schedule(),
         first_admissible_compact_join(&rules, *closed),
         2,
-    );
+    )
+    .expect("the join window fits in an epoch");
     mine_to(&mut scenario, &mut mined, join_height).await;
     let mut spender = Spender::on(scenario.network_id(), &mined);
     let mut seen = mined.len();

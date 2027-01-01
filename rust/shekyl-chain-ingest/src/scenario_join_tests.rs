@@ -80,7 +80,8 @@ async fn a_join_is_written_and_the_blocks_after_it_read_the_record() {
             .max()
             .expect("two shards closed"),
         2,
-    );
+    )
+    .expect("the join window fits in an epoch");
     mine_to(&mut scenario, &mut mined, connecting).await;
     let mut spender = Spender::on(scenario.network_id(), &mined);
 

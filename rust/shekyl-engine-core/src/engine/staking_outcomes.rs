@@ -6,11 +6,19 @@
 //! What `staking_info` reports about staking work in flight and how it
 //! ended (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q1, WR-Q2, WR-Q5, WR-Q6).
 //!
-//! A pure projection over the sealed [`PendingPostBlock`] and the wallet
-//! ledger's synced tip. Every state comes from sealed records, never from the
-//! dispatcher's in-memory sets, so a restart reads the same answer. The one
-//! addition is how far an unfunded stake's gather is, which the stake engine
-//! publishes ([`StakeProgress`]) and a restart starts over.
+//! `refused`, `expired`, `confirming`, `dispatched` and a plain `pending`
+//! are a projection of the sealed [`PendingPostBlock`] and the wallet
+//! ledger's synced tip. None of them is read from the dispatcher's
+//! in-memory sets, so a restart reads those the same way.
+//!
+//! [`InFlightState::AwaitingServe`] is not sealed. A post the send would
+//! offer ([`first_send_ready`] on the daemon-claimed tip) whose persona's
+//! onion is not confirmed reads that state, and the sealed record under it
+//! stays `pending`. Each read asks the lane and the tip again, so a restart
+//! reads it from a lane that is down until the host confirms.
+//!
+//! The other live input is how far an unfunded stake's gather is, which the
+//! stake engine publishes ([`StakeProgress`]) and a restart starts over.
 //!
 //! Nothing here names a persona, a slot, a funding output or the bond-post
 //! delay (WR-Q5): the report says what kind of work it was and where it
@@ -26,11 +34,12 @@ use shekyl_engine_state::pending_post_block::{
 };
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::{PendingPostBlock, PendingPostState, PlanWait};
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId};
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::ledger_owner::LedgerHandle;
+use super::pscan::dispatch_select::first_send_ready;
 use super::pscan::end_date::REFERENCE_MAX_AGE;
 use super::signer::EngineSignerKind;
 use super::stake_engine::{GatherWait, OpenStakePhase, StakeProgress};
@@ -114,6 +123,14 @@ pub enum InFlightState {
     },
     /// Sealed, not yet sent.
     Pending,
+    /// A stake the send would offer this moment, held because this wallet
+    /// does not yet serve its persona over Tor. The post names the persona
+    /// to the market, so it leaves only once the persona can be reached
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4). "This moment" is
+    /// [`first_send_ready`] on the daemon-claimed tip: due, at the canonical
+    /// reference, and still able to land. The wire calls it `pending`; why
+    /// the wallet cannot serve is the serving alarm's to say.
+    AwaitingServe,
     /// Offered to the node at least once and still able to land.
     Dispatched,
     /// A daemon refused it outright and its end date has not passed. Not
@@ -162,6 +179,7 @@ impl InFlightState {
             | Self::Ready { .. }
             | Self::Planned { .. }
             | Self::Pending
+            | Self::AwaitingServe
             | Self::Dispatched
             | Self::Held => None,
         }
@@ -209,6 +227,12 @@ impl InFlightState {
                     .to_owned(),
             ),
             Self::Planned { wait: Some(wait) } => Some(plan_wait(*wait).to_owned()),
+            Self::AwaitingServe => Some(
+                "Your stake is due and signed. It is sent once this wallet can serve it over \
+                 Tor, which takes a few minutes after it starts; if it takes longer, the \
+                 wallet's alarms say why."
+                    .to_owned(),
+            ),
             Self::Planned { wait: None }
             | Self::Pending
             | Self::Dispatched
@@ -760,6 +784,12 @@ pub(crate) struct ReservedOverflow;
 /// against `evidence`. `open` is how far the stake engine says an unfunded
 /// stake is; one of another persona is not read.
 ///
+/// `chain_tip` is the daemon-claimed count the send uses, when the node has
+/// claimed one. A post [`first_send_ready`] at that count whose persona
+/// `onion_confirmed` does not confirm reads [`InFlightState::AwaitingServe`].
+/// `None` — the node is syncing, or did not answer — claims nothing is due,
+/// so the stake stays [`InFlightState::Pending`].
+///
 /// # Errors
 ///
 /// [`ReservedOverflow`] when a record's held amount overflows `u64`.
@@ -768,6 +798,8 @@ pub(crate) fn in_flight(
     ledger_tip: Option<BlockHeight>,
     evidence: ScanEvidence<'_>,
     open: Option<StakeProgress>,
+    chain_tip: Option<ChainCount>,
+    onion_confirmed: impl Fn(PSlot) -> bool,
 ) -> Result<Vec<InFlightRecord>, ReservedOverflow> {
     // The stake not yet funded, then plans (not yet signed), then the sealed
     // records.
@@ -798,10 +830,32 @@ pub(crate) fn in_flight(
             reserved: reserved_amount(&plan.funding_gindexes, evidence)?,
         })
     });
+    // One pass over the posts. The set is the personas the send would offer
+    // now but for the onion; the sealed walk below only renames a `Pending`
+    // projection that is one of them, so a re-sign wait, a terminal, or an
+    // end date still wins.
+    let awaiting_serve: BTreeSet<PCanonicalId> = chain_tip
+        .map(|tip| {
+            block
+                .posts()
+                .iter()
+                .filter(|post| first_send_ready(post, tip) && !onion_confirmed(post.p_slot))
+                .map(|post| post.persona)
+                .collect()
+        })
+        .unwrap_or_default();
     let sealed = block.sealed_records().map(|record| {
+        let state = match project(record, ledger_tip, evidence) {
+            InFlightState::Pending
+                if record.kind == RecordKind::Post && awaiting_serve.contains(record.persona) =>
+            {
+                InFlightState::AwaitingServe
+            }
+            state => state,
+        };
         Ok(InFlightRecord {
             kind: record.kind,
-            state: project(record, ledger_tip, evidence),
+            state,
             sends: match record.state {
                 PendingPostState::Pending => None,
                 PendingPostState::Dispatched { at, attempts } => Some(Sends {

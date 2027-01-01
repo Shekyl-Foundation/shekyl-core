@@ -53,6 +53,7 @@ fn regtest_expectation() -> super::DaemonExpectation {
 }
 
 use serde_json::json;
+use shekyl_harness_wallet::PSCAN_TEST_REORG_DEPTH;
 use shekyl_rpc_client::{wire, Rpc};
 use shekyl_rpc_transport::{
     local::{LocalRpc, LocalTarget},
@@ -4761,13 +4762,6 @@ async fn spendable_balance(
 // lifecycle + persona funding + production P-scan against the live daemon.
 // ---------------------------------------------------------------------------
 
-/// Test finality horizon for the P-scan. Production is the consensus
-/// `ARCHIVAL_REORG_DEPTH_BLOCKS`; a shallow horizon (injected through the
-/// crate-visible [`Engine::start_pscan_with`](super::Engine::start_pscan_with)
-/// seam, which exists for exactly this) lets the harness reach scan finality
-/// in blocks it can afford to mine.
-const PSCAN_TEST_REORG_DEPTH: u64 = 4;
-
 /// What [`staker_wallet`] hands back: the arc'd engine, its tempdir (the
 /// caller keeps it alive — it owns the wallet files) and the principal's
 /// encoded primary address.
@@ -5624,7 +5618,12 @@ async fn plan_persona_stake(
                 FixtureStake::Stake => {
                     let mut filled = false;
                     for _ in 0..MAX_MINE_BATCHES {
-                        match super::Engine::fill_complete_tree(arc.clone(), holdings.clone()).await
+                        match super::Engine::fill_complete_tree(
+                            arc.clone(),
+                            holdings.clone(),
+                            daemon.chain_count().await,
+                        )
+                        .await
                         {
                             Ok(_) => {
                                 filled = true;
@@ -5648,7 +5647,13 @@ async fn plan_persona_stake(
                 FixtureStake::Market { .. } => {
                     let mut filled = false;
                     for _ in 0..MAX_MINE_BATCHES {
-                        match super::Engine::fill_market(arc.clone(), holdings.clone()).await {
+                        match super::Engine::fill_market(
+                            arc.clone(),
+                            holdings.clone(),
+                            daemon.chain_count().await,
+                        )
+                        .await
+                        {
                             Ok(_) => {
                                 filled = true;
                                 break;
@@ -9376,6 +9381,9 @@ mod sync;
 
 #[path = "regtest_e2e_tip_gate.rs"]
 mod tip_gate;
+
+#[path = "regtest_e2e_onion_hold.rs"]
+mod onion_hold;
 
 // Unix only: the walk launches a second Tor as a plain process, with the
 // pinned bundle's libraries found the way a Unix loader finds them.
