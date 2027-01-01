@@ -121,7 +121,7 @@ pub enum SessionMode {
     /// No header run.
     Idle,
     /// In cap; a proved header joins `T`.
-    Reachable,
+    InCap,
     /// The long-run slot; headers stay off `T` until they beat `H*`.
     Slot,
     /// Verifying a prefix to compare with the slot holder.
@@ -140,7 +140,7 @@ impl SessionMode {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Idle => "idle",
-            Self::Reachable => "reachable",
+            Self::InCap => "in_cap",
             Self::Slot => "slot",
             Self::Challenging => "challenging",
             Self::PastCap => "past_cap",
