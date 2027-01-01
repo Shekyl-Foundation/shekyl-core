@@ -500,10 +500,16 @@ it.
   an existing Linux job, run when `contrib/packaging/` changes:
   `scripts/ci/check_unit_filter_locks.py` in docs-gates. It reads each
   filtered unit's `SystemCall*` settings from its file, runs a probe under
-  them as a dynamic user (`systemd-run`) that makes the arena's calls
-  (`mmap`, `mprotect`, `mlock`, `madvise`) and reads its page back from
+  them as a dynamic user (`systemd-run`) that makes every libc call the
+  arena makes on Linux (`sysconf`, `getrlimit`, `mmap`, `mprotect`,
+  `mlock`, `madvise`, `munlock`, `munmap`) and reads its page back from
   `/proc/self/smaps` as locked, out of core dumps and wiped on fork, and
-  runs it again without `@memlock`, which must fail.
+  runs it again without `@memlock`, which must refuse `mlock`.
+  **The probe's calls are the arena's. RULED (Rick, 2027-01-01).** The
+  check reads the `libc::` calls a Linux build of
+  `shekyl-locked-pages/src/os/unix.rs` compiles and fails, naming the
+  difference, when they are not the probe's; a change to that file runs
+  it, and its self-test plants a call the probe lacks.
 - **wallet-rpc: yes**, once the setting is read back in a user unit on
   systemd 255 (the floor). If it needs the memory controller delegated to
   the user's manager, the docs say so.
