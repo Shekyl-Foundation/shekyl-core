@@ -96,6 +96,9 @@ pub(crate) struct Owner {
     /// The other short tasks: parks, fates, resends. The stop ends them.
     tasks: Vec<JoinHandle<()>>,
     claims: ClaimsBehind,
+    /// The open stake's gather rounds, by opening (`owner_open.rs`).
+    pub(super) gathers:
+        BTreeMap<super::super::stake_lifecycle::OpeningId, super::owner_open::Gather>,
     /// What the pending file holds: the record each save wrote, published
     /// when its write applied. The staking read takes it from here, never
     /// from the file. `None` while no record has been written.
@@ -118,6 +121,7 @@ impl Owner {
             saves: Vec::new(),
             tasks: Vec::new(),
             claims: ClaimsBehind::default(),
+            gathers: BTreeMap::new(),
             written: watch::Sender::new(loaded.map(Arc::new)),
         }
     }
@@ -170,6 +174,12 @@ impl Owner {
     /// host drops it (`SLO-C4`).
     pub(super) fn take(&mut self, answer: OwnerMsg) -> Vec<Effect> {
         match answer {
+            // A gather the owner ended answered before the end.
+            OwnerMsg::Event(WorldEvent::Gathered { opening, .. })
+                if !self.gather_answered(opening) =>
+            {
+                Vec::new()
+            }
             OwnerMsg::Event(event) => self.host.event(event),
             OwnerMsg::Saved(report) => self.host.saved(report),
             OwnerMsg::Round {
@@ -449,6 +459,7 @@ impl Owner {
     /// would leave the owner's last record unwritten. A save's answer
     /// finds the actor's mailbox closed and is dropped.
     pub(super) async fn stop(&mut self) {
+        self.end_gathers();
         for (_, round) in std::mem::take(&mut self.rounds) {
             round.task.abort();
         }
@@ -476,7 +487,7 @@ impl<T> Drop for EndsWithMe<T> {
 }
 
 /// Give `answer` to the owner, unless it has stopped.
-async fn answer_owner(actor: &Answers, answer: OwnerMsg) {
+pub(super) async fn answer_owner(actor: &Answers, answer: OwnerMsg) {
     let Some(owner) = actor.upgrade() else {
         return;
     };

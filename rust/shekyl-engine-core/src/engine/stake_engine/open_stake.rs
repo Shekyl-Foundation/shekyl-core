@@ -135,7 +135,7 @@ pub(crate) struct StakeProgress {
 }
 
 impl StakeProgress {
-    fn start(persona: PCanonicalId, opening: u64) -> Self {
+    pub(super) fn start(persona: PCanonicalId, opening: u64) -> Self {
         Self {
             persona,
             opening,
@@ -144,18 +144,18 @@ impl StakeProgress {
         }
     }
 
-    fn note_shards(&mut self, shards: ShardProgress) {
+    pub(super) fn note_shards(&mut self, shards: ShardProgress) {
         self.shards = Some(shards);
     }
 
-    fn note_wait(&mut self, wait: GatherWait) {
+    pub(super) fn note_wait(&mut self, wait: GatherWait) {
         self.phase = OpenStakePhase::Gathering { wait: Some(wait) };
     }
 
     /// A pass has held every shard, so the last pass's wait no longer holds.
     /// A stake that is [`OpenStakePhase::Ready`] stays ready: the owner's
     /// agreement is still what it waits for.
-    fn note_held(&mut self) {
+    pub(super) fn note_held(&mut self) {
         if matches!(self.phase, OpenStakePhase::Gathering { wait: Some(_) }) {
             self.phase = OpenStakePhase::Gathering { wait: None };
         }
