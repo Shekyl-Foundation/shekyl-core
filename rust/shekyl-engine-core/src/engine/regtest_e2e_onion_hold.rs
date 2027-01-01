@@ -162,7 +162,8 @@ async fn assert_held_and_said(daemon: &RegtestDaemon, held: &Held) {
             stake.state.reason().as_deref(),
             Some(
                 "Your stake is due and signed. It is sent once this wallet can serve it over \
-                 Tor, and it cannot yet; the wallet's alarms say why."
+                 Tor, which takes a few minutes after it starts; if it takes longer, the \
+                 wallet's alarms say why."
             )
         );
         assert!(

@@ -118,7 +118,8 @@ impl OnionHolds {
         if held.difference(&self.0).next().is_some() {
             tracing::info!(
                 "staking: a signed stake is due and is not sent until this wallet can serve \
-                 it over Tor; the wallet's alarms say why it cannot yet"
+                 it over Tor; if that takes longer than a few minutes, the wallet's alarms \
+                 say why"
             );
         }
         self.0.extend(held);

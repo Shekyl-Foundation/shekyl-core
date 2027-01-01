@@ -266,9 +266,11 @@ one entry per live pending record, in no meaningful order.
   - `pending`: sealed, not yet sent. A stake sealed at its due that waits
     for its persona's onion (`SINGLE_STAKE_ENTRY.md` SV-Q4) carries a
     `reason`: "Your stake is due and signed. It is sent once this wallet
-    can serve it over Tor, and it cannot yet; the wallet's alarms say
-    why." The sentence names no cause: why the wallet cannot serve is the
-    serving alarms' to say (2027-01-01, the seed-post walk);
+    can serve it over Tor, which takes a few minutes after it starts; if
+    it takes longer, the wallet's alarms say why." The sentence names no
+    cause, and shows whether or not an alarm is raised: why the wallet
+    cannot serve is the serving alarms' to say (Rick, 2027-01-01, the
+    seed-post walk);
   - `dispatched`, with `dispatched_at_height` and `attempts`;
   - `expired`, with `funds_return_at`: the end date has passed, so the
     transaction can never be mined. SUPERSEDED 2026-12-30 for a stake:
