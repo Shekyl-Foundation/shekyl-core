@@ -42,7 +42,7 @@ use crossbeam_channel::{never, select_biased, Receiver, RecvError, TryRecvError}
 use shekyl_chain_rules::{AdmissionPolicy, RuleSet, Tip};
 use shekyl_chain_store::store::{ChainStore, SnapshotView, StoreError};
 use shekyl_processor_budget::Budget;
-use shekyl_types::{BlockHash, TxHash};
+use shekyl_types::{BlockHash, SyncPosition, SyncStance, TxHash};
 use shekyl_wire::Transaction;
 
 use super::batch::{Holder, ProofBatch};
@@ -233,7 +233,10 @@ pub(super) struct Owner {
     /// What a read hands back, built when asked after a change.
     pub(super) rows: Option<Arc<[PoolRow]>>,
     pub(super) shown_rows: Option<Arc<[PoolRow]>>,
-    pub(super) behind: bool,
+    /// Where the node stands, as its door last said. A pool no node has
+    /// told yet judges: one opened without a node (the forge, the tests)
+    /// is never behind.
+    pub(super) position: SyncPosition,
     /// The callers whose offers arrived since the owner last went idle:
     /// what of theirs is still waiting then is told it waits.
     pub(super) arrived_callers: HashSet<Source>,
@@ -269,7 +272,7 @@ impl Owner {
             parked: Vec::new(),
             rows: None,
             shown_rows: None,
-            behind: false,
+            position: SyncPosition::Synced,
             arrived_callers: HashSet::new(),
             ages_moved: false,
         }
@@ -350,7 +353,7 @@ impl Owner {
 
     fn handle_node(&mut self, message: NodeMsg) -> Arrived {
         match message {
-            NodeMsg::Behind(behind) => self.behind = behind,
+            NodeMsg::Position(position) => self.position = position,
             NodeMsg::Shown(txid) => self.note_shown(&txid),
             NodeMsg::Committed(change) => self.pool.note_committed(change),
             NodeMsg::TipMoved(reply) => self.tip_moved(reply),
@@ -566,8 +569,11 @@ impl Owner {
             self.capacity.take(WorkClass::Chain);
             self.dispatch(holder, tx);
         }
-        if self.behind {
-            return Served::Wait;
+        // `Arriving` judges, as `Synced` does. `Following` parks: the fill
+        // has not reached the chain the proofs would be judged on.
+        match self.position.stance() {
+            SyncStance::Unsynchronised => return Served::Wait,
+            SyncStance::Synchronised => {}
         }
         let mut taken = 0;
         while taken < OFFERS_PER_SERVE && self.capacity.can_take(WorkClass::Relayed) {

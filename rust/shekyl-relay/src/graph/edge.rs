@@ -117,16 +117,16 @@ fn a_hidden_connector_origin_does_not_draw_a_clear_edge() {
         &mut rng,
     );
     assert_eq!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::NoOwnEdge,
     );
     z.on_session_established(id(2), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
     assert_eq!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::OwnEdge(id(2)),
     );
     // A forwarded stem draws from every outbound edge.
-    let forwarded = z.plan_relay(Some(id(2)), false, NodeSync::Synchronised, &mut rng);
+    let forwarded = z.plan_relay(Some(id(2)), false, SyncPosition::Synced, &mut rng);
     assert!(matches!(forwarded, RelayPlan::Stem(_)));
 }
 
@@ -184,13 +184,13 @@ fn a_restricted_hop_0_is_constant_within_the_epoch() {
         ConnectorId::Clearnet,
         &mut rng,
     );
-    let first = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng);
+    let first = z.plan_relay(None, true, SyncPosition::Synced, &mut rng);
     let RelayPlan::OwnEdge(dest) = first else {
         panic!("hop 0 had a hidden-address pool and returned {first:?}");
     };
     assert!((2..=4).contains(&dest.as_bytes()[0]));
     assert_eq!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::OwnEdge(dest),
         "the origin's pin is one peer for the epoch"
     );
@@ -234,8 +234,8 @@ fn eight_clearnet_and_one_tor_originates_every_epoch() {
             (1..=8).contains(&z.stem_slots()[1].expect("filled").as_bytes()[0]),
             "the other slot is drawn from the rest"
         );
-        let first = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng);
-        let second = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng);
+        let first = z.plan_relay(None, true, SyncPosition::Synced, &mut rng);
+        let second = z.plan_relay(None, true, SyncPosition::Synced, &mut rng);
         assert_eq!(first, RelayPlan::OwnEdge(tor));
         assert_eq!(second, first);
     }
@@ -272,12 +272,12 @@ fn four_hidden_peers_share_the_hidden_slot() {
     let mut counts = [0u32; 4];
     for _ in 0..200 {
         z.rebuild_stems(&mut rng);
-        let first = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng);
+        let first = z.plan_relay(None, true, SyncPosition::Synced, &mut rng);
         let RelayPlan::OwnEdge(dest) = first else {
             panic!("hop 0 returned {first:?}");
         };
         assert_eq!(
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+            z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
             first
         );
         let index = dest.as_bytes()[0];
@@ -337,7 +337,7 @@ fn the_hidden_slot_origin_uses_the_ordinary_carrier_beside_a_clearnet_slot() {
         &mut rng,
     );
     z.on_session_established(id(2), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
-    let dispatch = z.plan_dispatch(None, true, NodeSync::Synchronised, &mut rng);
+    let dispatch = z.plan_dispatch(None, true, SyncPosition::Synced, &mut rng);
     assert_eq!(dispatch.plan, RelayPlan::OwnEdge(id(2)));
     assert_eq!(
         z.stem_slots()[0],
@@ -366,7 +366,7 @@ fn a_slotted_tor_own_edge_still_leaves_immediately() {
     .unwrap();
     z.on_session_established(id(1), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
     z.on_session_established(id(2), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
-    let dispatch = z.plan_dispatch(None, true, NodeSync::Synchronised, &mut rng);
+    let dispatch = z.plan_dispatch(None, true, SyncPosition::Synced, &mut rng);
     let RelayPlan::OwnEdge(dest) = dispatch.plan else {
         panic!("hop 0 returned {:?}", dispatch.plan);
     };
@@ -407,7 +407,7 @@ fn a_clearnet_slot_rides_the_cover_channel() {
         ConnectorId::Clearnet,
         &mut rng,
     );
-    let dispatch = z.plan_dispatch(Some(id(9)), false, NodeSync::Synchronised, &mut rng);
+    let dispatch = z.plan_dispatch(Some(id(9)), false, SyncPosition::Synced, &mut rng);
     assert_eq!(dispatch.plan, RelayPlan::Stem(id(1)));
     assert!(
         matches!(dispatch.carrier, RelayCarrier::Noise { .. }),
@@ -455,7 +455,7 @@ fn an_empty_hidden_pool_does_not_refresh_the_stem_map() {
         "the spare peer is the one a refresh would bind"
     );
     assert_eq!(
-        z.plan_relay_with_refresh(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay_with_refresh(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::NoOwnEdge,
     );
     assert_eq!(
@@ -486,7 +486,7 @@ fn a_clearnet_origin_is_slot_aligned() {
         ConnectorId::Clearnet,
         &mut rng,
     );
-    let dispatch = z.plan_dispatch(None, true, NodeSync::Synchronised, &mut rng);
+    let dispatch = z.plan_dispatch(None, true, SyncPosition::Synced, &mut rng);
     assert_eq!(dispatch.plan, RelayPlan::Stem(id(1)));
     assert!(
         matches!(dispatch.carrier, RelayCarrier::Noise { .. }),
@@ -518,7 +518,7 @@ fn a_forwarded_tor_stem_takes_no_envelope() {
     }
     let mut z = built.expect("a stem epoch");
     z.on_session_established(id(1), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
-    let dispatch = z.plan_dispatch(Some(id(9)), false, NodeSync::Synchronised, &mut rng);
+    let dispatch = z.plan_dispatch(Some(id(9)), false, SyncPosition::Synced, &mut rng);
     assert_eq!(dispatch.plan, RelayPlan::Stem(id(1)));
     assert_eq!(
         dispatch.carrier,

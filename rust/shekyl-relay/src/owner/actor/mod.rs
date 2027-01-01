@@ -69,7 +69,8 @@ use super::snapshot::RelaySnapshot;
 use crate::driver::Driver;
 use crate::floor_diag::{AchievedOutConnections, FloorTransition, FloorWatch};
 use crate::graph::{
-    ConnectorId, NodeSync, OriginPublication, OriginVerdict, Relay, RelayNewError, StemWork, TxBlob,
+    ConnectorId, OriginPublication, OriginVerdict, Relay, RelayNewError, StanceTurn, StemWork,
+    SyncPosition, SyncStance, TxBlob,
 };
 use crate::noise_queue::{NoiseQueues, WINDOW};
 use crate::stem_watch::TxId;
@@ -113,8 +114,8 @@ pub struct RelayParts<C: Clock + Clone + Send + Sync + 'static> {
     pub config: RelayConfig,
     /// The node's pool.
     pub pool: Arc<dyn PoolDoor>,
-    /// The node's sync state, as the chain publishes it.
-    pub node_sync: watch::Receiver<NodeSync>,
+    /// The node's sync position, as the chain publishes it.
+    pub node_sync: watch::Receiver<SyncPosition>,
     /// The timing engine the wake registers with.
     pub timing: Handle<C>,
     /// Where the task runs.
@@ -504,7 +505,7 @@ pub fn start<C: Clock + Clone + Send + Sync + 'static>(
         refill_keys: 0,
         inbox_tx: inbox_tx_for_actor,
         runtime: runtime.clone(),
-        last_sync: NodeSync::Unsynchronised,
+        last_sync: SyncPosition::NoView,
         node_sync,
         owner,
         inbox,
@@ -551,10 +552,11 @@ struct Actor<C: Clock + Clone + Send + Sync + 'static> {
     /// Where the work the task hands off runs: the refill's request is
     /// built here, off the task.
     runtime: tokio::runtime::Handle,
-    /// The sync state at the last change: a turn to synchronised starts a
-    /// refill round.
-    last_sync: NodeSync,
-    node_sync: watch::Receiver<NodeSync>,
+    /// The sync position at the last change. [`StanceTurn::Entered`]
+    /// starts a refill round. A block arriving and connecting is
+    /// [`StanceTurn::Unchanged`].
+    last_sync: SyncPosition,
+    node_sync: watch::Receiver<SyncPosition>,
     owner: OwnerHandle<C>,
     inbox: mpsc::UnboundedReceiver<Cmd>,
     questions: mpsc::Receiver<Question>,
@@ -577,9 +579,12 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         // A node synchronised from its start has no turn to wait for: its
         // refill round starts now, and with no session yet the first one
         // established is asked.
-        if sync == NodeSync::Synchronised {
-            self.refill.start();
-            self.start_refill();
+        match sync.stance() {
+            SyncStance::Synchronised => {
+                self.refill.start();
+                self.start_refill();
+            }
+            SyncStance::Unsynchronised => {}
         }
         // The zone drew its first epoch at construction; arm its deadline.
         self.arm();
@@ -833,16 +838,23 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         let sync = *self.node_sync.borrow_and_update();
         let now = self.now();
         self.driver.zone_mut().set_node_sync(sync, now);
-        let turned = sync == NodeSync::Synchronised && self.last_sync != NodeSync::Synchronised;
+        // The turns are between the two stances. A block arriving and
+        // connecting, and a run proving while behind, are unchanged.
+        let turn = self.last_sync.stance().turn(sync.stance());
         self.last_sync = sync;
-        if sync == NodeSync::Unsynchronised {
-            // The pool answers nothing while the node is behind: a session
-            // waiting on its batch could not read the block the node needs.
-            self.release_held();
-        }
-        if turned && !self.refill.open() {
-            self.refill.start();
-            self.start_refill();
+        match self.last_sync.stance() {
+            SyncStance::Synchronised => {
+                if turn == StanceTurn::Entered && !self.refill.open() {
+                    self.refill.start();
+                    self.start_refill();
+                }
+            }
+            // Permits follow the accepted stance, not the edge: every
+            // unsynchronised observation gives back every permit held
+            // (Rick 2026-12-31). It backs the read in `Actor::offer`, where
+            // a batch keeps its permit only while the accepted stance is
+            // synchronised.
+            SyncStance::Unsynchronised => self.release_held(),
         }
         // A turn to synchronised makes held origins due now: poll rather
         // than wait for the grid.

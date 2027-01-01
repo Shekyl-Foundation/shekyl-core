@@ -473,6 +473,23 @@ fn an_announce_is_offered_before_anything_is_asked() {
     assert!(world.sync.fills.is_empty(), "the fill ends at the connect");
 }
 
+/// **A block whose missing transactions are being fetched is not a
+/// stall.** The entry found the announced block short and its 2009 is
+/// out: the node is `Arriving` (the block is its tip's next), and the
+/// fetch moves toward it, so `stalled()` is false. On a measuring node
+/// the CS-5 F5 warning fired this way about two seconds a block, while
+/// the 2009's reply was on the wire (the Cover lane, BA-T58, 2026-12-31).
+///
+/// Red edit: leave the fills' 2009s out of `stalled`.
+#[test]
+fn a_block_whose_missing_transactions_are_asked_is_not_a_stall() {
+    let mut world = World::new();
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    assert_eq!(world.sync.state(), crate::SyncState::Arriving);
+    assert!(!world.sync.stalled(), "a 2009 in flight read as a stall");
+}
+
 /// The entry found one listed transaction missing, and exactly that index
 /// is asked. The reply is merged and the block offered again with it.
 ///

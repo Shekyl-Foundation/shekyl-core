@@ -22,7 +22,7 @@ const WIDE_STEMS: usize = inherited::NOISE_CHANNELS + 1;
 const HIDDEN_SLOT: usize = 0;
 
 fn originate(relay: &mut Relay, rng: &mut SplitMix64) -> RelayPlan {
-    relay.plan_relay(None, true, NodeSync::Synchronised, rng)
+    relay.plan_relay(None, true, SyncPosition::Synced, rng)
 }
 
 fn wide_relay(configured: &[ConnectorId], rng: &mut SplitMix64) -> Relay {
@@ -79,8 +79,7 @@ fn the_origin_pin_walks_to_its_alternate_and_then_holds_until_the_epoch() {
             &mut rng,
         );
         z.rebuild_stems(&mut rng);
-        let RelayPlan::OwnEdge(primary) =
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng)
+        let RelayPlan::OwnEdge(primary) = z.plan_relay(None, true, SyncPosition::Synced, &mut rng)
         else {
             panic!("three address-hiding sessions and no pin");
         };
@@ -93,7 +92,7 @@ fn the_origin_pin_walks_to_its_alternate_and_then_holds_until_the_epoch() {
         // A fourth hidden session opens after the pin.
         z.on_session_established(id(4), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
         assert_eq!(
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+            z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
             RelayPlan::OwnEdge(primary),
             "a live pin is not re-pointed when another hidden session connects"
         );
@@ -101,7 +100,7 @@ fn the_origin_pin_walks_to_its_alternate_and_then_holds_until_the_epoch() {
         // The slot's peer drops. The next origination rides the alternate.
         z.closes(&primary);
         let RelayPlan::OwnEdge(alternate) =
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng)
+            z.plan_relay(None, true, SyncPosition::Synced, &mut rng)
         else {
             panic!("the alternate was live and the origin held");
         };
@@ -115,7 +114,7 @@ fn the_origin_pin_walks_to_its_alternate_and_then_holds_until_the_epoch() {
             "the alternate occupies a slot: moved into slot 0 by the fill, or already in slot 1"
         );
         assert_eq!(
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+            z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
             RelayPlan::OwnEdge(alternate),
             "the alternate stays while it is live"
         );
@@ -125,7 +124,7 @@ fn the_origin_pin_walks_to_its_alternate_and_then_holds_until_the_epoch() {
         // neither serves the origin this epoch.
         z.closes(&alternate);
         assert_eq!(
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+            z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
             RelayPlan::NoOwnEdge,
             "an exhausted pin holds until the epoch ends"
         );
@@ -134,11 +133,11 @@ fn the_origin_pin_walks_to_its_alternate_and_then_holds_until_the_epoch() {
             "slot 0 refilled from the class for relayed traffic while the origin holds"
         );
         assert_eq!(
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+            z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
             RelayPlan::NoOwnEdge,
             "and keeps holding"
         );
-        let forwarded = z.plan_relay(Some(id(11)), false, NodeSync::Synchronised, &mut rng);
+        let forwarded = z.plan_relay(Some(id(11)), false, SyncPosition::Synced, &mut rng);
         assert!(
             matches!(forwarded, RelayPlan::Stem(_)) || z.is_fluffing(),
             "relayed traffic still routes"
@@ -146,7 +145,7 @@ fn the_origin_pin_walks_to_its_alternate_and_then_holds_until_the_epoch() {
 
         // The next epoch pins afresh over what is live.
         z.rebuild_stems(&mut rng);
-        let RelayPlan::OwnEdge(fresh) = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng)
+        let RelayPlan::OwnEdge(fresh) = z.plan_relay(None, true, SyncPosition::Synced, &mut rng)
         else {
             panic!("a new epoch with hidden sessions up pins again");
         };
@@ -183,8 +182,7 @@ fn an_alternate_that_dropped_first_leaves_the_origin_holding_at_the_primary_drop
             );
         }
         z.rebuild_stems(&mut rng);
-        let RelayPlan::OwnEdge(primary) =
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng)
+        let RelayPlan::OwnEdge(primary) = z.plan_relay(None, true, SyncPosition::Synced, &mut rng)
         else {
             panic!("no pin");
         };
@@ -193,12 +191,12 @@ fn an_alternate_that_dropped_first_leaves_the_origin_holding_at_the_primary_drop
 
         z.closes(&dropped);
         assert_eq!(
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+            z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
             RelayPlan::OwnEdge(primary),
             "the primary is live; nothing moves"
         );
         z.closes(&primary);
-        match z.plan_relay(None, true, NodeSync::Synchronised, &mut rng) {
+        match z.plan_relay(None, true, SyncPosition::Synced, &mut rng) {
             RelayPlan::NoOwnEdge => {
                 // `dropped` was the alternate: exhausted although `kept` is up.
                 assert!(z.peer(&kept).is_some());
@@ -257,7 +255,7 @@ fn an_all_hidden_node_whose_slot_zero_died_before_the_pin_rides_the_survivor() {
         );
         let before = z.stem_slots().to_vec();
         assert_eq!(
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+            z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
             RelayPlan::OwnEdge(survivor),
             "the origin pins on the address-hiding peer where it sits"
         );
@@ -267,7 +265,7 @@ fn an_all_hidden_node_whose_slot_zero_died_before_the_pin_rides_the_survivor() {
             "the route's merge moved nothing"
         );
         assert_eq!(
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+            z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
             RelayPlan::OwnEdge(survivor)
         );
     }
@@ -315,10 +313,10 @@ fn a_mixed_node_with_its_only_hidden_session_in_slot_one_still_plans_own_edge() 
             Some(other),
             "the only hidden session stays in slot 1"
         );
-        let plan = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng);
+        let plan = z.plan_relay(None, true, SyncPosition::Synced, &mut rng);
         assert_eq!(plan, RelayPlan::OwnEdge(other));
         assert_eq!(
-            z.plan_relay(Some(id(11)), false, NodeSync::Synchronised, &mut rng),
+            z.plan_relay(Some(id(11)), false, SyncPosition::Synced, &mut rng),
             if z.is_fluffing() {
                 RelayPlan::FluffEpoch
             } else {
@@ -350,7 +348,7 @@ fn a_boot_pin_over_one_hidden_session_holds_after_it_drops() {
     .unwrap();
     z.on_session_established(id(1), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
     assert_eq!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::OwnEdge(id(1))
     );
     z.closes(&id(1));
@@ -367,13 +365,13 @@ fn a_boot_pin_over_one_hidden_session_holds_after_it_drops() {
         "slot 0 refilled for relayed traffic"
     );
     assert_eq!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::NoOwnEdge,
         "a session opened after the pin never serves the origin this epoch"
     );
     z.rebuild_stems(&mut rng);
     assert!(matches!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::OwnEdge(_)
     ));
 }
@@ -399,12 +397,12 @@ fn an_origination_with_no_hidden_session_makes_no_pin() {
         &mut rng,
     );
     assert_eq!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::NoOwnEdge
     );
     z.on_session_established(id(1), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
     assert_eq!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::OwnEdge(id(1)),
         "no pin was made on the empty slot; the arrival fills it at the merge and serves"
     );
@@ -442,7 +440,7 @@ fn relayed_sources_reach_both_slots_under_a_hidden_connector() {
     let mut seen = std::collections::BTreeSet::new();
     for byte in 100..140 {
         let RelayPlan::Stem(dest) =
-            z.plan_relay(Some(id(byte)), false, NodeSync::Synchronised, &mut rng)
+            z.plan_relay(Some(id(byte)), false, SyncPosition::Synced, &mut rng)
         else {
             panic!("a stem epoch routes relayed traffic");
         };

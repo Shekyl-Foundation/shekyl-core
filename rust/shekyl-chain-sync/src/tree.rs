@@ -496,6 +496,12 @@ impl HeaderTree {
         self.nodes.get(&hash).map(|node| node.judged.connecting())
     }
 
+    /// The parent of `hash`, when `T` holds it. A lookup by key: it is not
+    /// an ancestor walk and loads no node.
+    pub(crate) fn parent(&self, hash: BlockHash) -> Option<BlockHash> {
+        self.nodes.get(&hash).map(|node| node.parent)
+    }
+
     /// The judged header, when `T` holds it. Bodies bind against this token.
     pub(crate) fn judged(&self, hash: BlockHash) -> Option<HeaderJudged> {
         self.nodes.get(&hash).map(|node| node.judged.clone())

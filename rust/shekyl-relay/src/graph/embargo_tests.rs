@@ -66,8 +66,8 @@ pub(super) fn originate(
     sent: &(TxId, TxBlob),
     rng: &mut SplitMix64,
 ) -> ConnectionId {
-    z.set_node_sync(NodeSync::Synchronised, 0);
-    let RelayPlan::Stem(successor) = z.plan_relay(None, true, NodeSync::Synchronised, rng) else {
+    z.set_node_sync(SyncPosition::Synced, 0);
+    let RelayPlan::Stem(successor) = z.plan_relay(None, true, SyncPosition::Synced, rng) else {
         panic!("the origin has a stem");
     };
     z.record_stem(std::slice::from_ref(sent), successor, None, 0, rng);
@@ -135,10 +135,9 @@ fn a_dropped_stem_gets_one_reaction_own_or_relayed() {
         let mut rng = SplitMix64::new(0xD0 + seed);
         let mut z = stem_zone(&[1, 2], &mut rng);
         sessions(&mut z, [8, 9], &mut rng);
-        z.set_node_sync(NodeSync::Synchronised, 0);
+        z.set_node_sync(SyncPosition::Synced, 0);
         let source = (!own).then_some(id(9));
-        let RelayPlan::Stem(successor) =
-            z.plan_relay(source, own, NodeSync::Synchronised, &mut rng)
+        let RelayPlan::Stem(successor) = z.plan_relay(source, own, SyncPosition::Synced, &mut rng)
         else {
             panic!("a stem epoch stems");
         };
@@ -226,10 +225,9 @@ fn no_embargo_fires_before_a_stem_could_return() {
         let mut rng = SplitMix64::new(0xF1 + seed);
         let mut z = stem_zone(&[1, 2], &mut rng);
         sessions(&mut z, [8, 9], &mut rng);
-        z.set_node_sync(NodeSync::Synchronised, 0);
+        z.set_node_sync(SyncPosition::Synced, 0);
         let source = (!own).then_some(id(9));
-        let RelayPlan::Stem(successor) =
-            z.plan_relay(source, own, NodeSync::Synchronised, &mut rng)
+        let RelayPlan::Stem(successor) = z.plan_relay(source, own, SyncPosition::Synced, &mut rng)
         else {
             panic!("a stem epoch stems");
         };
@@ -481,7 +479,7 @@ fn no_live_alternate_ends_the_stem_at_the_first_fire() {
     );
     let forwarded = tx(18);
     let RelayPlan::Stem(successor) =
-        relay.plan_relay(Some(id(9)), false, NodeSync::Synchronised, &mut rng)
+        relay.plan_relay(Some(id(9)), false, SyncPosition::Synced, &mut rng)
     else {
         panic!("a stem epoch stems");
     };
@@ -522,7 +520,7 @@ fn a_relay_position_re_stems_to_its_own_alternate() {
     );
     let sent = tx(9);
     let RelayPlan::Stem(successor) =
-        z.plan_relay(Some(id(9)), false, NodeSync::Synchronised, &mut rng)
+        z.plan_relay(Some(id(9)), false, SyncPosition::Synced, &mut rng)
     else {
         panic!("a stem epoch stems");
     };
@@ -689,7 +687,7 @@ fn an_unsynchronised_origin_is_held_and_sent_once_synchronised() {
     );
     assert!(z.holds_unsent(&sent.0));
 
-    z.set_node_sync(NodeSync::Synchronised, NEVER_SENT_RETRY_MS + 1);
+    z.set_node_sync(SyncPosition::Synced, NEVER_SENT_RETRY_MS + 1);
     let now = NEVER_SENT_RETRY_MS + 1;
     let sent_now = z.due_unsent(now, &mut rng);
     assert_eq!(
@@ -745,9 +743,9 @@ fn no_own_edge_holds_until_an_own_edge_appears() {
         &mut rng,
     );
     z.rebuild_stems(&mut rng);
-    z.set_node_sync(NodeSync::Synchronised, 0);
+    z.set_node_sync(SyncPosition::Synced, 0);
     assert_eq!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::NoOwnEdge,
         "fixture: no address-hiding session"
     );
@@ -810,7 +808,7 @@ fn the_wire_carries_only_the_transaction() {
     );
     let sent = tx(16);
     let RelayPlan::Stem(successor) =
-        z.plan_relay(Some(id(9)), false, NodeSync::Synchronised, &mut rng)
+        z.plan_relay(Some(id(9)), false, SyncPosition::Synced, &mut rng)
     else {
         panic!("a stem epoch stems");
     };
@@ -892,10 +890,9 @@ fn a_reshape_that_was_not_sent_waits_once_and_its_next_fire_broadcasts() {
         let mut rng = SplitMix64::new(0xEA);
         let mut z = stem_zone(&[1, 2], &mut rng);
         sessions(&mut z, [8, 9], &mut rng);
-        z.set_node_sync(NodeSync::Synchronised, 0);
+        z.set_node_sync(SyncPosition::Synced, 0);
         let source = (!own).then_some(id(9));
-        let RelayPlan::Stem(successor) =
-            z.plan_relay(source, own, NodeSync::Synchronised, &mut rng)
+        let RelayPlan::Stem(successor) = z.plan_relay(source, own, SyncPosition::Synced, &mut rng)
         else {
             panic!("a stem epoch stems");
         };
@@ -953,7 +950,7 @@ fn a_reshape_that_was_not_sent_waits_once_and_its_next_fire_broadcasts() {
 fn a_first_send_that_was_not_sent_leaves_the_grid_and_waits_under_an_embargo() {
     let mut rng = SplitMix64::new(0xEC);
     let mut z = stem_zone(&[1, 2], &mut rng);
-    z.set_node_sync(NodeSync::Synchronised, 0);
+    z.set_node_sync(SyncPosition::Synced, 0);
     let sent = tx(43);
     z.hold_origin(std::slice::from_ref(&sent), 0);
 
@@ -986,7 +983,7 @@ fn the_unsent_hold_is_for_await_sync_and_no_own_edge_and_never_for_a_busy_lane()
     let mut rng = SplitMix64::new(0xF0);
     let mut z = lane_zone(&[1, 2], &mut rng);
     assert_eq!(
-        z.plan_relay(None, true, NodeSync::Unsynchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Behind, &mut rng),
         RelayPlan::AwaitSync
     );
     let own = tx(50);
@@ -1011,13 +1008,13 @@ fn the_unsent_hold_is_for_await_sync_and_no_own_edge_and_never_for_a_busy_lane()
         &mut rng,
     );
     assert_eq!(
-        hidden.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        hidden.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::NoOwnEdge
     );
 
     // A busy lane: this node's own stem, planned, and not sent.
-    z.set_node_sync(NodeSync::Synchronised, 0);
-    let RelayPlan::Stem(successor) = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng)
+    z.set_node_sync(SyncPosition::Synced, 0);
+    let RelayPlan::Stem(successor) = z.plan_relay(None, true, SyncPosition::Synced, &mut rng)
     else {
         panic!("a stem epoch stems");
     };

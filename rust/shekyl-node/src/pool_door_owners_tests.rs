@@ -43,7 +43,7 @@ use shekyl_relay::owner::{
     start, ComplementAnswer, Intake, PoolDoor, RefillKey, RelayConfig, RelayHandle, RelayParts,
     SessionDoor, ShownAnswer, Started,
 };
-use shekyl_relay::{ConnectorId, NodeSync, TxId};
+use shekyl_relay::{ConnectorId, SyncPosition, TxId};
 use shekyl_rpc_types::wire::tx::{Rejection, Verdict};
 use shekyl_timing_engine::{EngineService, ManualClock, OwnerClass, Tick};
 use shekyl_transport_layer::Sockets;
@@ -230,7 +230,7 @@ struct Composed {
     relay: RelayHandle,
     timing: EngineService<ManualClock>,
     submit: SubmitEngine,
-    node_sync: watch::Sender<NodeSync>,
+    node_sync: watch::Sender<SyncPosition>,
     loopback: Arc<Loopback>,
     owner: OwnerThread,
     relay_gate: Arc<Gate>,
@@ -281,7 +281,7 @@ impl Composed {
         let (loopback, _dialed) = Loopback::new(sockets.clone(), InboundCeiling::Bounded(8));
         let timing = EngineService::start(clock.clone());
         let relay_gate = Arc::new(Gate::default());
-        let (node_sync, node_sync_rx) = watch::channel(NodeSync::Unsynchronised);
+        let (node_sync, node_sync_rx) = watch::channel(SyncPosition::Behind);
         let Started { port, handle } = start(RelayParts {
             config: RelayConfig::inherited(vec![ConnectorId::Clearnet], false),
             pool: Arc::new(HeldRelay {
@@ -390,7 +390,7 @@ impl Composed {
     /// refill and reads what the pool shows.
     fn synchronised(&self) {
         self.node_sync
-            .send(NodeSync::Synchronised)
+            .send(SyncPosition::Synced)
             .expect("the relay listens");
     }
 

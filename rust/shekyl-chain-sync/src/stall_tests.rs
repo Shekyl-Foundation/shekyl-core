@@ -65,16 +65,13 @@ fn the_last_supplier_closing_stalls_and_a_covering_claim_clears_it() {
     });
 }
 
-/// A body with the entry is movement toward `H*`: the node is `Behind`
-/// and not stalled while the entry's reply is awaited.
+/// A body with the entry is movement toward `H*`: the node is `Arriving`
+/// (the block is its tip's next) and not stalled while the entry's reply
+/// is awaited.
 #[test]
 fn an_arrival_with_the_entry_is_not_a_stall() {
     crate::scenarios::with_offer(|sync, _view, _tag, _hash, _raw| {
-        assert!(
-            matches!(sync.state(), SyncState::Behind { .. }),
-            "{:?}",
-            sync.state()
-        );
+        assert_eq!(sync.state(), SyncState::Arriving);
         assert!(!sync.stalled(), "an awaited arrival was read as a stall");
     });
 }
