@@ -548,7 +548,10 @@ fn a_release_starts_only_on_a_claim_reading_of_its_own_epoch() {
 fn a_released_persona_starts_no_drain() {
     let mut lifecycle = loaded(true);
     let mut tick = release_tick(40_000);
-    tick.released = BTreeSet::from([persona(3)]);
+    tick.scan = scanned_through(40_000 - 1)
+        .own_coin(7, SLOT, 1)
+        .released(persona(3))
+        .evidence();
     tick.release_ready.clear();
     let effects = read_no_claim(&mut lifecycle, tick.clone(), epoch_after(40_000));
     assert_eq!(lifecycle.state.personas[&SLOT].stage, Stage::Exited);
@@ -877,32 +880,27 @@ pub(super) fn answer_save(lifecycle: &mut Lifecycle, effects: &[Effect], ok: boo
     })
 }
 
-/// A tick at `tip` in which the plan's funding output 11 is held, found
-/// through height 120, and the plan's time is `time`.
-pub(super) fn plan_tick(tip: u64, time: Option<PlanTime>) -> Tick {
+/// The plan's funding output: 11, paid by the plan's funding transaction
+/// in block 120 and spendable from 138. Its due is [`DUE`]: the reference
+/// anchor age (6) after 138, plus one, plus the plan's draw (5), with no
+/// reorg depth.
+pub(super) const FUNDING: u64 = 11;
+
+/// The plan's due count, from [`FUNDING`]'s heights.
+pub(super) const DUE: u64 = 150;
+
+/// A tick at `tip` in which the scan holds the plan's funding output,
+/// [`FUNDING`]; the persona judges its due from it.
+pub(super) fn plan_tick(tip: u64) -> Tick {
     Tick {
         tip: ChainCount::from_raw(tip),
-        scan: scanned_through(tip - 1).coin(11, SLOT, 1_000).evidence(),
-        funding_found: BTreeMap::from([(
-            SLOT,
-            FundingFound {
-                gindexes: vec![GlobalOutputIndex::from_raw(11)],
-                funded_through: BlockHeight::from_raw(120),
-            },
-        )]),
-        plan_times: time.into_iter().map(|t| (SLOT, t)).collect(),
+        scan: scanned_through(tip - 1)
+            .paid(FUNDING, SLOT, TxHash::from_bytes([0x57; 32]), 120, 138)
+            .evidence(),
         onion_up: BTreeSet::from([SLOT]),
         ..Tick::default()
     }
 }
-
-pub(super) const DUE: PlanTime = PlanTime {
-    due_at: ChainCount::from_raw(150),
-    due: true,
-    gap_reached: true,
-    waited_out: false,
-    aged: false,
-};
 
 /// The post round a tick started.
 pub(super) fn post_round(effects: &[Effect]) -> Option<RoundId> {
@@ -925,7 +923,7 @@ pub(super) fn planned() -> Lifecycle {
         seq,
         outcome: SaveOutcome::Confirmed,
     });
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(140, None))));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(140))));
     answer_save(&mut lifecycle, &effects, true);
     assert!(matches!(
         lifecycle.state.personas[&SLOT].stage,
@@ -936,7 +934,7 @@ pub(super) fn planned() -> Lifecycle {
 
 pub(super) fn proving_post() -> (Lifecycle, RoundId) {
     let mut lifecycle = planned();
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150, Some(DUE)))));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150))));
     assert!(
         effects.contains(&Effect::BeginServing { slot: SLOT }),
         "serving begins at the due"
@@ -975,7 +973,7 @@ fn a_due_plan_is_proved_saved_and_then_sent() {
         lifecycle.state.personas[&SLOT].stage,
         Stage::Unsent(_)
     ));
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(151, None))));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(151))));
     assert_eq!(acts(&effects), 0, "the send is the mark's commit");
     let effects = answer_save(&mut lifecycle, &effects, true);
     assert_eq!(acts(&effects), 1);
@@ -1000,7 +998,7 @@ fn a_post_leaves_only_once_its_onion_is_up() {
     answer_save(&mut lifecycle, &effects, true);
     let dark = |tip| Tick {
         onion_up: BTreeSet::new(),
-        ..plan_tick(tip, None)
+        ..plan_tick(tip)
     };
     for tip in 151..154 {
         let effects = lifecycle.handle(WorldEvent::Tick(Box::new(dark(tip))));
@@ -1013,7 +1011,7 @@ fn a_post_leaves_only_once_its_onion_is_up() {
             Stage::Unsent(_)
         ));
     }
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(154, None))));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(154))));
     let effects = answer_save(&mut lifecycle, &effects, true);
     assert_eq!(acts(&effects), 1, "the post is sent once the onion is up");
     lifecycle.handle(WorldEvent::Answered {
@@ -1026,7 +1024,7 @@ fn a_post_leaves_only_once_its_onion_is_up() {
         !effects.iter().any(|e| matches!(e, Effect::Save { .. })),
         "a resend waits for the onion: {effects:?}"
     );
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(156, None))));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(156))));
     let effects = answer_save(&mut lifecycle, &effects, true);
     assert_eq!(acts(&effects), 1, "the resend leaves once the onion is up");
 }
@@ -1037,7 +1035,7 @@ fn a_post_leaves_only_once_its_onion_is_up() {
 #[test]
 fn a_signed_post_is_kept_only_at_its_tip_and_on_its_funding() {
     let (mut moved, round) = proving_post();
-    moved.handle(WorldEvent::Tick(Box::new(plan_tick(151, None))));
+    moved.handle(WorldEvent::Tick(Box::new(plan_tick(151))));
     let effects = moved.handle(WorldEvent::Proved {
         round,
         result: signed(11),

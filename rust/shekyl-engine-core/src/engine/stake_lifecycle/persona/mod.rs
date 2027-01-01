@@ -11,6 +11,7 @@ use shekyl_engine_state::pending_post_block::{
 };
 use shekyl_types::{BlockHeight, ChainCount, PSlot};
 
+use super::super::bond_plan::{is_due, past_max_wait, plan_due};
 use super::deliver::PersonaEvent;
 use super::effect::{Answer, Done, Effect, LedgerAsk, Refusal, RoundKind};
 use super::event::{AskId, FundingFateSeen, FundingSent, NodeAnswer, ProofResult};

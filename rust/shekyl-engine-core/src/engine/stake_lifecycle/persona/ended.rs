@@ -37,7 +37,7 @@ pub(super) fn bonded(
         PersonaEvent::Released
         | PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
-        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingFound { .. }
         | PersonaEvent::FundingSettled { .. }
         | PersonaEvent::FundingRebound { .. }
         | PersonaEvent::Due { .. }
@@ -75,7 +75,7 @@ pub(super) fn stopped(
         | PersonaEvent::SpentElsewhere { .. } => Step::none(),
         PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
-        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingFound { .. }
         | PersonaEvent::FundingSettled { .. }
         | PersonaEvent::FundingRebound { .. }
         | PersonaEvent::Due { .. }
@@ -111,7 +111,7 @@ pub(super) fn exited(
         | PersonaEvent::SpentElsewhere { .. } => Step::none(),
         PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
-        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingFound { .. }
         | PersonaEvent::FundingSettled { .. }
         | PersonaEvent::FundingRebound { .. }
         | PersonaEvent::Due { .. }
@@ -134,12 +134,15 @@ pub(super) fn ended_plan(
 ) -> Step {
     match event {
         PersonaEvent::Unstake { ask, .. } => refuse(ask, Refusal::ExitInProgress),
-        PersonaEvent::FundingFound(found) => {
+        PersonaEvent::FundingFound {
+            gindexes,
+            funded_through,
+        } => {
             if ended.awaiting_funding.is_none() {
                 return Step::none();
             }
-            ended.funding_gindexes = found.gindexes;
-            ended.funded_through = ended.funded_through.max(found.funded_through);
+            ended.funding_gindexes = gindexes;
+            ended.funded_through = ended.funded_through.max(funded_through);
             ended.awaiting_funding = None;
             set_stage(state, slot, Stage::Ended(ended));
             Change::new(slot, persona).save()
@@ -210,7 +213,7 @@ pub(super) fn slashed(
         | PersonaEvent::SpentElsewhere { .. } => Step::none(),
         PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
-        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingFound { .. }
         | PersonaEvent::FundingSettled { .. }
         | PersonaEvent::FundingRebound { .. }
         | PersonaEvent::Due { .. }
@@ -253,7 +256,7 @@ pub(super) fn drained_persona(
         | PersonaEvent::SpentElsewhere { .. } => Step::none(),
         PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
-        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingFound { .. }
         | PersonaEvent::FundingSettled { .. }
         | PersonaEvent::FundingRebound { .. }
         | PersonaEvent::Due { .. }

@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 use shekyl_engine_file::{Durability, Unconfirmed};
 use shekyl_engine_state::pending_post_block::PendingPostBlock;
-use shekyl_types::{BlockHeight, ChainCount, PCanonicalId, PSlot};
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 
 use super::super::state::Stage;
@@ -248,6 +248,10 @@ impl LoadSources for Sources {
 
     async fn snapshot(&self) -> Result<Tick, SpawnError> {
         Ok(Tick::default())
+    }
+
+    fn reorg_depth(&self) -> BlockCount {
+        BlockCount::from_raw(17)
     }
 }
 

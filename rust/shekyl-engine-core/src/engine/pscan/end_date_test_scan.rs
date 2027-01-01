@@ -8,6 +8,8 @@
 //! other way, so every test judges what a saved scan would show.
 
 use shekyl_engine_state::pscan_cursor::{ArchivalFold, PScanCursor};
+use std::collections::BTreeMap;
+
 use shekyl_engine_state::pscan_state::{
     BondPostRecord, MintLineageOutput, PFundingOutputRecord, PScanState,
 };
@@ -22,6 +24,7 @@ pub(crate) struct SavedScan {
     through: Option<BlockHeight>,
     coins: Vec<PFundingOutputRecord>,
     matches: Vec<BondPostRecord>,
+    releases: BTreeMap<PCanonicalId, SettlementEpoch>,
 }
 
 /// A saved scan that has verified every block up to `through`, inclusive.
@@ -30,6 +33,7 @@ pub(crate) fn scanned_through(through: u64) -> SavedScan {
         through: Some(BlockHeight::from_raw(through)),
         coins: Vec::new(),
         matches: Vec::new(),
+        releases: BTreeMap::new(),
     }
 }
 
@@ -39,6 +43,7 @@ pub(crate) fn scanned_nothing() -> SavedScan {
         through: None,
         coins: Vec::new(),
         matches: Vec::new(),
+        releases: BTreeMap::new(),
     }
 }
 
@@ -60,6 +65,25 @@ impl SavedScan {
         gindexes
             .iter()
             .fold(self, |scan, gindex| scan.own_coin(*gindex, slot, 1))
+    }
+
+    /// An unspent output `tx` paid the persona at `slot` in block
+    /// `height`, spendable from `spendable`: a plan's funding, with the
+    /// heights its due is judged from.
+    pub(crate) fn paid(
+        mut self,
+        gindex: u64,
+        slot: PSlot,
+        tx: TxHash,
+        height: u64,
+        spendable: u64,
+    ) -> Self {
+        self = self.output(gindex, slot, 1_000, MintLineageOutput::ExternalTransfer);
+        let coin = self.coins.last_mut().expect("just pushed");
+        coin.tx_hash = tx;
+        coin.height = BlockHeight::from_raw(height);
+        coin.spendable_height = BlockHeight::from_raw(spendable);
+        self
     }
 
     fn output(mut self, gindex: u64, slot: PSlot, amount: u64, lineage: MintLineageOutput) -> Self {
@@ -99,6 +123,12 @@ impl SavedScan {
         self
     }
 
+    /// A `Release` of `persona` the scan matched.
+    pub(crate) fn released(mut self, persona: PCanonicalId) -> Self {
+        self.releases.insert(persona, SettlementEpoch::from_raw(1));
+        self
+    }
+
     /// The saved state: its frontier is exclusive, one past `through`.
     pub(crate) fn state(&self) -> PScanState {
         let next = self.through.map_or(BlockHeight::from_raw(0), |through| {
@@ -107,7 +137,7 @@ impl SavedScan {
         PScanState::new(
             PScanCursor::at(next, [0; 32], ArchivalFold::genesis()),
             Default::default(),
-            Default::default(),
+            self.releases.clone(),
             self.matches.clone(),
             self.coins.clone(),
             Vec::new(),

@@ -10,7 +10,10 @@
 
 use std::collections::BTreeSet;
 
-use shekyl_types::{GlobalOutputIndex, PSlot};
+use shekyl_engine_state::PendingBondPost;
+use shekyl_types::{ChainCount, GlobalOutputIndex, PSlot};
+
+use super::super::bond_plan::{canonical_reference, is_due};
 
 use super::effect::Refusal;
 use super::state::{Kind, Record, Stage, State};
@@ -134,4 +137,12 @@ pub(super) fn serving_ok(state: &State, slot: PSlot) -> bool {
         None => true,
         Some(active) => active == slot,
     }
+}
+
+/// **Aged.** A post never sent has aged once it is due at `tip` and its
+/// reference is no longer the canonical one for `tip` (BD-Q3 Rule 1): it is
+/// signed again before it is offered.
+pub(super) fn aged(post: &PendingBondPost, tip: ChainCount) -> bool {
+    is_due(post.due, tip)
+        && canonical_reference(tip).is_some_and(|reference| reference != post.reference_height)
 }

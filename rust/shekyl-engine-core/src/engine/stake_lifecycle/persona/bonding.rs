@@ -44,9 +44,12 @@ pub(super) fn unresolved(
         PersonaEvent::Fates => Step::effects(vec![Effect::AskFates {
             sends: vec![(slot, plan.funding_tx)],
         }]),
-        PersonaEvent::FundingFound(found) => {
-            plan.funding_gindexes = found.gindexes;
-            plan.funded_through = found.funded_through;
+        PersonaEvent::FundingFound {
+            gindexes,
+            funded_through,
+        } => {
+            plan.funding_gindexes = gindexes;
+            plan.funded_through = funded_through;
             set_stage(state, slot, Stage::Planned(plan));
             Change::new(slot, persona).save()
         }
@@ -168,9 +171,17 @@ pub(super) fn planned(
             *at,
             None,
         ),
-        PersonaEvent::Due { time, tip } => {
+        PersonaEvent::Due { tip, funding } => {
+            // The plan's time, judged here from the live plan and the tip
+            // (Rick, 2027-01-01): its due over its reserved funding; a plan
+            // whose funding the scan does not hold has none (`C5` ends it).
+            let Some(due_at) = plan_due(&plan, funding, state.wallet.reorg_depth) else {
+                return Step::none();
+            };
             let at = tip.tip().unwrap_or(BlockHeight::from_raw(0));
-            if time.waited_out {
+            let waited_out =
+                plan.wait.is_some_and(PlanWait::is_limited) && past_max_wait(due_at, *tip);
+            if waited_out {
                 return end_plan(
                     state,
                     slot,
@@ -181,7 +192,7 @@ pub(super) fn planned(
                     None,
                 );
             }
-            if !time.due {
+            if !is_due(due_at, *tip) {
                 return Step::none();
             }
             let other_serves = state.wallet.active.is_some_and(|active| active != slot);
@@ -196,7 +207,9 @@ pub(super) fn planned(
                 set_stage(state, slot, Stage::Planned(plan));
                 return Change::new(slot, persona).save();
             }
-            if !time.gap_reached {
+            // A gap that waits for another persona's stop is not reached;
+            // a gap with its end is folded into the due.
+            if plan.entry_gap == Some(EntryGap::AwaitingDrop) {
                 return Step::none();
             }
             let round = state.next.round();
@@ -208,7 +221,7 @@ pub(super) fn planned(
                     plan: plan.clone(),
                     round,
                     started_at: *tip,
-                    due_at: time.due_at,
+                    due_at,
                 },
             );
             Step::effects(vec![
@@ -236,7 +249,7 @@ pub(super) fn planned(
         | PersonaEvent::FinalZero { .. }
         | PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
-        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingFound { .. }
         | PersonaEvent::FundingSettled { .. }
         | PersonaEvent::FundingRebound { .. }
         | PersonaEvent::Aged { .. }
@@ -388,7 +401,7 @@ pub(super) fn proving(
         | PersonaEvent::FinalZero { .. }
         | PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
-        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingFound { .. }
         | PersonaEvent::FundingSettled { .. }
         | PersonaEvent::FundingRebound { .. }
         | PersonaEvent::Due { .. }
@@ -471,7 +484,7 @@ pub(super) fn unsent(
         | PersonaEvent::NoCoins
         | PersonaEvent::Released
         | PersonaEvent::FinalZero { .. }
-        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingFound { .. }
         | PersonaEvent::FundingSettled { .. }
         | PersonaEvent::FundingRebound { .. }
         | PersonaEvent::Due { .. }
@@ -583,7 +596,7 @@ pub(super) fn resigning(
         | PersonaEvent::FinalZero { .. }
         | PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
-        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingFound { .. }
         | PersonaEvent::FundingSettled { .. }
         | PersonaEvent::FundingRebound { .. }
         | PersonaEvent::Due { .. }
@@ -693,7 +706,7 @@ pub(super) fn sent_post(
         | PersonaEvent::NoCoins
         | PersonaEvent::Released
         | PersonaEvent::FinalZero { .. }
-        | PersonaEvent::FundingFound(_)
+        | PersonaEvent::FundingFound { .. }
         | PersonaEvent::FundingSettled { .. }
         | PersonaEvent::FundingRebound { .. }
         | PersonaEvent::Due { .. }

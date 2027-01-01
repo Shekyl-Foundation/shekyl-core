@@ -11,10 +11,15 @@
 //! receives no `due`, and evidence for a record a delivery removed is not
 //! made. The stages wait behind a save like any delivery.
 
+use std::collections::BTreeMap;
+
 use shekyl_engine_state::pending_post_block::{
     EntryGap, Judge, Judged, PendingBondPost, RecordKind, Verdict,
 };
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_engine_state::PendingBondPlan;
+use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
+
+use super::super::bond_plan::FundingPlace;
 
 use super::deliver::{Delivery, OpenEvent, PersonaEvent, RecordEvent, WalletEvent};
 use super::event::{Tick, WorldEvent};
@@ -397,8 +402,8 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
         TickStage::FundingFound => personas
             .filter_map(|(slot, p)| {
                 let awaiting = match &p.stage {
-                    Stage::Unresolved { .. } => true,
-                    Stage::Ended(ended) => ended.awaiting_funding.is_some(),
+                    Stage::Unresolved { plan, .. } => Some(plan.funding_tx),
+                    Stage::Ended(ended) => ended.awaiting_funding,
                     Stage::Planned(_)
                     | Stage::Proving { .. }
                     | Stage::Unsent(_)
@@ -408,11 +413,9 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                     | Stage::Stopped
                     | Stage::Exited
                     | Stage::Slashed(_)
-                    | Stage::Drained(_) => false,
-                };
-                let found = tick.funding_found.get(slot)?;
-                awaiting
-                    .then(|| Delivery::Persona(*slot, PersonaEvent::FundingFound(found.clone())))
+                    | Stage::Drained(_) => None,
+                }?;
+                funding_found(tick, *slot, awaiting)
             })
             .collect(),
         TickStage::SpentElsewhere => personas
@@ -442,7 +445,7 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
             .collect(),
         TickStage::Plans => plans(state, tick),
         TickStage::Retired => personas
-            .filter(|(_, p)| tick.retired.contains(&p.id))
+            .filter(|(_, p)| tick.scan.retired().contains(&p.id))
             .filter(|(slot, p)| retirable(state, tick, **slot, &p.stage))
             .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::Retired))
             .collect(),
@@ -482,7 +485,7 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                 if !matches!(p.stage, Stage::Stopped) {
                     continue;
                 }
-                if tick.released.contains(&p.id) {
+                if tick.scan.released().contains(&p.id) {
                     out.push(Delivery::Persona(*slot, PersonaEvent::Released));
                     continue;
                 }
@@ -644,6 +647,38 @@ fn retirable(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> bool {
             .is_some_and(|p| matches!(p.park, Some(PersonaPark::Retire)))
 }
 
+/// `C4`: the outputs `funding_tx` paid `slot`, among the scan's live coins,
+/// and the highest block they are in; `None` until the scan holds one.
+fn funding_found(tick: &Tick, slot: PSlot, funding_tx: TxHash) -> Option<Delivery> {
+    let paid: Vec<(GlobalOutputIndex, BlockHeight)> = tick
+        .scan
+        .coins()
+        .filter(|(_, coin)| coin.slot == slot && coin.tx_hash == funding_tx)
+        .map(|(gindex, coin)| (gindex, coin.height))
+        .collect();
+    let funded_through = paid.iter().map(|(_, height)| *height).max()?;
+    Some(Delivery::Persona(
+        slot,
+        PersonaEvent::FundingFound {
+            gindexes: paid.into_iter().map(|(gindex, _)| gindex).collect(),
+            funded_through,
+        },
+    ))
+}
+
+/// Where the scan holds each output `plan` reserves: the observations its
+/// due is judged from. An output the scan does not hold is absent, and the
+/// plan has no due (`C5` ends it).
+fn reserved_places(
+    tick: &Tick,
+    plan: &PendingBondPlan,
+) -> BTreeMap<GlobalOutputIndex, FundingPlace> {
+    plan.funding_gindexes
+        .iter()
+        .filter_map(|gindex| Some((*gindex, tick.scan.coin(gindex)?.place())))
+        .collect()
+}
+
 /// After `C5`: each plan's `due`, each aged post's `aged`, the tick's one
 /// `select` among the posts, each live record's re-offer, and `fates` for
 /// every `P1` persona and every `P12` one awaiting its funding.
@@ -652,7 +687,6 @@ fn plans(state: &State, tick: &Tick) -> Vec<Delivery> {
     let mut out = Vec::new();
     let mut candidates: Vec<(BlockHeight, shekyl_types::PCanonicalId, PSlot)> = Vec::new();
     for (slot, p) in state.personas.iter().filter(|(_, p)| p.park.is_none()) {
-        let time = tick.plan_times.get(slot).copied();
         match &p.stage {
             Stage::Unresolved { .. } => out.push(Delivery::Persona(*slot, PersonaEvent::Fates)),
             // An ended plan whose funding was never found asks its fate
@@ -660,13 +694,15 @@ fn plans(state: &State, tick: &Tick) -> Vec<Delivery> {
             Stage::Ended(ended) if ended.awaiting_funding.is_some() => {
                 out.push(Delivery::Persona(*slot, PersonaEvent::Fates));
             }
-            Stage::Planned(_) => {
-                if let Some(time) = time {
-                    out.push(Delivery::Persona(*slot, PersonaEvent::Due { time, tip }));
-                }
-            }
+            Stage::Planned(plan) => out.push(Delivery::Persona(
+                *slot,
+                PersonaEvent::Due {
+                    tip,
+                    funding: reserved_places(tick, plan),
+                },
+            )),
             Stage::Unsent(post) => {
-                if time.is_some_and(|t| t.aged) {
+                if rules::aged(post, tip) {
                     out.push(Delivery::Persona(*slot, PersonaEvent::Aged { tip }));
                 } else {
                     candidates.push((post.reference_height, p.id, *slot));

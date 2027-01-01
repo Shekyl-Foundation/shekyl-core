@@ -33,7 +33,7 @@ use shekyl_engine_state::pending_post_block::{
 };
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::SendEndRule;
-use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use shekyl_units::AtomicUnits;
 
 /// The consensus reference age limit, `FCMP_REFERENCE_BLOCK_MAX_AGE`, as the
@@ -83,11 +83,33 @@ pub(crate) struct Coin {
     /// persona transaction spends it (`MARKET_STAKE_ENTRY.md` SL-D13,
     /// condition 3).
     pub(crate) own: bool,
+    /// The transaction that paid it: a plan takes up only the outputs its
+    /// own funding send paid.
+    pub(crate) tx_hash: TxHash,
+    /// The block it is in.
+    pub(crate) height: BlockHeight,
+    /// The first height it can be spent at.
+    pub(crate) spendable_height: BlockHeight,
+}
+
+impl Coin {
+    /// Where the output is, as a plan's due reads it.
+    pub(crate) fn place(&self) -> super::super::bond_plan::FundingPlace {
+        super::super::bond_plan::FundingPlace {
+            p_slot: self.slot,
+            tx_hash: self.tx_hash,
+            height: self.height,
+            spendable_height: self.spendable_height,
+        }
+    }
 }
 
 /// What the saved staking scan shows, as one value: how far it has
-/// verified, every persona's unspent funding output with its slot and
-/// amount, and the personas whose JoinMarket post it has confirmed.
+/// verified, every persona's unspent funding output with its slot, amount,
+/// paying transaction and heights, the personas whose JoinMarket post it has
+/// confirmed, the personas whose release it matched, and the personas it
+/// retired. It is the owner's tick's scan evidence: observations, never a
+/// lifecycle judgment (Rick, 2027-01-01).
 ///
 /// Built only by [`Self::from_saved`]. The owner's tick carries it; the
 /// release, the held query and alarm, and the read judge from it.
@@ -103,6 +125,10 @@ pub(crate) struct StakeScan {
     coins: BTreeMap<GlobalOutputIndex, Coin>,
     /// Personas whose JoinMarket post the scan matched.
     confirmed: BTreeSet<PCanonicalId>,
+    /// Personas whose `Release` the scan matched (`P10` to `P11`).
+    released: BTreeSet<PCanonicalId>,
+    /// Personas the scan retired.
+    retired: BTreeSet<PCanonicalId>,
 }
 
 impl std::fmt::Debug for StakeScan {
@@ -111,6 +137,8 @@ impl std::fmt::Debug for StakeScan {
             .field("frontier", &self.frontier)
             .field("coins", &self.coins.len())
             .field("confirmed", &self.confirmed.len())
+            .field("released", &self.released.len())
+            .field("retired", &self.retired.len())
             .finish()
     }
 }
@@ -139,6 +167,9 @@ impl StakeScan {
                         slot: output.p_slot,
                         amount: output.amount,
                         own: output.lineage.is_personas_own(),
+                        tx_hash: output.tx_hash,
+                        height: output.height,
+                        spendable_height: output.spendable_height,
                     },
                 )
             })
@@ -153,6 +184,12 @@ impl StakeScan {
             frontier: Some(frontier),
             coins,
             confirmed,
+            released: saved.pending_releases().keys().copied().collect(),
+            retired: saved
+                .retired_records()
+                .iter()
+                .map(|record| record.p_canonical_id)
+                .collect(),
         }
     }
 
@@ -202,6 +239,22 @@ impl StakeScan {
     /// Personas whose JoinMarket post the scan matched.
     pub(crate) fn confirmed(&self) -> &BTreeSet<PCanonicalId> {
         &self.confirmed
+    }
+
+    /// Personas whose `Release` the scan matched.
+    pub(crate) fn released(&self) -> &BTreeSet<PCanonicalId> {
+        &self.released
+    }
+
+    /// Personas the scan retired.
+    pub(crate) fn retired(&self) -> &BTreeSet<PCanonicalId> {
+        &self.retired
+    }
+
+    /// Every unspent output with the place a plan's due reads: its slot,
+    /// paying transaction and heights.
+    pub(crate) fn coins(&self) -> impl Iterator<Item = (GlobalOutputIndex, Coin)> + '_ {
+        self.coins.iter().map(|(gindex, coin)| (*gindex, *coin))
     }
 }
 

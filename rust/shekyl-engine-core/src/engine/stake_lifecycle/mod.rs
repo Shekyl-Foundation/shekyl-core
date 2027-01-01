@@ -50,6 +50,8 @@ mod funding_tests;
 mod save_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timing_tests;
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -63,9 +65,9 @@ use self::state::{SaveSlot, State};
 
 pub(crate) use self::effect::{Answer, Done, Effect, GatherShows, LedgerAsk, Refusal, RoundKind};
 pub(crate) use self::event::{
-    AskId, FundingBuild, FundingFateSeen, FundingFound, FundingId, FundingSent, FundingWait,
-    GatherResult, NodeAnswer, OpeningId, PlanTime, ProofResult, ReferenceBlock, RoundId,
-    SaveOutcome, SaveSeq, Tick, WorldEvent,
+    AskId, FundingBuild, FundingFateSeen, FundingId, FundingSent, FundingWait, GatherResult,
+    NodeAnswer, OpeningId, ProofResult, ReferenceBlock, RoundId, SaveOutcome, SaveSeq, Tick,
+    WorldEvent,
 };
 pub(crate) use self::host::{
     spawn, write, Host, LoadSources, Reply, SaveCause, SaveReport, SpawnError,

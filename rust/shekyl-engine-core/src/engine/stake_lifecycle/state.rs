@@ -18,7 +18,7 @@ use shekyl_engine_state::pending_post_block::{
     StakingOutcome, TerminalCause,
 };
 use shekyl_engine_state::UnfundedStake;
-use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 
 use super::event::{AskId, FundingId, OpeningId, RoundId, SaveSeq};
@@ -282,6 +282,10 @@ pub(super) struct Wallet {
     pub(super) synced: Option<BlockHeight>,
     /// The daemon-claimed tip from the last tick, the spawn's snapshot first.
     pub(super) tip: ChainCount,
+    /// The session's reorg depth (`max(17, depth)`), fixed at load: a plan's
+    /// due waits for its funding's block to be this deep in the scan
+    /// (`bond_plan::plan_due`).
+    pub(super) reorg_depth: BlockCount,
     /// What the ledger held at the load for a persona the file still held a
     /// post for: its stop, or its release. The post's confirmation (`C1`)
     /// lands there, not at `P8`, so a persona the ledger stopped never

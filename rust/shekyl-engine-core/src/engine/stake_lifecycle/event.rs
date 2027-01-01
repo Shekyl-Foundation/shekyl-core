@@ -241,26 +241,18 @@ pub(crate) struct Tick {
     /// The daemon-claimed tip.
     pub(crate) tip: ChainCount,
     /// The saved scan's evidence (`StakeScan::from_saved`): its frontier,
-    /// every persona's unspent coin, and the stakes it confirmed. The
-    /// end-date judge reads it for `C1`, `C2`, and `C3`; `C5`, `C7`, and
-    /// `C10` read its coins and frontier.
+    /// every persona's unspent coin, the stakes it confirmed, the releases
+    /// it matched (`C9`, `C10`: `P10` to `P11`) and the personas it retired
+    /// (`C6`). The end-date judge reads it for `C1`, `C2`, and `C3`; `C5`,
+    /// `C7`, and `C10` read its coins and frontier.
     pub(crate) scan: StakeScan,
     /// The wallet ledger's verified height, inclusive; `None` before its
     /// first block. It judges nothing: the read reports an open record past
     /// this height's end date as `confirming`. The daemon's claimed tip is
     /// not used for that.
     pub(crate) ledger: Option<BlockHeight>,
-    /// `C4`: a plan's funding output found, by slot.
-    pub(crate) funding_found: BTreeMap<PSlot, FundingFound>,
-    /// `C6`: personas the scan retired.
-    pub(crate) retired: BTreeSet<PCanonicalId>,
-    /// `C9`, `C10`: personas with a pending release the scan matched
-    /// (`P10` to `P11`).
-    pub(crate) released: BTreeSet<PCanonicalId>,
     /// `C11`: personas whose bonded total read zero, final.
     pub(crate) final_zero: BTreeSet<PCanonicalId>,
-    /// The time conditions each plan's cell reads, by slot.
-    pub(crate) plan_times: BTreeMap<PSlot, PlanTime>,
     /// The slots whose persona's onion the serving lane confirmed this tick,
     /// one reading per slot. A post, first sent or sent again, leaves only
     /// once its persona can be reached over Tor (`SINGLE_STAKE_ENTRY.md`
@@ -272,27 +264,4 @@ pub(crate) struct Tick {
     /// uniform below the tick interval, from the OS
     /// (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.2).
     pub(crate) dispersal: std::time::Duration,
-}
-
-/// `C4`: the output a plan's funding send paid.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FundingFound {
-    pub(crate) gindexes: Vec<GlobalOutputIndex>,
-    pub(crate) funded_through: BlockHeight,
-}
-
-/// The time conditions of one plan or unsent post this tick
-/// (`bond_plan.rs`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PlanTime {
-    /// The plan's due count.
-    pub(crate) due_at: ChainCount,
-    /// The plan is at or past its due.
-    pub(crate) due: bool,
-    /// Its entry gap, if any, has passed.
-    pub(crate) gap_reached: bool,
-    /// A limited wait has passed the plan's maximum.
-    pub(crate) waited_out: bool,
-    /// An unsent post's reference has aged.
-    pub(crate) aged: bool,
 }

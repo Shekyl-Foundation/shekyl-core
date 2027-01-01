@@ -1,0 +1,151 @@
+// Copyright (c) 2027, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! A plan's time, judged by the owner from its live plan and the tip (Rick,
+//! 2027-01-01: the tick carries observations, not conclusions). The tick
+//! carries only the scan's coins and the tip; the plan's due, its maximum
+//! wait and an unsent post's age are the owner's own reading of them.
+
+use shekyl_engine_state::pending_post_block::PlanWait;
+use shekyl_types::ChainCount;
+
+use super::event::{SaveOutcome, WorldEvent};
+use super::state::Stage;
+use super::tests::{
+    answer_save, empty, funded, plan_tick, planned, post_round, proving_post, signed, DUE, SLOT,
+};
+use super::*;
+use crate::engine::bond_plan::PLAN_MAX_WAIT;
+
+/// A funded persona (`P1`) whose funding the tick at `tip` finds, its
+/// save confirmed; returns that save's commit and what the tick's later
+/// stages did.
+fn found_at(tip: u64) -> (Lifecycle, Vec<Effect>) {
+    let mut lifecycle = empty();
+    let (_, seq) = funded(&mut lifecycle);
+    lifecycle.handle(WorldEvent::Saved {
+        seq,
+        outcome: SaveOutcome::Confirmed,
+    });
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(tip))));
+    let after = answer_save(&mut lifecycle, &effects, true);
+    (lifecycle, after)
+}
+
+/// A plan is due at exactly its due, judged from its live funding: in one
+/// tick the scan's coin is matched to the plan (`C4`), and once that save
+/// confirms the same tick's `due` reads the plan it left. One block early
+/// nothing starts; at the due the post round starts.
+///
+/// Red edit: judge the due at the next block (`is_due(due_at,
+/// tip.saturating_add(BlockCount::ONE))` in the `Due` cell), and the plan
+/// starts one block early.
+#[test]
+fn a_plan_is_due_at_exactly_its_due_from_its_live_funding() {
+    let (early, effects) = found_at(DUE - 1);
+    assert!(post_round(&effects).is_none(), "not due one block early");
+    assert!(matches!(
+        early.state.personas[&SLOT].stage,
+        Stage::Planned(_)
+    ));
+
+    let (due, effects) = found_at(DUE);
+    assert!(
+        post_round(&effects).is_some(),
+        "the tick that finds the funding judges the due from the plan it left: {effects:?}"
+    );
+    assert!(matches!(
+        due.state.personas[&SLOT].stage,
+        Stage::Proving { due_at, .. } if due_at == ChainCount::from_raw(DUE)
+    ));
+}
+
+/// A plan that waits for a limited reason ends at exactly its maximum wait
+/// past its due, and not one block before: the block before, it is still
+/// due and its round starts again.
+///
+/// Red edit: measure the wait from the plan's `planned_at` in place of its
+/// due, and the plan ends long before its maximum.
+#[test]
+fn a_waiting_plan_is_waited_out_at_exactly_its_maximum() {
+    let limit = DUE + PLAN_MAX_WAIT.to_raw();
+    let waiting = |tip: u64| {
+        let mut lifecycle = planned();
+        match &mut lifecycle
+            .state
+            .personas
+            .get_mut(&SLOT)
+            .expect("persona")
+            .stage
+        {
+            Stage::Planned(plan) => plan.wait = Some(PlanWait::FeeAboveFunding),
+            other => panic!("planned: {other:?}"),
+        }
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(tip))));
+        (lifecycle, effects)
+    };
+
+    let (before, effects) = waiting(limit - 1);
+    assert!(post_round(&effects).is_some(), "still due, not waited out");
+    assert!(matches!(
+        before.state.personas[&SLOT].stage,
+        Stage::Proving { .. }
+    ));
+
+    let (mut at, effects) = waiting(limit);
+    assert!(post_round(&effects).is_none(), "waited out: {effects:?}");
+    answer_save(&mut at, &effects, true);
+    assert!(
+        matches!(at.state.personas[&SLOT].stage, Stage::Ended(_)),
+        "{:?}",
+        at.state.personas[&SLOT].stage
+    );
+}
+
+/// An unsent post ages at exactly the tip whose canonical reference is no
+/// longer its own: signed at reference 144 for a due of 150, it is still
+/// current at tip 151 (reference 144) and aged at 152 (reference 145), when
+/// it is signed again. The onion is down throughout, so nothing sends it.
+///
+/// Red edit: drop the canonical-reference test in `rules::aged`, and the
+/// post is signed again at 151.
+#[test]
+fn an_unsent_post_ages_at_exactly_the_tip_that_moves_its_reference() {
+    let (mut lifecycle, round) = proving_post();
+    let effects = lifecycle.handle(WorldEvent::Proved {
+        round,
+        result: signed(11),
+    });
+    answer_save(&mut lifecycle, &effects, true);
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Unsent(_)
+    ));
+    let down = |tip: u64| {
+        let mut tick = plan_tick(tip);
+        tick.onion_up.clear();
+        WorldEvent::Tick(Box::new(tick))
+    };
+
+    lifecycle.handle(down(DUE + 1));
+    assert!(
+        matches!(lifecycle.state.personas[&SLOT].stage, Stage::Unsent(_)),
+        "still at its canonical reference: {:?}",
+        lifecycle.state.personas[&SLOT].stage
+    );
+
+    let effects = lifecycle.handle(down(DUE + 2));
+    assert!(effects.iter().any(|e| matches!(
+        e,
+        Effect::StartRound {
+            what: RoundKind::Resign { .. },
+            ..
+        }
+    )));
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Resigning { .. }
+    ));
+}

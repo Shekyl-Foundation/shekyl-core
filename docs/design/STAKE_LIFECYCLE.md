@@ -495,11 +495,19 @@ the scanned height, and the evidence in the order today's Phase 1 reads it
 | `C10` | an exited or slashed persona holding coins | `drain_owed` |
 | `C11` | the bonded total of a stopped persona read zero, final | `note_if_final` |
 
-The tick also carries the time conditions each plan's cell reads: its due,
-its entry gap and its maximum wait (`bond_plan.rs:107-140`), and the slots
-whose persona's onion the serving lane confirms, one reading per slot: a
-post leaves only once its persona can be reached over Tor
-(`SINGLE_STAKE_ENTRY.md` SV-Q4). A scan that
+**The tick carries observations, not conclusions** (Rick, 2027-01-01): the
+daemon tip; the scan's evidence (`pscan::end_date::StakeScan`: its frontier,
+every unspent coin with its paying transaction and heights, the stakes it
+confirmed, the releases it matched, the personas it retired); the ledger's
+verified height; the slots whose persona's onion the serving lane confirms,
+one reading per slot, since a post leaves only once its persona can be
+reached over Tor (`SINGLE_STAKE_ENTRY.md` SV-Q4); and the dispersal draw.
+Every lifecycle judgment is made in the owner from these. `C4` is the
+scan's coins that the plan's funding transaction paid its slot. A plan's
+due, entry gap, maximum wait and an unsent post's age are judged from the
+live plan and the tip (`bond_plan::plan_due`, `is_due`, `past_max_wait`,
+`canonical_reference`), with the session's reorg depth the owner takes at
+load. A scan that
 halts on an exhaustiveness failure sends no tick (`pscan/task.rs:826-838`);
 the owner answers asks from its last state.
 

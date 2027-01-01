@@ -391,7 +391,7 @@ fn a_close_drops_the_work_waiting_on_a_save() {
         slot: SLOT,
     });
     let seq = save_of(&effects);
-    lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150, Some(DUE)))));
+    lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150))));
     lifecycle.handle(WorldEvent::Close);
     let effects = lifecycle.handle(WorldEvent::Saved {
         seq,

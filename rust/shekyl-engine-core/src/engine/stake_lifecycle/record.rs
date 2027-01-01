@@ -16,7 +16,7 @@ use shekyl_engine_state::pending_post_block::{
     PendingDrain, PendingEmissionClaim, PendingPostBlock, PendingPostParts, PendingPostState,
     PendingRelease,
 };
-use shekyl_types::{PCanonicalId, PSlot};
+use shekyl_types::{BlockCount, PCanonicalId, PSlot};
 
 use super::event::Tick;
 use super::state::{
@@ -36,6 +36,8 @@ pub(crate) struct LoadFacts {
     pub(crate) released: BTreeSet<PCanonicalId>,
     /// The persona serving at open, from the chain.
     pub(crate) active: Option<PSlot>,
+    /// The session's reorg depth.
+    pub(crate) reorg_depth: BlockCount,
 }
 
 /// Why the file and the facts do not make a state.
@@ -189,6 +191,7 @@ pub(super) fn decode(
             outcomes,
             synced: snapshot.scan.frontier(),
             tip: snapshot.tip,
+            reorg_depth: facts.reorg_depth,
             after_post,
         },
         save: None,

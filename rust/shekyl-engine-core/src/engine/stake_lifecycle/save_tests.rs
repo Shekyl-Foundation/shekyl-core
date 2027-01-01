@@ -127,7 +127,7 @@ fn post_send_save() -> (Lifecycle, Vec<Effect>) {
         result: signed(11),
     });
     answer_save(&mut lifecycle, &effects, true);
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(151, None))));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(151))));
     (lifecycle, effects)
 }
 
@@ -238,7 +238,7 @@ fn held_plan() -> (Lifecycle, Vec<Effect>) {
 fn a_hold_raises_its_alarm_once() {
     let (mut lifecycle, mut seen) = held_plan();
     for tip in 141..146 {
-        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(tip, None))));
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(tip))));
         assert!(
             lifecycle
                 .state
@@ -268,7 +268,7 @@ fn a_hold_raises_its_alarm_once() {
         SaveOutcome::Unconfirmed,
     ));
     for tip in 146..149 {
-        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(tip, None))));
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(tip))));
         seen.extend(effects.clone());
         seen.extend(answer_any(
             &mut lifecycle,
@@ -316,7 +316,7 @@ fn a_hold_builds_no_funding_and_no_proof() {
     let (mut lifecycle, _) = held_plan();
     let mut seen = Vec::new();
     for tip in 150..154 {
-        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(tip, Some(DUE)))));
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(tip))));
         seen.extend(effects.clone());
         seen.extend(answer_any(
             &mut lifecycle,
@@ -336,7 +336,7 @@ fn a_hold_builds_no_funding_and_no_proof() {
     assert!(effects.contains(&Effect::HoldRaised));
     let mut seen = answer_any(&mut lifecycle, &effects, SaveOutcome::Unconfirmed);
     for tip in 152..156 {
-        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(tip, None))));
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(tip))));
         assert!(
             lifecycle
                 .state
@@ -364,11 +364,11 @@ fn a_hold_builds_no_funding_and_no_proof() {
 #[test]
 fn the_first_confirmed_probe_clears_the_hold_and_builds_again() {
     let (mut lifecycle, _) = held_plan();
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150, Some(DUE)))));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150))));
     assert!(!effects.iter().any(Effect::starts_work));
     let effects = answer_any(&mut lifecycle, &effects, SaveOutcome::Unconfirmed);
     assert!(effects.is_empty(), "{effects:?}");
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150, Some(DUE)))));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150))));
     let effects = answer_any(&mut lifecycle, &effects, SaveOutcome::Confirmed);
     assert_eq!(count(&effects, &Effect::HoldCleared), 1, "{effects:?}");
     assert!(lifecycle.hold.is_none());
@@ -379,7 +379,7 @@ fn the_first_confirmed_probe_clears_the_hold_and_builds_again() {
         result: signed(11),
     });
     answer_save(&mut lifecycle, &effects, true);
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(151, None))));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(151))));
     let effects = answer_save(&mut lifecycle, &effects, true);
     assert!(
         effects.iter().any(|e| matches!(e, Effect::Submit { .. })),
@@ -390,7 +390,7 @@ fn the_first_confirmed_probe_clears_the_hold_and_builds_again() {
     let (mut lifecycle, started) = plan_save();
     let effects = answer_any(&mut lifecycle, &started, SaveOutcome::Unconfirmed);
     answer_any(&mut lifecycle, &effects, SaveOutcome::Unconfirmed);
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(140, None))));
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(140))));
     let effects = answer_any(&mut lifecycle, &effects, SaveOutcome::Confirmed);
     assert_eq!(count(&effects, &Effect::HoldCleared), 1, "{effects:?}");
     assert!(
@@ -427,7 +427,7 @@ fn a_tick_during_a_save_starts_nothing_the_undo_would_leave() {
     };
     for ok in [false, true] {
         let (mut lifecycle, started) = withdrawal_save();
-        let during = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(160, None))));
+        let during = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(160))));
         assert!(
             !drain_started(&during),
             "ok = {ok}: nothing starts mid-save"

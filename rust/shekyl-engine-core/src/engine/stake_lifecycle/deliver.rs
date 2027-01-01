@@ -7,15 +7,18 @@
 //! §5.6, §6.0): each names one machine, and each machine's event type is the
 //! set §5.6 delivers to it, so an event that never arrives is not an arm.
 
+use std::collections::BTreeMap;
+
 use shekyl_engine_state::pending_post_block::OutcomeKind;
 use shekyl_engine_state::UnfundedStake;
 use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PSlot, TxHash};
 use shekyl_units::AtomicUnits;
 
+use super::super::bond_plan::FundingPlace;
 use super::effect::Refusal;
 use super::event::{
-    AskId, FundingBuild, FundingFateSeen, FundingFound, FundingId, FundingSent, GatherResult,
-    NodeAnswer, OpeningId, PlanTime, ProofResult, ReferenceBlock, RoundId, SaveOutcome, SaveSeq,
+    AskId, FundingBuild, FundingFateSeen, FundingId, FundingSent, GatherResult, NodeAnswer,
+    OpeningId, ProofResult, ReferenceBlock, RoundId, SaveOutcome, SaveSeq,
 };
 use super::state::Kind;
 
@@ -117,8 +120,12 @@ pub(super) enum PersonaEvent {
         outcome: OutcomeKind,
         at: BlockHeight,
     },
-    /// `C4`: the funding's output found.
-    FundingFound(FundingFound),
+    /// `C4`: the outputs the plan's funding transaction paid its slot, as
+    /// the scan holds them, and the highest block they are in.
+    FundingFound {
+        gindexes: Vec<GlobalOutputIndex>,
+        funded_through: BlockHeight,
+    },
     /// `C5`: a waiting row's funding spent elsewhere.
     SpentElsewhere { at: BlockHeight },
     /// `C6`: the scan retired the persona.
@@ -129,8 +136,13 @@ pub(super) enum PersonaEvent {
     Released,
     /// `C11`: the bonded total read zero, final.
     FinalZero { at: BlockHeight },
-    /// `due`, with the plan's time conditions and the tip.
-    Due { time: PlanTime, tip: ChainCount },
+    /// `due`: the tip, and where the scan holds each output the plan
+    /// reserves. The persona judges its due, gap, wait and age from its live
+    /// plan and these observations (Rick, 2027-01-01).
+    Due {
+        tip: ChainCount,
+        funding: BTreeMap<GlobalOutputIndex, FundingPlace>,
+    },
     /// `aged`: an unsent post's reference aged, at this tip.
     Aged { tip: ChainCount },
     /// `select`: this tick's one send, after `delay`, at this tip.

@@ -20,7 +20,7 @@ use std::future::Future;
 
 use shekyl_engine_file::Durability;
 use shekyl_engine_state::pending_post_block::PendingPostBlock;
-use shekyl_types::{PCanonicalId, PSlot};
+use shekyl_types::{BlockCount, PCanonicalId, PSlot};
 
 use crate::engine::drain_orchestrator::DrainCoins;
 use crate::engine::error::PersistenceError;
@@ -119,6 +119,8 @@ pub(crate) trait LoadSources {
     fn active(&self) -> Option<PSlot>;
     /// The persona scan's reading of the chain at open, applied as one tick.
     fn snapshot(&self) -> impl Future<Output = Result<Tick, SpawnError>> + Send;
+    /// The session's reorg depth (`max(17, depth)`).
+    fn reorg_depth(&self) -> BlockCount;
 }
 
 /// Why the owner did not start.
@@ -164,6 +166,7 @@ pub(crate) async fn spawn(sources: &impl LoadSources) -> Result<(Host, Vec<Effec
         stopped: sources.stopped_slots().await?,
         released: sources.pending_releases().await?,
         active: sources.active(),
+        reorg_depth: sources.reorg_depth(),
     };
     let snapshot = sources.snapshot().await?;
     let (lifecycle, effects) = Lifecycle::load(block, &facts, snapshot)?;
