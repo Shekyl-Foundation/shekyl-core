@@ -420,12 +420,16 @@ and the floor BA-T62 states (`REQUESTER_PROGRESS.md` §6 and §8 item 1).
   leaves the record as it was, so a hold still alive keeps its process.
   The hold ends when that Tor is reaped, before its exit is reported,
   and a respawned Tor, with its new ID, is held anew.
-- The check runs in the connection's own task, after the accept and
-  before anything is read or written: an accepted connection is a type
-  nothing can read until it is admitted. A connection that fails it is
-  closed with nothing read and nothing written, and is not counted. A
-  lookup that fails is counted as an accept error, which raises the
-  listener's alarm.
+- The accept loop admits the connection before it takes a served
+  slot, and before anything is read or written. An accepted connection
+  is a type nothing can read until it is admitted. The Windows lookup
+  holds the record's lock across its table read, so one admission
+  finishes before the next begins and the accept loop waits for that
+  one read. A connection that fails the check is closed with nothing
+  read and nothing written, is not counted, and does not take a slot.
+  A lookup that fails is counted as an accept error, which raises the
+  listener's alarm. The send buffer is installed on the accept loop
+  after admission, before the connection's task serves.
 - A connection is served only when the lookup finds exactly one row
   whose local end is the connection's peer and whose remote end is the
   listener, and that row's process is the held Tor, still running. No

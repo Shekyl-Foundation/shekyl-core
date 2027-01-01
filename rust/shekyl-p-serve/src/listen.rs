@@ -16,9 +16,9 @@
 //!
 //! On Windows the loopback port is reachable by every local process, so a
 //! connection is served only when its other end belongs to the Tor the
-//! host launched (`SH-14`, `shekyl_win_sec::ServedTor`): the check runs
-//! in the connection's own task, before anything is read or written, and a
-//! connection that fails it is closed.
+//! host launched (`SH-14`, `shekyl_win_sec::ServedTor`). The accept loop
+//! admits each connection before it takes a served slot. One that fails
+//! the check is closed before anything is read or written.
 //!
 //! Every accepted connection gets the effective send buffer of
 //! [`crate::serve::EffectiveSendBuffer::ruled`] before its first write
@@ -348,9 +348,10 @@ pub(crate) trait Accepting: Send + Sync + 'static {
     /// The next connection.
     fn accept(&self) -> impl std::future::Future<Output = io::Result<Self::Accepted>> + Send;
 
-    /// Admit `accepted`, in its connection's own task: the stream to serve,
-    /// or `None` for one this listener does not serve, which is dropped,
-    /// closed with nothing read and nothing written.
+    /// Admit `accepted` before it is served: the stream to serve, or
+    /// `None` for one this listener does not serve. The caller drops that
+    /// one, closed with nothing read and nothing written, and does not
+    /// give it a served slot.
     ///
     /// # Errors
     ///
