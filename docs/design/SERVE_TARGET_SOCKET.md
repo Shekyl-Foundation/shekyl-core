@@ -31,8 +31,8 @@ pause of a whole fetch was 81.57 s. On those figures Rick ruled
 is `P`, and `P` is an Assumption whose probe is the alpha.14 testnet's
 cut counters (§5.5). The cutover is built first, then `SH-15` (§10).
 The cutover and `SH-14` are merged. `SH-15` is built (2027-01-01, §5.5
-"As built"); its acceptance run, with the rule live, is still to run
-(§10 item 5).
+"As built"); its acceptance run, with the rule live, is RULED and
+still to run, on the merged head and gating alpha.14 (§10 item 5).
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -848,21 +848,28 @@ applies where the target is a Unix socket and is deleted there.
   through the whole body, and the endpoint seen to read after each. It
   is served whole. On Unix it connects through the Unix socket and sets
   nothing on the requester's end, because there is nothing there to set.
-  The red edit that test had under the 30 s stall bound, dropping the
-  per-connection send buffer, passes under the pause limit: the slowest
-  pace reads 600,000 bytes in the limit, and the kernel's own buffer
-  reports room well inside that (run 2027-01-01). The buffer's size is
-  held by its assertion and by the test that reads it back from an
-  accepted socket.
-- **Where each runs.** Linux runs it in CI. On Windows the target is
-  TCP loopback, and a requester that sets nothing on its end, as the
-  Unix test's does and as Tor does, is cut there, so the Windows form
-  of this test comes with requester progress (§4.2). No CI job runs
-  tests on a Mac. The round proposes that the macOS run of
-  `shekyl-p-serve`'s tests is made on the estate's Mac, by hand, for the
-  build's pull request and for every later change to the endpoint's
-  write path, and recorded in the pull request, until a Mac test lane
-  exists. FreeBSD the same, on the estate's FreeBSD host.
+  Its red edits fail it (run 2027-01-01): the response stopped after the
+  head reads no bound, and the connection dropped mid-body reads short.
+  Rick ruled it deleted on the reading that no edit failed it, then kept
+  it once the red edits were shown to fail it (2027-01-01).
+- **The send buffer.** The red edit that test had under the 30 s stall
+  bound, dropping the per-connection send buffer, passes under the pause
+  limit: the slowest pace reads 600,000 bytes in the limit, and the
+  kernel's own buffer reports room well inside that (run 2027-01-01). On
+  Unix the buffer is held by its assertion beside `SEND_BUFFER_BYTES` and
+  by `an_accepted_unix_connection_reports_the_ruled_send_buffer`, which
+  reads it back from an accepted socket. **On Windows nothing holds it**:
+  the target is TCP loopback, and the kernel accepts far past the size
+  asked (`BA-T66`, §5.5 "The lead"), so no size the endpoint sets is what
+  bounds the bytes accepted ahead of the requester there.
+- **Where `shekyl-p-serve`'s tests run.** Linux runs them in CI. CI's
+  Windows job runs none of them; `SH-15`'s pull request ran them by hand
+  on the estate's Windows host and recorded the run in the pull request.
+  No CI job runs tests on a Mac. The round proposes that the
+  macOS run of `shekyl-p-serve`'s tests is made on the estate's Mac, by
+  hand, for the build's pull request and for every later change to the
+  endpoint's write path, and recorded in the pull request, until a Mac
+  test lane exists. FreeBSD the same, on the estate's FreeBSD host.
 - **The local port is closed.** On Unix, a test binds the endpoint and
   finds no TCP listener of this process; and a connection to the socket
   from a second account is refused by the directory (run where the test
@@ -893,7 +900,7 @@ the fetch client's `body_stall` = `P`. The 30 s
 stall bound reads the kernel's report of room, and through Tor that
 report follows the holder's Tor and its circuit, not only the requester.
 
-**As built** (2027-01-01, `shekyl-p-serve`'s `serve.rs`):
+**As built** (2027-01-01, `shekyl-p-serve`'s `serve.rs` and its `pace.rs`):
 
 - `PAUSE_LIMIT` is `P` and `START_ALLOWANCE` is `A`; `WRITE_STALL_TIMEOUT`
   and `StallBound` are deleted. Two compile-time assertions hold
@@ -924,6 +931,17 @@ report follows the holder's Tor and its circuit, not only the requester.
   same requester is cut slow at about 597 s: at 5,000 bytes a second it
   sits on the line, and which bound ends it depends on where the line
   falls between its reads. Either way it never finishes.
+- A late poll is not a cut (Rick, 2027-01-01; `pace_tests.rs`, which
+  drives `write_bounded` by hand on a paused clock). A write polled
+  after its deadline has passed, once past the pause deadline and once
+  past the line's, finds the socket writable, writes, and counts
+  nothing: the write is polled before the deadline. The tests fail when
+  the deadline is polled first, and the pause test fails when one
+  deadline is armed for the whole response instead of for each write.
+- The probe's requester has a stopped-reader mode for the acceptance
+  run (`SERVE_PACE_STOP_AFTER`, §10 item 5): it reads a set number of
+  response bytes, then reads nothing and keeps the connection open for
+  at least 300 s.
 
 **What the stall bound does today** (Rick, 2026-12-27):
 
@@ -1116,7 +1134,7 @@ on this round's design.
 | **Someone who can choose the host's data directory** | nothing | nothing: the socket is not under it (§4.3) |
 | **A stale-file removal turned on another file** | not applicable | the host removes one derived name, only when it is a socket this account owns that refuses a connection, through the held directory |
 | **A requester through the onion** | sees the endpoint's responses | sees the same bytes; the local transport is not visible to it (§5.4, "through a real Tor") |
-| **A requester reading at 5,000 bytes a second** | cut on macOS and on Windows; cut on Linux if the Tor's buffer has grown | served on Unix systems (§5.4's test, on each). On Windows: still cut until requester progress is built (§4.2) |
+| **A requester reading at 5,000 bytes a second** | cut on macOS and on Windows; cut on Linux if the Tor's buffer has grown | at the pace line's edge under `SH-15` (§5.5): through Tor at 5,000 bytes a second of link, replayed Unix fetches are cut slow at 366 to 463 s, and a Windows holder counts the response whole at 573 to 586 s while no requester finishes; requester progress (§4.2) is what would serve it |
 
 ---
 
@@ -1336,8 +1354,26 @@ All ruled by Rick on 2026-12-23, on the pull request.
    gates alpha.14. Built (§4.2, "`SH-14`, as built").
 5. `SH-15`, in its own pull request after `SH-14`'s (Rick,
    2026-12-28), on these conditions. It gates alpha.14. Built (§5.5,
-   "As built"); its acceptance run is still to run, and its arms and
-   bar are still to be set.
+   "As built"); its acceptance run is still to run. Its arms and bar
+   are RULED (Rick, 2027-01-01):
+   - the run includes Windows, runs on the merged head, and gates
+     alpha.14, not the merge; `SF-D14`'s build does not wait for it;
+   - unshaped and at 7,000 bytes a second of link: every fetch that
+     reaches the holder is whole, with no pause or slow cut while its
+     circuit stays up. Any such cut at 7,000 goes to Rick with its
+     timeline, as evidence on `P`. A fetch the client's own 120 s gap
+     limit ends is counted as a pause;
+   - at 5,000 bytes a second of link: no pause cut, and every cut
+     counted as slow or overrun (the replay puts the Unix slow cuts at
+     366 to 463 s, §5.5); Windows is recorded, not judged;
+   - a stopped reader: unshaped, a requester that stops reading after
+     262,144 bytes and keeps the connection open, four fetches per
+     holder. Each is counted as one pause cut, 120 s after the holder's
+     last accepted byte, give or take 2 s, and the bytes the holder had
+     accepted by then are recorded. The probe's requester has this mode
+     (`SERVE_PACE_STOP_AFTER`);
+   - at least 12 fetches in each of the other arms, on each holder, with
+     the host's load recorded.
    - it has its own acceptance run, with the rule live (Rick,
      2026-12-28);
    - one test ties the fetch client's `body_stall` to the holder's `P`;
