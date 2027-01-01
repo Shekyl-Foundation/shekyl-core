@@ -1050,3 +1050,34 @@ fn claims_first_takes_only_a_reading_of_the_epoch_it_connects_in() {
         );
     }
 }
+
+/// `F3` after `C4`: the funding send's settlement that arrives once the
+/// chain has found the funding (`P2`) is a late result and is dropped, for
+/// every way the send can settle. The persona stays `P2`, nothing is
+/// saved, and no defect is raised. Red edit: deliver `FundingSettled` to a
+/// persona at `Stage::Planned` in `admit::admit`, and the planned
+/// handler's `cannot_arise` raises a defect.
+#[test]
+fn a_funding_settlement_after_its_output_was_found_is_dropped() {
+    for fate in [
+        event::FundingSent::Sent,
+        event::FundingSent::InFlight,
+        event::FundingSent::NotSent,
+        event::FundingSent::NotFollowed,
+    ] {
+        let mut lifecycle = planned();
+        let effects = lifecycle.handle(WorldEvent::FundingSettled { slot: SLOT, fate });
+        assert!(
+            !effects.iter().any(|e| matches!(e, Effect::Defect { .. })),
+            "{fate:?}: {effects:?}"
+        );
+        assert!(
+            !effects.iter().any(|e| matches!(e, Effect::Save { .. })),
+            "{fate:?}: nothing to save"
+        );
+        assert!(
+            matches!(lifecycle.state.personas[&SLOT].stage, Stage::Planned(_)),
+            "{fate:?}"
+        );
+    }
+}

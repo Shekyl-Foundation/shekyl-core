@@ -188,6 +188,15 @@ impl Lifecycle {
         while let Some(work) = self.queue.pop_front() {
             let waits = match work {
                 Work::Tick(tick, stage) => {
+                    if self.state.save.is_some() {
+                        // A stage reads the state to choose what to start.
+                        // With a save in flight that state is not yet the
+                        // file's, and an undo would leave what it started:
+                        // the stage waits for the outcome and reads the
+                        // state that outcome leaves.
+                        self.queue.push_front(Work::Tick(tick, stage));
+                        break;
+                    }
                     if let Some(hold) = &mut self.hold {
                         hold.tick = Some(Arc::clone(&tick));
                     }

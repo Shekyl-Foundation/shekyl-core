@@ -158,11 +158,14 @@ pub(super) fn admit(state: &State, event: WorldEvent) -> Vec<Work> {
                 at,
             }))
         }
+        // `F3` goes to the persona at `P1` alone. One `C4` already moved to
+        // `P2` has its funding on the chain, so how the send settled is a
+        // late result, dropped as one for no persona (`SLO-C4`).
         WorldEvent::FundingSettled { slot, fate } => match state.personas.get(&slot) {
-            Some(p) if matches!(p.stage, Stage::Unresolved { .. } | Stage::Planned(_)) => deliver(
-                Delivery::Persona(slot, PersonaEvent::FundingSettled { fate, at }),
-            ),
-            // No persona at `P1` (`SLO-C4`).
+            Some(p) if matches!(p.stage, Stage::Unresolved { .. }) => deliver(Delivery::Persona(
+                slot,
+                PersonaEvent::FundingSettled { fate, at },
+            )),
             Some(_) | None => Vec::new(),
         },
         WorldEvent::FundingRebound { slot, funding_tx } => match state.personas.get(&slot) {

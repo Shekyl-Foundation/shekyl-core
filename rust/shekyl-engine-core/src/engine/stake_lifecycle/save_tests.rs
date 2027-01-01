@@ -397,3 +397,69 @@ fn the_first_confirmed_probe_clears_the_hold_and_builds_again() {
         "the gather is poked: {effects:?}"
     );
 }
+
+/// A tick that arrives while a save is in flight reads the state that
+/// save leaves, not the state it proposes. A withdrawn plan's persona is
+/// `Ended` only once its save commits: a tick during that save that holds
+/// the persona's coins starts no drain, and if the save fails, the plan is
+/// back and no drain was started or reserved. Once a save commits, the
+/// waiting tick starts the drain. Red edit: drop the in-flight check on
+/// `Work::Tick` in `Lifecycle::run`, and the drain starts from the
+/// unsaved stage and survives the undo.
+#[test]
+fn a_tick_during_a_save_starts_nothing_the_undo_would_leave() {
+    let drain_started = |effects: &[Effect]| {
+        effects.iter().any(|e| {
+            matches!(
+                e,
+                Effect::StartRound {
+                    what: RoundKind::Record {
+                        kind: Kind::Drain,
+                        ..
+                    },
+                    ..
+                }
+            )
+        })
+    };
+    for ok in [false, true] {
+        let (mut lifecycle, started) = withdrawal_save();
+        let during = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(160, None))));
+        assert!(
+            !drain_started(&during),
+            "ok = {ok}: nothing starts mid-save"
+        );
+        assert!(
+            !lifecycle.state.records.contains_key(&(SLOT, Kind::Drain)),
+            "ok = {ok}: no drain is reserved mid-save"
+        );
+
+        let seq = save_of(&started);
+        let after = lifecycle.handle(WorldEvent::Saved {
+            seq,
+            outcome: if ok {
+                SaveOutcome::Confirmed
+            } else {
+                SaveOutcome::Failed
+            },
+        });
+        let stage = &lifecycle.state.personas[&SLOT].stage;
+        if ok {
+            assert!(matches!(stage, Stage::Ended(_)), "{stage:?}");
+            assert!(
+                drain_started(&after),
+                "the waiting tick drains the ended persona"
+            );
+        } else {
+            assert!(matches!(stage, Stage::Planned(_)), "{stage:?}");
+            assert!(
+                !drain_started(&after),
+                "no drain for a persona still planned"
+            );
+            assert!(
+                !lifecycle.state.records.contains_key(&(SLOT, Kind::Drain)),
+                "no drain survives the undo"
+            );
+        }
+    }
+}
