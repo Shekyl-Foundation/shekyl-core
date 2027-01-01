@@ -289,6 +289,11 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
         &self.facts
     }
 
+    /// The one client this scheduler dials through, as its owner built it.
+    pub fn client(&self) -> &PFetchClient {
+        &self.client
+    }
+
     /// Fetch slots not currently in use (the client's slots minus those
     /// in flight).
     pub fn available_slots(&self) -> usize {

@@ -1728,10 +1728,15 @@ redials with the read's username and a new password. No circuit is closed.
 (`shekyl-archival-fetch-sched`) asks it on a stall redial, through the
 fetch client (`PFetchClient::fetch_descriptor`), which a node with the
 managed Tor builds with that Tor's descriptor fetch
-(`PFetchClient::with_descriptor_fetch`). The managed Tor's supervisor
-sends `HSFETCH <onion>` on its own control connection and answers when
-that one fetch ends (`shekyl-tor-supervisor`, `Poster::fetch_descriptor`,
-built by the Tor lane):
+(`PFetchClient::with_descriptor_fetch`). The daemon makes that fetch
+from the supervisor's inbox (`Prepared::descriptor_fetch`) and gives it
+to the node under every `tor` setting; the node builds it into the
+client only when Tor is managed (`shekyl-node`, `producer::scheduler`),
+so an operator's Tor is never asked. An address that is not a v3 onion,
+and a supervisor that stops before it answers, read as "not asked". The
+managed Tor's supervisor sends `HSFETCH <onion>` on its own control
+connection and answers when that one fetch ends (`shekyl-tor-supervisor`,
+`Poster::fetch_descriptor`, built by the Tor lane):
 
 - `HSFETCH` with no `SERVER=` launches at most one fetch, from one
   responsible directory (`fetch_v3_desc`, `hs_client.c:480-510`, the

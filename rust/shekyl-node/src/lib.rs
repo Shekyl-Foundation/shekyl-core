@@ -99,6 +99,7 @@ pub use ended::NodeEnd;
 pub use facts::free_bytes;
 pub use mining::{MiningControl, MiningRefused, MiningStatus, PostedJob};
 pub use producer::descriptors as fetch_descriptors;
+pub use shekyl_archival_fetch_sched::{DescriptorFetch, DescriptorFetched};
 pub use shekyl_chain_ingest::service::ServiceEnd;
 pub use shekyl_chain_sync::Declaration;
 pub use shekyl_chain_sync_runtime::owner::EndCause;
@@ -264,6 +265,12 @@ pub struct OpenArgs<'a> {
     /// opens, so the network's producers publish into it from the start
     /// (`TOR_SUPERVISOR.md` §5).
     pub supervisor: Option<SupervisorFeeds>,
+    /// The managed Tor's fetch of a holder's descriptor, which a shard
+    /// read asks before it redials after a stall (`SF-D14`). The daemon
+    /// gives it under every `tor` setting; the node uses it only when Tor
+    /// is managed, and an operator's Tor is never asked
+    /// (`ARCHIVAL_SHARD_FETCH.md`, `SF-D14`).
+    pub descriptor_fetch: Option<DescriptorFetch>,
     /// Called on the opening thread while the chain store opens, at each
     /// read and write of its file and each mark of a repair: the open's
     /// progress, for a start that reports it to a supervisor (the Windows
@@ -430,7 +437,13 @@ impl Node {
         let witness = Arc::new(shekyl_bundle_producer::WitnessRing::new(
             rules.trust().network_id(),
         ));
-        let scheduler = producer::scheduler(args.config, &store, rules, Arc::clone(&network_slot));
+        let scheduler = producer::scheduler(
+            args.config,
+            &store,
+            rules,
+            Arc::clone(&network_slot),
+            args.descriptor_fetch,
+        );
         let producer = producer::seat(args.config, scheduler.as_ref(), &witness, sync.clone());
         let follow = Follow {
             job: Some(JobSeat {
