@@ -122,26 +122,27 @@ impl ServedTor {
     ///
     /// `pid` must name the process meant while this runs: the caller holds
     /// the process's own handle (the spawn's child), so the ID cannot have
-    /// been reused. From here the record holds its own handle, so the ID
-    /// stays the process's for as long as it is held.
+    /// been reused. The process is opened before the record changes. From
+    /// there the record holds its own handle, so the ID stays the process's
+    /// for as long as this hold is the one installed.
     ///
     /// # Errors
     ///
-    /// The OS error when the process cannot be opened. Nothing is held then,
-    /// and the record holds no Tor.
+    /// The OS error when the process cannot be opened. The record is left
+    /// as it was: a hold still alive keeps its process, and an empty
+    /// record stays empty.
     #[allow(unsafe_code)]
     pub fn hold(&self, pid: u32) -> io::Result<TorHold> {
-        let mut held = lock(&self.held);
-        // Whatever was held, nothing is until this hold is in place.
-        held.tor = None;
         // SAFETY: no pointer arguments; the handle is checked below.
         let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
         if raw.is_null() {
             return Err(os_error(last_error()));
         }
         let process = ProcessHandle(raw);
+        let mut held = lock(&self.held);
         let hold = held.next;
         held.next = held.next.wrapping_add(1);
+        // The previous handle drops here, once this one is in its place.
         held.tor = Some(HeldTor { pid, process, hold });
         Ok(TorHold {
             held: Arc::clone(&self.held),
@@ -459,6 +460,29 @@ mod tests {
         assert_eq!(
             served.admits(peer, at).expect("lookup"),
             Admission::TorEnded
+        );
+    }
+
+    /// Process id 0 is the idle process, which `OpenProcess` refuses. That
+    /// refusal is not a hold: an empty record stays empty, and a hold
+    /// already in place keeps its process. Red edit: clear the record
+    /// before `OpenProcess` returns, and the second lookup reads `NoTorHeld`.
+    #[test]
+    fn a_failed_open_leaves_the_record_as_it_was() {
+        let (_listener, _client, _accepted, peer, at) = connection();
+        let served = ServedTor::empty();
+        assert!(served.hold(0).is_err(), "the idle process cannot be opened");
+        assert_eq!(
+            served.admits(peer, at).expect("lookup"),
+            Admission::NoTorHeld
+        );
+        let hold = served.hold(std::process::id()).expect("hold");
+        assert!(served.hold(0).is_err(), "the idle process cannot be opened");
+        assert_eq!(served.admits(peer, at).expect("lookup"), Admission::Tor);
+        drop(hold);
+        assert_eq!(
+            served.admits(peer, at).expect("lookup"),
+            Admission::NoTorHeld
         );
     }
 }

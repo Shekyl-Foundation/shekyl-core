@@ -865,8 +865,9 @@ impl ServingListener {
     ///
     /// # Errors
     ///
-    /// [`ControlError::Spawn`]: the child's process could not be held. A
-    /// Tor its listener would refuse is not launched.
+    /// [`ControlError::Spawn`]: the child's process could not be held. The
+    /// listener's record is left as it was, and a Tor its listener would
+    /// refuse is not launched.
     #[cfg_attr(not(windows), allow(clippy::unused_self, clippy::unnecessary_wraps))]
     fn hold(&self, child: &Child) -> Result<ListenerHold, ControlError> {
         #[cfg(windows)]

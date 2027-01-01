@@ -416,6 +416,8 @@ and the floor BA-T62 states (`REQUESTER_PROGRESS.md` §6 and §8 item 1).
   The spawn holds the Tor it launched there while it still holds the
   child, so the process ID is that child's; the record then keeps a
   handle to the Tor's process, so the ID is not reused while it is held.
+  The process is opened before the record changes: an open that fails
+  leaves the record as it was, so a hold still alive keeps its process.
   The hold ends when that Tor is reaped, before its exit is reported,
   and a respawned Tor, with its new ID, is held anew.
 - The check runs in the connection's own task, after the accept and
