@@ -103,7 +103,9 @@ file-save slot.
 and only for a plan or a post that delivery did not end. `due` is the
 plan's time check. `aged` is an unsent post whose reference has aged.
 `select` is this tick's one send: the lowest reference, then the persona
-(`pscan/dispatch_select.rs:49-67`).
+(`pscan/dispatch_select.rs:49-67`), among the posts whose persona's onion
+the tick confirms (SV-Q4). A post whose onion is down is not offered, first
+or again.
 
 **`P2 Planned`**
 

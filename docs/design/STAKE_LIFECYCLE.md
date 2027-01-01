@@ -496,7 +496,10 @@ the scanned height, and the evidence in the order today's Phase 1 reads it
 | `C11` | the bonded total of a stopped persona read zero, final | `note_if_final` |
 
 The tick also carries the time conditions each plan's cell reads: its due,
-its entry gap and its maximum wait (`bond_plan.rs:107-140`). A scan that
+its entry gap and its maximum wait (`bond_plan.rs:107-140`), and the slots
+whose persona's onion the serving lane confirms, one reading per slot: a
+post leaves only once its persona can be reached over Tor
+(`SINGLE_STAKE_ENTRY.md` SV-Q4). A scan that
 halts on an exhaustiveness failure sends no tick (`pscan/task.rs:826-838`);
 the owner answers asks from its last state.
 

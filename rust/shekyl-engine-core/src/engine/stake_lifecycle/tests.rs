@@ -887,6 +887,7 @@ pub(super) fn plan_tick(tip: u64, time: Option<PlanTime>) -> Tick {
             },
         )]),
         plan_times: time.into_iter().map(|t| (SLOT, t)).collect(),
+        onion_up: BTreeSet::from([SLOT]),
         ..Tick::default()
     }
 }
@@ -978,6 +979,54 @@ fn a_due_plan_is_proved_saved_and_then_sent() {
         lifecycle.state.personas[&SLOT].stage,
         Stage::Sent(_)
     ));
+}
+
+/// A signed post leaves only once its persona's onion is up (SV-Q4): a tick
+/// whose reading does not confirm it selects nothing, and the post stays
+/// unsent, then the first tick that confirms it sends it, and a resend
+/// waits for the onion the same way. Red edit: drop the `onion_up` retain
+/// in `admit::plans`.
+#[test]
+fn a_post_leaves_only_once_its_onion_is_up() {
+    let (mut lifecycle, round) = proving_post();
+    let effects = lifecycle.handle(WorldEvent::Proved {
+        round,
+        result: signed(11),
+    });
+    answer_save(&mut lifecycle, &effects, true);
+    let dark = |tip| Tick {
+        onion_up: BTreeSet::new(),
+        ..plan_tick(tip, None)
+    };
+    for tip in 151..154 {
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(dark(tip))));
+        assert!(
+            !effects.iter().any(|e| matches!(e, Effect::Save { .. })),
+            "tick {tip}: nothing is marked sent while the onion is down: {effects:?}"
+        );
+        assert!(matches!(
+            lifecycle.state.personas[&SLOT].stage,
+            Stage::Unsent(_)
+        ));
+    }
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(154, None))));
+    let effects = answer_save(&mut lifecycle, &effects, true);
+    assert_eq!(acts(&effects), 1, "the post is sent once the onion is up");
+    lifecycle.handle(WorldEvent::Answered {
+        slot: SLOT,
+        kind: RecordKind::Post,
+        answer: NodeAnswer::Unjudged,
+    });
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(dark(155))));
+    let effects = answer_save(&mut lifecycle, &effects, true);
+    assert_eq!(
+        acts(&effects),
+        0,
+        "a resend waits for the onion: {effects:?}"
+    );
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(156, None))));
+    let effects = answer_save(&mut lifecycle, &effects, true);
+    assert_eq!(acts(&effects), 1, "the resend leaves once the onion is up");
 }
 
 /// `K1` at a moved tip drops the post and the plan is due again; a post that

@@ -243,6 +243,11 @@ pub(crate) struct Tick {
     pub(crate) final_zero: BTreeSet<PCanonicalId>,
     /// The time conditions each plan's cell reads, by slot.
     pub(crate) plan_times: BTreeMap<PSlot, PlanTime>,
+    /// The slots whose persona's onion the serving lane confirmed this tick,
+    /// one reading per slot. A post, first sent or sent again, leaves only
+    /// once its persona can be reached over Tor (`SINGLE_STAKE_ENTRY.md`
+    /// SV-Q4): the post names the persona to the market.
+    pub(crate) onion_up: BTreeSet<PSlot>,
     /// `C9`: stopped personas whose release cooldown has elapsed.
     pub(crate) release_ready: BTreeSet<PSlot>,
     /// The dispersal delay of this tick's one send, drawn by the owner:
