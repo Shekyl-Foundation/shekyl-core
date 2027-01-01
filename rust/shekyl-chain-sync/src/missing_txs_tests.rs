@@ -1686,6 +1686,51 @@ fn a_fill_ends_once_a_header_stands_on_its_block() {
     );
 }
 
+/// A fill's later announcer stays a source for the block once the fill
+/// ends under a proven header. Session 1 announces the block short and
+/// its fill starts; session 2 announces it again while the fill runs;
+/// session 3 proves its child, and the fill ends. Sessions 1 and 3 then
+/// close. Session 2 still holds the block, and the body planner asks it.
+///
+/// Red edit: in `plan_fills`, leave out the announcers' frontiers when a
+/// fill ends under a proven header. Session 2 was known to the fill
+/// alone, and the block is asked of nobody.
+#[test]
+fn a_fills_later_announcer_is_a_source_once_the_fill_ends() {
+    let mut world = World::new();
+    let hash = world.hash;
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    world.open(2);
+    world.announce_as(2, world.body(0));
+    assert!(
+        world
+            .sync
+            .fills
+            .get(&hash)
+            .is_some_and(|fill| fill.announcers.contains(&2)),
+        "session 2 is one more announcer of the fill"
+    );
+    world.open(3);
+    let (child, child_hash) = world.child();
+    let mut out = world.announce_as(3, child);
+    assert!(world.sync.tree.contains(child_hash), "the child is in T");
+    assert!(world.sync.fills.is_empty(), "the fill ended: {out:?}");
+    out.extend(world.drive(Event::SessionClosed { session: 1 }));
+    out.extend(world.drive(Event::SessionClosed { session: 3 }));
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    // A span to a session that then closed puts the block back with the
+    // planner, so the ask that counts is any one to session 2.
+    let asked_of_2 = out.iter().any(|command| {
+        matches!(command, Command::RequestBodies { session: 2, request, .. }
+            if request.hashes.contains(hash.as_bytes()))
+    });
+    assert!(
+        asked_of_2,
+        "the block is asked of its later announcer: {out:?}"
+    );
+}
+
 /// The silent session's 2013 answer arrives after the filled block has
 /// connected: nobody is closed, nothing is offered, and nothing is held.
 ///

@@ -333,15 +333,31 @@ where
     /// or while this node is not asking peers, ends. A fill whose block
     /// is accepted, or that a valid header in `T` now stands on, ends
     /// too: the block is the body planner's, and a 2009 still out
-    /// expires. Then the wake for the next ask is armed.
+    /// expires. Its announcers stay the block's sources. Then the wake for
+    /// the next ask is armed.
     pub(crate) fn plan_fills(&mut self, now: Instant, out: &mut Vec<Command<K>>) {
         let blocks: Vec<BlockHash> = self.fills.keys().copied().collect();
         for block in blocks {
-            // Accepted, or no longer a tip: a header proved above the
-            // block puts the block back with the planner. `prune_fills`
-            // does not run on that insert.
-            if self.accepted.contains(&block) || !self.tree.is_tip(block) {
+            if self.accepted.contains(&block) {
                 self.fills.remove(&block);
+                continue;
+            }
+            // No longer a tip: a header proved above the block puts the
+            // block back with the planner. `prune_fills` does not run on
+            // that insert. Every session that announced the block holds
+            // it. The one whose announce proved the header had its
+            // frontier raised then; one that announced it again while the
+            // fill ran was known to the fill alone, and once the fill
+            // ended the planner would find no source in it.
+            if !self.tree.is_tip(block) {
+                let Some(fill) = self.fills.remove(&block) else {
+                    continue;
+                };
+                if let Some(height) = self.tree.connecting(block) {
+                    for announcer in fill.announcers {
+                        self.note_frontier(announcer, height, block);
+                    }
+                }
                 continue;
             }
             match self.fills.get(&block).map(|fill| &fill.stage) {
