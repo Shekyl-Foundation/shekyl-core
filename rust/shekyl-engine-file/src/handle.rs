@@ -80,6 +80,7 @@ use shekyl_os_account::private_file::sync_dir;
 use crate::atomic::{atomic_write_file, atomic_write_file_with, Durability, Unconfirmed};
 use crate::capability::Capability;
 use crate::error::WalletFileError;
+use crate::family::FamilyFile;
 use crate::lock::KeysFileLock;
 use crate::overrides::SafetyOverrides;
 use crate::paths::{
@@ -1115,27 +1116,39 @@ fn prepare_new_wallet_path(base_path: &Path) -> Result<(), WalletFileError> {
             Err(e) => return Err(e.into()),
         }
     }
-    let keys_path = keys_path_from(base_path);
-
-    if keys_path.exists() {
-        return Err(WalletFileError::KeysFileAlreadyExists { path: keys_path });
+    // A keys file already there refuses before anything is removed, so a
+    // refused create leaves every leftover where it was. Both matches are
+    // exhaustive, and a refusal does not depend on where its row sits.
+    for companion in COMPANIONS {
+        match companion.at_create {
+            AtCreate::Removed | AtCreate::Untouched => {}
+            AtCreate::Refused => {
+                let path = companion.path(base_path);
+                match companion.shape {
+                    CompanionShape::File(FamilyFile::Keys) => {
+                        if path.exists() {
+                            return Err(WalletFileError::KeysFileAlreadyExists { path });
+                        }
+                    }
+                    CompanionShape::File(_) | CompanionShape::Directory => {
+                        unreachable!("only the keys file refuses a create");
+                    }
+                }
+            }
+        }
     }
-
-    // A freshly created wallet must start with no sibling of a wallet that
-    // was deleted from this path that was that wallet's own: sealed under
-    // its keys, which the new wallet could never open, or its Tor folder,
-    // whose entry guards would link the two. The companion list says which
-    // ([`AtCreate::Removed`]); what it does with the others is its entry too.
-    // This runs only when `.wallet.keys` is absent, so each sibling here is
-    // an orphan.
-    for companion in COMPANIONS
-        .iter()
-        .filter(|companion| companion.at_create == AtCreate::Removed)
-    {
-        let path = (companion.path_from)(base_path);
-        match companion.shape {
-            CompanionShape::File(_) => remove_orphaned_sibling(&path)?,
-            CompanionShape::Directory => remove_orphaned_folder(&path)?,
+    // What a deleted wallet left behind. A removed sibling is an orphan:
+    // the keys file is absent, so nothing here is the new wallet's.
+    for companion in COMPANIONS {
+        match companion.at_create {
+            AtCreate::Refused | AtCreate::Untouched => {}
+            AtCreate::Removed => {
+                let path = companion.path(base_path);
+                match companion.shape {
+                    CompanionShape::File(_) => remove_orphaned_sibling(&path)?,
+                    CompanionShape::Directory => remove_orphaned_folder(&path)?,
+                }
+            }
         }
     }
     // What stays under the name (an earlier wallet's stores, a copy a
@@ -1964,7 +1977,7 @@ mod tests {
     /// A create over a deleted wallet's Tor folder starts without it: its
     /// entry guards would link the new wallet to the old (Rick, 2026-12-31).
     /// The old staker's body store goes too; the curve-tree store stays.
-    /// Red edit: mark the Tor folder `AtCreate::Kept` again in
+    /// Red edit: mark the Tor folder `AtCreate::Untouched` in
     /// `paths::COMPANIONS`.
     #[test]
     fn a_create_over_a_leftover_tor_folder_starts_without_it() {
