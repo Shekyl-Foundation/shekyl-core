@@ -985,6 +985,16 @@ fn main() {
         }
         return;
     }
+    if args.first().is_some_and(|s| s == "--bundle-delay-sweep") {
+        match coupled::bundle_delay_sweep(&args[1..]) {
+            Ok(report) => println!("{report}"),
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(2);
+            }
+        }
+        return;
+    }
     if args
         .first()
         .is_some_and(|s| matches!(s.as_str(), "--persona-fees" | "--thin-market"))

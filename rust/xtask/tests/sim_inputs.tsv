@@ -715,6 +715,7 @@ purse	S/coupled.rs::Snapshot::epoch_aging	0.
 purse	S/coupled.rs::Snapshot::ordinal	-:1
 purse	S/coupled.rs::Snapshot::ordinal_age	whole_epochs.-:1
 purse	S/coupled.rs::Snapshot::priced_shards	0 0 pass.-:1 latest_close.-:1
+lag	S/coupled.rs::bundle_delay_sweep	pairs.>:0
 actors	S/coupled.rs::entry_price	>:0. best:1. best:1 best:0.0_f64 assert!:0.
 actors	S/coupled.rs::population	c.entry_per_epoch:6 c.participation_patience:3 c.init_active_frac:1. c.init_active_frac:0. c.epochs:96 c.churn_window:24 diagnostic.==:32 diagnostic:1. diagnostic./:16. c.age_weight:0. c.exit_cooldown_epochs:0 c.fetch_latency_per_unit:2. holders.>:0 collateral.per_shard.>:0 gross.>:0. previous:2 settled.<=:0.02 settled:2 initial_deep_under:0 cooldown_under_margin:0.10 age_churn_margin:0.05
 actors	S/coupled.rs::project_by_band	3 3 3 0 0.
@@ -803,17 +804,19 @@ pins	S/coupled/fees/tests.rs::reference	0 0
 pins	S/coupled/fees/tests.rs::steady	key:2 size:1 cover:1 holdings.shard_ids.vec!:1 offline_draws.vec!:0.5 operating.vec!:0. earned:0 earned.work.shard_entries.vec!:1 earned.work.shard_entries.vec!:1_000_000
 thin	S/coupled/fees/traffic.rs::Demand::project	spread.vec!:0 spread.vec!:0 copies.+:1 0 +=:1 +=:1 busiest_claim_close.+:1
 thin	S/coupled/fees/traffic.rs::Demand::record	+=:1 +=:1
+lag	S/coupled/serving.rs::HALF_WINDOW	/:2
 draws	S/coupled/serving.rs::Load	3
 draws	S/coupled/serving.rs::Load::new	serial:1 serial:10 serial:60
 egress	S/coupled/serving.rs::Prices::new	storage:81. egress_skl_per_byte:80.
 draws	S/coupled/serving.rs::Profile::CONTROL	short:0.
-lag	S/coupled/serving.rs::Profile::project_with	assert!:0 delay./:2 delay:1 pending.vec!:0u64 pending.vec!:0. short:1. short:0. short:0. 0u64 0u64 0 0 !=:0 q:1. one.-:1 two.>=:2 two.-:1 two./:2. two.-:2 two:0. accept:1. accept:1. fallback:1. fallback.-:1 *slot:1. *slot:1. assert_eq!:0
+lag	S/coupled/serving.rs::Profile::project_with	assert!:0 assert!:1 pending.vec!:0u64 pending.vec!:0. short:1. short:0. short:0. 0u64 0u64 0 0 !=:0 q:1. one.-:1 two.>=:2 two.-:1 two./:2. two.-:2 two:0. accept:1. accept:1. fallback:1. fallback.-:1 *slot:1. *slot:1. assert_eq!:0
 draws	S/coupled/serving.rs::Profile::sample	paid:1.
 draws	S/coupled/serving.rs::Report	4
 draws	S/coupled/serving.rs::Service::non_observation	==:0
 draws	S/coupled/serving.rs::Service::quote	1
 draws	S/coupled/serving.rs::Service::report	==:0 capacity:1 capacity:10 capacity:32
 draws	S/coupled/serving.rs::Service::settle_with	seats:0 ==:0 0. unavailable:0 completed:0. unpaid:0 issued:0. charges.vec!:0. +=:1
+lag	S/coupled/serving.rs::delay_sweep	1
 draws	S/coupled/serving.rs::market_load	==:0 sizes:0 0u64 0u64
 draws	S/coupled/serving.rs::served	passes:0 >:0
 pins	S/coupled/serving.rs::tests::bonded_market	actor.storage_capacity:1 actor.capital:1. actor.reservation:0. world.vec!:0. 0 world.wallet.vec!:1 world.wallet:5 world.indexed_bonds.epochs:1. world.indexed_bonds:1 rp.budget:1. rp.cap:8. rp.pseudonym_cost:0. rp.age_weight:0.
@@ -915,7 +918,7 @@ pins	S/l11_l13_pin.rs::SEEDS	5 0x5EED_1234 0x1111_1111 0x2222_2222 0xA5A5_A5A5 0
 pins	S/l11_l13_pin.rs::_	assert!:0
 pins	S/l11_l13_pin.rs::check_vector	3 11 5 assert_eq!:0 assert_eq!:0.0
 legacy	S/main.rs::apply_reservation	config.reservation_lo:0. config.reservation_hi:0. config.shortfall_coupling:0.
-actors	S/main.rs::main	args:1 carry:2 2 1 2 1 2 >:1 0 ==:2 1 2 ==:1 ==:2 0. 2 artifact.+:1 artifact:2 2 reward_arm:2 2 curve_impl:2 1
+actors	S/main.rs::main	args:1 carry:2 2 1 2 1 2 1 2 >:1 0 ==:2 1 2 ==:1 ==:2 0. 2 artifact.+:1 artifact:2 2 reward_arm:2 2 curve_impl:2 1
 actors	S/main.rs::print_clustering_report	eprintln!:1.5
 actors	S/main.rs::print_failure_confirmation_report	1
 actors	S/main.rs::print_gf7_seal_report	eprintln!:1.0 eprintln!:-1 1

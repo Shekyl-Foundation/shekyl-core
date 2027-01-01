@@ -893,6 +893,31 @@ fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Mar
     serde_json::to_string(&row).expect("serialize coupled snapshot")
 }
 
+/// How `--bundle-delay-sweep` is called.
+pub const DELAY_SWEEP_USAGE: &str = "--bundle-delay-sweep MARKET_PAIRS...";
+
+/// The projected service profile at every fixed bundle delay from one
+/// block to `W₂`, for each drawable pair count given (ruling 2, letter B;
+/// ECONOMICS_SIM_PRODUCTION_REBASE.md §5.55). One JSON object.
+pub fn bundle_delay_sweep(args: &[String]) -> Result<String, String> {
+    if args.is_empty() {
+        return Err(DELAY_SWEEP_USAGE.into());
+    }
+    let mut populations = Vec::with_capacity(args.len());
+    for arg in args {
+        let pairs: u64 =
+            arg.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
+                format!("{DELAY_SWEEP_USAGE}: {arg} is not a positive pair count")
+            })?;
+        populations.push(serde_json::json!({
+            "pairs": pairs,
+            "control_delay": serving::HALF_WINDOW,
+            "rows": serving::delay_sweep(pairs),
+        }));
+    }
+    Ok(serde_json::json!({ "populations": populations }).to_string())
+}
+
 pub const CELL_USAGE: &str =
     "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet|wallet-squared|served-plus-new|shortfall-first|top-band] [--timing=sequential|concurrent|staggered] [--full-start=policy|random] [--serving=issued|counted] [--organic=0|1|3|10] [--capital-carry=off|baseline] [--reservation=baseline]";
 
@@ -1055,6 +1080,22 @@ pub fn report(carry: CapitalCarry, reservation_per_epoch: f64) -> impl Iterator<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_delay_sweep_covers_the_window_and_refuses_no_population() {
+        assert!(bundle_delay_sweep(&[]).is_err());
+        assert!(bundle_delay_sweep(&["0".into()]).is_err());
+        assert!(bundle_delay_sweep(&["many".into()]).is_err());
+        let report: serde_json::Value =
+            serde_json::from_str(&bundle_delay_sweep(&["4".into()]).unwrap()).unwrap();
+        let rows = report["populations"][0]["rows"].as_array().unwrap();
+        assert_eq!(
+            rows.len() as u64,
+            shekyl_archival_retention::CHALLENGE_RESPONSE_BLOCKS
+        );
+        assert_eq!(rows[0]["delay"], 1);
+        assert_eq!(report["populations"][0]["control_delay"], 250);
+    }
     use crate::model::Shard;
     use crate::reward::{evaluate, RewardParams};
 
