@@ -840,17 +840,20 @@ applies where the target is a Unix socket and is deleted there.
 
 ### 5.4 The tests
 
-- **The slowest-pace test, on each system.** Today's test
-  (`a_requester_at_the_slowest_pace_is_seen_to_read_inside_the_pause_limit`,
-  named for the stall bound until `SH-15`) keeps its shape: no clock, a
-  requester that takes one bound's bytes at a time through the whole body, and the endpoint seen to read
-  after each. On Unix it connects through the Unix socket and sets
+- **A reader that takes one pause limit at a time, on each system.**
+  Today's test
+  (`a_requester_that_reads_one_pause_limit_at_a_time_is_served_whole`)
+  keeps the shape of the slowest-pace test, which was its name until
+  `SH-15`: no clock, a requester that takes one bound's bytes at a time
+  through the whole body, and the endpoint seen to read after each. It
+  is served whole. On Unix it connects through the Unix socket and sets
   nothing on the requester's end, because there is nothing there to set.
-  Its red edit was dropping the per-connection send buffer. Under
-  `SH-15`'s pause limit that edit passes: the slowest pace reads
-  600,000 bytes in the limit, and the kernel's own buffer reports room
-  well inside that (run 2027-01-01). The buffer's size is held by its
-  assertion and by the test that reads it back from an accepted socket.
+  The red edit that test had under the 30 s stall bound, dropping the
+  per-connection send buffer, passes under the pause limit: the slowest
+  pace reads 600,000 bytes in the limit, and the kernel's own buffer
+  reports room well inside that (run 2027-01-01). The buffer's size is
+  held by its assertion and by the test that reads it back from an
+  accepted socket.
 - **Where each runs.** Linux runs it in CI. On Windows the target is
   TCP loopback, and a requester that sets nothing on its end, as the
   Unix test's does and as Tor does, is cut there, so the Windows form

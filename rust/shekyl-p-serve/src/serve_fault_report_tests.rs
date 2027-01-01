@@ -86,7 +86,11 @@ impl HeldShardSource for Recording {
 async fn serve<W: AsyncWrite + Unpin>(
     tamper: Tamper,
     sink: &mut W,
-) -> (Arc<Recording>, ServeCounterReader, std::io::Result<()>) {
+) -> (
+    Arc<Recording>,
+    ServeCounterReader,
+    Result<(), super::super::WriteFail>,
+) {
     let store = BodyStore::open_ephemeral(StoreKey::from_bytes([0x6b; 32])).expect("open");
     store
         .put_shard(ShardId::from_raw(0), &filler(BODY_BYTES, 0x44))

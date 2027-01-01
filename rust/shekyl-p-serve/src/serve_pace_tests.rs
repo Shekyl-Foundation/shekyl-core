@@ -192,16 +192,21 @@ async fn a_requester_below_the_line_is_cut_when_the_line_reaches_it() {
 }
 
 /// A requester reading 5,000 bytes a second in small, even steps stays
-/// ahead of the line, which reaches the whole shard at the whole-response
-/// bound: that bound ends it, counted there alone (§5.5: "one at 5,000
-/// reaches the line at 600 s, where the whole-response rule ends it").
+/// ahead of the line until the whole-response bound ends it, counted there
+/// alone (§5.5: "one at 5,000 reaches the line at 600 s, where the
+/// whole-response rule ends it").
 ///
-/// The steps are 1,000 bytes every 200 ms. The line rises 1,250 bytes in a
-/// step, less than the pipe-full accepted ahead of what was read, so the
-/// line does not pass the accepted bytes between two reads. A requester at
-/// the same pace in one-second bursts is passed between reads in its last
-/// seconds and cut as slow just before the bound (§5.5); either way it does
-/// not finish.
+/// The steps are 1,000 bytes every 200 ms, so the reader takes 5,000 bytes
+/// a second. While the pipe stays full the socket has accepted about that
+/// many plus one pipe ([`PIPE_BYTES`], 1,024). After the start allowance
+/// the line asks for `SHARD_LENGTH / (WRITE_TIMEOUT − A)` bytes a second,
+/// 6,250. Those meet at `(6,250 × A + 1,024) / (6,250 − 5,000)`, about
+/// 600.8 s, which is after [`WRITE_TIMEOUT`]. The line rises 1,250 bytes
+/// in one step, more than the pipe, so the lead that carries the reader
+/// past the bound is the cumulative one, not one step's rise. A requester
+/// at the same pace in one-second bursts is passed between reads in its
+/// last seconds and cut as slow just before the bound (§5.5); either way
+/// it does not finish.
 ///
 /// Red edits: count the whole-response cut as a slow cut, or in both; or
 /// let the line rise faster than the ruled figures, which cuts it as slow
