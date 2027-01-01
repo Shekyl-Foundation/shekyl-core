@@ -20,7 +20,7 @@ use crate::model::{
     BoundArrival, CloseCause, Command, CommandTables, OfferedBody, SpanOn, Sync,
     BODY_REQUESTS_IN_FLIGHT,
 };
-use crate::peer::{rate, BodySpan, BranchState, Dispute, SpanBranch};
+use crate::peer::{rate, BodySpan, BranchState, Dispute, Peer, SpanBranch};
 use crate::runs::awaiting::Hold;
 
 /// One body span ready to send.
@@ -172,6 +172,12 @@ where
     /// the fill lasts. One whose reach has widened is its own span, one
     /// block, sent when the batch has nothing to send this call. The
     /// planner sends one span a call either way.
+    ///
+    /// The batch ends at the highest of its blocks a session can serve
+    /// ([`Self::batch_source`]); what is above waits for a source. Sourced
+    /// by its last block only, a batch under a proven header whose body no
+    /// session holds had no source at all, and the blocks below it that a
+    /// connected session holds were asked of nobody.
     pub(crate) fn plan_bodies(
         &mut self,
         tables: &impl CommandTables<K>,
@@ -233,16 +239,15 @@ where
             }
             self.uncapped = None;
         }
-        let mut hashes = Vec::new();
-        let mut first = None;
-        let mut last = None;
+        // The batch's blocks, lowest first, each with its height.
+        let mut batch: Vec<(BlockHeight, BlockHash)> = Vec::new();
         // Widened fills the walk passes. Each is one block, asked on its
         // own when the batch has nothing to send.
         let mut holders: Vec<(BlockHeight, BlockHash)> = Vec::new();
         // At most the free seats, this node's own figure, and at most what
         // the wire lets one request name.
         let most = seats.min(MAX_BODIES_REQUESTED);
-        while height.to_raw() <= star_height.to_raw() && hashes.len() < most {
+        while height.to_raw() <= star_height.to_raw() && batch.len() < most {
             if self.past_dispute(height) {
                 break;
             }
@@ -269,17 +274,14 @@ where
             // without them on every plan while the wait lasts.
             let reserved = self.body_accounted(hash) || self.awaiting.contains_key(&hash);
             if !reserved {
-                hashes.push(hash);
-                if first.is_none() {
-                    first = Some(height);
-                }
-                last = Some(height);
+                batch.push((height, hash));
             }
             height = height + BlockCount::ONE;
         }
-        if let (Some(first), Some(last)) = (first, last) {
-            let end = *hashes.last().expect("the span names a hash");
-            if let Some(session) = self.body_source(end, tables) {
+        if let Some((session, served)) = self.batch_source(&batch, tables) {
+            batch.truncate(served);
+            if let (Some(&(first, _)), Some(&(last, _))) = (batch.first(), batch.last()) {
+                let hashes = batch.into_iter().map(|(_, hash)| hash).collect();
                 let blocks =
                     IncludingBlocks::new(first, last).expect("a span walks heights upward");
                 self.send_span(
@@ -501,6 +503,56 @@ where
         out.push(Command::Offer { arrivals });
     }
 
+    /// The session a batch is asked of, and how many of its blocks, from
+    /// the lowest: the span ends at the highest block a session can serve.
+    /// Each session's reach is read once: what its frontier or claim
+    /// covers along `H*`'s chain is a run from the bottom of the batch, so
+    /// the highest block it covers is found by halving. The highest reach
+    /// is where the span may end; [`Self::body_source`] chooses the
+    /// session there, under the unavailable and skeleton rules, and the
+    /// end moves down a block while it finds none. `None` when no block of
+    /// the batch has a source.
+    fn batch_source(
+        &self,
+        batch: &[(BlockHeight, BlockHash)],
+        tables: &impl CommandTables<K>,
+    ) -> Option<(K, usize)> {
+        let mut reach = self
+            .peers
+            .iter()
+            .filter(|(key, state)| !state.bodies.excluded() && tables.has_room_for_bodies(**key))
+            .map(|(_, state)| {
+                batch.partition_point(|&(height, hash)| self.covers(state, height, hash))
+            })
+            .max()?;
+        while let Some(index) = reach.checked_sub(1) {
+            let (_, end) = batch.get(index)?;
+            if let Some(session) = self.body_source(*end, tables) {
+                return Some((session, reach));
+            }
+            reach = index;
+        }
+        None
+    }
+
+    /// Whether `state`'s frontier or claim covers `hash`, at `height`.
+    ///
+    /// A frontier on another fork is not a source, however tall it is. A
+    /// frontier that is not in `T` covers only its own hash. The tip a
+    /// session's claim named is a frontier too (CS-F8), as high as the
+    /// served one or higher, never lowering it: it is why a peer that
+    /// never served headers can serve bodies. A named tip this node does
+    /// not hold in `T` covers nothing it still wants: a block on main is
+    /// not a body it asks for.
+    fn covers(&self, state: &Peer<K>, height: BlockHeight, hash: BlockHash) -> bool {
+        let names =
+            |top: BlockHash| top == hash || self.tree.ancestor_at(top, height) == Some(hash);
+        state.frontier.is_some_and(|(_, top)| names(top))
+            || state
+                .claim
+                .is_some_and(|claim| self.tree.contains(claim.top) && names(claim.top))
+    }
+
     fn body_source(&self, end: BlockHash, tables: &impl CommandTables<K>) -> Option<K> {
         // Unavailable is asked of another session first. A deferred block
         // is asked of any session that covers it, including the one that
@@ -549,20 +601,7 @@ where
             if !tables.has_room_for_bodies(*key) {
                 return None;
             }
-            // A frontier on another fork is not a source, however tall it
-            // is. A frontier that is not in `T` covers only its own hash.
-            // The tip a session's claim named is a frontier too (CS-F8), as
-            // high as the served one or higher, never lowering it: it is
-            // why a peer that never served headers can serve bodies. A
-            // named tip this node does not hold in `T` covers nothing it
-            // still wants: a block on main is not a body it asks for.
-            let names = |hash: BlockHash| {
-                hash == end || self.tree.ancestor_at(hash, end_height) == Some(end)
-            };
-            let covers = state.frontier.is_some_and(|(_, hash)| names(hash))
-                || state
-                    .claim
-                    .is_some_and(|claim| self.tree.contains(claim.top) && names(claim.top));
+            let covers = self.covers(state, end_height, end);
             let blocked = skip_unavailable && state.inventory.unavailable.contains(&end);
             (covers && !blocked).then_some(*key)
         })

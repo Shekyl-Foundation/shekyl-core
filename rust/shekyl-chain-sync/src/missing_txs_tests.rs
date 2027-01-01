@@ -1339,20 +1339,58 @@ impl World {
     /// The block's child, listing the same transactions and carrying
     /// none, and its hash.
     fn child(&self) -> (BlockBody, BlockHash) {
-        let mut block = shekyl_wire::Block::from_bytes(&self.block).expect("the block parses");
-        block.header.previous = self.hash;
-        block.header.timestamp = block.header.timestamp.saturating_add(120);
-        let hash = PowBlob::read(&block.pow_blob())
-            .expect("preimage")
-            .identity();
-        let body = BlockBody {
-            block: serialized(&block),
-            txs: Vec::new(),
-            bundle_references: Vec::new(),
-            bundle_bodies: Vec::new(),
-        };
-        (body, hash)
+        child_of(&self.block, self.hash)
     }
+}
+
+/// The child of the block `parent` (bytes) with hash `parent_hash`,
+/// listing the same transactions and carrying none, and its hash.
+fn child_of(parent: &[u8], parent_hash: BlockHash) -> (BlockBody, BlockHash) {
+    let mut block = shekyl_wire::Block::from_bytes(parent).expect("the block parses");
+    block.header.previous = parent_hash;
+    block.header.timestamp = block.header.timestamp.saturating_add(120);
+    let hash = PowBlob::read(&block.pow_blob())
+        .expect("preimage")
+        .identity();
+    let body = BlockBody {
+        block: serialized(&block),
+        txs: Vec::new(),
+        bundle_references: Vec::new(),
+        bundle_bodies: Vec::new(),
+    };
+    (body, hash)
+}
+
+/// The session `out` asks for a span naming `hash`, and the span's hashes.
+fn fetch_of(out: &[Command<u8>], hash: BlockHash) -> Option<(u8, Vec<[u8; 32]>)> {
+    out.iter().find_map(|command| match command {
+        Command::RequestBodies {
+            session, request, ..
+        } if request.hashes.contains(hash.as_bytes()) => Some((*session, request.hashes.clone())),
+        _ => None,
+    })
+}
+
+/// The block is put in `T` with no fill and no session covering it:
+/// session 3's announce does not bind and closes it. Session 4 then
+/// announces the block's child and closes, so the child's body is
+/// withheld: no session holds it. The child's body and hash.
+fn under_a_withheld_child(world: &mut World) -> (BlockBody, BlockHash) {
+    world.open(3);
+    world.open(4);
+    let mut unbound = world.body(0);
+    unbound.txs = vec![world.txs[1].clone()];
+    let out = world.announce_as(3, unbound);
+    assert!(
+        matches!(closes(&out).as_slice(), [(3, CloseCause::Bind(_))]),
+        "{out:?}"
+    );
+    assert!(world.sync.tree.contains(world.hash), "the block is in T");
+    let (child, child_hash) = world.child();
+    world.announce_as(4, child.clone());
+    assert!(world.sync.tree.contains(child_hash), "the child is in T");
+    world.drive(Event::SessionClosed { session: 4 });
+    (child, child_hash)
 }
 
 /// Rick's rule 3 (2026-12-31): a short announce starts a fill only when
@@ -1457,12 +1495,14 @@ fn a_short_announce_again_below_a_block_the_node_lacks_makes_a_source() {
 /// bind, so the block is in `T` with no fill; session 4 announces its
 /// child and closes. Session 2 then announces the block short. No fill
 /// starts and nothing is offered or asked, and session 2's frontier rises
-/// to the block: it counts as a source for it. (The planner asks for the
-/// span up to the child, whose source it needs; in a catch-up the peer
-/// that served the headers holds it.)
+/// to the block: it counts as a source for it. The body planner fetches
+/// the block from session 2, though no session holds the child: the span
+/// ends at the highest block a session can serve.
 ///
-/// Red edit: in `short_announce_may_fill`, leave out the `is_tip`
-/// check. The block's fill starts from session 2's announce.
+/// Red edits: in `short_announce_may_fill`, leave out the `is_tip` check;
+/// the block's fill starts from session 2's announce. In
+/// `Sync::batch_source`, source the batch by its last block only; the
+/// child has no source, and the block is asked of nobody.
 #[test]
 fn a_short_announce_of_a_block_with_a_proven_child_makes_a_source() {
     let mut world = World::new();
@@ -1504,6 +1544,98 @@ fn a_short_announce_of_a_block_with_a_proven_child_makes_a_source() {
         frontier(&world),
         Some((height, world.hash)),
         "the block's announcer is a source for it: {out:?}"
+    );
+    let fetched_from = out.iter().find_map(|command| match command {
+        Command::RequestBodies {
+            session, request, ..
+        } if request.hashes.contains(world.hash.as_bytes()) => Some(*session),
+        _ => None,
+    });
+    assert_eq!(
+        fetched_from,
+        Some(2),
+        "the block is fetched from its announcer: {out:?}"
+    );
+}
+
+/// A session known only by its claim holds the block; the block's child
+/// is proven and its body withheld. The body planner asks that session
+/// for the block: the span ends at the highest block a session can serve,
+/// and a claim that names the block covers it.
+///
+/// Red edit: in `Sync::batch_source`, source the batch by its last block
+/// only. The child has no source, and the block is asked of nobody.
+#[test]
+fn a_claimed_holder_below_a_withheld_child_is_asked_for_the_block() {
+    let mut world = World::new();
+    let (_, child_hash) = under_a_withheld_child(&mut world);
+    let out = world.drive(Event::Room { seats: 4 });
+    assert!(
+        !fetched(&out, world.hash),
+        "no session is a source for the block yet: {out:?}"
+    );
+    world.open(2);
+    let tip = world.records.last().expect("eight records").clone();
+    // The claim's own step plans: the entry has reported its room.
+    let mut out = world.claim_as(
+        2,
+        9,
+        tip.cumulative_difficulty.to_raw().saturating_add(64),
+        world.hash,
+    );
+    assert_eq!(
+        world.sync.peers.get(&2).and_then(|peer| peer.frontier),
+        None,
+        "session 2 has no frontier: only its claim names the block"
+    );
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert_eq!(
+        fetch_of(&out, world.hash),
+        Some((2, vec![*world.hash.as_bytes()])),
+        "the block alone is asked of its claimed holder: {out:?}"
+    );
+    assert!(!fetched(&out, child_hash), "{out:?}");
+}
+
+/// Three blocks above main are in `T`, their bodies held by nobody. A
+/// session's claim names the middle one: the span is cut there, and the
+/// two blocks it covers are asked of it. Once a session's claim names the
+/// top block, that block is asked for too.
+///
+/// Red edit: in `Sync::batch_source`, source the batch by its last block
+/// only. The top block has no source, and nothing is asked until one
+/// appears.
+#[test]
+fn a_batch_is_cut_at_the_highest_block_a_session_holds() {
+    let mut world = World::new();
+    let (child, child_hash) = under_a_withheld_child(&mut world);
+    let (grandchild, grandchild_hash) = child_of(&child.block, child_hash);
+    world.open(6);
+    world.announce_as(6, grandchild);
+    assert!(
+        world.sync.tree.contains(grandchild_hash),
+        "the grandchild is in T"
+    );
+    world.drive(Event::SessionClosed { session: 6 });
+    let tip = world.records.last().expect("eight records").clone();
+    let work = tip.cumulative_difficulty.to_raw();
+    world.open(2);
+    let mut out = world.claim_as(2, 10, work.saturating_add(128), child_hash);
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert_eq!(
+        fetch_of(&out, world.hash),
+        Some((2, vec![*world.hash.as_bytes(), *child_hash.as_bytes()])),
+        "the span is cut at the child, the highest block session 2 holds: {out:?}"
+    );
+    assert!(!fetched(&out, grandchild_hash), "{out:?}");
+    world.open(5);
+    // The claim's own step plans: the entry has reported its room.
+    let mut out = world.claim_as(5, 11, work.saturating_add(192), grandchild_hash);
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert_eq!(
+        fetch_of(&out, grandchild_hash),
+        Some((5, vec![*grandchild_hash.as_bytes()])),
+        "the block above the cut is asked for once a source appears: {out:?}"
     );
 }
 
