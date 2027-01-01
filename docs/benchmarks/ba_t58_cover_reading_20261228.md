@@ -1074,8 +1074,16 @@ cycles, at one false alarm an hour, for `size` and `combined`:
 - For `combined` they add up to 64 an hour. Every `combined` catch above
   8.1 in 100 outside `start` carries 31 to 64 of them: `outside` paced
   `high` 30.2 at 63.8 an hour, `floor` paced `high` 17.7 at 33.3,
-  `inside-2` unpaced `high` 13.5 at 30.8. The `start` catches (20.0 and
-  33.3) rest on 10 and 9 sends at 4 false alarms an hour.
+  `inside-2` unpaced `high` 13.5 at 30.8. Smaller catches carry many as
+  well: `inside-1` unpaced `typical` 6.2 at 34.5, `outside` paced
+  `typical` 7.0 at 28.5. The `start` catches (20.0 and 33.3) rest on 10
+  and 9 sends at 4 false alarms an hour.
+- The recount's fixture test is `test_watcher.py`
+  `test_a_passing_mixed_burst_without_an_own_send_is_counted`; its red
+  edit, never marking a burst `mixed_no_own`, fails it (0 against 58).
+  The distance's is `test_halves.py`
+  `test_an_auc_above_and_one_below_do_not_cancel`; its red edit, the
+  distance without `abs`, fails it (0.125 against 0.165).
 - At one false alarm a day, the passing `mixed` bursts reach up to 11.3
   an hour (`combined`), so those catches are upper limits too.
 - The paced-against-unpaced tables below compare these upper limits;
@@ -1222,11 +1230,12 @@ The floor device, by size:
 | high | sync | 362 / 8, 0.65 | 1748 / 16, 0.81 |
 
 - **The sync comparison is the firm one; the block comparison is
-  thin.** Against `sync` every cell rests on 8 to 68 bursts. Against
-  `block`, the first half rests on 1 to 9 a host (`inside-1` unpaced
-  `high` on 1, `inside-2` unpaced `high` on 2, `inside-1` unpaced `low`
-  on 2), and the floor device's paced half on 3 to 18; the second half on
-  12 to 30.
+  thin.** On the three hosts, against `sync` every cell rests on 8 to 68
+  bursts. Against `block`, the first half rests on 1 to 9 a host
+  (`inside-1` unpaced `high` on 1, `inside-2` unpaced `high` on 2,
+  `inside-1` unpaced `low` on 2), the second half on 12 to 30. On the
+  floor device, against `sync` 7 to 31; against `block` 3 to 18 paced,
+  19 to 40 unpaced.
 - **The mean of hosts can cancel.** First half, `low`, `block`, unpaced:
   0.79 and 0.46 give a mean of 0.62, but a mean distance of 0.17.
 - **Corrected 2027-01-01:** the ranges in the paragraph above were read
@@ -1325,8 +1334,9 @@ cells in that half from its own tap and socket lines (time, direction, a
 local session index, bytes, and for an opening its id, declared length
 and class; no address). `inside-2`'s table went directly to `inside-1`
 and nowhere else; the reading ran there, and both tables were deleted on
-both hosts after it. Only the rates below are committed
-(`link_floor_rate.tsv`).
+both hosts after it (01:47Z). They were written once more to count the
+socket reads below, with the same rates, and deleted again at 02:04Z.
+Only the rates below are committed (`link_floor_rate.tsv`).
 
 - **Sessions.** A session is matched across the two hosts by its sent
   openings against the other end's received openings (same id, declared
@@ -1339,23 +1349,32 @@ both hosts after it. Only the rates below are committed
   receiver's bytes read before t, with d the least delay of the
   session's matched openings. A backlog run is consecutive received cells
   with at least 4,096 bytes in flight before each; a run of 32 cells or
-  more gives one rate, its bytes after the first cell over its span, so
-  each rate spans many socket reads.
+  more gives one rate, its bytes after the first cell over its span.
+- **Socket reads.** Cells of one socket read carry nearly the same time,
+  so a run's reads are counted as its received cells more than 0.2 ms
+  after the one before. A run spans 13 to 18 reads at a session's median
+  (10 on the one-run session), at least 3; 62 of 894 runs one way and 53
+  of 885 the other span fewer than 8. No run of any size is below
+  8 KiB/s, so the short ones do not carry the finding.
 
-| direction | sessions | backlog runs | cells in runs | seconds in runs | lowest run | lowest session's 1st percentile | sessions' medians | runs below 8 KiB/s |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `inside-1` to `inside-2` | 6 (5 with runs) | 894 | 73,660 | 296.0 | 36,526 B/s | 84,047 B/s | 98,249 to 281,267 B/s | 0 |
-| `inside-2` to `inside-1` | 6 (4 with runs) | 885 | 71,862 | 421.0 | 14,191 B/s | 28,080 B/s | 171,503 to 228,677 B/s | 0 |
+| direction | sessions | backlog runs | cells in runs | seconds in runs | lowest run | lowest session's 1st percentile | sessions' medians | runs below 8 KiB/s | runs under 8 reads |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `inside-1` to `inside-2` | 6 (5 with runs) | 894 | 73,660 | 296.0 | 36,526 B/s | 84,047 B/s | 98,249 to 281,267 B/s | 0 | 62 |
+| `inside-2` to `inside-1` | 6 (4 with runs) | 885 | 71,862 | 421.0 | 14,191 B/s | 28,080 B/s | 171,503 to 228,677 B/s | 0 | 53 |
 
 No backlog run in either direction fell below 8 KiB/s (8,192 B/s); the
 lowest was 14,191 B/s, on the session that carried the most. The
-sessions without a run are the two short ones of the first half-hour.
+sessions without a run are the short ones of the first 1.6 hours: the
+one of the first half-hour each way, and one of 0.5 to 1.6 hours from
+`inside-2`.
 On two sessions each way the least delay (2 to 7 ms) is well under the
 next-least (86 to 166 ms at the 1st percentile); taken at the 1st
 percentile instead, no lowest rate changes and no run falls below
 8 KiB/s. So the reading **confirms 8 KiB/s as a safe floor** for these
 links. It does not show the slowest honest link: these were two healthy
-hosts' sessions over the managed Tor, for one day. The slowest honest
+hosts' sessions over the managed Tor, for one day, and the backlog runs
+are short, about 82 cells and 0.33 s each one way and 0.48 s the other,
+about 5 and 7 minutes in all. The slowest honest
 link stays with `BA-T52`, which measures an honest Tor peer with N
 messages open on the floor device.
 
