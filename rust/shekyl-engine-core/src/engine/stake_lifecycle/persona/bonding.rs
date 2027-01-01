@@ -38,7 +38,12 @@ pub(super) fn unresolved(
             }
             step
         }
-        PersonaEvent::Fates => Step::effects(vec![Effect::AskFates { slots: vec![slot] }]),
+        // A funding whose submit is still running has no journal row yet,
+        // and its settlement (`F3`) is its fate: nothing is asked.
+        PersonaEvent::Fates if funding.is_some() => Step::none(),
+        PersonaEvent::Fates => Step::effects(vec![Effect::AskFates {
+            sends: vec![(slot, plan.funding_tx)],
+        }]),
         PersonaEvent::FundingFound(found) => {
             plan.funding_gindexes = found.gindexes;
             plan.funded_through = found.funded_through;
@@ -78,6 +83,7 @@ pub(super) fn unresolved(
         },
         PersonaEvent::Fate { fate, at } => match fate {
             FundingFateSeen::Pending if !resent => {
+                let tx = plan.funding_tx;
                 set_stage(
                     state,
                     slot,
@@ -87,7 +93,7 @@ pub(super) fn unresolved(
                         resent: true,
                     },
                 );
-                Step::effects(vec![Effect::ResendFunding { slot }])
+                Step::effects(vec![Effect::ResendFunding { slot, tx }])
             }
             FundingFateSeen::Pending | FundingFateSeen::Landed => Step::none(),
             FundingFateSeen::Unfunded => end_plan(

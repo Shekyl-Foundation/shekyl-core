@@ -90,7 +90,7 @@ file-save slot.
 | Event | Decision |
 | --- | --- |
 | `U4` | A submit still in flight: end that funding round. The send journal settles a submit already under way, so the withdrawal never lands between the record and the send. Then withdraw: end the plan `Withdrawn`, keeping its funding transaction as `awaiting_funding`; save; the save's commit answers and is `P12`. |
-| `fates` | Ask the funding fates (`D3`). |
+| `fates` | No submit in flight: ask the funding fates (`D3`). A submit still in flight: ask nothing; its funding has no journal row yet, and its settlement (`F3`) is its fate. |
 | `C4` | Reserve the output the funding paid (`resolve_funding`), save, `P2`. |
 | `F4` | Save the plan's new funding transaction (`rebind_funding_tx`). The submit waits for that save's commit. The undo is `F3` not sent. |
 | `F3` sent, or in flight | Answer the gather. Leave the persona where it is. `C4` may already have moved it to `P2`, and this event does not move it back. |

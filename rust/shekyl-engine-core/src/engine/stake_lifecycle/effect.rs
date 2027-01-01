@@ -11,7 +11,7 @@
 
 use shekyl_engine_state::pending_post_block::{PendingBondPlan, PendingPostBlock, RecordKind};
 use shekyl_engine_state::UnfundedStake;
-use shekyl_types::{BlockCount, GlobalOutputIndex, PSlot};
+use shekyl_types::{BlockCount, GlobalOutputIndex, PSlot, TxHash};
 use shekyl_units::AtomicUnits;
 
 use super::event::{AskId, FundingId, OpeningId, RoundId, SaveSeq};
@@ -51,10 +51,10 @@ pub(crate) enum Effect {
     SubmitFunding { funding: FundingId, slot: PSlot },
     /// Ask the ledger owner; the answer comes back as `D1` or `D2`.
     Ledger { slot: PSlot, ask: LedgerAsk },
-    /// Ask the funding fates of these slots (`D3`).
-    AskFates { slots: Vec<PSlot> },
-    /// Resend a pending funding once this session.
-    ResendFunding { slot: PSlot },
+    /// Ask the fates of these plans' funding sends, by slot (`D3`).
+    AskFates { sends: Vec<(PSlot, TxHash)> },
+    /// Resend a pending funding, `tx`, once this session.
+    ResendFunding { slot: PSlot, tx: TxHash },
     /// The persona at `slot` begins serving.
     BeginServing { slot: PSlot },
     /// The persona at `slot` ends serving for good this session.
