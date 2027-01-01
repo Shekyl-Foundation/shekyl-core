@@ -628,24 +628,34 @@ mod tests {
     #[test]
     fn every_path_function_is_a_listed_companion() {
         let source = include_str!("paths.rs");
-        // Each `pub fn` whose signature, with its whitespace collapsed, takes
-        // a base and returns a path.
+        // A whole declaration, however rustfmt wraps it: whitespace collapsed
+        // to one space, and a trailing comma before `)` dropped.
+        let collapse = |declaration: &str| -> String {
+            declaration
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .replace(", )", ")")
+                .replace(",)", ")")
+        };
+        // Each `pub fn` whose signature takes a base and returns a path.
         let functions = source
             .split("pub fn ")
             .skip(1)
             .filter(|rest| {
-                let signature = rest.split('{').next().unwrap_or_default();
-                let collapsed: String = signature.split_whitespace().collect::<Vec<_>>().join(" ");
-                collapsed.ends_with("(base: &Path) -> PathBuf")
+                collapse(rest.split('{').next().unwrap_or_default())
+                    .ends_with("(base: &Path) -> PathBuf")
             })
             .count();
-        let suffixes: Vec<&str> = source
-            .lines()
-            .filter_map(|line| line.strip_prefix("pub const "))
+        // Each `pub const *_SUFFIX: &str`, read to its `;`.
+        let suffixes: Vec<String> = source
+            .split("pub const ")
+            .skip(1)
             .filter_map(|rest| {
-                let (name, value) = rest.split_once(": &str = ")?;
+                let declaration = collapse(rest.split(';').next()?);
+                let (name, value) = declaration.split_once(": &str = ")?;
                 name.ends_with("_SUFFIX")
-                    .then(|| value.trim_end_matches(';').trim_matches('"'))
+                    .then(|| value.trim_matches('"').to_owned())
             })
             .collect();
         assert!(functions > 0, "the scan found no path function");
@@ -654,7 +664,7 @@ mod tests {
         assert_eq!(functions, COMPANIONS.len(), "a path function is not listed");
         for suffix in &suffixes {
             assert!(
-                COMPANIONS.iter().any(|c| c.suffix == *suffix),
+                COMPANIONS.iter().any(|c| c.suffix == suffix.as_str()),
                 "{suffix} is not listed"
             );
         }
