@@ -621,9 +621,13 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
     // Past its discard the node answers `archived`, and the fill asks the
     // node's handoff (`shard_show`, SL-D18). This daemon runs with Tor off,
     // so the handoff refuses as such: typed, and nothing is written.
-    let err = super::super::Engine::fill_complete_tree(arc.clone(), complete_tree)
-        .await
-        .expect_err("a node without Tor cannot hand a discarded shard over");
+    let err = super::super::Engine::fill_complete_tree(
+        arc.clone(),
+        complete_tree,
+        daemon.chain_count().await,
+    )
+    .await
+    .expect_err("a node without Tor cannot hand a discarded shard over");
     assert!(
         matches!(
             &err,
@@ -689,9 +693,10 @@ async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_
         kind: HoldingsKind::ShardSetCompact,
         shard_ids: ShardSet::new(vec![0, 2]).expect("two shards"),
     };
-    let err = super::super::Engine::fill_market(wallet.0.clone(), with_open)
-        .await
-        .expect_err("an open shard is refused");
+    let err =
+        super::super::Engine::fill_market(wallet.0.clone(), with_open, daemon.chain_count().await)
+            .await
+            .expect_err("an open shard is refused");
     assert!(
         matches!(err, MarketFillError::NotFinal { shard: s } if s == shard(2)),
         "{err}"

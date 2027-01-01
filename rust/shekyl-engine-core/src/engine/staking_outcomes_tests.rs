@@ -20,7 +20,8 @@ fn in_flight(
     ledger: BlockHeight,
     scan: &StakeScan,
 ) -> Vec<InFlightRecord> {
-    super::in_flight(block, Some(ledger), scan, None).expect("a fixture's amounts fit u64")
+    super::in_flight(block, Some(ledger), scan, None, None, |_| true)
+        .expect("a fixture's amounts fit u64")
 }
 
 /// No saved scan: no evidence.
@@ -110,6 +111,121 @@ enum Record {
     Claim(PendingEmissionClaim),
     Drain(PendingDrain),
     Release(PendingRelease),
+}
+
+/// The sentence a stake shows while the send would offer it and its onion
+/// is down. Pinned in full: the slow lane is not the only exact copy.
+const SERVE_SENTENCE: &str = "Your stake is due and signed. It is sent once this wallet can serve \
+     it over Tor, which takes a few minutes after it starts; if it takes longer, the wallet's \
+     alarms say why.";
+
+/// The daemon-claimed count at which `reference` is the canonical first-send
+/// reference (BD-Q3 Rule 1).
+fn tip_at_reference(reference: BlockHeight) -> ChainCount {
+    let height = reference
+        .checked_add(shekyl_curve_tree::REF_ANCHOR_AGE)
+        .expect("the fixture reference leaves room for the anchor age");
+    let tip = ChainCount::with_tip(height).expect("the fixture tip names a chain");
+    assert_eq!(
+        crate::engine::bond_plan::canonical_reference(tip),
+        Some(reference),
+        "the fixture tip is the one the first send is proved at"
+    );
+    tip
+}
+
+/// A post the send would offer, whose persona the serving lane does not
+/// confirm, reads [`InFlightState::AwaitingServe`] with its sentence. The
+/// same post reads pending with no sentence when the onion is up, when the
+/// node has not claimed a tip, when the stake is not yet due, and when the
+/// reference has aged. A claim or a drain does not wait on an onion, a
+/// blocked re-sign says why it is blocked, and a sent post reads dispatched
+/// whatever the lane says.
+///
+/// Red edit: drop the `AwaitingServe` arm in `in_flight`, or stop asking
+/// `first_send_ready`: the first assertion reads pending with no reason, or
+/// the not-yet-due post reads as waiting to be served.
+#[test]
+fn a_post_waiting_on_its_onion_says_so() {
+    let tip = tip_at_reference(REFERENCE);
+    let mut block = PendingPostBlock::empty();
+    seal(&mut block, Record::Post(post(1, &[1])));
+    seal(&mut block, Record::Claim(claim(2, &[2])));
+    seal(&mut block, Record::Drain(drain(3, &[3])));
+    let read = |block: &PendingPostBlock, chain_tip, onion: fn(PSlot) -> bool| {
+        super::in_flight(block, Some(at(5_010)), &unscanned(), None, chain_tip, onion)
+            .expect("a fixture's amounts fit u64")
+    };
+    let down = |block: &PendingPostBlock| read(block, Some(tip), |_| false);
+    let states: Vec<_> = down(&block).iter().map(|r| (r.kind, r.state)).collect();
+    assert_eq!(
+        states,
+        [
+            (RecordKind::Post, InFlightState::AwaitingServe),
+            (RecordKind::Claim, InFlightState::Dispatched),
+            (RecordKind::Drain, InFlightState::Dispatched),
+        ]
+    );
+    assert_eq!(
+        down(&block)[0].state.reason().as_deref(),
+        Some(SERVE_SENTENCE)
+    );
+    assert_eq!(
+        InFlightState::AwaitingServe.reason().as_deref(),
+        Some(SERVE_SENTENCE)
+    );
+    assert_eq!(InFlightState::AwaitingServe.funds_return_at(), None);
+
+    // The lane confirms the persona's onion: pending, no reason.
+    let up = read(&block, Some(tip), |slot| slot == PSlot::from_raw(1));
+    assert_eq!(up[0].state, InFlightState::Pending);
+    assert_eq!(up[0].state.reason(), None);
+
+    // No claimed tip: the read does not call the stake due.
+    let unclaimed = read(&block, None, |_| false);
+    assert_eq!(unclaimed[0].state, InFlightState::Pending);
+    assert_eq!(unclaimed[0].state.reason(), None);
+
+    // Due is still ahead of the tip the reference was proved at.
+    let mut early = PendingPostBlock::empty();
+    let mut not_due = post(1, &[1]);
+    not_due.due = tip
+        .checked_add(shekyl_types::BlockCount::ONE)
+        .expect("the fixture tip leaves room for one more block");
+    seal(&mut early, Record::Post(not_due));
+    assert_eq!(down(&early)[0].state, InFlightState::Pending);
+    assert_eq!(down(&early)[0].state.reason(), None);
+
+    // The reference aged: the next act is a re-sign, not the send.
+    let aged = ChainCount::with_tip(
+        REFERENCE
+            .checked_add(shekyl_curve_tree::REF_ANCHOR_AGE)
+            .expect("room")
+            .checked_add(shekyl_types::BlockCount::ONE)
+            .expect("room"),
+    )
+    .expect("a chain");
+    assert_eq!(
+        read(&block, Some(aged), |_| false)[0].state,
+        InFlightState::Pending
+    );
+
+    // A re-sign that is blocked says why, not the onion.
+    let mut waiting = PendingPostBlock::empty();
+    seal(&mut waiting, Record::Post(post(1, &[1])));
+    assert!(waiting.set_sign_wait(&persona(1), Some(PlanWait::NodeSyncing)));
+    assert_eq!(
+        down(&waiting)[0].state,
+        InFlightState::Planned {
+            wait: Some(PlanWait::NodeSyncing)
+        }
+    );
+
+    // Sent: dispatched, whatever the lane says now.
+    assert!(block
+        .mark_offered(RecordKind::Post, &persona(1), tip)
+        .is_some());
+    assert_eq!(down(&block)[0].state, InFlightState::Dispatched);
 }
 
 #[test]
@@ -764,7 +880,7 @@ fn an_unfunded_stake_shows_how_far_it_is() {
         admissible_from: None,
     }));
     let state = |open| {
-        let listed = super::in_flight(&block, None, &unscanned(), open)
+        let listed = super::in_flight(&block, None, &unscanned(), open, None, |_| true)
             .expect("a fixture's amounts fit u64");
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].kind, RecordKind::Post);

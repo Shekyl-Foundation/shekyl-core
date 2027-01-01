@@ -621,8 +621,8 @@ async fn failed_seal_sends_nothing() {
 /// confirmed reachable, the first send and each resubmit alike, and it
 /// waits, still `Pending`, until then.
 ///
-/// Red edit: drop the `onion_confirmed` filter in `select_dispatch_candidate`
-/// and the first tick sends a post naming an onion nobody can reach.
+/// Red edit: drop the onion arm of `choose_send` and the first tick sends a
+/// post naming an onion nobody can reach.
 #[tokio::test]
 async fn a_post_goes_out_only_while_its_onion_is_published() {
     let (mut driver, store, broadcast, signer) = driver_and_signer(
@@ -1747,16 +1747,21 @@ async fn a_record_that_landed_is_retired_before_the_end_date_release() {
 fn selector_skips_held_resubmits_recorded_verdicts_and_dead_posts() {
     let posts = vec![post(1, 100, 0, &[1]), post(2, 100, 0, &[2])];
     let tip = ChainCount::from_raw(100);
+    fn pick<'a>(
+        posts: &'a [PendingBondPost],
+        tip: ChainCount,
+        held: &BTreeSet<PCanonicalId>,
+    ) -> Option<&'a PendingBondPost> {
+        choose_send(posts, tip, held, &OnionUp::every(posts)).candidate
+    }
 
     let held: BTreeSet<PCanonicalId> = [persona(1)].into();
-    let picked =
-        select_dispatch_candidate(&posts, tip, &held, |_| true).expect("a candidate exists");
+    let picked = pick(&posts, tip, &held).expect("a candidate exists");
     assert_eq!(picked.persona, persona(1), "Pending ignores held");
 
     let mut verdict = posts.clone();
     verdict[0].terminal = Some(TerminalCause::FeeTooLow);
-    let picked =
-        select_dispatch_candidate(&verdict, tip, &BTreeSet::new(), |_| true).expect("one left");
+    let picked = pick(&verdict, tip, &BTreeSet::new()).expect("one left");
     assert_eq!(
         picked.persona,
         persona(2),
@@ -1778,15 +1783,39 @@ fn selector_skips_held_resubmits_recorded_verdicts_and_dead_posts() {
         })
         .collect();
     let last = ChainCount::from_raw(193);
-    assert!(select_dispatch_candidate(&sent, last, &BTreeSet::new(), |_| true).is_some());
+    assert!(pick(&sent, last, &BTreeSet::new()).is_some());
     let dead = ChainCount::from_raw(194);
     assert!(
-        select_dispatch_candidate(&sent, dead, &BTreeSet::new(), |_| true).is_none(),
+        pick(&sent, dead, &BTreeSet::new()).is_none(),
         "nothing is sent past the end date"
     );
     assert!(
-        select_dispatch_candidate(&posts, last, &BTreeSet::new(), |_| true).is_none(),
+        pick(&posts, last, &BTreeSet::new()).is_none(),
         "a post never sent goes out only at its canonical reference (BD-Q3 Rule 1)"
+    );
+}
+
+/// One lane reading, one partition. The candidate is the sendable post whose
+/// onion is up. A sendable post whose onion is down waits. A live post that
+/// is not sendable this tick stays in the hold and does not start one.
+///
+/// Red edit: give `choose_send` a fresh lane reading, or split the partition
+/// back into separate walks. The up post and the waiting post then judge
+/// different answers.
+#[test]
+fn one_reading_partitions_the_send_and_the_hold() {
+    let mut not_due = post(3, 100, 0, &[3]);
+    not_due.due = ChainCount::from_raw(101);
+    let posts = vec![post(2, 100, 0, &[2]), post(1, 100, 0, &[1]), not_due];
+    let tip = ChainCount::from_raw(100);
+    let up = OnionUp::read(&posts, |slot| slot == PSlot::from_raw(1));
+    let choice = choose_send(&posts, tip, &BTreeSet::new(), &up);
+
+    assert_eq!(choice.candidate.expect("the up post").persona, persona(1));
+    assert_eq!(choice.onion.waiting, [PSlot::from_raw(2)].into());
+    assert_eq!(
+        choice.onion.still_down,
+        [PSlot::from_raw(2), PSlot::from_raw(3)].into()
     );
 }
 
@@ -2160,6 +2189,8 @@ async fn the_alpha_13_drain_reads_confirming_until_the_scan_passes_the_block_tha
                 Some(BlockHeight::from_raw(LEDGER)),
                 &scan,
                 None,
+                None,
+                |_| true,
             )
             .expect("amounts fit")
         };
