@@ -201,6 +201,7 @@ fn gathered(state: &mut State, mut open: OpenStake, result: GatherResult) -> Ste
         GatherResult::Held {
             need,
             funds_returning,
+            claimed,
         } => {
             open.need = Some(need);
             if !open.approved || need > open.stake.amount {
@@ -234,6 +235,7 @@ fn gathered(state: &mut State, mut open: OpenStake, result: GatherResult) -> Ste
                     opening,
                     stake,
                     need,
+                    claimed,
                 },
             ])
         }

@@ -7,6 +7,8 @@
 //! save (`STAKE_LIFECYCLE.md` §6.0): which saves commit, which are undone
 //! and written back, and that the write-back ends at its own outcome.
 
+use shekyl_types::ChainCount;
+
 use super::event::{AskId, GatherResult, SaveOutcome, WorldEvent};
 use super::state::{Open, Stage};
 use super::tests::{
@@ -302,6 +304,7 @@ fn a_hold_builds_no_funding_and_no_proof() {
             result: GatherResult::Held {
                 need: shekyl_units::AtomicUnits::from_raw(1_000),
                 funds_returning: false,
+                claimed: ChainCount::from_raw(140),
             },
         });
         seen.extend(effects);

@@ -345,6 +345,7 @@ fn a_delivery_to_a_machine_a_save_may_undo_waits_for_it() {
             result: GatherResult::Held {
                 need: AtomicUnits::from_raw(1_000),
                 funds_returning: false,
+                claimed: ChainCount::from_raw(140),
             },
         };
         lifecycle.handle(held());

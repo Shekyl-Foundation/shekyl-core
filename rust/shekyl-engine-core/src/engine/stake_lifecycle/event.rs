@@ -141,6 +141,9 @@ pub(crate) enum GatherResult {
         /// Earlier stakes' coins are still returning, including coins still
         /// on the exit keys.
         funds_returning: bool,
+        /// The count the node claimed when the stake was priced: the plan's
+        /// `planned_at`, the earliest its due can be.
+        claimed: ChainCount,
     },
     /// `G2`: a shard has no holder.
     Unheld,

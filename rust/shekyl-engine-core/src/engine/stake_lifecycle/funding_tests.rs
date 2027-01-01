@@ -7,6 +7,7 @@
 //! (`F5`, Rick 2027-01-01), beside a short balance (`F2`).
 
 use shekyl_engine_state::pending_post_block::OutcomeKind;
+use shekyl_types::ChainCount;
 use shekyl_units::AtomicUnits;
 
 use super::event::{
@@ -24,6 +25,7 @@ fn funding_at(lifecycle: &mut Lifecycle, opening: OpeningId, need: u64) -> Fundi
         result: GatherResult::Held {
             need: AtomicUnits::from_raw(need),
             funds_returning: false,
+            claimed: ChainCount::from_raw(140),
         },
     });
     effects

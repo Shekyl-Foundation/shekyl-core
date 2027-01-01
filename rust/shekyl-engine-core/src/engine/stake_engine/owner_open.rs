@@ -259,5 +259,6 @@ async fn held(
     Ok(GatherResult::Held {
         need: terms.needed,
         funds_returning,
+        claimed: terms.claimed,
     })
 }

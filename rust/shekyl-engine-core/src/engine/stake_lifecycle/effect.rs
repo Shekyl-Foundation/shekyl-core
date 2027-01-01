@@ -13,7 +13,7 @@ use shekyl_engine_state::pending_post_block::{
     PendingBondPlan, PendingBondPost, PendingPostBlock, RecordKind,
 };
 use shekyl_engine_state::UnfundedStake;
-use shekyl_types::{GlobalOutputIndex, PSlot, TxHash};
+use shekyl_types::{ChainCount, GlobalOutputIndex, PSlot, TxHash};
 use shekyl_units::AtomicUnits;
 
 use super::event::{AskId, FundingId, OpeningId, RoundId, SaveSeq};
@@ -45,6 +45,8 @@ pub(crate) enum Effect {
         opening: OpeningId,
         stake: UnfundedStake,
         need: AtomicUnits,
+        /// The count the stake was priced at (`G1`).
+        claimed: ChainCount,
     },
     /// End a funding round; a built funding is discarded (its inputs go
     /// back to the pending-tx owner).

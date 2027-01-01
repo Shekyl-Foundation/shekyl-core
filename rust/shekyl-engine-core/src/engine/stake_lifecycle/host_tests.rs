@@ -340,6 +340,7 @@ async fn a_stake_reaches_the_world_only_through_confirmed_saves() {
             result: GatherResult::Held {
                 need: AtomicUnits::from_raw(1_000),
                 funds_returning: false,
+                claimed: ChainCount::from_raw(140),
             },
         });
         carry_out(&mut host, &store, effects, &mut world).await;

@@ -209,6 +209,7 @@ fn a_confirm_of_another_opening_is_superseded_and_one_below_the_need_cannot_bond
         result: GatherResult::Held {
             need: AtomicUnits::from_raw(2_000),
             funds_returning: false,
+            claimed: ChainCount::from_raw(140),
         },
     });
     let effects = lifecycle.handle(WorldEvent::Confirm {
@@ -261,6 +262,7 @@ fn a_held_gather_funds_only_an_approved_stake_that_covers_the_need() {
         result: GatherResult::Held {
             need: AtomicUnits::from_raw(2_000),
             funds_returning: false,
+            claimed: ChainCount::from_raw(140),
         },
     });
     assert!(matches!(
@@ -285,6 +287,7 @@ fn a_held_gather_funds_only_an_approved_stake_that_covers_the_need() {
         result: GatherResult::Held {
             need: AtomicUnits::from_raw(2_000),
             funds_returning: false,
+            claimed: ChainCount::from_raw(140),
         },
     });
     assert!(effects
@@ -302,6 +305,7 @@ pub(super) fn funded(lifecycle: &mut Lifecycle) -> (FundingId, SaveSeq) {
         result: GatherResult::Held {
             need: AtomicUnits::from_raw(1_000),
             funds_returning: false,
+            claimed: ChainCount::from_raw(140),
         },
     });
     let funding = effects
