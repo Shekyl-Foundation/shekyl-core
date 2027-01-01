@@ -33,10 +33,17 @@ is given the deadline `write_bounded` computes: the earlier of its start
 plus `P` (120 s) and the instant the pace line reaches the bytes
 accepted before it, the line being 3,000,000 × (t − 120) / 480 bytes at
 t seconds from the response's first write, and never cutting at or
-after 600 s. A write that returned after its deadline is the cut, at
-the deadline. Both runs had the 30 s rule live, so a connection that
-rule cut has no record past the cut: the replay says only that `SH-15`
-had not cut it by then (`no-cut-before-its-end`).
+after 600 s. A write that returned after its deadline is a cut at the
+deadline only when it had already begun. `timeout_at` polls the write
+first, so a write that starts at or after the deadline and finds the
+socket writable is not a cut, and the line moves on with the bytes it
+took. A write that was waiting when the deadline passed is a cut there
+on a prompt poll. A poll that does not run until the socket is ready
+accepts the write (`SH-3`); the capture records no poll time. Every cut
+in this replay is a write that was already waiting. Both runs had the
+30 s rule live, so a connection that rule cut has no record past the
+cut: the replay says only that `SH-15` had not cut it by then
+(`no-cut-before-its-end`).
 
 ## Results
 
