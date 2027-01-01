@@ -340,7 +340,7 @@ const ROWS: &[Row] = &[
     rejected("in-peers", Takes::Value, "no operator inbound cap: the descriptor safety bound is the only inbound bound, and the rate rows bound what an operator pays (INPUT_GRAMMAR.md IG-Q40)"),
     rejected("tos-flag", Takes::Value, "a traffic-class marking is a label any on-path observer can classify Shekyl traffic by"),
     dev("dev-sync", Kind::OneOf(&["on", "off"]), Default::Value("on"), DevGate::Lever(Lever::Sync), "Chain synchronisation with peers."),
-    rejected("dev-relay-cover", Takes::Nothing, "the relay's cover carrier is deleted: it did not lower how often a watcher catches a node's own sends (COVER_BY_SHAPE.md, closed 2026-12-31)"),
+    rejected("dev-relay-cover", Takes::Nothing, "the relay's cover carrier is deleted whole and cover by shape is closed (COVER_BY_SHAPE.md, ruled 2026-12-31)"),
     dev("dev-rpc", Kind::Switch, Default::Unset, DevGate::Lever(Lever::DevRpc), "Serve the armed test levers to the host's administrator."),
     // Core, pool, notify, mine
     dev("dev-difficulty", COUNT, Default::Unset, DevGate::Lever(Lever::Difficulty), "A fixed difficulty."),
@@ -489,19 +489,19 @@ mod tests {
         assert_eq!(TABLE.defects(), Vec::<String>::new());
     }
 
-    /// `INPUT_GRAMMAR.md` §5 counts 54 live names, the four environment
+    /// `INPUT_GRAMMAR.md` §5 counts 53 live names, the four environment
     /// levers among them. A row added or removed without the grammar fails
     /// here first.
     #[test]
     fn the_live_count_is_the_grammars() {
         let live = TABLE.rows.iter().filter(|r| r.is_live()).count();
-        assert_eq!(live, 54);
+        assert_eq!(live, 53);
         let levers = TABLE
             .rows
             .iter()
             .filter(|r| matches!(r.visibility, Visibility::Dev { .. }))
             .count();
-        assert_eq!(levers, 8);
+        assert_eq!(levers, 7);
     }
 
     #[test]

@@ -641,8 +641,10 @@ pinned by `max_inputs_is_the_consensus_cap`. It becomes a read of the constant.
 8-input operands, the `[7]` row named as "the consensus maximum", the
 diagnostic x86 array in `tests/spec_decision_matrix.rs`, and
 `tests/carrier_window.rs`'s fragment count. **`ICD-F14` — the cover carrier's
-`MAX_FRAGMENTS` is a coupling, not only a failing test.** `MAX_FRAGMENTS = 5`
-(`shekyl-relay-privacy/src/params/carrier.rs:117`) is derived, not chosen:
+`MAX_FRAGMENTS` is a coupling, not only a failing test.** (The carrier, its
+`params/carrier.rs` and `tests/carrier_window.rs` were deleted 2026-12-31 with
+cover by shape's close, so this coupling is gone; §11.) `MAX_FRAGMENTS = 5`
+(in `shekyl-relay-privacy`'s `params/carrier.rs`) is derived, not chosen:
 ⌈S_max / 20 480⌉, where S_max is the structural maximum transaction plus its
 message envelope (97 658 bytes today, so 5), pinned as an equality by
 `tests/carrier_window.rs`. At the derived cap the largest transaction is about
@@ -1322,6 +1324,9 @@ for this cutover leaving draft (re-stated 2026-11-28). Whether the carrier
 keeps a fragment train at all is the cover lane's question under
 cover-by-shape (`COVER_BY_SHAPE.md`), once its measurement is in; if the
 carrier goes, the constant goes with it.
+**Update 2026-12-31:** the carrier went. Rick deleted it whole when cover by
+shape closed ([`COVER_BY_SHAPE.md`](../completed/COVER_BY_SHAPE.md)), and
+`MAX_FRAGMENTS` went with it; the input cap reads no cover constant now.
 
 ### The surge factor — RULED 2026-11-28 (Rick)
 
