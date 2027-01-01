@@ -1056,8 +1056,10 @@ whose 1 MiB stack was committed at creation; the thread makes its lowest
 page a guard page, locks the rest, and fills everything below its own
 frame less 1 KiB. So a Windows depth is measured from 1 KiB under the
 probe's frame, not from the stack's top, and its empty job reads 0. Each
-host ran the probe twice; the figures below are the second run, whose
-depths match the first within 0.4 KiB on Unix.
+host ran the probe twice; the figures below are the second run. On Unix
+its depths match the first run's within 0.4 KiB. Windows' first run used
+one thread for every job and no scrub run, so it is not comparable and is
+not used.
 
 **Stack depth, and what each job leaves** (bytes; "left" is the count of
 whole copies found after the job; after a scrub frame the count was 0 for
@@ -1072,7 +1074,7 @@ every job on every platform):
 | FN-DSA sign, key decoded at each sign | 251,000 | 252,656 | 246,536 | 246,680 | 245,832 | none found |
 | ML-DSA-65 sign (hybrid) | 214,416 | 223,584 | 209,952 | 213,560 | 209,224 | 1 copy of `K` |
 | `PersonaServingKeys::from_seeds` | 70,115 | 70,976 | 65,651 | 65,032 | 65,451 | 4–6 public-key copies¹ |
-| FN-DSA key generation | 66,131 | 66,976 | 61,667 | 61,032 | 61,435 | 2–3 public-key copies¹ |
+| FN-DSA key generation | 66,131 | 66,976 | 61,667 | 61,032 | 61,435 | 2–3 copies of the new verifying key, not checked for `f` and `g`; the key generation's own `f`, `g`, `F` and `G` were not searched |
 | ML-KEM-768 key generation, then encapsulation | 39,648 | 41,632 | 36,384 | 36,392 | 35,544 | none found |
 | ML-KEM-768 key generation | 38,496 | 34,144 | 28,944 | 28,920 | 34,104 | none found |
 | ML-KEM-768 decapsulation | 32,528 | 34,624 | 28,064 | 28,520 | 27,528 | none found |
@@ -1147,15 +1149,15 @@ probed and what was only read is said for each.
 release profile with `overflow-checks = true`, 200 signs each, in two
 rounds three minutes apart; the stack is the decode's depth plus 64 KiB,
 420 KiB). "Added" is against the first line, from the first round's
-medians. An earlier run of the same build, without the fourth row,
-agreed with these within 0.09 ms on every median:
+medians. An earlier run, of the probe before its fourth row was added,
+agreed with these within 0.09 ms on every median it shares:
 
 | how the held receipt sign runs | median, first round | median, second round | p90, first round | added |
 | --- | --- | --- | --- | --- |
 | on the caller's thread (today's sign, without today's hops) | 1.655 ms | 1.655 ms | 1.686 ms | — |
 | on the caller's thread, then a scrub frame of the 64 KiB class | 1.675 ms | 1.672 ms | 1.700 ms | +0.020 ms |
-| **a standing thread on the locked stack**: a channel hop, the sign, a scrub frame of the 64 KiB class, the hop back | 1.723 ms | 1.723 ms | 1.745 ms | +0.068 ms (4 %) |
-| a standing thread on the locked stack, wiping the whole stack below its own frame after each sign instead of a scrub frame | 1.839 ms | 1.838 ms | 1.856 ms | +0.184 ms (11 %) |
+| a standing thread on the locked stack: a channel hop, the sign, a scrub frame of the 64 KiB class, the hop back | 1.723 ms | 1.723 ms | 1.745 ms | +0.068 ms (4 %) |
+| **a standing thread on the locked stack, wiping the whole stack below its own frame after each sign** instead of a scrub frame | 1.839 ms | 1.838 ms | 1.856 ms | +0.184 ms (11 %) |
 | a new thread per sign on a stack mapped at start, the stack's top 23 KiB wiped after | 2.762 ms | 2.851 ms | 3.080 ms | +1.107 ms (67 %) |
 | the same, the whole 420 KiB stack wiped after | 3.010 ms | 2.949 ms | 3.502 ms | +1.355 ms (82 %) |
 | a new mapping, lock, thread and unmap per sign | 4.306 ms | 4.295 ms | 4.506 ms | +2.651 ms |
@@ -1425,7 +1427,10 @@ per owner.
   shallow one.
 
 The pick is the second: it is the one whose coverage does not depend on
-a number measured today.
+a number measured today. It was timed at the floor only. What it leaves
+was not read back, and it was not run on Windows; every "0 after a
+scrub" in §16.3 is the scrub frame's. The per-platform test in the cost
+below (the stack read back as wiped after a job) is where it is shown.
 
 **The owners.** Most of today's secret jobs already leave their
 caller's thread for `tokio`'s blocking pool, whose stacks are the
@@ -1467,9 +1472,12 @@ the crate does not start.
 stack's size is the deepest job it runs, measured at the floor, plus
 64 KiB of margin. Pages are 4 KiB here; at 16 KiB, a quarter. The jobs
 probed are those in §16.3. Not probed: a transaction's signing and its
-membership proof, the claim key's SLH-DSA key generation, and FROST
-signing. So the wallet and custody rows are lower bounds; their stacks
-are sized when those jobs are measured, in the crate's PR.
+membership proof, the claim key's SLH-DSA key generation, FROST signing,
+and the handshakes themselves (the closures at
+`shekyl-clearnet/src/handshake.rs:104`, `:176` and `:256`, and the
+tunnel's and the channel's), of which only the ML-KEM steps were run.
+So every row but the serving half's signer is a lower bound; those
+stacks are sized when the jobs are measured, in the crate's PR.
 
 | owner | deepest job (floor) | stack | pages | §4's arena |
 | --- | --- | --- | --- | --- |
@@ -1477,11 +1485,12 @@ are sized when those jobs are measured, in the crate's PR.
 | custody half | `from_seeds`, 301,232 B | 359 KiB | at least 90 | 676 (260 slots) to 2,595 (1,000) |
 | desk wallet or wallet-rpc, one serving persona (until slice 7) | the decode, 363,136 B | 419 KiB | at least 105 | 36 |
 | desk wallet or wallet-rpc, no persona | a persona derivation, 313,744 B | 371 KiB | at least 93 | 11 |
-| `shekyld`, one handshake thread | ML-KEM key generation and encapsulation, 41,632 B | 105 KiB | 27 | 2,048 |
-| the tunnel | the same | 105 KiB | 27 | — |
+| `shekyld`, one handshake thread | ML-KEM key generation and encapsulation, 41,632 B | 105 KiB | at least 27 | 2,048 |
+| the tunnel | the same | 105 KiB | at least 27 | — |
 
-A desk wallet's arena goes from 11–65 pages to about 104–170, still
-within an 8 MiB Linux login limit (2,048 pages). It is over FreeBSD's
+A desk wallet's arena goes from 11–65 pages to at least about 104–170,
+which is within an 8 MiB Linux login limit (2,048 pages) unless the jobs
+not probed are several times deeper. It is over FreeBSD's
 64 KiB login limit (16 pages) and Windows' default working set
 (44 pages), as the arena already is (§4).
 
