@@ -209,12 +209,12 @@ pub struct ServingStatus {
 /// new host, and its totals start at zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServingCuts {
-    /// Connections ended at the pause limit: the requester took none of
-    /// the response for that long (`SERVE_TARGET_SOCKET.md` §5.5).
+    /// Connections ended at the pause limit: the holder's socket accepted
+    /// none of the response for that long (`SERVE_TARGET_SOCKET.md` §5.5).
     pub pause: u64,
     /// Connections ended by the pace line: after the start allowance, the
-    /// requester fell behind the pace that finishes the response inside
-    /// the whole-response bound (§5.5).
+    /// bytes the holder's socket accepted fell behind the pace that
+    /// finishes the response inside the whole-response bound (§5.5).
     pub slow: u64,
     /// Connections ended because the response was still being written at
     /// the whole-response bound. A connection is in one of the three only.

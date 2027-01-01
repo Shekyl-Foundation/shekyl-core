@@ -1594,11 +1594,12 @@ wire_names!(["stake"] struct StakingDetail { serving_cuts });
 /// reading moves them as surely as a slow circuit.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ServingCutsView {
-    /// Connections ended because the requester read none of the response
-    /// for the pause limit.
+    /// Connections ended because the holder's socket accepted none of the
+    /// response for the pause limit.
     pub pause: u64,
-    /// Connections ended because, after the start allowance, the requester
-    /// fell behind the pace that finishes the response in time.
+    /// Connections ended because, after the start allowance, the bytes the
+    /// holder's socket accepted fell behind the pace that finishes the
+    /// response in time.
     pub slow: u64,
     /// Connections ended because the response was not finished within 600
     /// seconds.

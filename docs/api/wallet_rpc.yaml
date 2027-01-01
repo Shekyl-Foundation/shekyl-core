@@ -5050,16 +5050,16 @@ components:
           format: int64
           minimum: 0
           description: >
-            Connections ended because the requester read none of the
-            response for the pause limit.
+            Connections ended because the holder's socket accepted none
+            of the response for the pause limit.
         slow:
           type: integer
           format: int64
           minimum: 0
           description: >
             Connections ended because, after the start allowance, the
-            requester fell behind the pace that finishes the response in
-            time.
+            bytes the holder's socket accepted fell behind the pace that
+            finishes the response in time.
         overrun:
           type: integer
           format: int64
