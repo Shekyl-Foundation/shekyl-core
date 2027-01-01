@@ -14,7 +14,7 @@ cb752f06edc4608f2943dd63e5db45fbd7c01f29a02eb997f39f52de284e1050  .cursor/rules/
 c28fc2dc9ffe03751b68b0ca737fc0c75b69d15d3e9205b6d8035350a68877b8  .cursor/rules/22-no-lazy-deferral.mdc  core,gui,prism
 c21186c19f7330a64b8fde8abaf1a3a60747717cfb0e100a33a6a4f131b1016f  .cursor/rules/23-disposition-visibility.mdc  core,gui,prism
 8a1c823b3a8fdef27d3b550c03f424f3525054bb1409db9232898c1a347b04ad  .cursor/rules/30-cryptography.mdc  core,prism
-eaa103d90b1d4c0e1c32bf554eef63b50f8ad34edcf2352c8695220f4ffe63e9  .cursor/rules/35-secure-memory.mdc  core,gui,prism
+f66f9dc8ff19fd6be8b0e4d295392c969abc5e1713f81b597e2a8eed8fa0988e  .cursor/rules/35-secure-memory.mdc  core,gui,prism
 6222c2552d73c4c4de9d6977b7fb20ed09442929b420fd778aab506e536aadee  .cursor/rules/36-secret-locality.mdc  core,gui,prism
 08dbe97feb8b27e4fad650f550d21727d369b8117110a6c007c6231c7beb0786  .cursor/rules/37-internal-information-boundary.mdc  core,gui,prism
 cf98642828a12c116f247af4d06e2243cc81c8d5fe482bdd40f013860e6f51af  .cursor/rules/38-shared-estate-coordination.mdc  core,gui,prism
