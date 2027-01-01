@@ -42,13 +42,12 @@ use crossbeam_channel::{never, select_biased, Receiver, RecvError, TryRecvError}
 use shekyl_chain_rules::{AdmissionPolicy, RuleSet, Tip};
 use shekyl_chain_store::store::{ChainStore, SnapshotView, StoreError};
 use shekyl_processor_budget::Budget;
-use shekyl_types::{BlockHash, SyncPosition, TxHash};
+use shekyl_types::{BlockHash, SyncPosition, SyncStance, TxHash};
 use shekyl_wire::Transaction;
 
 use super::batch::{Holder, ProofBatch};
 use super::doors::{
-    judges_relayed, DoorMaker, NodeDoor, NodeMsg, Offer, OperatorDoor, OutsideDoor, OutsideMsg,
-    ReadAsk,
+    DoorMaker, NodeDoor, NodeMsg, Offer, OperatorDoor, OutsideDoor, OutsideMsg, ReadAsk,
 };
 use super::lanes::{Capacity, RelayedLane, Source, SourceBound, WorkClass};
 use super::proof::{Job, Judge, ProofDone, Worker};
@@ -570,8 +569,11 @@ impl Owner {
             self.capacity.take(WorkClass::Chain);
             self.dispatch(holder, tx);
         }
-        if !judges_relayed(self.position) {
-            return Served::Wait;
+        // `Arriving` judges, as `Synced` does. `Following` parks: the fill
+        // has not reached the chain the proofs would be judged on.
+        match self.position.stance() {
+            SyncStance::Unsynchronised => return Served::Wait,
+            SyncStance::Synchronised => {}
         }
         let mut taken = 0;
         while taken < OFFERS_PER_SERVE && self.capacity.can_take(WorkClass::Relayed) {

@@ -231,9 +231,8 @@ fn publish_watches(
             }
         }
     });
-    // One word to both readers: the relay and the pool each name what
-    // they do at every position (`keeps_offer_permits`,
-    // `judges_relayed`), and the node's test holds the two to one answer.
+    // One word to both readers. Each matches `SyncPosition::stance`, so
+    // the pool judges exactly where the relay keeps a session's permit.
     let first = sync.borrow_and_update().position();
     pool.set_position(first);
     let (node_sync_tx, node_sync) = tokio::sync::watch::channel(first);
@@ -319,29 +318,4 @@ fn install_submit(doors: &DoorMaker, rules: ChainRules, relay: RelayHandle, stem
         doors.clone(),
         SubmitEngine::new(rules.trust().network(), Some(origins), Some(stem)),
     );
-}
-
-#[cfg(test)]
-mod position_tests {
-    use shekyl_types::SyncPosition;
-
-    /// **The relay and the pool read one word one way.** The node hands
-    /// both the same position; the relay keeps a session's permit exactly
-    /// where the pool judges what the session sent. Were they to differ,
-    /// a relay keeping permits beside a pool holding its offers would
-    /// stall every session behind a batch that is not judged, or a relay
-    /// giving permits back beside a judging pool would let one session's
-    /// batches run ahead of it.
-    ///
-    /// Red edit: read `Arriving` as giving permits back in the relay alone.
-    #[test]
-    fn the_relay_keeps_permits_exactly_where_the_pool_judges() {
-        for position in SyncPosition::ALL {
-            assert_eq!(
-                shekyl_relay::keeps_offer_permits(position),
-                shekyl_mempool::owner::judges_relayed(position),
-                "{position:?}"
-            );
-        }
-    }
 }

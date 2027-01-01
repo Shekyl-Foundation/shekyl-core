@@ -1093,7 +1093,7 @@ pub mod relay;
 pub use relay::{NetZone, RelayMethod};
 
 pub mod sync;
-pub use sync::SyncPosition;
+pub use sync::{StanceTurn, SyncPosition, SyncStance};
 
 scalar_u64! {
     /// **Wall-clock** seconds since the Unix epoch — a pool entry's

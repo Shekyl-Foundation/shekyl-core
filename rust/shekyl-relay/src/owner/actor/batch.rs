@@ -20,12 +20,13 @@
 //! ([`Actor::release_held`]). The two are steps of one task, so a batch
 //! cannot be listed holding a permit after the sweep that should have taken
 //! it: either it was offered before the task heard of the turn, and the
-//! sweep takes its permit, or after, and it reads "behind" and keeps none.
+//! sweep takes its permit, or after, and the stance is unsynchronised so it keeps none.
 //! The task hears the turn before anything else it has waiting
 //! (`Actor::run`), so a busy inbox does not delay it. The permit travels
 //! with the batch, so a session has at most one batch in the inbox or with
-//! the pool while the node is synchronised; while it is behind, the session
-//! gets its permit back when the task takes its batch.
+//! the pool while the stance is synchronised (`Arriving` included); while
+//! it is unsynchronised, the session gets its permit back when the task
+//! takes its batch.
 
 use std::collections::HashMap;
 
@@ -35,25 +36,8 @@ use shekyl_timing_engine::Clock;
 
 use super::super::pool::{Admit, Arrival, Charged};
 use super::{connection_id, Actor, Cmd};
-use crate::graph::{SyncPosition, TxBlob};
+use crate::graph::{SyncStance, TxBlob};
 use crate::stem_watch::TxId;
-
-/// Whether a session's permit is kept while the pool answers what it
-/// carried, at `position`: the relay's reading of when the pool judges a
-/// relayed transaction rather than holding it (`shekyl_mempool`'s
-/// `judges_relayed`; the node's test holds the two to one answer).
-///
-/// Behind, the pool holds a relayed batch until the turn, and the block
-/// the node waits for may be the session's next frame: the permit goes
-/// back at once. While only the next block is arriving the pool judges as
-/// usual (Rick 2026-12-31), so the permit comes back with its verdict.
-#[must_use]
-pub const fn keeps_offer_permits(position: SyncPosition) -> bool {
-    match position {
-        SyncPosition::NoView | SyncPosition::Behind | SyncPosition::Following => false,
-        SyncPosition::Arriving | SyncPosition::Synced => true,
-    }
-}
 
 /// A batch's name while the pool answers it. Minted by the task, never
 /// reused.
@@ -128,9 +112,11 @@ impl Kind {
 }
 
 impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
-    /// Hand what one notice carried to the pool. The permit is kept or
-    /// given back at once as [`keeps_offer_permits`] reads the sync watch
-    /// now.
+    /// Hand what one notice carried to the pool. The permit stays with the
+    /// batch while the stance is [`SyncStance::Synchronised`], and comes
+    /// back at once otherwise: behind, the block the node waits for may
+    /// be this session's next frame. `Arriving` judges as usual (Rick
+    /// 2026-12-31).
     pub(super) fn offer(
         &mut self,
         session: &Established,
@@ -139,7 +125,10 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         taken: Taken,
     ) {
         let id = session.id();
-        let taken = keeps_offer_permits(*self.node_sync.borrow()).then_some(taken);
+        let taken = match self.node_sync.borrow().stance() {
+            SyncStance::Synchronised => Some(taken),
+            SyncStance::Unsynchronised => None,
+        };
         let handed = received
             .into_iter()
             .map(|one| one.map(|(charged, relayed)| (charged, Some(relayed))))

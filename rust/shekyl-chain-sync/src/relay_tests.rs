@@ -6,8 +6,9 @@
 //! When a connected block is relayed (CS-Q2 step 7).
 //!
 //! The decision is [`crate::model::Sync`]'s, from the height the block took
-//! and whether the node, with it, is `Behind`. How the block arrived does
-//! not enter: a switch is that connect only after the owner translates it.
+//! and whether the node, with it, is `Synced` or `Following` in front of
+//! `Synced`. How the block arrived does not enter: a switch is that
+//! connect only after the owner translates it.
 
 #![cfg(test)]
 
@@ -142,8 +143,7 @@ fn a_node_behind_relays_nothing() {
 /// runs (and `Arriving` after it). Nothing is relayed, as before the
 /// one-block line (Rick 2026-12-31). The second connects and is relayed.
 ///
-/// Red edit: drop the work test from `relays`, judging the state's name
-/// alone.
+/// Red edit: relay `Following` whose `at_checkpoint` is `Arriving`.
 #[test]
 fn a_block_whose_child_is_proven_is_not_relayed_while_the_fill_runs() {
     with_two_headers(|sync, view, (first_raw, first), (second_raw, second)| {

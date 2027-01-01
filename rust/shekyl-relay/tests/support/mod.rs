@@ -33,7 +33,7 @@ use shekyl_peer_policy::InboundCeiling;
 use shekyl_relay::owner::{
     start, Port, RefillKey, RelayConfig, RelayHandle, RelayParts, RelaySnapshot, Started,
 };
-use shekyl_relay::{ConnectorId, SyncPosition, TxId};
+use shekyl_relay::{ConnectorId, SyncPosition, SyncStance, TxId};
 use shekyl_timing_engine::{EngineService, Handle, ManualClock, OwnerClass, OwnerHandle, Tick};
 use shekyl_transport_layer::Sockets;
 use tokio::sync::watch;
@@ -490,7 +490,10 @@ impl Rig {
             start_refill: std::sync::atomic::AtomicBool::new(
                 build.answer_start_refill
                     && !build.offline
-                    && shekyl_relay::keeps_offer_permits(build.node_sync),
+                    && match build.node_sync.stance() {
+                        SyncStance::Synchronised => true,
+                        SyncStance::Unsynchronised => false,
+                    },
             ),
             engine,
             runtime,

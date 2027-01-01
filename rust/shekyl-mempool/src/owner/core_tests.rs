@@ -548,6 +548,29 @@ fn an_outside_caller_never_sees_an_entry_held_unpublished() {
     assert_eq!(seen.recv_timeout(WAIT), Ok((true, true)), "the operator");
 }
 
+/// While the next block is arriving the pool judges a relayed offer, as
+/// it does when synchronised (Rick 2026-12-31). `Arriving` is
+/// `SyncStance::Synchronised`.
+///
+/// Red edit: classify `Arriving` as `Unsynchronised` in `SyncPosition::stance`.
+#[test]
+fn relayed_offers_are_judged_while_the_next_block_arrives() {
+    let chain = spendable_chain();
+    let rig = rig("arriving", Vec::new(), &judge(Vec::new()));
+    let node = rig.owner.node();
+    node.set_position(SyncPosition::Arriving);
+    let (told, answers) = mpsc::channel();
+    let peer = rig.owner.outside(Outside::Peer(4));
+    peer.offer(
+        listed_on(&chain, [0x91; 32]),
+        Carriage::Broadcast,
+        Box::new(Told(told)),
+    );
+    answers
+        .recv_timeout(WAIT)
+        .expect("judged while the next block arrives");
+}
+
 /// A4: while the node is behind, offers that will be relayed wait at the
 /// owner and are not judged, the operator's among them (A1: one source
 /// among the others); reads are still answered. Once it is synchronised

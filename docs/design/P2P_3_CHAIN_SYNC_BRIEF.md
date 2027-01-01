@@ -211,7 +211,7 @@ owner of block propagation.
 | `on_connection_close` | CS | Keep the job (a closed session's requests are re-queued). The target recompute is deleted |
 | `kick_idle_peers`, `check_standby_peers`, `on_idle`, `on_callback` | — | Delete. They become per-request deadlines on the timing engine (CS-Q4); no polling |
 | `update_sync_search`, `needs_new_sync_connections`, and their Rust verdicts in `rust/shekyl-ffi/src/sync_ffi.rs` (landed Rust) | — | Delete at the CS cutover (CS-Q7), the landed Rust half included |
-| `handle_notify_new_compact_block`, `relay_block`, `handle_request_compact_missing_tx` | CS | Redesign: announce → entry; a block that connects as the new tip while the node is not `Behind` is relayed, however it arrived (amended 2026-10-24) |
+| `handle_notify_new_compact_block`, `relay_block`, `handle_request_compact_missing_tx` | CS | Redesign: announce → entry; a block that connects as the new tip while the node is `Synced`, or `Following` in front of `Synced`, is relayed, however it arrived (amended 2026-10-24; the one-block line, 2026-12-31, did not change who is relayed) |
 | `handle_notify_new_transactions`, `relay_transactions` | RD | Untouched by CS |
 | `request_txpool_complement` | CS | Redesign: the sync owner sends the request from Rust at its transition to `Synced`; the reply, `NOTIFY_NEW_TRANSACTIONS`, goes through RD's route (CS-Q10) |
 | `handle_notify_get_txpool_complement` | RD | Serving the complement stays RD's |
@@ -672,30 +672,32 @@ ingest deciding forks.**
      row is CS-2's.
 7. **Verdicts** from the entry's reply (§A):
    - `Connected { height }`: advance. **The relay (amended, Rick,
-     2026-10-24; the reason is under CS-Q1).** The block is relayed when
-     it connected as the new tip, not beneath the local tip the model has
-     seen, and the node, with it as the local tip, is not `Behind`.
-     Beneath is a lower height that also has less work than that tip. A
-     shorter chain whose work meets or exceeds it is a replacement: the entry
-     reply can arrive before the tip watch, and the height alone would
-     then refuse the relay.
+     2026-10-24; the one-block line of 2026-12-31 did not change who is
+     relayed).** The block is relayed when it connected as the new tip,
+     not beneath the local tip the model has seen, and the node, with it
+     as the local tip, is `Synced` or `Following` standing in front of
+     `Synced`. Beneath is a lower height that also has less work than
+     that tip. A shorter chain whose work meets or exceeds it is a
+     replacement: the entry reply can arrive before the tip watch, and
+     the height alone would then refuse the relay.
      - The path it arrived by does not enter. An announced block and a
        block fetched by sync are the same connect. A switch is that
        connect when the owner finds this arrival is the new tip
        (`promoted` ends on the arrival's hash); otherwise the owner
        reports `Noted` and nothing of this arrival is relayed.
-     - Nothing is relayed while the node is behind. That includes the
-       block that meets the best verified header in the middle of a sync,
-       while more of its run is being proved (step 8's derivation, 4).
+     - Nothing is relayed while the node is `Behind`, `NoView` or
+       `Arriving`, nor while `Following` stands in front of `Arriving`.
+       That includes the block that meets the best verified header in the
+       middle of a sync, while more of its run is being proved (step 8's
+       derivation, 4), and a block that connects with heavier headers
+       already proven.
      - The supplier is left out of the fan-out (`Command::Relay` names
        it).
      - The state is judged as of the connect. A synced node that fetches
        the next block is `Arriving` until it connects, and it relays it.
-       A block that connects with verified headers heavier than it
-       already proven is not relayed, as when that state read `Behind`:
-       it reads `Arriving` now, or `Following` while the fill runs, so the
-       relay reads the work and not the state's name (the 2026-12-31
-       ruling named the readers below and not this one).
+       `Following` carries `at_checkpoint`, the state the fill stands in
+       front of, so the relay reads that field and does not compare work
+       again.
    - `Refused`: the body matched its header (step 6), so the refusal is
      about the block the header commits to. Mark that header and its
      subtree in `T` invalid and close the session that served the body.
@@ -830,34 +832,39 @@ ingest deciding forks.**
      is being proved (4). `have` equals `best` there, and the target is
      still the best verified chain's count: headers in hand are not
      counted until they are proven.
-   - **`Following { verified_to }`**: `work(L) ≥ work(H*)` over verified
-     headers, while PDM-Q5's backward fill has not yet reached the
-     checkpoint `C` (genesis under `assumevalid = 0`). The node follows
-     the chain, but the proofs in `(C, verified_to]` are unchecked, so it
-     does not report synced and does not act as a validator for anyone
-     else (`ARCHIVAL_PRUNED_DAEMON_MODE.md:549-576`). `verified_to` is the
+   - **`Following { verified_to, at_checkpoint }`**: PDM-Q5's backward fill
+     has not yet reached the checkpoint `C` (genesis under
+     `assumevalid = 0`). `at_checkpoint` is the state published when the
+     fill arrives there: `Synced` when `work(L) ≥ work(H*)` over verified
+     headers, `Arriving` when the next block is the only header ahead
+     (Rick, 2026-12-31). The node follows the chain, but the proofs in
+     `(C, verified_to]` are unchecked, so it does not report synced and
+     does not act as a validator for anyone else
+     (`ARCHIVAL_PRUNED_DAEMON_MODE.md:549-576`). `verified_to` is the
      fill's descending frontier, which the RPC shows as progress (rule
-     80). The fill is local work, so no claim affects this state.
+     80). The fill is local work, so no claim affects this state. A stall
+     and the relay of a connected block read `at_checkpoint`; every other
+     reader treats both fills alike.
    - **`Arriving`** (Rick, 2026-12-31; #2141): on the best verified chain
-     but for its next block, as (2) defines it. Every reader names what
-     it does there, in an exhaustive `match` of its own; the relay and
-     the pool read it as `shekyl_types::SyncPosition`, chain sync's state
-     without its payloads:
+     but for its next block, as (2) defines it. The relay and the pool
+     read it as `shekyl_types::SyncPosition`, chain sync's state without
+     its payloads, and share one stance of that word. A reader whose
+     table differs matches the position:
      - **the wire** reports `synced`, not a new value, so `synchronized`
        does not read `false` each time a peer announces a block
        (`get_info`'s `synchronized` is `true` and `busy_syncing` `false`);
      - **the miner** keeps its job: a block arriving withdraws no
        template;
-     - **the pool** judges relayed offers, and **the relay** keeps a
-       session's permit until its batch is answered
-       (`judges_relayed`, `keeps_offer_permits`; the node's test holds
-       the two to one answer at every position);
-     - **local origins** are not held (`holds_local_origins`), so none
-       wait to leave together at the connect;
+     - **the pool and the relay** share [`shekyl_types::SyncStance`]:
+       `Arriving` and `Synced` are `Synchronised`. The pool judges
+       relayed offers, the relay keeps a session's permit until its
+       batch is answered, and local origins are not held, so none wait
+       to leave together at the connect. The other three positions are
+       `Unsynchronised`;
      - **the turns** the relay acts on (a refill round, permits given
-       back, held origins due) are between {`NoView`, `Behind`,
-       `Following`} and {`Arriving`, `Synced`}, never within either: a
-       block arriving and connecting costs no refill;
+       back, held origins due) are [`shekyl_types::StanceTurn`]: a change
+       of stance, never a change inside one. A block arriving and
+       connecting costs no refill;
      - **the relay of a connected block** keeps its earlier answer (step
        7);
      - **a stall** (CS-5 F5) counts: `H*` is still wanted.

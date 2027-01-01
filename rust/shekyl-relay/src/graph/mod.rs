@@ -33,7 +33,7 @@ use shekyl_relay_privacy::stem_map::{ConnectionId, SlotIndex};
 use shekyl_transport_layer::{declaration, Assessment, Declaration, NativeEncryption, YesNo};
 pub use shekyl_transport_layer::{ConnectorId, CoverClass};
 use shekyl_types::relay::RelayMethod;
-pub use shekyl_types::SyncPosition;
+pub use shekyl_types::{StanceTurn, SyncPosition, SyncStance};
 
 use crate::noise_queue::NOISE_EPOCH_WINDOWS;
 use crate::stem_watch::{StemTally, StemTallySnapshot, StemWatch, TxId};
@@ -247,23 +247,6 @@ fn take_one_notice(queued: &mut VecDeque<TxBlob>) -> Vec<TxBlob> {
     // A queue with a front: what is taken leaves without the rest being
     // copied, so draining a backlog costs its length once, not once a flush.
     queued.drain(..taken).collect()
-}
-
-/// Whether a local origin is withheld at `position` (A4): the relay's own
-/// reading of chain sync's position, named here for every position.
-///
-/// A node with no view, catching up, or filling backward does not know the
-/// chain its own transaction will be judged on, and an origin it sends
-/// then is told apart from the ones it relays by when it leaves: its
-/// origins wait for the turn. On the best chain, and while only its next
-/// block is arriving, sends go out as usual (Rick 2026-12-31): a block
-/// arriving is not a turn, so an origin is never held across one.
-#[must_use]
-pub const fn holds_local_origins(position: SyncPosition) -> bool {
-    match position {
-        SyncPosition::NoView | SyncPosition::Behind | SyncPosition::Following => true,
-        SyncPosition::Arriving | SyncPosition::Synced => false,
-    }
 }
 
 /// What the relay path should do with a batch of transactions.
@@ -1035,11 +1018,13 @@ impl Relay {
     /// routable is what lets the caller mirror the inherited retry-then-fluff:
     /// re-offer connections, ask again, and only then accept the fallback.
     ///
-    /// A position that [holds local origins](holds_local_origins) combined
-    /// with `local_origin` is checked
-    /// *before* that predicate. The hold must not draw a stem, pin a source,
-    /// or consume `rng`. A fluff epoch does not override it: publishing now
-    /// is the outcome the hold exists to prevent.
+    /// A [`SyncStance::Unsynchronised`] local origin is checked before the
+    /// route. The hold must not draw a stem, pin a source, or consume
+    /// `rng`. A fluff epoch does not override it: publishing now is the
+    /// outcome the hold exists to prevent. A node with no view, catching
+    /// up, or filling backward does not know the chain its own transaction
+    /// will be judged on. `Arriving` and `Synced` send at once (Rick
+    /// 2026-12-31).
     pub fn plan_relay<R: RelayRng + ?Sized>(
         &mut self,
         source: Option<ConnectionId>,
@@ -1047,8 +1032,11 @@ impl Relay {
         node_sync: SyncPosition,
         rng: &mut R,
     ) -> RelayPlan {
-        if local_origin && holds_local_origins(node_sync) {
-            return RelayPlan::AwaitSync;
+        if local_origin {
+            match node_sync.stance() {
+                SyncStance::Unsynchronised => return RelayPlan::AwaitSync,
+                SyncStance::Synchronised => {}
+            }
         }
         if local_origin && self.map.reserves_slot() {
             return self.hidden_slot_plan(rng);

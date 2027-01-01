@@ -25,7 +25,7 @@ use crate::peer::{Dispute, FollowFrom, HeaderPlace, HeaderRequest, Peer};
 
 use crate::claim::{self, PayloadRefused, PeerClaim};
 use crate::locator::{locator, locator_heights};
-use crate::state::{Declaration, SyncState};
+use crate::state::{AtCheckpoint, Declaration, SyncState};
 use crate::tree::{HeaderTree, Star};
 
 /// How many body spans may be outstanding at once, over every session:
@@ -444,8 +444,9 @@ where
     /// else heavier is a catch-up. A run still proving above `H*` is a long
     /// sync whose proof job has reached only the next block; an `H*` the
     /// tree does not hold has no parent to read, and is `Behind`. While the
-    /// fill is short of its checkpoint the node is `Following`, as it is on
-    /// the best chain.
+    /// fill is short of its checkpoint the node is `Following`, carrying
+    /// [`AtCheckpoint::Arriving`] or [`AtCheckpoint::Synced`] for the state
+    /// the fill stands in front of.
     ///
     /// The run is compared with `local`, not with `H*`: a block that
     /// outweighs `H*`, such as one this node mined, is judged before `H*`
@@ -459,31 +460,25 @@ where
             best: self.star.work,
             target: self.star_count(),
         };
-        if self.star.work > local.work {
-            let arriving = self.opening == Opening::Resolved
+        let at_checkpoint = if self.star.work > local.work {
+            let one_block = self.opening == Opening::Resolved
                 && self.tree.parent(self.star.hash) == Some(local.hash)
                 && !self.proving_above(self.star.hash);
-            if !arriving {
+            if !one_block {
                 return behind();
             }
-            return match self.following() {
-                Some(verified_to) => SyncState::Following { verified_to },
-                None => SyncState::Arriving,
-            };
-        }
-        if self.opening != Opening::Resolved {
+            AtCheckpoint::Arriving
+        } else if self.opening != Opening::Resolved {
             return SyncState::NoView;
-        }
-        // `local` has connected every header proven so far, and the run
-        // that proved them is still being proved: a sync between two proof
-        // jobs, not at its end.
-        if self.proving_above(local.hash) {
+        } else if self.proving_above(local.hash) {
+            // `local` has connected every header proven so far, and the run
+            // that proved them is still being proved: a sync between two proof
+            // jobs, not at its end.
             return behind();
-        }
-        match self.following() {
-            Some(verified_to) => SyncState::Following { verified_to },
-            None => SyncState::Synced,
-        }
+        } else {
+            AtCheckpoint::Synced
+        };
+        at_checkpoint.with_fill(self.following())
     }
 
     /// Whether a run's proven headers end at `tip` and its next are being
@@ -542,12 +537,16 @@ where
     /// Whether a block that connected at `height` with `work` is relayed
     /// (CS-Q2 step 7, amended 2026-10-24). It is when it connected as the
     /// new tip, not beneath the local tip this model has seen, and when
-    /// this node, with it as the local tip, is not `Behind`. How the block
-    /// arrived does not enter: an announcement and a block fetched by sync
-    /// are relayed alike, and nothing is relayed while the node is behind.
+    /// this node, with it as the local tip, is [`SyncState::Synced`] or
+    /// [`SyncState::Following`] in front of [`AtCheckpoint::Synced`]. How
+    /// the block arrived does not enter: an announcement and a block
+    /// fetched by sync are relayed alike. Nothing is relayed while the
+    /// node is [`SyncState::Behind`], [`SyncState::NoView`] or
+    /// [`SyncState::Arriving`], nor while the fill stands in front of
+    /// [`AtCheckpoint::Arriving`]: a heavier header already proven stays
+    /// unrelayed, as it did when that state was `Behind` (Rick 2026-12-31).
     /// The state is judged as of the connect, so a synced node that fetches
-    /// the next block, and is behind by that block until it connects,
-    /// relays it.
+    /// the next block relays it when it connects.
     ///
     /// Beneath is a lower height that also has less work than the tip
     /// already seen: an ancestor, or a lighter fork. Work that meets or
@@ -569,18 +568,13 @@ where
             height: Some(height),
             work,
         };
-        // A block that connects with verified headers heavier than it
-        // already proven is not relayed, as before the one-block line
-        // (Rick 2026-12-31) existed: that line made such a block
-        // `Arriving`, or `Following` while the fill is short of its
-        // checkpoint, where it was `Behind`. The ruling named the pool,
-        // the sends, the refill, the miner and the wire, and not this, so
-        // the relay reads the work itself and not the state's name.
-        let wanting = self.star.work > work;
         !beneath
-            && !wanting
             && match self.state_at(with_it) {
-                SyncState::Synced | SyncState::Following { .. } => true,
+                SyncState::Synced => true,
+                SyncState::Following { at_checkpoint, .. } => match at_checkpoint {
+                    AtCheckpoint::Synced => true,
+                    AtCheckpoint::Arriving => false,
+                },
                 SyncState::NoView | SyncState::Behind { .. } | SyncState::Arriving => false,
             }
     }
@@ -646,14 +640,14 @@ where
     /// span is not planned, so nothing is in flight.
     #[must_use]
     pub fn stalled(&self) -> bool {
-        // A block that is arriving and that nothing fetches is a stall too:
-        // the state is not `Behind`, but `H*` is still wanted. So is one
-        // the fill's `Following` stands in front of.
+        // `Arriving` still wants `H*`, and so does a fill standing in front
+        // of it. A fill standing in front of `Synced` does not.
         let wanting = match self.state() {
             SyncState::Behind { .. } | SyncState::Arriving => true,
-            SyncState::Following { .. } => {
-                self.local.is_some_and(|local| self.star.work > local.work)
-            }
+            SyncState::Following { at_checkpoint, .. } => match at_checkpoint {
+                AtCheckpoint::Arriving => true,
+                AtCheckpoint::Synced => false,
+            },
             SyncState::NoView | SyncState::Synced => false,
         };
         wanting

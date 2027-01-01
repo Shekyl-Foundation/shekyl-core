@@ -57,7 +57,6 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use super::pool::{Admit, Arrival, Charged, PoolDoor, SessionDoor};
 use super::port::Port;
-pub use batch::keeps_offer_permits;
 pub(crate) use batch::Received;
 use batch::{BatchKey, Batches};
 use refill::Refill;
@@ -70,8 +69,8 @@ use super::snapshot::RelaySnapshot;
 use crate::driver::Driver;
 use crate::floor_diag::{AchievedOutConnections, FloorTransition, FloorWatch};
 use crate::graph::{
-    ConnectorId, OriginPublication, OriginVerdict, Relay, RelayNewError, StemWork, SyncPosition,
-    TxBlob,
+    ConnectorId, OriginPublication, OriginVerdict, Relay, RelayNewError, StanceTurn, StemWork,
+    SyncPosition, SyncStance, TxBlob,
 };
 use crate::noise_queue::{NoiseQueues, WINDOW};
 use crate::stem_watch::TxId;
@@ -553,9 +552,9 @@ struct Actor<C: Clock + Clone + Send + Sync + 'static> {
     /// Where the work the task hands off runs: the refill's request is
     /// built here, off the task.
     runtime: tokio::runtime::Handle,
-    /// The sync position at the last change: a turn into the positions
-    /// that [keep offer permits](keeps_offer_permits) starts a refill
-    /// round; a block arriving and connecting is no turn.
+    /// The sync position at the last change. [`StanceTurn::Entered`]
+    /// starts a refill round. A block arriving and connecting is
+    /// [`StanceTurn::Unchanged`].
     last_sync: SyncPosition,
     node_sync: watch::Receiver<SyncPosition>,
     owner: OwnerHandle<C>,
@@ -580,9 +579,12 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         // A node synchronised from its start has no turn to wait for: its
         // refill round starts now, and with no session yet the first one
         // established is asked.
-        if keeps_offer_permits(sync) {
-            self.refill.start();
-            self.start_refill();
+        match sync.stance() {
+            SyncStance::Synchronised => {
+                self.refill.start();
+                self.start_refill();
+            }
+            SyncStance::Unsynchronised => {}
         }
         // The zone drew its first epoch at construction; arm its deadline.
         self.arm();
@@ -836,24 +838,24 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         let sync = *self.node_sync.borrow_and_update();
         let now = self.now();
         self.driver.zone_mut().set_node_sync(sync, now);
-        // The turns are between the two classes, never within one: a block
-        // arriving on the best chain and connecting (Synced, Arriving,
-        // Synced) starts no refill round and gives back no permit, and a
-        // run proving while behind (Behind, Following) is not a turn
-        // either.
-        let was = keeps_offer_permits(self.last_sync);
-        let keeps = keeps_offer_permits(sync);
-        let turned = keeps && !was;
+        // The turns are between the two stances. A block arriving and
+        // connecting, and a run proving while behind, are unchanged.
+        match self.last_sync.stance().turn(sync.stance()) {
+            StanceTurn::Entered => {
+                if !self.refill.open() {
+                    self.refill.start();
+                    self.start_refill();
+                }
+            }
+            StanceTurn::Left => {
+                // The pool answers nothing while the node is behind: a
+                // session waiting on its batch could not read the block
+                // the node needs.
+                self.release_held();
+            }
+            StanceTurn::Unchanged => {}
+        }
         self.last_sync = sync;
-        if was && !keeps {
-            // The pool answers nothing while the node is behind: a session
-            // waiting on its batch could not read the block the node needs.
-            self.release_held();
-        }
-        if turned && !self.refill.open() {
-            self.refill.start();
-            self.start_refill();
-        }
         // A turn to synchronised makes held origins due now: poll rather
         // than wait for the grid.
         self.on_wake();

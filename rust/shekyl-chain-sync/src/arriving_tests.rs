@@ -14,7 +14,7 @@ use shekyl_types::BlockHeight;
 use crate::mid_sync_tests::{one, Node};
 use crate::model::{Event, HEADERS_PER_PROOF_JOB};
 use crate::opening_proof_tests::jobs;
-use crate::SyncState;
+use crate::{AtCheckpoint, SyncState};
 
 /// **The next block alone is arriving; two are a catch-up.** Two headers
 /// are proven above the tip: the node is `Behind`, as the best's parent is
@@ -104,7 +104,8 @@ fn the_fill_short_of_its_checkpoint_reads_following_over_arriving() {
     assert_eq!(
         node.sync.state(),
         SyncState::Following {
-            verified_to: BlockHeight::from_raw(5)
+            verified_to: BlockHeight::from_raw(5),
+            at_checkpoint: AtCheckpoint::Arriving,
         }
     );
     node.step(Event::Fill {

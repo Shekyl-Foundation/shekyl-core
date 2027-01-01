@@ -40,8 +40,8 @@ mod rng;
 mod snapshot;
 
 pub use actor::{
-    connection_id, keeps_offer_permits, start, RefillKey, RelayConfig, RelayHandle, RelayParts,
-    RelayStartError, RelayStopped, Started, VerdictSink, QUESTIONS,
+    connection_id, start, RefillKey, RelayConfig, RelayHandle, RelayParts, RelayStartError,
+    RelayStopped, Started, VerdictSink, QUESTIONS,
 };
 pub use pool::{
     Admit, Answered, Arrival, Charged, ComplementAnswer, ComplementTxs, Intake, MakeComplement,

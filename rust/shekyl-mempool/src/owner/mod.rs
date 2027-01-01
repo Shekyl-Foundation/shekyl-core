@@ -29,8 +29,7 @@ pub use core::{spawn_counting, ProofProbe};
 #[cfg(any(test, feature = "owner-test-seams"))]
 pub use doors::Unanswered;
 pub use doors::{
-    judges_relayed, Awaited, Charged, DoorMaker, Intake, NodeDoor, OperatorDoor, OutsideDoor,
-    ReadCall, Reserved,
+    Awaited, Charged, DoorMaker, Intake, NodeDoor, OperatorDoor, OutsideDoor, ReadCall, Reserved,
 };
 pub use lanes::{
     proof_workers, Capacity, Charge, Outside, RelayedLane, Source, SourceBound, WorkClass,

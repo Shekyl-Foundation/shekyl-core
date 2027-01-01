@@ -82,18 +82,17 @@ pub mod stem_watch;
 
 pub use driver::{Driver, Effect};
 pub use floor_diag::{AchievedOutConnections, FloorSnapshot, FloorTransition, FloorWatch};
-pub use graph::holds_local_origins;
 pub use graph::{
     address_hidden_from_peer, any_hides_address_from_peer, any_link_encrypted, any_open_link,
     cover_class, embargo_fire_wait_secs, embargo_quiet_wait_secs, link_encrypted, longest_transit,
     origin_publication_budget_ms, transit_ms, ConnectorId, CoverClass, EmbargoWork,
     OriginPublication, OriginVerdict, PeerFluff, Relay, RelayCarrier, RelayDispatch, RelayNewError,
-    RelayPlan, StemWork, SyncPosition, TxBlob, FIRE_WAIT_MISS_ONE_IN, NEVER_SENT_RETRY_MS,
+    RelayPlan, StanceTurn, StemWork, SyncPosition, SyncStance, TxBlob, FIRE_WAIT_MISS_ONE_IN,
+    NEVER_SENT_RETRY_MS,
 };
 pub use noise_queue::{
     CarrierLink, CarrierToken, NoiseQueues, Unsent, LONGEST_RUN, NOISE_EPOCH_WINDOWS, REBIND_GRACE,
     WINDOW,
 };
-pub use owner::keeps_offer_permits;
 pub use shekyl_relay_privacy::{ConnectionId, SlotIndex, MAX_TABLE_INPUTS};
 pub use stem_watch::{StemOutcome, StemTally, StemTallySnapshot, StemWatch, TxId};
