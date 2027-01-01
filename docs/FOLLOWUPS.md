@@ -11,6 +11,10 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **An alarm when an owed reward nears the end of its claim window (Rick, 2027-01-01).** An expired claim does not lose its reward: an epoch stays claimable for `max_claim_age_w` epochs (26, about a year), the wallet claims it again on its own, and a stopped stake's release waits for its claims ([`WALLET_RPC_STAKING_OUTCOMES.md`](design/WALLET_RPC_STAKING_OUTCOMES.md)). Nothing tells the user when an owed epoch is close to the end of that window, the one case where a reward could still be lost. *Falsifier:* a wallet whose oldest owed epoch is within a few epochs of `max_claim_age_w` raises no alarm.
+  - Owner: wallet lane, with the input grammar lane for the alarm's name ([`STAKE_LIFECYCLE.md`](design/STAKE_LIFECYCLE.md))
+  - Target: pre-genesis
+
 - **Watch the evidence for the [curve margin round](design/CURVE_MARGIN_ROUND.md).** Check monero-oxide’s `fcmp++` branch for its first public 383-bit curve or proof code, the external curve review report, publication or independent verification of the December 30 claim, and the Hinoki reviews. The weekly watch reports only mapped paths. Inspect the branch’s `crypto/` directory by hand for a new sibling of `crypto/helioselene`. Close when the new `[[upstream]]` entry exists or the round closes.
   - Owner: crypto lane, [curve margin round](design/CURVE_MARGIN_ROUND.md)
   - Target: pre-genesis

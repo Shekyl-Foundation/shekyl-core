@@ -302,7 +302,13 @@ one entry per live pending record, in no meaningful order.
   `expired` after it. `reason` is present whenever a terminal verdict was
   recorded, so a `confirming` or `expired` entry carries it too. After the
   end date on the ledger, and until the staking scan reaches it, a record
-  reads `confirming` (2026-12-31).
+  reads `confirming` (2026-12-31). Every `expired` entry's `reason` says
+  what happens next, which differs by kind, after the verdict when there
+  was one: a stake's funds come back and the user can stake again, a
+  drain or a release is sent again on its own, a claim is claimed again on
+  its own (Rick, 2027-01-01; wallet RPC 0.71.0). The reward of an expired
+  claim is not lost: an epoch stays claimable for `max_claim_age_w`
+  epochs, and the release waits for claims.
 - **No per-record handle** (WR-Q5).
 
 There is no `stalled` state. Under WR-Q3 and WR-Q4 every record ends by

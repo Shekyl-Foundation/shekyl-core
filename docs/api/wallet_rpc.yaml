@@ -1176,6 +1176,8 @@ info:
   # the scan to read through the end date, never the ledger alone; with no
   # scan evidence a record past its end date reads confirming (Rick,
   # 2026-12-31). A client that does not know the word shows the reason.
+  # Every expired entry now has a reason: what happens next for its kind,
+  # after a node's refusal when there was one (Rick, 2027-01-01).
   # api_version stays 1.
   version: 0.71.0
   description: >
@@ -5184,8 +5186,9 @@ components:
           description: >
             What a node said, whenever one refused the record (`refused`,
             and `confirming` or `expired` after a refusal), for
-            `confirming` that the wallet is still reading the blocks before
-            the end date, and for `held` why the stake is
+            `confirming` that the wallet is still checking whether it went
+            through before the end date, for `expired` what happens next
+            for its kind, and for `held` why the stake is
             kept, and for a stake that waits (`gathering`, `ready`,
             `pending`) what for, as a sentence for the user. `null`
             otherwise.

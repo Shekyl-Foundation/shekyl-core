@@ -65,6 +65,15 @@ pub struct InFlightRecord {
     pub reserved: Option<AtomicUnits>,
 }
 
+impl InFlightRecord {
+    /// The user sentence for this record: [`InFlightState::reason`] for its
+    /// kind.
+    #[must_use]
+    pub fn reason(&self) -> Option<String> {
+        self.state.reason(self.kind)
+    }
+}
+
 impl std::fmt::Debug for InFlightRecord {
     /// Redacts `reserved`: the amount ties a persona's funding to its
     /// staking work, the same class as the funding records it is summed
@@ -199,19 +208,24 @@ impl InFlightState {
         }
     }
 
-    /// The user sentence for a refused or held record, and for an expired
-    /// one a daemon refused (rule 81); `None` for every other state, which
-    /// needs none. It never says the record holds funds: a zero-fee claim
-    /// reserves none, and only [`InFlightRecord::reserved`] knows (WR-Q6).
+    /// The user sentence for a record of `kind` in this state (rule 81);
+    /// `None` for a state that needs none. An expired record says what
+    /// happens next, which differs by kind: a stake's funds come back, a
+    /// drain or a release is sent again, a claim is claimed again (Rick,
+    /// 2027-01-01). After a daemon's refusal it follows the refusal, as a
+    /// `confirming` record's does. Only a stake's sentence names funds: a
+    /// stake always sets funds aside, while a zero-fee claim reserves none,
+    /// and only [`InFlightRecord::reserved`] knows (WR-Q6).
     #[must_use]
-    pub fn reason(&self) -> Option<String> {
+    pub fn reason(&self, kind: RecordKind) -> Option<String> {
         match self {
             Self::Refused { cause, .. } => {
                 Some(format!("{} Nothing more will be sent.", refusal(cause)))
             }
-            Self::Expired {
-                cause: Some(cause), ..
-            } => Some(refusal(cause).into_owned()),
+            Self::Expired { cause, .. } => Some(match cause {
+                Some(cause) => format!("{} {}", refusal(cause), expired_sentence(kind)),
+                None => expired_sentence(kind).to_owned(),
+            }),
             Self::Confirming { cause, .. } => Some(match cause {
                 Some(cause) => format!("{} {CONFIRMING_SENTENCE}", refusal(cause)),
                 None => CONFIRMING_SENTENCE.to_owned(),
@@ -251,17 +265,35 @@ impl InFlightState {
                  wallet's alarms say why."
                     .to_owned(),
             ),
-            Self::Planned { wait: None }
-            | Self::Pending
-            | Self::Dispatched
-            | Self::Expired { cause: None, .. } => None,
+            Self::Planned { wait: None } | Self::Pending | Self::Dispatched => None,
         }
     }
 }
 
-/// Why a `confirming` record is still listed (rule 81).
-const CONFIRMING_SENTENCE: &str = "The last block that could include it has passed. The \
-     wallet is still reading the blocks before it to see whether it was included.";
+/// Why a `confirming` record is still listed (rule 81), in the words the
+/// GUI's labels use: "went through" (Rick, 2027-01-01).
+const CONFIRMING_SENTENCE: &str = "Its time to go through has passed. The wallet is still \
+     checking whether it went through before then.";
+
+/// What happens next to an `expired` record of `kind` (rule 81; Rick,
+/// 2027-01-01). Exhaustive with no wildcard: a new kind does not compile
+/// until it has a sentence. A claim's reward is not lost: an epoch stays
+/// claimable for `max_claim_age_w` epochs and the release waits for
+/// claims, but the sentence does not promise "always".
+const fn expired_sentence(kind: RecordKind) -> &'static str {
+    match kind {
+        RecordKind::Post => {
+            "It did not go through in time, so the stake was not made. Its funds are being \
+             returned to this wallet, and you can stake again."
+        }
+        RecordKind::Drain | RecordKind::Release => {
+            "It did not go through in time. The wallet will send it again on its own."
+        }
+        RecordKind::Claim => {
+            "It did not go through in time. The wallet claims the reward again on its own."
+        }
+    }
+}
 
 /// The two sentences for one [`PlanWait`] (rule 81).
 ///

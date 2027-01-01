@@ -355,7 +355,7 @@ fn in_flight_entry(r: &InFlightRecord) -> InFlightEntry {
         attempts: r.sends.map_or(0, |s| s.attempts),
         funds_return_at: r.state.funds_return_at().map(height_wire).into(),
         reserved: r.reserved.map(AtomicUnitsString::from).into(),
-        reason: r.state.reason().into(),
+        reason: r.reason().into(),
     }
 }
 
@@ -573,7 +573,7 @@ mod tests {
         assert_eq!(
             awaiting["reason"],
             InFlightState::AwaitingServe
-                .reason()
+                .reason(RecordKind::Post)
                 .expect("it has a sentence")
         );
     }

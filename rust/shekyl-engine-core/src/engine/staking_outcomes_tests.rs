@@ -166,12 +166,11 @@ fn a_post_waiting_on_its_onion_says_so() {
             (RecordKind::Drain, InFlightState::Dispatched),
         ]
     );
+    assert_eq!(down(&block)[0].reason().as_deref(), Some(SERVE_SENTENCE));
     assert_eq!(
-        down(&block)[0].state.reason().as_deref(),
-        Some(SERVE_SENTENCE)
-    );
-    assert_eq!(
-        InFlightState::AwaitingServe.reason().as_deref(),
+        InFlightState::AwaitingServe
+            .reason(RecordKind::Post)
+            .as_deref(),
         Some(SERVE_SENTENCE)
     );
     assert_eq!(InFlightState::AwaitingServe.funds_return_at(), None);
@@ -179,12 +178,12 @@ fn a_post_waiting_on_its_onion_says_so() {
     // The lane confirms the persona's onion: pending, no reason.
     let up = read(&block, Some(tip), |slot| slot == PSlot::from_raw(1));
     assert_eq!(up[0].state, InFlightState::Pending);
-    assert_eq!(up[0].state.reason(), None);
+    assert_eq!(up[0].reason(), None);
 
     // No claimed tip: the read does not call the stake due.
     let unclaimed = read(&block, None, |_| false);
     assert_eq!(unclaimed[0].state, InFlightState::Pending);
-    assert_eq!(unclaimed[0].state.reason(), None);
+    assert_eq!(unclaimed[0].reason(), None);
 
     // Due is still ahead of the tip the reference was proved at.
     let mut early = PendingPostBlock::empty();
@@ -194,7 +193,7 @@ fn a_post_waiting_on_its_onion_says_so() {
         .expect("the fixture tip leaves room for one more block");
     seal(&mut early, Record::Post(not_due));
     assert_eq!(down(&early)[0].state, InFlightState::Pending);
-    assert_eq!(down(&early)[0].state.reason(), None);
+    assert_eq!(down(&early)[0].reason(), None);
 
     // The reference aged: the next act is a re-sign, not the send.
     let aged = ChainCount::with_tip(
@@ -276,7 +275,7 @@ fn an_unsent_post_shows_why_its_re_sign_is_blocked() {
         }
     );
     assert!(
-        waiting[0].state.reason().unwrap().contains("network fees"),
+        waiting[0].reason().unwrap().contains("network fees"),
         "the reason is the user's sentence"
     );
 
@@ -285,7 +284,7 @@ fn an_unsent_post_shows_why_its_re_sign_is_blocked() {
         .is_some());
     let sent = in_flight(&block, at(5_020), &unscanned())[0];
     assert_eq!(sent.state, InFlightState::Dispatched);
-    assert_eq!(sent.state.reason(), None);
+    assert_eq!(sent.reason(), None);
 }
 
 /// The ledger's boundary is the driver's no-send rule: at a ledger one
@@ -378,9 +377,9 @@ fn a_recorded_verdict_reads_refused_then_expired_with_its_reason() {
         }
     );
     let reasons = [
-        before.reason().expect("refused"),
-        confirming.reason().expect("confirming"),
-        after.reason().expect("expired"),
+        before.reason(RecordKind::Post).expect("refused"),
+        confirming.reason(RecordKind::Post).expect("confirming"),
+        after.reason(RecordKind::Post).expect("expired"),
     ];
     assert!(
         reasons
@@ -696,7 +695,7 @@ fn a_stake_with_every_input_spent_reads_held_once_the_scan_covers_its_end_date()
         ]
     );
     let reason = InFlightState::Held
-        .reason()
+        .reason(RecordKind::Post)
         .expect("a held stake has a reason");
     assert!(reason.contains("not lost"), "{reason}");
 
@@ -728,7 +727,7 @@ fn reasons_are_user_sentences_and_linkage_follows_the_send() {
             cause,
             funds_return_at: END,
         }
-        .reason()
+        .reason(RecordKind::Claim)
         .expect("a refused record has a reason");
         assert!(seen.insert(refusal(&cause)), "{cause:?} shares a sentence");
         assert!(held.contains("Nothing more will be sent"), "{held}");
@@ -739,23 +738,16 @@ fn reasons_are_user_sentences_and_linkage_follows_the_send() {
             assert!(!held.contains(name), "{name} leaked into: {held}");
         }
     }
-    for state in [
-        InFlightState::Pending,
-        InFlightState::Dispatched,
-        InFlightState::Expired {
-            funds_return_at: END,
-            cause: None,
-        },
-    ] {
-        assert_eq!(state.reason(), None);
+    for state in [InFlightState::Pending, InFlightState::Dispatched] {
+        assert_eq!(state.reason(RecordKind::Post), None);
     }
     let confirming = InFlightState::Confirming {
         funds_return_at: END,
         cause: None,
     }
-    .reason()
+    .reason(RecordKind::Drain)
     .expect("a confirming record says why it is still listed");
-    assert!(confirming.contains("still reading"), "{confirming}");
+    assert!(confirming.contains("still checking"), "{confirming}");
     for name in ["Confirming", "confirming", "scan"] {
         assert!(
             !confirming.contains(name),
@@ -820,6 +812,102 @@ fn reasons_are_user_sentences_and_linkage_follows_the_send() {
     assert!(reason.contains("could not be confirmed"), "{reason}");
     assert!(!reason.contains("spendable again"), "{reason}");
     assert!(!refused_claim.returned_funds());
+}
+
+/// An expired record says what happens next, and that differs by kind
+/// (Rick, 2027-01-01): a stake's funds come back, a drain or a release is
+/// sent again, a claim is claimed again. Read through `in_flight` with the
+/// scan past the end date and every input still unspent, so each record is
+/// expired, not held; one a daemon refused keeps the refusal first, as a
+/// `confirming` record does. The `confirming` sentence matches the GUI's
+/// "went through".
+///
+/// Red edit: give the claim the drain's sentence, or answer `None` for an
+/// expired record without a cause: the claim's or every row's assertion
+/// fails.
+#[test]
+fn an_expired_record_says_what_happens_next_for_its_kind() {
+    let mut block = PendingPostBlock::empty();
+    seal(&mut block, Record::Post(post(0xa1, &[0xa1])));
+    seal(&mut block, Record::Claim(claim(0xa2, &[0xa2])));
+    seal(&mut block, Record::Drain(drain(0xa3, &[0xa3])));
+    seal(
+        &mut block,
+        Record::Release(PendingRelease {
+            persona: persona(0xa4),
+            tx_bytes: vec![0xa4],
+            funding_gindexes: gindexes(&[0xa4]),
+            state: PendingPostState::Pending,
+            reference_height: REFERENCE,
+            terminal: None,
+        }),
+    );
+    let covered = scanned_through(END.to_raw())
+        .coins(&[0xa1, 0xa2, 0xa3, 0xa4], PSlot::from_raw(0))
+        .evidence();
+    let mut read: Vec<_> = in_flight(&block, END, &covered)
+        .iter()
+        .map(|r| (r.kind, r.state, r.reason()))
+        .collect();
+    read.sort_by_key(|(kind, ..)| *kind);
+    let expired = InFlightState::Expired {
+        funds_return_at: END,
+        cause: None,
+    };
+    let said = |s: &str| Some(s.to_owned());
+    assert_eq!(
+        read,
+        vec![
+            (
+                RecordKind::Post,
+                expired,
+                said(
+                    "It did not go through in time, so the stake was not made. Its funds are \
+                     being returned to this wallet, and you can stake again."
+                )
+            ),
+            (
+                RecordKind::Claim,
+                expired,
+                said(
+                    "It did not go through in time. The wallet claims the reward again on its own."
+                )
+            ),
+            (
+                RecordKind::Drain,
+                expired,
+                said("It did not go through in time. The wallet will send it again on its own.")
+            ),
+            (
+                RecordKind::Release,
+                expired,
+                said("It did not go through in time. The wallet will send it again on its own.")
+            ),
+        ]
+    );
+
+    assert!(block.record_terminal(RecordKind::Drain, &persona(0xa3), TerminalCause::FeeTooLow));
+    let refused = in_flight(&block, END, &covered)
+        .into_iter()
+        .find(|r| r.kind == RecordKind::Drain)
+        .expect("the drain is still listed");
+    assert_eq!(
+        refused.reason(),
+        Some(format!(
+            "{} It did not go through in time. The wallet will send it again on its own.",
+            refusal(&TerminalCause::FeeTooLow)
+        ))
+    );
+
+    let mut confirming = PendingPostBlock::empty();
+    seal(&mut confirming, Record::Claim(claim(0xa5, &[0xa5])));
+    assert_eq!(
+        in_flight(&confirming, END, &unscanned())[0].reason(),
+        said(
+            "Its time to go through has passed. The wallet is still checking whether it went \
+             through before then."
+        )
+    );
 }
 
 /// The falsifier WR-Q1 names, as amended 2026-12-31: a dispatched record
@@ -905,9 +993,11 @@ fn an_unfunded_stake_shows_how_far_it_is() {
             wait: None
         }
     );
-    assert_eq!(unread.reason(), None);
+    assert_eq!(unread.reason(RecordKind::Post), None);
 
-    let waiting = state(Some(open)).reason().expect("a reason");
+    let waiting = state(Some(open))
+        .reason(RecordKind::Post)
+        .expect("a reason");
     assert!(waiting.starts_with("3 of 7 "), "{waiting}");
     assert!(waiting.contains("cannot be reached"), "{waiting}");
 
@@ -923,7 +1013,10 @@ fn an_unfunded_stake_shows_how_far_it_is() {
         ..open
     }));
     assert_eq!(ready, InFlightState::Ready { amount });
-    assert!(ready.reason().expect("a reason").contains("onfirm"));
+    assert!(ready
+        .reason(RecordKind::Post)
+        .expect("a reason")
+        .contains("onfirm"));
 }
 
 /// One judge, one clock (Rick, 2026-12-31). For every kind, scan frontier,
