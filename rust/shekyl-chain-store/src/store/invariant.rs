@@ -677,6 +677,10 @@ pub enum SettlementFault {
         /// How many Served rows it has at the epoch.
         served: u64,
     },
+    /// The emission gather's members' work does not sum to a `u64`, so no
+    /// `archival_sigma_work` row can hold it (CVP-D1). Refused, never
+    /// clamped.
+    SigmaWorkOverflow,
     /// A settled member's Served rows disagree with its recorded count.
     MemberCountMismatch {
         persona: shekyl_types::PCanonicalId,
@@ -1040,6 +1044,10 @@ impl core::fmt::Display for StoreInvariant {
                     f,
                     "member {persona} has {served} Served rows at epoch {epoch}, more than a \
                      holdings descriptor names; the rows changed under the pass"
+                ),
+                SettlementFault::SigmaWorkOverflow => write!(
+                    f,
+                    "the members' work at epoch {epoch} does not sum to a u64"
                 ),
                 SettlementFault::BeaconNotRecorded => write!(
                     f,
