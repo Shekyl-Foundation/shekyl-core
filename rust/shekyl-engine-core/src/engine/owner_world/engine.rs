@@ -121,11 +121,13 @@ where
                 Ok(scanned) => scanned,
                 Err(error) => return ClaimRound::failed(error),
             };
-            let estimates = match services.daemon.get_fee_estimates().await {
+            // Every read of the round is bounded: a read that hung would
+            // hold the round's coins reserved.
+            let rpc = services.daemon.bounded(CLAIM_RPC_TIMEOUT);
+            let estimates = match rpc.get_fee_estimates().await {
                 Ok(estimates) => estimates,
                 Err(error) => return ClaimRound::failed(Into::<IoError>::into(error)),
             };
-            let rpc = services.daemon.bounded(CLAIM_RPC_TIMEOUT);
             let funding_records = scanned.as_ref().map_or(&[][..], |s| s.funding_outputs());
             let parts = ClaimRoundParts {
                 rpc: &rpc,
