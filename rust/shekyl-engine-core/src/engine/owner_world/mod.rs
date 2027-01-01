@@ -16,6 +16,7 @@
 //!   hosts the owner;
 //! - [`fates`]: the fates of plans' funding sends (`D3`);
 //! - [`ledger`]: the ledger owner's answer to a park (`D1`, `D2`);
+//! - [`post`]: a post's round, at its due or re-signed (`P3`, `P6`);
 //! - [`submit`]: a saved record's submit, and the node's answer (`N1` to
 //!   `N5`).
 
@@ -28,6 +29,7 @@ pub(crate) mod claim;
 pub(crate) mod engine;
 pub(crate) mod fates;
 pub(crate) mod ledger;
+pub(crate) mod post;
 pub(crate) mod reference;
 pub(crate) mod submit;
 
@@ -35,7 +37,9 @@ use std::collections::BTreeMap;
 
 use kameo::actor::ActorRef;
 use shekyl_engine_file::Durability;
+use shekyl_engine_state::pending_post_block::PlannedPosture;
 use shekyl_engine_state::PendingPostBlock;
+use shekyl_operator_alarm::OperatorAlarms;
 use shekyl_types::{GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 
 use self::claim::ClaimRound;
@@ -43,7 +47,7 @@ use self::reference::{NoReference, ReferenceRule};
 use super::ledger_owner::LedgerStopped;
 use super::stake_engine::StakeEngine;
 use super::stake_lifecycle::{
-    FundingFateSeen, LedgerAsk, NodeAnswer, ReferenceBlock, SaveReport, SaveSeq,
+    FundingFateSeen, LedgerAsk, NodeAnswer, ProofResult, ReferenceBlock, SaveReport, SaveSeq,
 };
 use super::stake_services::{Boxed, StakeServices};
 
@@ -55,6 +59,9 @@ use super::stake_services::{Boxed, StakeServices};
 pub(crate) trait OwnerWorld: Send + Sync + 'static {
     /// The parts the open stake's gather and funding use.
     fn services(&self) -> &dyn StakeServices;
+
+    /// The operator's alarm board: the claims-behind alarm.
+    fn alarms(&self) -> &OperatorAlarms;
 
     /// Write `record`, the owner's sealed state, as save `seq` (`S1`,
     /// `S2`).
@@ -73,6 +80,19 @@ pub(crate) trait OwnerWorld: Send + Sync + 'static {
         reserved: Vec<GlobalOutputIndex>,
         reference: ReferenceBlock,
     ) -> Boxed<'_, ClaimRound>;
+
+    /// The post round of the persona at `slot` over its set `posture` and
+    /// its own funding `own`, at `reference`: a post at its due (`P3`) or
+    /// re-signed (`P6`). `stake` proves and signs the post.
+    fn post_round(
+        &self,
+        stake: ActorRef<StakeEngine>,
+        slot: PSlot,
+        persona: PCanonicalId,
+        posture: PlannedPosture,
+        own: Vec<GlobalOutputIndex>,
+        reference: ReferenceBlock,
+    ) -> Boxed<'_, ProofResult>;
 
     /// Submit `persona`'s saved record, whose save was `durability`
     /// (`N1` to `N5`).

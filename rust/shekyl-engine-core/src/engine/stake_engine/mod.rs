@@ -124,7 +124,7 @@ mod tests;
 // reads, and the gate above still fires if both consumers go.
 #[cfg(any(test, feature = "test-helpers"))]
 pub(crate) use actor::persona_canonical_id;
-pub(crate) use bond::AssembledBondPost;
+pub(crate) use bond::{AssembleBond, AssembledBondPost};
 #[cfg(test)]
 pub(crate) use claim::AssembleEmissionClaimKeyed;
 pub(crate) use claim::{AssembleEmissionClaim, AssembledEmissionClaim};

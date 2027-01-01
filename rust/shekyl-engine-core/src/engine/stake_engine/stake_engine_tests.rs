@@ -2738,16 +2738,18 @@ mod bond_post_weight {
             PLaneShape::new(leg, shekyl_tx_weight::InputCount::clamped(inputs), layers)
         };
         let lighter = post_over(BOND_FUNDING_INPUTS - 1);
-        let err = handle
-            .assemble_bond(
-                PSlot::from_raw(0),
-                FilledHoldings::__test_only_forge(cheapest()),
+        let err = assemble_bond(
+            &handle,
+            AssembleBond {
+                p_slot: PSlot::from_raw(0),
+                holdings: FilledHoldings::__test_only_forge(cheapest()),
                 funding,
                 tree_ctx,
-                PricedShape::at_fee(lighter, fee),
-            )
-            .await
-            .expect_err("a post heavier than its price is refused");
+                post: PricedShape::at_fee(lighter, fee),
+            },
+        )
+        .await
+        .expect_err("a post heavier than its price is refused");
         let StakeEngineError::Assembly(BondAssemblyError::WeightMispredicted { predicted, built }) =
             err
         else {
@@ -2784,12 +2786,15 @@ mod bond_post_weight {
             shekyl_tx_weight::InputCount::clamped(BOND_FUNDING_INPUTS),
             layers,
         );
-        let mut bond = Box::pin(handle.assemble_bond(
-            PSlot::from_raw(0),
-            FilledHoldings::__test_only_forge(cheapest()),
-            funding,
-            tree_ctx,
-            PricedShape::at_fee(post, fee),
+        let mut bond = Box::pin(assemble_bond(
+            &handle,
+            AssembleBond {
+                p_slot: PSlot::from_raw(0),
+                holdings: FilledHoldings::__test_only_forge(cheapest()),
+                funding,
+                tree_ctx,
+                post: PricedShape::at_fee(post, fee),
+            },
         ));
         let pending = std::future::poll_fn(|cx| {
             std::task::Poll::Ready(std::future::Future::poll(bond.as_mut(), cx).is_pending())
@@ -2833,6 +2838,18 @@ async fn assemble_claim(
     handle
         .actor
         .ask(claim)
+        .await
+        .map_err(super::collapse_send_error)
+}
+
+/// The stake actor's bond assembly, asked as the post round asks it.
+async fn assemble_bond(
+    handle: &StakeEngineHandle,
+    bond: AssembleBond,
+) -> Result<AssembledBondPost, StakeEngineError> {
+    handle
+        .actor
+        .ask(bond)
         .await
         .map_err(super::collapse_send_error)
 }

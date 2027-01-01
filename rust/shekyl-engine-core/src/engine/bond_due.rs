@@ -36,7 +36,7 @@ use super::pscan::block_source::daemon_claimed_tip;
 use super::signer::EngineSignerKind;
 use super::signing_assembly::membership_path_from;
 use super::stake_engine::serving::lane::ServingLane;
-use super::stake_engine::{AssembledBondPost, StakeEngineError, StakeEngineHandle};
+use super::stake_engine::{AssembledBondPost, StakeEngineError};
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::transaction_submitter::SubmitSuccess;
 use super::Engine;
@@ -416,9 +416,9 @@ where
 
         // The stake engine refuses a slot it does not hold, or one with no
         // saved bond record, when the assembly arrives.
-        let assembled = match Self::assemble_signed_bond(
+        let assembled = match assemble_signed_bond(
             &curve_tree,
-            &stake,
+            &stake.actor,
             p_slot,
             filled,
             record,
@@ -550,64 +550,72 @@ where
             ),
         }
     }
+}
 
-    /// Path-assemble the plan's funding at `reference` and have the actor
-    /// assemble, prove and sign the post — the shared tail of signing at due.
-    #[allow(clippy::too_many_arguments)] // the assembly's whole public input
-    async fn assemble_signed_bond(
-        curve_tree: &CurveTreeHandle,
-        stake: &StakeEngineHandle,
-        p_slot: PSlot,
-        holdings: FilledHoldings,
-        record: PFundingOutputRecord,
-        reference: ReferenceBlock,
-        post: PricedShape,
-    ) -> Result<AssembledBondPost, StakeEngineError> {
-        let assemble_inputs = vec![crate::engine::ownership::p_assemble_input(&record)];
-        let paths = curve_tree
-            .assemble_tx(reference, assemble_inputs)
-            .await
-            .map_err(|e| match e {
-                // The two retryable path-assembly refusals, kept typed across
-                // the boundary.
-                CurveTreeHandleError::Client(ClientError::OutputNotDrained { gindex, .. }) => {
-                    BondAssemblyError::OutputNotYetDrained {
-                        gindex: gindex.to_raw(),
-                    }
-                }
-                CurveTreeHandleError::Client(ClientError::OutputNotRegistered {
-                    gindex, ..
-                }) => BondAssemblyError::OutputNotYetRegistered {
+/// Path-assemble the plan's funding at `reference` and have the actor
+/// assemble, prove and sign the post: the shared tail of signing at due and
+/// of the stake lifecycle's post round.
+#[allow(clippy::too_many_arguments)] // the assembly's whole public input
+pub(crate) async fn assemble_signed_bond(
+    curve_tree: &CurveTreeHandle,
+    stake: &kameo::actor::ActorRef<super::stake_engine::StakeEngine>,
+    p_slot: PSlot,
+    holdings: FilledHoldings,
+    record: PFundingOutputRecord,
+    reference: ReferenceBlock,
+    post: PricedShape,
+) -> Result<AssembledBondPost, StakeEngineError> {
+    let assemble_inputs = vec![crate::engine::ownership::p_assemble_input(&record)];
+    let paths = curve_tree
+        .assemble_tx(reference, assemble_inputs)
+        .await
+        .map_err(|e| match e {
+            // The two retryable path-assembly refusals, kept typed across
+            // the boundary.
+            CurveTreeHandleError::Client(ClientError::OutputNotDrained { gindex, .. }) => {
+                BondAssemblyError::OutputNotYetDrained {
                     gindex: gindex.to_raw(),
-                },
-                other => BondAssemblyError::build("assemble_tx", format!("{other:?}")),
-            })?;
-        // One path per input asked for (R-26): the one input's own path.
-        let tree = paths.tree();
-        let tree_ctx = TreeContext {
-            reference_block: tree.reference_block,
-            tree_root: tree.tree_root,
-            tree_depth: tree.tree_depth,
-        };
-        // The operands copy each path; the batch stays for
-        // [`super::signing_assembly::map_path_fault`] if the sign fails.
-        let funding: Vec<FundingInputContext> = std::iter::once(record)
-            .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
-            .map(|(record, path)| FundingInputContext { record, path })
-            .collect();
-        stake
-            .assemble_bond(p_slot, holdings, funding, tree_ctx, post)
-            .await
-            .map_err(|e| {
-                let sign_fault = e.sign_fault();
-                super::signing_assembly::map_path_fault(e, sign_fault, &paths, |fault| {
-                    StakeEngineError::from(BondAssemblyError::build(
-                        "membership self-check",
-                        format!("{:?}", CurveTreeHandleError::Client(fault)),
-                    ))
-                })
+                }
+            }
+            CurveTreeHandleError::Client(ClientError::OutputNotRegistered { gindex, .. }) => {
+                BondAssemblyError::OutputNotYetRegistered {
+                    gindex: gindex.to_raw(),
+                }
+            }
+            other => BondAssemblyError::build("assemble_tx", format!("{other:?}")),
+        })?;
+    // One path per input asked for (R-26): the one input's own path.
+    let tree = paths.tree();
+    let tree_ctx = TreeContext {
+        reference_block: tree.reference_block,
+        tree_root: tree.tree_root,
+        tree_depth: tree.tree_depth,
+    };
+    // The operands copy each path; the batch stays for
+    // [`super::signing_assembly::map_path_fault`] if the sign fails.
+    let funding: Vec<FundingInputContext> = std::iter::once(record)
+        .zip(paths.paths().map(|(_, path)| membership_path_from(path)))
+        .map(|(record, path)| FundingInputContext { record, path })
+        .collect();
+    stake
+        .ask(super::stake_engine::AssembleBond {
+            p_slot,
+            holdings,
+            funding,
+            tree_ctx,
+            post,
+        })
+        .await
+        .map_err(super::stake_engine::collapse_send_error)
+        .map_err(|e| {
+            let sign_fault = e.sign_fault();
+            super::signing_assembly::map_path_fault(e, sign_fault, &paths, |fault| {
+                StakeEngineError::from(BondAssemblyError::build(
+                    "membership self-check",
+                    format!("{:?}", CurveTreeHandleError::Client(fault)),
+                ))
             })
-    }
+        })
 }
 
 /// The production [`BondPlanSigner`](super::pscan::plan_tick::BondPlanSigner):

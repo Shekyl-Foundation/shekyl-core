@@ -422,6 +422,7 @@ pub(super) fn unsent(
         }
         PersonaEvent::Aged { tip } => {
             let round = state.next.round();
+            let what = RoundKind::Resign { post: post.clone() };
             set_stage(
                 state,
                 slot,
@@ -433,11 +434,7 @@ pub(super) fn unsent(
             );
             Step::effects(vec![
                 Effect::AskReference { round },
-                Effect::StartRound {
-                    round,
-                    slot,
-                    what: RoundKind::Resign,
-                },
+                Effect::StartRound { round, slot, what },
             ])
         }
         PersonaEvent::Select { delay, tip } => {

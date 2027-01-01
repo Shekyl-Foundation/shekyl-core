@@ -421,6 +421,44 @@ pub(crate) async fn fill_context<D: DaemonEngine>(
     })
 }
 
+/// [`Engine::fill_complete_tree`] over a context already read: the stake
+/// lifecycle's post round fills through it.
+///
+/// # Panics
+///
+/// If `holdings` is not `CompleteTree` holdings, as
+/// [`Engine::fill_complete_tree`].
+pub(crate) async fn fill_complete_tree_over<D: DaemonEngine>(
+    ctx: &FillContext<D>,
+    holdings: HoldingsDescriptor,
+) -> Result<FilledHoldings, CompleteTreeFillError> {
+    assert_eq!(
+        holdings.kind,
+        HoldingsKind::CompleteTree,
+        "fill_complete_tree takes CompleteTree holdings"
+    );
+    ctx.fill(&ctx.complete_tree_shards()?).await?;
+    Ok(FilledHoldings(holdings))
+}
+
+/// [`Engine::fill_market`] over a context already read.
+///
+/// # Panics
+///
+/// If `holdings` is not a shard set, as [`Engine::fill_market`].
+pub(crate) async fn fill_market_over<D: DaemonEngine>(
+    ctx: &FillContext<D>,
+    holdings: HoldingsDescriptor,
+) -> Result<FilledHoldings, MarketFillError> {
+    assert_eq!(
+        holdings.kind,
+        HoldingsKind::ShardSetCompact,
+        "fill_market takes shard-set holdings"
+    );
+    ctx.fill(&ctx.named_shards(&holdings)?).await?;
+    Ok(FilledHoldings(holdings))
+}
+
 #[allow(private_bounds)] // same Engine-trait privacy posture as start_pscan_with
 impl<S, D, L, E, R, P> Engine<S, D, L, E, R, P, WalletFile>
 where
@@ -471,8 +509,7 @@ where
             "fill_complete_tree takes CompleteTree holdings"
         );
         let ctx = Self::fill_context(self_arc).await?;
-        ctx.fill(&ctx.complete_tree_shards()?).await?;
-        Ok(FilledHoldings(holdings))
+        fill_complete_tree_over(&ctx, holdings).await
     }
 
     /// Fill the shards a market bond names and return `holdings` as the
@@ -496,7 +533,6 @@ where
             "fill_market takes shard-set holdings"
         );
         let ctx = Self::fill_context(self_arc).await?;
-        ctx.fill(&ctx.named_shards(&holdings)?).await?;
-        Ok(FilledHoldings(holdings))
+        fill_market_over(&ctx, holdings).await
     }
 }

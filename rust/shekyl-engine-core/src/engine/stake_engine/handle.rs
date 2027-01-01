@@ -11,7 +11,6 @@ use std::sync::Arc;
 use kameo::actor::{ActorRef, Spawn, WeakActorRef};
 
 use super::body_store_actor::{BodyStoreHandle, WeakBodyStoreHandle};
-use crate::engine::holdings_fill::FilledHoldings;
 use kameo::error::SendError;
 use shekyl_crypto_pq::archival_p::ArchivalPKeys;
 use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridSignature;
@@ -19,7 +18,6 @@ use shekyl_p_host::OnionIdentity;
 use shekyl_scanner::ScannableBlock;
 #[cfg(feature = "gf7-hooks")]
 use shekyl_standoff::gf7::NoOpObserver;
-use shekyl_tx_builder::TreeContext;
 #[cfg(test)]
 use shekyl_types::ChainCount;
 use shekyl_types::PCanonicalId;
@@ -28,7 +26,6 @@ use tokio::sync::watch;
 #[cfg(test)]
 use super::actor::PlannedDelay;
 use super::actor::StakeEngine;
-use super::bond::{AssembleBond, AssembledBondPost};
 #[cfg(test)]
 use super::claim::AssembleEmissionClaimKeyed;
 #[cfg(test)]
@@ -46,7 +43,6 @@ use super::persona::{NoteBondRecorded, PersonaPaymentDestination, PlanBondPost};
 use super::release::{AssembleRelease, AssembledReleasePost, ReleaseOutputsHash};
 use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
 use super::types::*;
-use crate::engine::bond_assembly::FundingInputContext;
 use crate::engine::bond_orchestrator::StakeError;
 use crate::engine::drain_assembly::{AssembleDrain, AssembledDrain};
 use crate::engine::error::PersistenceError;
@@ -377,31 +373,6 @@ impl StakeEngineHandle {
     ) -> Result<(), StakeEngineError> {
         self.actor
             .ask(NoteBondRecorded { p_slot })
-            .await
-            .map_err(collapse_send_error)
-    }
-
-    /// Ask the actor to assemble the full, broadcast-ready JoinMarket bond
-    /// (`AssembleBond`). Engine-side caller is [`Engine::sign_bond_at_due`](crate::engine::Engine::sign_bond_at_due)
-    /// (WI-2 §3.3), so this carries no suppression. Go-live still needs
-    /// **both** SP-R0 / 2d-1 pruning **and** the RPC stake entry — neither
-    /// alone (half (a) landed 2026-07-18 with SP-R0 arm #1; half (b) remains).
-    pub(crate) async fn assemble_bond(
-        &self,
-        p_slot: PSlot,
-        holdings: FilledHoldings,
-        funding: Vec<FundingInputContext>,
-        tree_ctx: TreeContext,
-        post: crate::engine::p_lane_fee::PricedShape,
-    ) -> Result<AssembledBondPost, StakeEngineError> {
-        self.actor
-            .ask(AssembleBond {
-                p_slot,
-                holdings,
-                funding,
-                tree_ctx,
-                post,
-            })
             .await
             .map_err(collapse_send_error)
     }

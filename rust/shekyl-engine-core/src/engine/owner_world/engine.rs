@@ -17,7 +17,9 @@ use std::sync::{Arc, Weak};
 
 use kameo::actor::ActorRef;
 use shekyl_engine_file::{Durability, WalletFile};
+use shekyl_engine_state::pending_post_block::PlannedPosture;
 use shekyl_engine_state::PendingPostBlock;
+use shekyl_operator_alarm::OperatorAlarms;
 use shekyl_types::{BlockHash, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use tokio::sync::RwLock;
 
@@ -28,7 +30,7 @@ use super::super::pscan::start::load_pscan_state;
 use super::super::signer::EngineSignerKind;
 use super::super::stake_engine::StakeEngine;
 use super::super::stake_lifecycle::{
-    write, FundingFateSeen, LedgerAsk, NodeAnswer, ReferenceBlock, SaveReport, SaveSeq,
+    write, FundingFateSeen, LedgerAsk, NodeAnswer, ProofResult, ReferenceBlock, SaveReport, SaveSeq,
 };
 use super::super::stake_services::{Boxed, EngineStakeServices, StakeServices};
 use super::super::traits::{
@@ -38,6 +40,7 @@ use super::super::Engine;
 use super::claim::{run_claim_round, ClaimRound, ClaimRoundParts, CLAIM_RPC_TIMEOUT};
 use super::fates::funding_fates;
 use super::ledger::ledger_ask;
+use super::post::{run_post_round, PostRoundParts, PostSubject};
 use super::reference::{round_reference, NoReference, ReferenceRule};
 use super::submit::submit_saved;
 use super::OwnerWorld;
@@ -57,6 +60,7 @@ where
     P: PendingTxEngine,
 {
     services: Arc<EngineStakeServices<D, P>>,
+    alarms: Arc<OperatorAlarms>,
     engine: WeakEngine<S, D, L, E, R, P>,
 }
 
@@ -69,13 +73,18 @@ where
     R: RefreshEngine,
     P: PendingTxEngine,
 {
-    /// The world over `services`, offering funding sends again through
-    /// `engine`.
+    /// The world over `services` and the operator's `alarms`, offering
+    /// funding sends again through `engine`.
     pub(crate) fn new(
         services: Arc<EngineStakeServices<D, P>>,
+        alarms: Arc<OperatorAlarms>,
         engine: WeakEngine<S, D, L, E, R, P>,
     ) -> Self {
-        Self { services, engine }
+        Self {
+            services,
+            alarms,
+            engine,
+        }
     }
 }
 
@@ -91,6 +100,10 @@ where
 {
     fn services(&self) -> &dyn StakeServices {
         &*self.services
+    }
+
+    fn alarms(&self) -> &OperatorAlarms {
+        &self.alarms
     }
 
     fn save(&self, seq: SaveSeq, record: Box<PendingPostBlock>) -> Boxed<'_, SaveReport> {
@@ -139,6 +152,35 @@ where
             };
             let reference = (reference.height, BlockHash::from_bytes(reference.hash));
             run_claim_round(parts, slot, persona, &reserved, reference).await
+        })
+    }
+
+    fn post_round(
+        &self,
+        stake: ActorRef<StakeEngine>,
+        slot: PSlot,
+        persona: PCanonicalId,
+        posture: PlannedPosture,
+        own: Vec<GlobalOutputIndex>,
+        reference: ReferenceBlock,
+    ) -> Boxed<'_, ProofResult> {
+        Box::pin(async move {
+            let services = &self.services;
+            let parts = PostRoundParts {
+                daemon: &services.daemon,
+                stake: &stake,
+                tree: &services.curve_tree,
+                bodies: services.bodies.clone(),
+                files: services.files.clone(),
+                reorg_depth: services.files.file().effective_max_reorg_depth(),
+            };
+            let subject = PostSubject {
+                slot,
+                persona,
+                posture: &posture,
+                own: &own,
+            };
+            run_post_round(parts, subject, reference).await
         })
     }
 

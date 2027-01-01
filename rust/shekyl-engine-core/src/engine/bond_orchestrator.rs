@@ -497,6 +497,69 @@ pub(crate) async fn reference_block_at(
     ))
 }
 
+/// The plan's own output among the persona scan's `funding_outputs`
+/// ([`plan_funding`] over `own`, ready at `horizon`), and the bond post over
+/// it at a reference tree `tree_depth` deep, priced: the floor and fee it
+/// must cover, with the [`BondAssemblyError::BondFloorZero`] typed refusal.
+/// The due-sign path and the stake lifecycle's post round both take it.
+#[allow(clippy::too_many_arguments)] // the post's full funding surface
+pub(crate) fn priced_bond_funding(
+    funding_outputs: &[shekyl_engine_state::pscan_state::PFundingOutputRecord],
+    tree_depth: u8,
+    p_slot: PSlot,
+    holdings: &HoldingsDescriptor,
+    estimates: super::fee_policy::ValidatedFeeEstimates,
+    pruning_landed: &SpentRecordsDurablyPruned,
+    own: &[GlobalOutputIndex],
+    horizon: shekyl_engine_state::SpendHorizon,
+) -> Result<
+    (
+        shekyl_engine_state::pscan_state::PFundingOutputRecord,
+        super::p_lane_fee::PricedShape,
+    ),
+    BondAssemblyError,
+> {
+    let record = plan_funding(pruning_landed, funding_outputs, p_slot, own, horizon)?;
+
+    let floor = AtomicUnits::from_raw(bond_floor(
+        holdings,
+        shekyl_archival_retention::archival_params(),
+    ));
+    // Align with the wire builder / retention verifier: a zero floor is
+    // structurally invalid holdings. Typed refusal before any proof work
+    // (rule 82).
+    if floor == AtomicUnits::ZERO {
+        return Err(BondAssemblyError::BondFloorZero);
+    }
+    let layers = shekyl_tx_weight::SpendLayers::new(tree_depth).ok_or_else(|| {
+        BondAssemblyError::build(
+            "reference tree depth",
+            "the reference tree has nothing to spend",
+        )
+    })?;
+    // The post pays the `P`-lane fee on its own weight (ruled
+    // 2026-11-23), at its one funding input.
+    let post = PLaneShape::new(
+        PLaneLeg::bond_post(holdings)?,
+        InputCount::clamped(1),
+        layers.as_proof(),
+    )
+    .price(estimates)
+    // The caller minted a validated snapshot before the sweep, so a fee
+    // error here is the product not fitting in `u64`.
+    .map_err(|_| BondAssemblyError::AmountOverflow)?;
+    let required = floor
+        .checked_add(post.fee())
+        .ok_or(BondAssemblyError::AmountOverflow)?;
+    if record.amount < required {
+        return Err(BondAssemblyError::InsufficientFunding {
+            available: record.amount.to_raw(),
+            required: required.to_raw(),
+        });
+    }
+    Ok((record, post))
+}
+
 #[allow(private_bounds)] // same Engine-trait privacy posture as start_pscan_with
 impl<S, D, L, E, R, P> Engine<S, D, L, E, R, P, WalletFile>
 where
@@ -551,50 +614,16 @@ where
                 SealBasisError::PScan(e) => BondAssemblyError::build("pscan state load", e),
             })?;
         let snapshot_generation = basis.generation();
-        let record = plan_funding(
-            pruning_landed,
+        let (record, post) = priced_bond_funding(
             basis.pscan().map_or(&[][..], |s| s.funding_outputs()),
+            tree_depth,
             p_slot,
+            holdings,
+            estimates,
+            pruning_landed,
             own,
             horizon,
         )?;
-
-        let floor = AtomicUnits::from_raw(bond_floor(
-            holdings,
-            shekyl_archival_retention::archival_params(),
-        ));
-        // Align with the wire builder / retention verifier: a zero floor is
-        // structurally invalid holdings. Typed refusal before any proof work
-        // (rule 82).
-        if floor == AtomicUnits::ZERO {
-            return Err(BondAssemblyError::BondFloorZero);
-        }
-        let layers = shekyl_tx_weight::SpendLayers::new(tree_depth).ok_or_else(|| {
-            BondAssemblyError::build(
-                "reference tree depth",
-                "the reference tree has nothing to spend",
-            )
-        })?;
-        // The post pays the `P`-lane fee on its own weight (ruled
-        // 2026-11-23), at its one funding input.
-        let post = PLaneShape::new(
-            PLaneLeg::bond_post(holdings)?,
-            InputCount::clamped(1),
-            layers.as_proof(),
-        )
-        .price(estimates)
-        // The caller minted a validated snapshot before the sweep, so a fee
-        // error here is the product not fitting in `u64`.
-        .map_err(|_| BondAssemblyError::AmountOverflow)?;
-        let required = floor
-            .checked_add(post.fee())
-            .ok_or(BondAssemblyError::AmountOverflow)?;
-        if record.amount < required {
-            return Err(BondAssemblyError::InsufficientFunding {
-                available: record.amount.to_raw(),
-                required: required.to_raw(),
-            });
-        }
         Ok(BondFunding {
             record,
             reference,

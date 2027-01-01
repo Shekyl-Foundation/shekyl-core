@@ -9,7 +9,9 @@
 //! the step that takes the `saved` event of the record describing it
 //! (`SLO-4`).
 
-use shekyl_engine_state::pending_post_block::{PendingBondPlan, PendingPostBlock, RecordKind};
+use shekyl_engine_state::pending_post_block::{
+    PendingBondPlan, PendingBondPost, PendingPostBlock, RecordKind,
+};
 use shekyl_engine_state::UnfundedStake;
 use shekyl_types::{GlobalOutputIndex, PSlot, TxHash};
 use shekyl_units::AtomicUnits;
@@ -183,8 +185,8 @@ pub(crate) enum GatherShows {
 pub(crate) enum RoundKind {
     /// The post's round at its due (`P3`).
     Post { plan: PendingBondPlan },
-    /// The re-sign of an unsent post (`P6`).
-    Resign,
+    /// The re-sign of an unsent post (`P6`), over the funding it holds.
+    Resign { post: PendingBondPost },
     /// A claim, a drain or a release (`R1`), over these reserved inputs.
     Record {
         kind: Kind,
