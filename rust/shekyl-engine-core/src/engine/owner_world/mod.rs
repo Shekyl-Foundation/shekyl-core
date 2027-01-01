@@ -13,6 +13,7 @@
 //! - [`reference`](mod@reference): the block a proof round is anchored to (`D4`);
 //! - [`claim`]: a claim round (`C8`, `R1`);
 //! - [`fates`]: the fates of plans' funding sends (`D3`);
+//! - [`ledger`]: the ledger owner's answer to a park (`D1`, `D2`);
 //! - [`submit`]: a saved record's submit, and the node's answer (`N1` to
 //!   `N5`).
 
@@ -23,5 +24,6 @@
 
 pub(crate) mod claim;
 pub(crate) mod fates;
+pub(crate) mod ledger;
 pub(crate) mod reference;
 pub(crate) mod submit;
