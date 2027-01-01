@@ -91,8 +91,10 @@ pub struct Timeouts {
     /// From the request's last byte to a complete response head. Mirrors
     /// `shekyl-p-serve`'s `READ_TIMEOUT`.
     pub head: Duration,
-    /// Longest a single body read may make no progress. Mirrors the
-    /// server's `WRITE_STALL_TIMEOUT`.
+    /// Longest a single body read may make no progress. The server's pause
+    /// limit, `P` (`shekyl-p-serve`'s `PAUSE_LIMIT`, `SERVE_TARGET_SOCKET.md`
+    /// §5.5, RULED: Rick, 2026-12-28): a gap the server allows is one this
+    /// end waits out. `against_serve.rs` holds the two to one figure.
     pub body_stall: Duration,
     /// Longest the whole body may take. Mirrors the server's
     /// `WRITE_TIMEOUT`: a body the server would have abandoned is one the
@@ -105,7 +107,7 @@ impl Timeouts {
     pub const DEFAULT: Self = Self {
         dial: Duration::from_secs(60),
         head: Duration::from_secs(30),
-        body_stall: Duration::from_secs(30),
+        body_stall: Duration::from_secs(120),
         body_total: Duration::from_secs(600),
     };
 

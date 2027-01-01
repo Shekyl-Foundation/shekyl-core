@@ -444,7 +444,8 @@ staking_info	field	stake	outcome
 staking_info	field	stake	at_height
 staking_info	field	stake	funds
 staking_info	field	stake	serving_cuts
-staking_info	field	stake serving cuts	stall
+staking_info	field	stake serving cuts	pause
+staking_info	field	stake serving cuts	slow
 staking_info	field	stake serving cuts	overrun
 staking_info	keyword		stake
 staking_info	keyword		claim
