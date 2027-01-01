@@ -78,6 +78,11 @@ pub(crate) struct Coin {
     pub(crate) slot: PSlot,
     /// What the output holds.
     pub(crate) amount: AtomicUnits,
+    /// Whether it is the persona's own coin: its bond's change or a
+    /// reward, a coin of its pair. A coin anyone else sent is not, and no
+    /// persona transaction spends it (`MARKET_STAKE_ENTRY.md` SL-D13,
+    /// condition 3).
+    pub(crate) own: bool,
 }
 
 /// What the saved staking scan shows, as one value: how far it has
@@ -133,6 +138,7 @@ impl StakeScan {
                     Coin {
                         slot: output.p_slot,
                         amount: output.amount,
+                        own: output.lineage.is_personas_own(),
                     },
                 )
             })
@@ -172,7 +178,8 @@ impl StakeScan {
         self.coins.get(gindex).copied()
     }
 
-    /// The unspent outputs of the persona at `slot`, in index order.
+    /// The persona at `slot`'s own unspent outputs ([`Coin::own`]), in
+    /// index order: never a coin anyone else sent to it.
     #[cfg_attr(
         not(test),
         expect(
@@ -180,10 +187,10 @@ impl StakeScan {
             reason = "the stake lifecycle owner reads it; the stake engine hosts the owner in a later commit of this change"
         )
     )]
-    pub(crate) fn coins_of(&self, slot: PSlot) -> impl Iterator<Item = GlobalOutputIndex> + '_ {
+    pub(crate) fn own_coins_of(&self, slot: PSlot) -> impl Iterator<Item = GlobalOutputIndex> + '_ {
         self.coins
             .iter()
-            .filter(move |(_, coin)| coin.slot == slot)
+            .filter(move |(_, coin)| coin.slot == slot && coin.own)
             .map(|(gindex, _)| *gindex)
     }
 

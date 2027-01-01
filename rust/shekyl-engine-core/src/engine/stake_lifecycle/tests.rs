@@ -472,7 +472,7 @@ fn a_stop_parks_on_the_ledger_and_answers_on_its_commit() {
 fn release_tick(tip: u64) -> Tick {
     Tick {
         tip: ChainCount::from_raw(tip),
-        scan: scanned_through(tip - 1).coin(7, SLOT, 1).evidence(),
+        scan: scanned_through(tip - 1).own_coin(7, SLOT, 1).evidence(),
         release_ready: BTreeSet::from([SLOT]),
         ..Tick::default()
     }
@@ -727,7 +727,7 @@ fn a_confirmed_bond_serves_only_once_its_save_commits() {
 pub(super) fn claim_tick(tip: u64, coins: &[u64]) -> Tick {
     Tick {
         tip: ChainCount::from_raw(tip),
-        scan: scanned_through(tip - 1).coins(coins, SLOT).evidence(),
+        scan: scanned_through(tip - 1).own_coins(coins, SLOT).evidence(),
         ..Tick::default()
     }
 }

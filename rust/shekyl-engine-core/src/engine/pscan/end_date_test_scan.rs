@@ -43,8 +43,26 @@ pub(crate) fn scanned_nothing() -> SavedScan {
 }
 
 impl SavedScan {
-    /// An unspent output of the persona at `slot`.
-    pub(crate) fn coin(mut self, gindex: u64, slot: PSlot, amount: u64) -> Self {
+    /// An unspent output anyone sent to the persona at `slot`: a plan's
+    /// funding, or a stray coin.
+    pub(crate) fn coin(self, gindex: u64, slot: PSlot, amount: u64) -> Self {
+        self.output(gindex, slot, amount, MintLineageOutput::ExternalTransfer)
+    }
+
+    /// One of the persona at `slot`'s own unspent outputs: a coin of its
+    /// pair.
+    pub(crate) fn own_coin(self, gindex: u64, slot: PSlot, amount: u64) -> Self {
+        self.output(gindex, slot, amount, MintLineageOutput::EmissionReward)
+    }
+
+    /// The persona at `slot`'s own unspent outputs, one unit each.
+    pub(crate) fn own_coins(self, gindexes: &[u64], slot: PSlot) -> Self {
+        gindexes
+            .iter()
+            .fold(self, |scan, gindex| scan.own_coin(*gindex, slot, 1))
+    }
+
+    fn output(mut self, gindex: u64, slot: PSlot, amount: u64, lineage: MintLineageOutput) -> Self {
         self.coins.push(PFundingOutputRecord {
             p_slot: slot,
             tx_hash: TxHash::from_bytes([0xF7; 32]),
@@ -57,7 +75,7 @@ impl SavedScan {
             amount: AtomicUnits::from_raw(amount),
             height: BlockHeight::from_raw(1),
             epoch: SettlementEpoch::from_raw(1),
-            lineage: MintLineageOutput::ExternalTransfer,
+            lineage,
             spendable_height: BlockHeight::from_raw(2),
         });
         self

@@ -118,13 +118,13 @@ fn a_failed_save_after_a_round_answered_puts_back_the_plan() {
     }
 }
 
-/// `C7` at `P13`: an ended plan holding a coin at its slot other than its
-/// funding drains it, rather than being called coinless and left at `P14`,
-/// where no drain starts and retirement refuses the coin. Red edit: read
-/// only the plan's funding in `admit::holds_no_coins`, and the persona
-/// moves on with the coin stranded.
+/// `C7` at `P12`, and the retirement at `P14`: an ended plan whose funding
+/// is gone moves on past a coin anyone else sent to its persona, and no
+/// drain or retirement waits on it. The stray coin is never spent (SL-D13,
+/// condition 3) and never recovered. Red edit: read every coin at the slot
+/// in `admit::owed_coins`, and a drain round reserves the stray coin.
 #[test]
-fn an_ended_plan_drains_a_coin_beside_its_funding() {
+fn an_ended_plan_leaves_a_stray_coin_and_retires() {
     let mut lifecycle = planned();
     let effects = lifecycle.handle(WorldEvent::Unstake {
         ask: AskId(7),
@@ -135,8 +135,57 @@ fn an_ended_plan_drains_a_coin_beside_its_funding() {
         lifecycle.state.personas[&SLOT].stage,
         Stage::Ended(_)
     ));
-    // The funding (11) is gone; another coin (99) is at the slot.
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(200, &[99]))));
+    // The funding (11) is gone; a stray coin (99) is at the slot.
+    let stray = |tip: u64| Tick {
+        tip: ChainCount::from_raw(tip),
+        scan: scanned_through(tip - 1).coin(99, SLOT, 5).evidence(),
+        ..Tick::default()
+    };
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(stray(200))));
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::StartRound { .. })),
+        "{effects:?}"
+    );
+    assert!(
+        matches!(lifecycle.state.personas[&SLOT].stage, Stage::Drained(_)),
+        "{:?}",
+        lifecycle.state.personas[&SLOT].stage
+    );
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(stray(201))));
+    assert!(
+        effects.iter().any(|e| matches!(
+            e,
+            Effect::Ledger {
+                ask: LedgerAsk::Retire,
+                ..
+            }
+        )),
+        "{effects:?}"
+    );
+}
+
+/// `C10` at `P12`: the drain of an ended plan reserves its own funding,
+/// never a stray coin beside it. Red edit: read every coin at the slot in
+/// `admit::owed_coins`, and the drain reserves both.
+#[test]
+fn an_ended_plans_drain_reserves_its_funding_alone() {
+    let mut lifecycle = planned();
+    let effects = lifecycle.handle(WorldEvent::Unstake {
+        ask: AskId(7),
+        slot: SLOT,
+    });
+    answer_save(&mut lifecycle, &effects, true);
+    let tick = Tick {
+        tip: ChainCount::from_raw(200),
+        scan: scanned_through(199)
+            .coin(11, SLOT, 1_000)
+            .coin(99, SLOT, 5)
+            .evidence(),
+        ..Tick::default()
+    };
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(tick)));
     let drained: Vec<_> = effects
         .iter()
         .filter_map(|e| match e {
@@ -153,13 +202,8 @@ fn an_ended_plan_drains_a_coin_beside_its_funding() {
         .collect();
     assert_eq!(
         drained,
-        vec![vec![GlobalOutputIndex::from_raw(99)]],
+        vec![vec![GlobalOutputIndex::from_raw(11)]],
         "{effects:?}"
-    );
-    assert!(
-        matches!(lifecycle.state.personas[&SLOT].stage, Stage::Ended(_)),
-        "{:?}",
-        lifecycle.state.personas[&SLOT].stage
     );
 }
 

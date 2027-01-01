@@ -210,7 +210,7 @@ release `R`, and claims-first (§6.6) is what keeps it from starting early.
 | `fates` | `awaiting_funding` set: ask its fate (`D3`). None set: nothing. |
 | `D3` | Unfunded: clear `awaiting_funding`. |
 | `C10` | No drain record yet: start the background persona drain (`R`). This is the ended-plan witness #2126 keeps. |
-| `C7` | Nothing awaited and no coin left at its slot, its funding's or any other: `P14`. |
+| `C7` | Nothing awaited and no coin of its own left: `P14`. |
 
 **`P13 Slashed`**
 

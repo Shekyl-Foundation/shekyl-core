@@ -19,7 +19,7 @@ use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot};
 use super::deliver::{Delivery, OpenEvent, PersonaEvent, RecordEvent, WalletEvent};
 use super::event::{Tick, WorldEvent};
 use super::rules;
-use super::state::{Heard, Kind, Open, PersonaPark, Record, Sealed, Stage, State};
+use super::state::{Drained, Heard, Kind, Open, PersonaPark, Record, Sealed, Stage, State};
 
 /// One piece of work in the owner's queue.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -455,9 +455,9 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                     .is_none_or(|read_in| read_in < read_epoch(tick))
             })
             .filter(|(slot, _)| !rules::record_live(state, **slot, Kind::Claim))
-            .filter_map(|(slot, _)| {
+            .filter_map(|(slot, p)| {
                 let taken = rules::reserved(state);
-                let free: Vec<GlobalOutputIndex> = coins_of(tick, *slot)
+                let free: Vec<GlobalOutputIndex> = owed_coins(tick, *slot, &p.stage)
                     .into_iter()
                     .filter(|g| !taken.contains(g))
                     .collect();
@@ -485,7 +485,7 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                 {
                     continue;
                 }
-                let inputs = coins_of(tick, *slot);
+                let inputs = owed_coins(tick, *slot, &p.stage);
                 if rules::inputs_free(state, &inputs) {
                     out.push(Delivery::Record(
                         *slot,
@@ -505,7 +505,7 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                 if !matches!(p.stage, Stage::Ended(_) | Stage::Slashed(_)) {
                     continue;
                 }
-                let inputs = coins_of(tick, *slot);
+                let inputs = owed_coins(tick, *slot, &p.stage);
                 if inputs.is_empty()
                     || rules::record_live(state, *slot, Kind::Drain)
                     || !rules::claims_first(state, *slot, release_epoch)
@@ -555,9 +555,23 @@ fn claims_from(stage: &Stage) -> bool {
     }
 }
 
-/// The persona's own coins the scan holds, in index order.
-fn coins_of(tick: &Tick, slot: PSlot) -> Vec<GlobalOutputIndex> {
-    tick.scan.coins_of(slot).collect()
+/// The coins the persona at `slot` spends, and owes back before it
+/// retires, as the scan holds them, in index order: an ended plan's own
+/// funding, or the persona's own coins, its pair. A coin anyone else sent
+/// to the persona is never spent and holds no slot (`MARKET_STAKE_ENTRY.md`
+/// SL-D13, condition 3; the scan task's retirement gate reads the same), so
+/// no stage sees one: a drain or a release that spent it would be marked by
+/// the extra input, and one that waited on it would never end.
+fn owed_coins(tick: &Tick, slot: PSlot, stage: &Stage) -> Vec<GlobalOutputIndex> {
+    match stage {
+        Stage::Ended(ended) | Stage::Drained(Drained::Plan(ended)) => ended
+            .funding_gindexes
+            .iter()
+            .filter(|g| tick.scan.coin(g).is_some_and(|coin| coin.slot == slot))
+            .copied()
+            .collect(),
+        _ => tick.scan.own_coins_of(slot).collect(),
+    }
 }
 
 /// A post as the end-date judge reads it.
@@ -587,12 +601,9 @@ fn record_judged<'a>(kind: &Kind, sealed: &'a Sealed) -> Judged<'a> {
 /// flight. A persona at `P14` is delivered `C7` to park its retirement.
 fn holds_no_coins(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> bool {
     let covered = |through: BlockHeight| tick.scan.covers(through);
-    let no_coins = coins_of(tick, slot).is_empty();
+    let no_coins = owed_coins(tick, slot, stage).is_empty();
     let no_drain = !rules::record_live(state, slot, Kind::Drain);
     match stage {
-        // Every coin at the slot, not only the plan's funding: a `P13`
-        // persona drains any coin it holds, and one that reached `P14` with
-        // a coin left could neither drain nor retire it.
         Stage::Ended(ended) => {
             ended.awaiting_funding.is_none()
                 && covered(ended.funded_through)
@@ -614,11 +625,12 @@ fn holds_no_coins(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> boo
 }
 
 /// Whether a drained persona may be retired: not serving, and holding no
-/// funding.
+/// coin it owes back ([`owed_coins`]). A stray coin stays at the retired
+/// persona's address (SL-D13, "A stray coin is never recovered").
 fn retirable(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> bool {
     matches!(stage, Stage::Drained(_))
         && state.wallet.active != Some(slot)
-        && coins_of(tick, slot).is_empty()
+        && owed_coins(tick, slot, stage).is_empty()
         && !state
             .personas
             .get(&slot)
