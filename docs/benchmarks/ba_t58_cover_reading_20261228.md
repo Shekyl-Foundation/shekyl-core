@@ -891,6 +891,12 @@ fixture's test names the edit that turns it red and was run red.
   cycles. A watcher with a better model, or more to learn from, could do
   better than this reading says; one with less of the link could do
   worse.
+- **Added 2027-01-01, at Rick's answers of 2027-01-01 on the clearnet
+  reading:** the load hosts ran the default, paced build for the whole
+  run. So "unpaced" here is one unpaced node among mostly paced peers,
+  and what it receives was mostly shaped by its peers' pace. Removing the
+  pace on every node could expose more than this reading shows, on Tor
+  and on clearnet.
 
 **Data.** The raw captures, socket logs, tap lines, relay lines and send
 logs hold addresses or identify transactions. They stay on the host that
@@ -1871,3 +1877,87 @@ done better? If there is no cheap, clear gain, that is said in one line.
 
 **Data.** As above: the matcher and every reducer run on the host; only
 counts and reduced tables naming a link by a local index leave it.
+
+**Amended 2027-01-01, at Rick's answers of 2027-01-01, before any figure
+of (a) to (d) was read.** By then: before the registration, what it
+lists under "What had been seen"; after it, only the matcher's tables
+(the sessions matched, ambiguous and unmatched per host and run, and the
+cells in each), pushed at `d2f4b877e6`. Nothing of (a) to (d) had been
+computed. Rick's answers also accepted the broadcast
+ground truth both ways (over every arrival, and again without the
+arrivals whose batch count disagrees) and the thin spots as stated
+(block data replies received-side only; own stems on clearnet, a node
+with Tor off, not covered, and no run planned for it until Rick has seen
+this reading). Five amendments:
+
+1. **(b) Relay, the watcher's pick.** The pace changes timing and not
+   bytes, so the nearest-size pick above is one of three pickers, each
+   reported:
+   - **size:** as registered, the sent burst whose size is nearest the
+     arrival burst's, the earlier on a tie;
+   - **time:** the first sent burst on another link starting within W of
+     the arrival burst's end with at least a transaction's size (13,198
+     bytes); on a tie of start, the one nearest in size;
+   - **time and size:** a likelihood ratio of two terms, learned on the
+     other cycles of the same host, build, step, gap and W from every
+     candidate of every arrival there, those holding the arrival's
+     transaction against those not holding it: the **delay** (the
+     candidate's start less the arrival burst's end), in bins with edges
+     at 0.01, 0.03, 0.1, 0.3, 1, 3 and 10 s; and the **size
+     difference**, log2 of the candidate's size over the arrival's, in
+     half-unit bins from −4 to +4, clipped at each end. Each term is the
+     log of the bin's share among the holding candidates over its share
+     among the rest, with 0.5 added to every bin's count, as the Tor
+     reading's `combined`. The pick is the candidate of the highest
+     score, the earlier on a tie.
+
+   The watcher's best is taken over the three pickers as well as the
+   gaps and W. For every picker: an arrival with no candidate it could
+   pick within W counts as a **miss** (the hit rate is over every
+   arrival) and adds 0 to chance, and the number of such arrivals is
+   given; **chance** is the share of holding bursts among the candidates
+   that picker chooses from (for **time**, the sent bursts within W of
+   at least 13,198 bytes), averaged over every arrival; false picks are
+   given per picker. A **time and size** pick that rests on a bin where
+   training saw no holding candidate (in either term) is counted, and
+   that picker's figure is given with and without those arrivals.
+2. **(b) What "best" means.** The best gap, W and picker are chosen by
+   **hits above chance** (hit rate less chance), not by hit rate: at
+   long gaps bursts merge and nearly any pick holds the transaction.
+   Every row gives the hit rate, chance and their difference. The choice
+   is made on the other cycles and applied to the held one, as
+   registered; the held cycle's own best is the upper limit beside it.
+   In (c) the best score for the stem-link ranking is chosen the same
+   way, by hits less chance (one over the clearnet links open).
+3. **The peers' build.** The load hosts ran the default, paced build
+   throughout (added to "What this cannot say" above). Where a measuring
+   node received on a link from another measuring node that was unpaced
+   at the time (in the first half `inside-1` and `inside-2`, in the
+   second `outside` and the floor device), (b) is given for those
+   arrivals apart, if there are at least 20, with the count either way.
+   Such links are found on the host: a clearnet link whose peer address
+   is one of the other measuring hosts', taken from the Foundation's
+   host inventory (never from a capture) into a file written on the host
+   and never copied off. An address a measuring host shares with any
+   other host of the run (a shared NAT address, say) is left out, and
+   its arrivals are counted. Only counts leave the host.
+4. **(a) Type, the learned size score.** Each held burst carries
+   `size_bin_unseen` as in the Tor reading: its size bin held no burst
+   of either class in training. The transaction catch and the false
+   alarms are given with and without the held bursts whose size bin was
+   never seen, with the count left out.
+5. **(c) Stem links, pooling.** Where a load step has fewer than 20
+   ten-minute spans (the stem link) or 20 bursts of either side (stem
+   against broadcast), the steps of the same half and the same host are
+   pooled and the row is marked **pooled**. The held-out unit stays the
+   cycle: the false-alarm threshold and the best setting are set on the
+   pooled steps of the other cycles. Nothing is pooled across halves or
+   builds. If the pooled row is still under 20, its count is
+   given and no figure.
+
+**When the reading is done,** the results under (a) to (d) are given,
+then the registration's two questions are answered for Tor and for
+clearnet apart (is the pace worth what it costs; can it be done better),
+with what the clearnet reading says about the stem carrier. Keeping or
+removing the pace and the carrier is Rick's ruling: the record
+recommends, and no code changes.
