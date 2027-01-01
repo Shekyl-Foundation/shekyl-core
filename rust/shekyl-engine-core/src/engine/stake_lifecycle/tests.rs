@@ -1018,10 +1018,8 @@ fn a_post_leaves_only_once_its_onion_is_up() {
         answer: NodeAnswer::Unjudged,
     });
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(dark(155))));
-    let effects = answer_save(&mut lifecycle, &effects, true);
-    assert_eq!(
-        acts(&effects),
-        0,
+    assert!(
+        !effects.iter().any(|e| matches!(e, Effect::Save { .. })),
         "a resend waits for the onion: {effects:?}"
     );
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(156, None))));
