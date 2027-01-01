@@ -53,7 +53,7 @@ and described narratively in a `.md` file below.
 | 12 | Bundle `format_version` bumped to an unknown value | wallet-ledger | `Ledger(UnsupportedFormatVersion)` | `ledger_format_version_bump_is_refused` |
 | 13 | Per-block `block_version` bumped to an unknown value | wallet-ledger | `Ledger(UnsupportedBlockVersion)` | `ledger_block_version_bump_is_refused` |
 | 14 | Truncated postcard body inside a valid SWSP frame | wallet-ledger | `Ledger(Postcard)` | `ledger_postcard_truncated_is_refused` |
-| 15 | Valid-per-block bundle that violates `INV_TX_KEYS_NO_ORPHANS` | wallet-ledger / invariants | `Ledger(InvariantFailed)` | `ledger_invariant_orphan_tx_key_is_refused` |
+| 15 | Valid-per-block bundle that violates `INV_REORG_TRAIL_MONOTONIC` | wallet-ledger / invariants | `Ledger(InvariantFailed)` | `ledger_invariant_window_without_tip_is_refused` |
 | 16 | Capability-shape mismatch (mode ↔ `cap_content` length) | envelope / region 1 | `Envelope(CapContentLenMismatch)` ** | `capability_payload_mismatch_is_covered_by_envelope_tests` |
 
 \* The envelope deliberately collapses two observationally identical

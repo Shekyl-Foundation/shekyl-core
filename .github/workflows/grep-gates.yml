@@ -290,6 +290,21 @@ jobs:
             scripts/ci/check_pending_post_write_path.sh
           run_one "Unbounded /dev read" \
             scripts/ci/check_unbounded_device_read.sh
+          # A forked child sees the locked arena as zeros or unmapped
+          # (SECRET_STORAGE.md §15): every child call the fork-site gate
+          # reads is in docs/ci/fork-sites.tsv with why its child touches
+          # no handle.
+          # Rule 135: every binary in the release matrix calls
+          # shekyl_process::start first (Rick, 2026-12-29: the rule names
+          # no binary; this reads rust/xtask/matrix.toml). Self-test first.
+          run_one "Binaries start first: self-test" \
+            python3 scripts/ci/check_binaries_start_first.py --selftest
+          run_one "Binaries start first" \
+            python3 scripts/ci/check_binaries_start_first.py
+          run_one "Fork sites: self-test" \
+            scripts/ci/check_fork_sites.sh --selftest
+          run_one "Fork sites" \
+            scripts/ci/check_fork_sites.sh
           run_one "P0-n: multisig doc-literals" \
             scripts/ci/check_multisig_doc_literals.sh
           run_one "Zeroizing-field grep + allowlist" \

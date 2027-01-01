@@ -7893,11 +7893,12 @@ never be mined.
 stays, because the tx-key retention check and invariant I-2 read it, but
 nothing writes it.
 
-## 2026-12-09 — Genesis funds the Foundation seed nodes' archival bonds
+## 2026-12-09 — Genesis funds the Foundation seed nodes' archival bonds — amount SUPERSEDED 2026-12-30
 
 **Decision** (Rick, 2026-12-09). Genesis on mainnet, stagenet and testnet
-pays each of the Foundation's six seed nodes 60 SHEKYL, beside the five
-20,000 SHEKYL founder allocations: 100,360 SHEKYL in all. Each seed node
+pays each of the Foundation's six seed nodes 60 SHEKYL (amount SUPERSEDED
+2026-12-30: 120 SKL, the entry of that date), beside the five
+20,000 SHEKYL founder allocations: 100,360 SHEKYL in all at this date. Each seed node
 posts a CompleteTree archival bond from its first blocks. The genesis tool
 takes the allocation from its recipients file and fixes no count or amount
 of its own; the transaction's 16-output ceiling is the only limit it adds.
@@ -8190,3 +8191,59 @@ exit-key vectors, and the stressnet and economics pins.
 
 **Reopen** if a production path must make ML-KEM keys from a `d_z` it did
 not derive and did not store itself.
+
+## 2026-12-29 — A sent transaction's key is in the key actor's own file; the ledger holds none
+
+**Decision** (Rick, 2026-12-29). The keys of the transactions a wallet
+sends leave the ledger (`TxMetaBlock.tx_keys`, deleted at
+`TX_META_BLOCK_VERSION` 4) for a file of their own beside the wallet,
+`<name>.wallet.txkeys`, written only by the key actor. Each send appends
+one sealed record and syncs once; the record is durable before the send's
+journal row, and the row before the bytes leave, so a key that cannot be
+written ends the send with nothing sent. The file never drops a record:
+the ledger's retention reconciler, its re-pending on a reorg or a rescan,
+the `tx-keys-no-orphans` invariant (I-2) and the compaction are deleted,
+and `pending_tx_hashes` keeps only its own bookkeeping. The seal key,
+derived from the seed and the network, is the file's only binding: a
+wallet restored from its seed reads its old file and proves its old sends
+with no journal row. A leftover file at create is kept if its header
+verifies under the new wallet's seal key and refuses the create otherwise
+(`-29002`, `data.file` `tx-keys`); it is never deleted or renamed. A file
+that is not there while the ledger holds sends, or that does not open,
+leaves the wallet open: its status says so (`get_wallet_info`'s
+`tx_keys`), and a proof answers `-29307 PROOF_TX_KEYS_UNAVAILABLE`. A
+proof scans the file for its record's keyed tag, opens the key, checks it
+makes the transaction's public key, and drops it; there is no resident
+index. The format is `WALLET_FILE_FORMAT_V1.md` §3.1, its names
+`INPUT_GRAMMAR.md` IG-Q141 to IG-Q144. A send whose key is not stored
+answers `-29143 TX_KEY_UNSTORED`, and the cause names the repair; a disk
+error at that write stays a save code.
+
+**Why.** `shekyl-wallet-rpc` is a service and refuses to run without its
+locked memory (`SECRET_STORAGE.md` `LS-Q3`); a key per send held resident
+would pass a default 8 MiB lock at about 261,000 sends. Off the ledger,
+the key actor owns the keys it signs with (rule 30), and the key owner no
+longer waits on the ledger owner to read one: the wallet's one handler
+wait edge (`OWNERSHIP_ROUND.md` `OW-R4`) is gone. The crypto round that
+would have derived each key from the seed and the journal row is
+withdrawn: a restored wallet has no journal row.
+
+**What moved.** `TX_META_BLOCK_VERSION` 3 to 4,
+`WALLET_LEDGER_FORMAT_VERSION` 39 to 40 and
+`GROUP_WALLET_LEDGER_FORMAT_VERSION` 3 to 4, with their schema snapshots;
+no migration code. Rule 148 gains `file/wallet/txkeys`, owned by the key
+actor. New vectors `TX_KEY_STORE_V1.json` and three domains.
+
+**Reopen** if a measured proof scan on the floor device is too slow for
+its caller, with a resident index proposed against that measurement.
+
+## 2026-12-30 — Fund a seed’s complete-tree bond at genesis (NI-R5)
+
+Rick ruled 120 SKL for each of the six Foundation seeds on testnet,
+stagenet and provisional mainnet. This amends the 60 SHEKYL amount in
+the 2026-12-09 entry above. The wallet quote, including the send,
+post, release, collect and cover, is recorded in [Genesis allocations](GENESIS_ALLOCATIONS.md#1-summary).
+The three new genesis hashes change the network IDs that bind the
+wallet’s signing and archival exit vectors and the spend intents in
+`docs/test_vectors/TX_SEED_HEDGE_V1.json`. Regenerate those vectors
+under this decision. Regtest’s recipients and network ID carry over.

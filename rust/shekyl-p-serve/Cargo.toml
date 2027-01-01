@@ -22,6 +22,10 @@ tokio = { version = "1", default-features = false, features = ["net", "io-util",
 # The listener's send-buffer size (`send_buffer.rs`, `SEND_BUFFER_BYTES`):
 # tokio sets it only on a socket it has not bound yet.
 socket2 = "0.6"
+# Whether an accepted socket's peer has closed (`send_buffer.rs`,
+# `peer_has_gone`): a `poll` that does not wait, after a failed install.
+# Already the owner-socket's; WSAPoll on Windows.
+rustix = { version = "1", features = ["event"] }
 # SF-D8 countersignature: the 112-byte transcript and the ±2-block anchor
 # gate are consensus constants owned by the retention crate (`pass_anchor`);
 # the serve side builds the same bytes the verifier recomputes. Retention
@@ -37,6 +41,16 @@ shekyl-types = { path = "../shekyl-types" }
 # The probe table compares a head's nonce with each slot in constant time
 # (`probe.rs`; `TOR_SUPERVISOR_LIFT_ROUND.md` §4.3).
 subtle = { version = "2", default-features = false }
+# The serving socket's name (`SERVE_TARGET_SOCKET.md` `SH-7`): the onion key
+# framed under the network's name, a `NameDomain` (`NI-R15`, `NI-R17`).
+shekyl-network = { path = "../shekyl-network" }
+
+[target.'cfg(unix)'.dependencies]
+# The owner-only socket's bind, its directory check and its stale-socket
+# rule (`SH-8`, `SH-13`), and the directory fact the bind's argument
+# carries (`SH-Q3`).
+shekyl-owner-socket = { path = "../shekyl-owner-socket" }
+shekyl-os-account = { path = "../shekyl-os-account" }
 
 [features]
 # Exposes `TestReceiptKeySigner` — a `PassSigner` over an ephemeral, non-derived
@@ -48,13 +62,14 @@ subtle = { version = "2", default-features = false }
 test-signer = []
 # Exposes `serve_one_in_memory`, `prehead_in_memory` and
 # `read_and_fold_in_memory`: the endpoint's own steps composed on the
-# calling thread, for the `BA-T3` instruction-count gate. Also exposes
-# `EffectiveSendBuffer`: the size a socket should report for `SO_SNDBUF`.
-# `EffectiveSendBuffer::apply` divides by `SEND_BUFFER_KERNEL_SCALE` and
-# is the only place that ask is passed. The TCP listener does not call
-# it. Not a serve path and not on the shipped graph; the loopback
-# endpoint is the production surface.
+# calling thread, for the `BA-T3` instruction-count gate, and
+# `serve_accepted`, the serve-pace probe's handler on a connection it
+# accepted itself. Not a serve path and not on the shipped graph; the
+# bound endpoint is the production surface.
 bench-internals = []
+# Binding the endpoint in a test and connecting to it (`test_support`):
+# an owner-only fixture directory per test on Unix.
+test-support = ["shekyl-os-account/test-fixture"]
 
 [dev-dependencies]
 # `serve_response_iai` signs its receipts with `sign_with_rng_seed`, so the
@@ -71,6 +86,10 @@ shekyl-crypto-pq = { path = "../shekyl-crypto-pq", features = ["seeded-rng"] }
 fn-dsa = "=0.4.0"
 fn-dsa-sign = "=0.4.0"
 shekyl-crypto-hash = { path = "../shekyl-crypto-hash" }
+# The socket name's known-answer vectors (`tests/socket_name_kat.rs`) are
+# JSON with hex fields.
+serde_json = "1"
+hex = "0.4"
 # `test-util`: the write-stall tests pause time. A drain is spaced across
 # the stall bound, and a late poll finds the socket writable after the
 # bound has already run out.
@@ -85,13 +104,16 @@ rand = "0.8"
 # Self-dependency: integration tests build the lib without cfg(test), so the
 # test signer must ride the dev graph explicitly (same shape as retention's
 # `consensus-kat` unlock).
-shekyl-p-serve = { path = ".", features = ["test-signer"] }
+shekyl-p-serve = { path = ".", features = ["test-signer", "test-support"] }
 # `BA-T5` session 3: the floor probe's `BAT5_PRIORITY` arm builds its
 # endpoint runtime the way the serving host does — the single constructor
 # with the thread-start hook that lowers each thread's priority (`SH-3`).
 # Dev edges only; nothing on the shipped serve path uses them.
 shekyl-runtime = { path = "../shekyl-runtime" }
 shekyl-thread-priority = { path = "../shekyl-thread-priority" }
+
+[target.'cfg(unix)'.dev-dependencies]
+shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"] }
 
 [lints]
 workspace = true

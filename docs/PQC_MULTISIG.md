@@ -69,7 +69,7 @@ authorizations rely on rules and code paths already present in V3.
    0x02`; §15.4a). **Out of V3.1 scope:** the full *key* rotation
    protocol (V3.2); chain-anchored group registries (V3.3+); composite /
    lattice-only *auth* size (§15.4b, waits on lattice-threshold maturity
-   beyond IR 8214C). Authorization is already PQ (M × ML-DSA); do not
+   beyond IR 8214C). The signature check includes M × ML-DSA. Do not
    read "deferral" as "multisig is classical," and do not read §15.4a
    FROST-on-`y` as "out of scope."
 6. **Honest-signer protocol invariants.** Where consensus cannot enforce
@@ -1639,15 +1639,15 @@ Earlier prose bundled "FROST SAL + pure-PQC spend-auth" behind a single
 NIST-lattice gate. That was wrong twice: it parked 15.4a behind NIST,
 and the phrase "pure-PQC spend-auth" is ambiguous (pin below).
 
-#### Posture first — multisig is already PQ for authorization
+#### Posture first — what the multisig signatures authorize
 
 Scheme_id=2 verify check 9 (the final, crypto check — see §5.3; returns
 `CryptoVerifyFailed` = FFI code 10) is `M × Ed25519 + M × ML-DSA`
 (`shekyl-crypto-pq` multisig). The key container is hybrid by
-construction (`SINGLE_KEY_CANONICAL_LEN = 1996`). Forging an M-of-N
-spend requires breaking ML-DSA-65 M times. **Threshold authorization
-is quantum-resistant today against a forger who holds no shared
-secret.** It is not a threshold against whoever built the output: each
+construction (`SINGLE_KEY_CANONICAL_LEN = 1996`). Check 9 authenticates the signatures under the presented
+container. Membership supplies the binding to an output. While that
+binding holds, a party without the signing secrets cannot sign under
+those keys. The output creator is a separate custody case because each
 member's per-output signing key derives from that member's shared
 secret, which the builder computed, so the builder holds all of them
 ([`PQ_OUTPUT_KEY_CUSTODY.md`](design/PQ_OUTPUT_KEY_CUSTODY.md) `OKC-F2`).
@@ -1666,19 +1666,15 @@ Classical exposure lives in the **FCMP++ layer**, not in multisig:
   hybrid PQC auth bound through the leaf commitment opening. Multisig adds **zero**
   classical exposure; it carries M hybrid signatures instead of one.
 
-**Quantum degradation of the SAL is graceful for funds, not for
-privacy.** An adversary who breaks Ed25519 learns the group's `y` and
-can produce the SAL itself, and **M × ML-DSA still authorizes the
-spend** against anyone who does not hold the members' shared secrets.
-Classical SAL is not a compromise path for such an adversary; for the
-output's builder, who holds those secrets, it is (`OKC-F2`, and the
-break switch in `FOLLOWUPS.md`, V4). Curve break against FCMP++ membership is
-**privacy retroactive** (HNDL on the anonymity set); that concern is
-real, **not multisig-specific**, and multisig neither helps nor hurts
-it.
+A break of EC discrete log removes the proof’s binding between a coin
+and its signing keys. Threshold verification still authenticates the
+presented keys. It cannot establish that those keys belong to that coin.
+The proof and tag for the two-component output retain past-spend privacy
+against a later discrete-log break alone. These properties are shared with
+solo spends ([PL-D2](design/FCMP_SPEND_LINKABILITY.md), [inventory §4](CRYPTOGRAPHIC_INVENTORY.md)).
 
-**Consequence for Track B:** an attack on the ceremony that does not
-break ML-DSA can freeze funds, not steal them. Shipping multisig now is an **economics** question
+**Consequence for Track B:** the ceremony’s guarantees assume sound FCMP++
+membership and SAL. Shipping multisig now is an **economics** question
 (~2.4× per-tx size vs solo for 5-of-5; ≪ five solos — `V3_ROLLOUT.md`)
 — whether threshold custody is worth that cost — not a crypto-maturity
 question.
@@ -1717,7 +1713,7 @@ a composite or lattice-only auth path.
 
 **Fixes:** 1/N permanent-**loss** lock and the availability surface that
 existed only because a single assigned prover held `y`. Does **not**
-change quantum authorization strength (already M × ML-DSA). Does **not**
+change the M × ML-DSA signature check or its dependence on membership for key binding. Does **not**
 shrink auth blobs (15.4b).
 
 **Built:** the two-component output (`derive_output_secrets` asserts

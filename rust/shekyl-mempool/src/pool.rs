@@ -240,7 +240,8 @@ pub struct Pool {
     /// reconcile.
     prepared: HashMap<TxHash, Result<StatelessPass, InvalidBlock>>,
     /// The tip the entries were last judged against, with the work that
-    /// ordered it. `None` when they were not judged at one tip.
+    /// ordered it. `None` when they were not judged at one tip, and from a
+    /// rewind until the next judgement ([`Pool::note_committed`]).
     /// [`Pool::judged_at`] is the tip a template compares to its parent.
     judged_at: Option<JudgedTip>,
     /// The blocks committed since the last reconcile, as the connector told
@@ -479,7 +480,9 @@ impl Pool {
     /// lighter snapshot sees a different parent and evicts nothing. The same
     /// tip refreshes it. Equal work under another hash clears it: the two
     /// chains are not ordered. A lighter tip leaves the marker, so a stale
-    /// snapshot cannot blank a heavier one or restore the old identity.
+    /// snapshot cannot blank a heavier one or restore the old identity. A
+    /// rewind forgets the marker first ([`Self::note_committed`]), so the
+    /// first admission after it, at the tip it left, sets it.
     fn note_admitted<'id, V: HeaderView<'id>>(&mut self, chain: &V, tip: Tip) {
         self.committed.admitted(tip);
         self.judged_at = match tip_with_work(chain, tip) {
@@ -500,7 +503,18 @@ impl Pool {
     /// (`POOL_OWNER_ROUND.md` §5i, `RV-Q3`): the next reconcile looks its
     /// spends up in the blocks told since this one's, when the chain only
     /// grew ([`crate::committed`]).
+    ///
+    /// A rewind also forgets the tip the entries were judged at. That tip
+    /// may be a block no longer on the chain, and a body the rewind returns
+    /// is judged at the lighter tip it left, which leaves a heavier marker
+    /// standing ([`Self::note_admitted`]). A template still on the popped
+    /// block would then find the pool judged at its parent, refuse the
+    /// returned body there, where its image is spent, and evict a body valid
+    /// at the chain's tip.
     pub fn note_committed(&mut self, change: TipChange) {
+        if matches!(change, TipChange::Rewound) {
+            self.judged_at = None;
+        }
         self.committed.note(change);
     }
 
@@ -512,9 +526,9 @@ impl Pool {
     }
 
     /// The tip the entries were last judged against. `None` before any
-    /// judgement against a chain with a tip, when the last judgement was
-    /// against a chain of equal work and a different hash, or when that
-    /// tip's work could not be read. A template selects only when this is
+    /// judgement against a chain with a tip, after a rewind until the next
+    /// judgement, when the last judgement was against a chain of equal work
+    /// and a different hash, or when that tip's work could not be read. A template selects only when this is
     /// its own parent; otherwise it would refuse, and evict, entries valid
     /// at the tip they were judged at.
     #[must_use]

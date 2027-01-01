@@ -3,17 +3,13 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! Transaction-meta block — per-tx secret keys + notes + short-lived
-//! pool-tx observations.
+//! Transaction-meta block — notes + short-lived pool-tx observations.
 //!
 //! Third of four `.wallet`-side ledger blocks (after
 //! [`LedgerBlock`](crate::ledger_block::LedgerBlock) and
 //! [`BookkeepingBlock`](crate::bookkeeping_block::BookkeepingBlock)). This one
 //! holds the "per-transaction side-channel" state:
 //!
-//! * **Per-tx secret keys** — the ephemeral tx secret scalar the wallet
-//!   generated when it *constructed* a tx. Kept so the user can later prove a
-//!   payment to a third party without re-deriving from the seed.
 //! * **User notes** — free-text notes the user attached to specific txids.
 //! * **Scanned pool transactions** — the live mempool observations the
 //!   scanner has made. Short-lived by nature but persisted across runs so
@@ -26,16 +22,11 @@
 //! required for the byte-stability tests and any future "skip fsync if
 //! unchanged" optimization.
 //!
-//! # Secret handling
+//! # No secret
 //!
-//! Tx secret keys are 32-byte canonical scalars that must never leak. They
-//! are held as [`TxSecretKey`], the record's name for
-//! [`shekyl_crypto_pq::tx_key::StoredTxKey`]: the stored form of a
-//! transaction key, made and opened only in `shekyl-crypto-pq` (R-21). It
-//! serializes as its 32 bytes and deserializes straight into its wiped heap
-//! cell, so no copy of the scalar is left in un-zeroed memory. The wrapper
-//! implements a redacted [`fmt::Debug`] (`"TxSecretKey(<redacted>)"`) so an
-//! accidental `{:?}` on a `TxMetaBlock` does not spill the scalar to logs.
+//! The keys of the transactions the wallet sent are not in this block: they
+//! are in the key actor's own file, `.wallet.txkeys`, sealed and written
+//! only by that actor (Rick, 2026-12-29; `shekyl_engine_file::tx_key_store`).
 //!
 //! # Follow-up: bounded `scanned_pool_txs`
 //!
@@ -48,11 +39,9 @@
 //! itself lands in a later commit (tracked as follow-up in the 2f plan
 //! entry).
 
-use core::fmt;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use shekyl_crypto_pq::tx_key::StoredTxKey;
 
 use crate::error::WalletLedgerError;
 
@@ -73,7 +62,10 @@ use crate::error::WalletLedgerError;
 ///   `String -> String` wallet2-lineage bag had no writer, no reader,
 ///   and no defined semantics (rules 60/81). Reopen criterion: a named,
 ///   typed UX-state need that `tx_notes` cannot carry.
-pub const TX_META_BLOCK_VERSION: u32 = 3;
+/// - `4` — `tx_keys` deleted: the keys of sent transactions moved to the
+///   key actor's own sealed file, `.wallet.txkeys` (Rick, 2026-12-29). No
+///   migration: a wallet written at `3` is refused at open.
+pub const TX_META_BLOCK_VERSION: u32 = 4;
 
 /// Maximum length of **one** note, in UTF-8 bytes (SJ-DQ-7).
 ///
@@ -176,71 +168,6 @@ pub enum SetTxNoteOutcome {
     },
 }
 
-/// A transaction's key as the wallet keeps it for later OUTBOUND proofs: a
-/// [`StoredTxKey`], made by `TxKey::store` and opened only by
-/// `TxKey::open` (`shekyl-crypto-pq`, R-21). This crate never sees the bytes.
-///
-/// The wrapper deliberately does **not** implement [`Clone`] — duplicating
-/// a secret into a second heap cell is a secret-handling anti-pattern. It
-/// also implements a redacted [`fmt::Debug`] so logs and panic messages
-/// never contain the seed.
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
-pub struct TxSecretKey(StoredTxKey);
-
-// ── `postcard-schema` support (see transfer.rs for the broader design). ──
-//
-// The wire is `NewtypeStruct(length-prefixed-bytes)`: the stored key
-// serializes as its bytes (`StoredTxKey`'s own impl). postcard-schema's
-// derive cannot see into a foreign type's hand-written impl, so we delegate
-// via a mirror newtype whose field is `Vec<u8>` (wire-identical). The outer
-// name is restored to `TxSecretKey` so the snapshot matches the public API.
-#[derive(postcard_schema::Schema)]
-#[allow(dead_code)]
-struct TxSecretKeySchema(Vec<u8>);
-
-impl postcard_schema::Schema for TxSecretKey {
-    const SCHEMA: &'static postcard_schema::schema::NamedType =
-        &postcard_schema::schema::NamedType {
-            name: "TxSecretKey",
-            ty: <TxSecretKeySchema as postcard_schema::Schema>::SCHEMA.ty,
-        };
-}
-
-impl TxSecretKey {
-    /// The record of a stored key (`TxKey::store`).
-    pub fn new(stored: StoredTxKey) -> Self {
-        Self(stored)
-    }
-
-    /// The stored key, for `TxKey::open`.
-    pub fn stored(&self) -> &StoredTxKey {
-        &self.0
-    }
-}
-
-impl fmt::Debug for TxSecretKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "TxSecretKey(<redacted>)")
-    }
-}
-
-/// Per-txid secret keys: the single transaction seed the wallet drew when
-/// it constructed the transaction.
-///
-/// Shekyl's tx construction uses **one** seed per transaction for every
-/// output including change (`sign_bridge::sign_tx` mints one `TxKey` and
-/// derives every output from it); Shekyl has no
-/// subaddresses, so the wallet2-era per-output `additional` keys are
-/// unrepresentable by design (deleted at `TX_META_BLOCK_VERSION` 2). The
-/// struct wrapper is retained rather than flattened to a bare
-/// [`TxSecretKey`] map value so a future additive field (e.g. a
-/// retention-policy timestamp) is a version bump, not a map-shape change.
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
-pub struct TxSecretKeys {
-    /// Primary tx secret key — always present.
-    pub primary: TxSecretKey,
-}
-
 /// One observed pool (mempool) transaction. Short-lived state; the
 /// orchestrator is responsible for pruning.
 ///
@@ -263,18 +190,11 @@ pub struct ScannedPoolTx {
 
 /// The tx-meta block. See module docs for scope, versioning, and design
 /// rationale.
-///
-/// Deliberately NOT [`Clone`] at the block level because [`TxSecretKey`]
-/// refuses to be cloned. Callers that need a snapshot should re-serialize.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, postcard_schema::Schema)]
 pub struct TxMetaBlock {
     /// Per-block schema version. Always [`TX_META_BLOCK_VERSION`] on
     /// construction; rejected on load if it does not match.
     pub block_version: u32,
-
-    /// Per-txid secret keys (one primary scalar per tx).
-    #[serde(default = "BTreeMap::new")]
-    pub tx_keys: BTreeMap<[u8; 32], TxSecretKeys>,
 
     /// User-authored free-text notes, keyed by txid.
     ///
@@ -314,7 +234,6 @@ impl TxMetaBlock {
     pub fn empty() -> Self {
         Self {
             block_version: TX_META_BLOCK_VERSION,
-            tx_keys: BTreeMap::new(),
             tx_notes: BTreeMap::new(),
             scanned_pool_txs: BTreeMap::new(),
         }
@@ -327,13 +246,9 @@ impl TxMetaBlock {
     /// `Self::set_note`, so there is no constructor that can seed the block
     /// past [`TX_NOTE_MAX_BYTES`]. Callers that want notes set them after
     /// construction.
-    pub fn new(
-        tx_keys: BTreeMap<[u8; 32], TxSecretKeys>,
-        scanned_pool_txs: BTreeMap<[u8; 32], ScannedPoolTx>,
-    ) -> Self {
+    pub fn new(scanned_pool_txs: BTreeMap<[u8; 32], ScannedPoolTx>) -> Self {
         Self {
             block_version: TX_META_BLOCK_VERSION,
-            tx_keys,
             tx_notes: BTreeMap::new(),
             scanned_pool_txs,
         }
@@ -468,7 +383,6 @@ impl TxMetaBlock {
 mod tests {
     use super::*;
     use proptest::prelude::*;
-    use shekyl_crypto_pq::TxKey;
 
     fn key(a: u8, b: u8) -> [u8; 32] {
         let mut k = [0u8; 32];
@@ -477,28 +391,7 @@ mod tests {
         k
     }
 
-    fn secret(a: u8) -> TxSecretKey {
-        let mut bytes = [0u8; 32];
-        bytes[0] = a;
-        bytes[31] = a ^ 0xAA;
-        TxSecretKey::new(TxKey::seeded(bytes).store())
-    }
-
     fn populated() -> TxMetaBlock {
-        let mut tx_keys = BTreeMap::new();
-        tx_keys.insert(
-            key(0x01, 0),
-            TxSecretKeys {
-                primary: secret(0x11),
-            },
-        );
-        tx_keys.insert(
-            key(0x02, 0),
-            TxSecretKeys {
-                primary: secret(0x21),
-            },
-        );
-
         let mut scanned_pool_txs = BTreeMap::new();
         scanned_pool_txs.insert(
             key(0x04, 0),
@@ -515,7 +408,7 @@ mod tests {
             },
         );
 
-        let mut block = TxMetaBlock::new(tx_keys, scanned_pool_txs);
+        let mut block = TxMetaBlock::new(scanned_pool_txs);
         // Notes enter only through the bounded door.
         block
             .set_note(key(0x01, 0), "rent".into())
@@ -581,16 +474,6 @@ mod tests {
             WalletLedgerError::Postcard(_),
         );
         assert!(is_postcard, "truncated input must hit the postcard branch");
-    }
-
-    #[test]
-    fn tx_secret_key_debug_redacts_bytes() {
-        // Defense-in-depth: an accidental `{:?}` on a TxMetaBlock must not
-        // dump the raw scalar. This checks the Debug impl produces the
-        // redacted marker and NOT any byte from the key.
-        let sk = secret(0xFF);
-        let rendered = format!("{sk:?}");
-        assert_eq!(rendered, "TxSecretKey(<redacted>)");
     }
 
     #[test]
@@ -668,55 +551,8 @@ mod tests {
         assert!(!msg.contains("xxxxx"), "refusal must not echo note body");
     }
 
-    #[test]
-    fn tx_secret_key_roundtrips_via_postcard() {
-        // A lone TxSecretKey is its 32 bytes behind a length prefix (the
-        // record's shape), reads back equal, and opens to the same key.
-        let key = TxKey::seeded([0x77; 32]);
-        let sk = TxSecretKey::new(key.store());
-        let bytes = postcard::to_allocvec(&sk).expect("serialize");
-        assert_eq!(bytes.len(), 1 + shekyl_crypto_pq::tx_key::TX_KEY_LEN);
-        assert_eq!(usize::from(bytes[0]), shekyl_crypto_pq::tx_key::TX_KEY_LEN);
-        let back: TxSecretKey = postcard::from_bytes(&bytes).expect("deserialize");
-        assert_eq!(sk, back);
-        let opened = TxKey::open(back.stored());
-        assert_eq!(opened.public(), key.public());
-    }
-
-    #[test]
-    fn tx_secret_key_reads_the_record_bytes_it_always_had() {
-        // The wallet record's bytes for one retained key, as written before
-        // the key was typed (rule 142: the shape did not change, so no
-        // version bump): a varint length of 32, then the canonical scalar.
-        // `[7; 32]` is canonical (its top byte is below ℓ's), so the stored
-        // scalar is these bytes as written.
-        const SCALAR: [u8; 32] = [7; 32];
-        let mut blob = vec![32u8];
-        blob.extend_from_slice(&SCALAR);
-        let read: TxSecretKey = postcard::from_bytes(&blob).expect("the record reads");
-        assert_eq!(postcard::to_allocvec(&read).expect("serialize"), blob);
-        let opened = TxKey::open(read.stored());
-        assert_eq!(opened.public(), TxKey::seeded(SCALAR).public());
-    }
-
-    #[test]
-    fn any_thirty_two_bytes_read_and_open() {
-        // A record holds a seed, and any 32 bytes are one. Whether it is a
-        // given transaction's is decided where it is used, against that
-        // transaction's public key.
-        let mut blob = vec![32u8];
-        blob.extend_from_slice(&[0xFF; 32]);
-        let read: TxSecretKey = postcard::from_bytes(&blob).expect("the record reads");
-        let opened = TxKey::open(read.stored());
-        assert_eq!(opened.store(), *read.stored());
-    }
-
     proptest! {
         // Arbitrary tx_notes + scanned_pool_txs sizes.
-        // We deliberately keep tx_keys out of the proptest: TxSecretKey
-        // has no Clone, which makes generic `Strategy` composition
-        // awkward, and leaf-level coverage already lives in
-        // `tx_secret_key_roundtrips_via_postcard`.
         #[test]
         fn populated_block_round_trip_proptest(
             // 1.. characters, not 0..: the empty string is not a storable
@@ -745,7 +581,7 @@ mod tests {
                     )
                 })
                 .collect();
-            let mut b = TxMetaBlock::new(BTreeMap::new(), scanned_pool_txs);
+            let mut b = TxMetaBlock::new(scanned_pool_txs);
             for (txid, note) in notes {
                 b.set_note(txid, note).expect("generated notes are in bound");
             }

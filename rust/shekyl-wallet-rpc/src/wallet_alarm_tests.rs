@@ -18,10 +18,10 @@ use shekyl_operator_alarm::tor_posture::spawn_tor_posture_translator;
 use shekyl_operator_alarm::OperatorAlarms;
 use shekyl_p_host::{ServeCounters, TorPosture, TransportFault};
 
-use super::operator_alarm_result;
+use super::wallet_alarm_result;
 
 fn wire(alarms: &OperatorAlarms) -> Value {
-    serde_json::to_value(operator_alarm_result(&alarms.board())).expect("serialize")
+    serde_json::to_value(wallet_alarm_result(&alarms.board())).expect("serialize")
 }
 
 /// Wait, bounded, until the board says what `done` asks.
@@ -46,7 +46,7 @@ fn row<'a>(reply: &'a Value, condition: &str) -> &'a Value {
 }
 
 fn alarm_key(row: &Value) -> Option<String> {
-    row["fault"]["alarm"]
+    row["fault"]["problem"]
         .as_object()
         .and_then(|o| o.keys().next().cloned())
 }
@@ -54,7 +54,7 @@ fn alarm_key(row: &Value) -> Option<String> {
 /// A fresh board on the wire: every condition, in the board's order, each
 /// one `{"disarmed": "unreported"}` with a `null` fault, and nothing
 /// outstanding. Pinned whole, so a renamed keyword or a dropped row is a
-/// diff here. Red edit: skip a disarmed row in `operator_alarm_result`, or
+/// diff here. Red edit: skip a disarmed row in `wallet_alarm_result`, or
 /// write `fault` only when it is set.
 #[test]
 fn a_fresh_board_reads_every_row_unreported_on_the_wire() {
@@ -72,6 +72,7 @@ fn a_fresh_board_reads_every_row_unreported_on_the_wire() {
         "serve-persona",
         "serve-start",
         "serve-awake",
+        "serve-socket",
     ]
     .into_iter()
     .map(|condition| {
@@ -129,6 +130,9 @@ async fn every_producers_condition_reaches_the_reply() {
         },
     );
     shekyl_operator_alarm::serving_awake::slept(&alarms);
+    // The starter's report of a start that could not make its socket.
+    shekyl_operator_alarm::serve_socket::StartReport::new(Arc::clone(&alarms))
+        .refused(shekyl_operator_alarm::ServeSocketFault::HeldElsewhere);
 
     // The serving task's three.
     serve_set::apply(
@@ -182,6 +186,7 @@ async fn every_producers_condition_reaches_the_reply() {
         ("serve-persona", "serve-persona-ambiguous"),
         ("serve-start", "serve-held"),
         ("serve-awake", "serve-slept"),
+        ("serve-socket", "serve-socket-refused"),
     ] {
         let at = row(&reply, condition);
         assert_eq!(at["arming"], json!({"armed": null}), "{condition}: {reply}");
@@ -192,25 +197,30 @@ async fn every_producers_condition_reaches_the_reply() {
         );
     }
     assert_eq!(
-        row(&reply, "transport-liveness")["fault"]["alarm"],
+        row(&reply, "transport-liveness")["fault"]["problem"],
         json!({"transport-degraded": {"cause": {"outbound-blocked": null}}}),
     );
     assert_eq!(
-        row(&reply, "chain-progress")["fault"]["alarm"],
+        row(&reply, "chain-progress")["fault"]["problem"],
         json!({"chain-progress-stalled": {"height": 40, "age": 900}}),
     );
     assert_eq!(
-        row(&reply, "serve-persona")["fault"]["alarm"],
+        row(&reply, "serve-persona")["fault"]["problem"],
         json!({"serve-persona-ambiguous": {"persona_count": 2}}),
     );
     assert_eq!(
-        row(&reply, "serve-start")["fault"]["alarm"],
+        row(&reply, "serve-start")["fault"]["problem"],
         json!({"serve-held": {"cause": {"peerless": null}}}),
     );
     // The epoch is `null` until the wallet has read its node after the wake.
     assert_eq!(
-        row(&reply, "serve-awake")["fault"]["alarm"],
+        row(&reply, "serve-awake")["fault"]["problem"],
         json!({"serve-slept": {"epoch": null}}),
+    );
+    // The cause alone: no path, socket name or directory.
+    assert_eq!(
+        row(&reply, "serve-socket")["fault"]["problem"],
+        json!({"serve-socket-refused": {"cause": {"held-elsewhere": null}}}),
     );
     // Vanguard integrity is unknown while tor is degraded: disarmed, and
     // its fault is `null` because nothing is known, not because it is fine.
@@ -221,7 +231,7 @@ async fn every_producers_condition_reaches_the_reply() {
     // The onion's cause is the object `daemon_status` carries for a node's
     // onion, and `unchecked` is not a finding that it cannot be reached.
     assert_eq!(
-        row(&reply, "onion-reachability")["fault"]["alarm"],
+        row(&reply, "onion-reachability")["fault"]["problem"],
         json!({"onion-unreachable": {"cause": {"unchecked": null}, "age": 12_000}}),
     );
     // Before its first check comes back the row is not checked, with the
@@ -257,13 +267,13 @@ fn a_tor_that_will_not_start_names_why() {
     ] {
         alarms.report_tor_not_started(fault);
         assert_eq!(
-            row(&wire(&alarms), "transport-liveness")["fault"]["alarm"],
+            row(&wire(&alarms), "transport-liveness")["fault"]["problem"],
             json!({"transport-degraded": {"cause": {key: null}}}),
         );
     }
     alarms.report_tor_unproven();
     assert_eq!(
-        row(&wire(&alarms), "transport-liveness")["fault"]["alarm"],
+        row(&wire(&alarms), "transport-liveness")["fault"]["problem"],
         json!({"transport-degraded": {"cause": {"unproven": null}}}),
     );
 }
@@ -297,6 +307,34 @@ fn the_reply_names_no_onion_and_no_clock() {
         assert!(
             !text.contains(banned),
             "the reply carries `{banned}`: {text}"
+        );
+    }
+}
+
+/// Each reason a start could not make its socket is its own cause key, and
+/// the payload is that key alone (Rick, 2026-12-28). Red edit: map
+/// `PathTaken` to `unusable` in `alarm_view`.
+#[test]
+fn each_serve_socket_cause_is_its_own_key() {
+    use shekyl_operator_alarm::ServeSocketFault as F;
+
+    for (cause, key) in [
+        (F::SessionMissing, "session-missing"),
+        (F::PathLong, "path-long"),
+        (F::PathByte, "path-byte"),
+        (F::Exposed, "exposed"),
+        (F::HeldElsewhere, "held-elsewhere"),
+        (F::PathTaken, "path-taken"),
+        (F::Unusable, "unusable"),
+        (F::Internal, "internal"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(super::alarm_view(
+                shekyl_operator_alarm::OperatorAlarm::ServeSocketRefused { cause }
+            ))
+            .expect("serializes"),
+            json!({"serve-socket-refused": {"cause": {key: null}}}),
+            "{cause:?}"
         );
     }
 }

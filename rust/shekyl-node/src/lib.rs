@@ -122,7 +122,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use shekyl_block_template::MinerKeys;
-use shekyl_chain_ingest::follower::{JobSeat, MinerFeed, NoJob, Posting};
+use shekyl_chain_ingest::follower::{JobAsks, JobSeat, MinerFeed, NoJob, Posting};
 use shekyl_chain_ingest::service::{
     ArrivalTag, Follow, PoolWiring, Reply, Service, ServiceConfig, ServiceFault,
 };
@@ -411,6 +411,9 @@ impl Node {
         let (found, found_inbox) = shekyl_miner::found_blocks();
         let (posting_tx, posting) =
             tokio::sync::watch::channel(Posting::Withdrawn(NoJob::Starting));
+        // `dev_block_generate` asks the follower for a job built after its
+        // call, and reads the answer with the posting.
+        let asks = Arc::new(JobAsks::default());
         let mine_address = args.config.mine.address.as_ref();
         let keys = mine_address.map(|address| MinerKeys {
             spend_public: address.spend,
@@ -438,6 +441,7 @@ impl Node {
                     sync: sync.clone(),
                 },
                 posting: posting_tx,
+                asks: Arc::clone(&asks),
                 witness: Arc::clone(&witness),
             }),
             pool: Some(PoolWiring {
@@ -567,6 +571,7 @@ impl Node {
                 },
                 mining::Watched {
                     posting: posting.clone(),
+                    asks,
                     tips: tips.clone(),
                 },
             ));

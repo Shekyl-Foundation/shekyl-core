@@ -7,11 +7,10 @@
 //! (`docs/design/WALLET_SEND_RECORD.md` P3-4 / SJ-DQ-8, PR-SJ-3).
 //!
 //! The operation is the journal edge `Dispatched | PresumedDead →
-//! Abandoned` **plus** the I-2 reference migration: the txid leaves
-//! `sync_state.pending_tx_hashes` and the journal row itself becomes the
-//! retained tx secret's live reference. Keys are never touched (C2 — the
-//! FOLLOWUP's named hazard is deleting proof material for a tx that
-//! later confirms), and there is deliberately **no force path** (P3-4:
+//! Abandoned`, and the txid leaves `sync_state.pending_tx_hashes`. The
+//! send's key is in the key owner's own file, which never drops a record
+//! (Rick, 2026-12-29), so abandon cannot delete proof material for a tx
+//! that later confirms (C2), and there is deliberately **no force path** (P3-4:
 //! hiding a row early is tier-1 deletion's job; nothing is blocked
 //! waiting on an abandon since P3-1 retired the unconfirmed rescan
 //! refusal).
@@ -30,7 +29,7 @@
 //!
 //! # Crash ordering
 //!
-//! Edge, I-2 migration, and the durable save are **one** step of the
+//! Edge, pending-set exit, and the durable save are **one** step of the
 //! ledger owner and persist as a single atomic envelope replace
 //! ([`save_or_rollback`](super::save_or_rollback) → `save_state`). Abandon
 //! is concurrent with refresh merge and the confirmed-absent watchdog,
@@ -99,7 +98,7 @@ impl<
 {
     /// Abandon a dispatched send **and durably commit it** (P3-4).
     ///
-    /// Applies the journal edge, the I-2 reference migration, and the
+    /// Applies the journal edge, the pending-set exit, and the
     /// crash-atomic save as one step in the ledger owner, so a concurrent
     /// refresh/watchdog cannot interleave. Idempotent: abandoning an
     /// already-`Abandoned` row returns
@@ -162,10 +161,7 @@ mod tests {
     use std::sync::Arc;
 
     use shekyl_crypto_pq::account::SEED_BYTES;
-    use shekyl_engine_state::{
-        SendInputRef, SendRecord, SendState, TransferDetails, TxSecretKey, TxSecretKeys,
-        WalletLedger,
-    };
+    use shekyl_engine_state::{SendInputRef, SendRecord, SendState, TransferDetails, WalletLedger};
     use tempfile::TempDir;
     use tokio::sync::RwLock;
 
@@ -219,16 +215,10 @@ mod tests {
         (Arc::new(RwLock::new(wallet)), tmp)
     }
 
-    /// Seed a dispatched send: journal row + retained key + pending
-    /// reference — the exact shape `record_dispatched_send` +
-    /// `record_retained_tx_key` leave behind.
+    /// Seed a dispatched send: journal row + pending reference — the
+    /// shape `record_dispatched_send` + `record_pending_tx` leave behind.
+    /// Its key is in the key owner's own file, which abandon never reads.
     fn seed_dispatched(wallet: &mut WalletLedger, txid: [u8; 32], state: SendState) {
-        wallet.tx_meta.tx_keys.insert(
-            txid,
-            TxSecretKeys {
-                primary: TxSecretKey::new(shekyl_crypto_pq::TxKey::seeded([0x5A; 32]).store()),
-            },
-        );
         wallet.sync_state.pending_tx_hashes.push(txid);
         wallet.send_journal.rows.insert(
             txid,
@@ -251,7 +241,7 @@ mod tests {
     }
 
     /// The full abandon contract in one pass: edge + migration applied
-    /// and durably saved, keys retained, idempotent re-call, unknown
+    /// and durably saved, idempotent re-call, unknown
     /// and terminal txids refused with their own shapes.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn abandon_migrates_persists_and_is_idempotent() {
@@ -276,15 +266,11 @@ mod tests {
             assert_eq!(wallet.send_journal.rows[&txid].state, SendState::Abandoned);
             assert!(
                 wallet.sync_state.pending_tx_hashes.is_empty(),
-                "the I-2 reference migrated off the pending set"
-            );
-            assert!(
-                wallet.tx_meta.tx_keys.contains_key(&txid),
-                "keys retained (C2)"
+                "the send left the pending set"
             );
             wallet
                 .check_invariants()
-                .expect("journal row carries I-2 after migration");
+                .expect("invariants hold after abandon");
         }
 
         let again = engine
@@ -344,9 +330,9 @@ mod tests {
     /// The drop-then-confirm window (the crash-ordering test the
     /// FOLLOWUPS abandon entry names): abandon a send the watchdog
     /// declared dead, then observe the spend confirm on chain anyway.
-    /// The merge reconciler un-abandons loudly, the retained key stays
-    /// live through every intermediate state, and the invariants hold
-    /// at each persisted point.
+    /// The merge reconciler un-abandons loudly and the invariants hold at
+    /// each persisted point. The send's key is in the key owner's file,
+    /// which never drops a record, so the proof material outlives both.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn drop_then_confirm_unabandons_loudly_with_keys_intact() {
         let (arc, _tmp) = make_engine_arc();
@@ -368,7 +354,7 @@ mod tests {
         }
 
         // The tx confirms anyway: refresh observes the spend and the
-        // merge post-pass reconciles journal + retention together —
+        // merge post-pass reconciles the journal —
         // exactly the window the FOLLOWUP names.
         {
             let engine = arc.write().await;
@@ -396,11 +382,6 @@ mod tests {
                         height: shekyl_types::BlockHeight::from_raw(30)
                     },
                     "late confirmation un-abandons loudly"
-                );
-                assert!(
-                    wallet.tx_meta.tx_keys.contains_key(&txid),
-                    "the retained key survived abandon -> confirm (the C2 hazard the \
-                 FOLLOWUP names: proof material for a tx that later confirms)"
                 );
                 wallet
                     .check_invariants()

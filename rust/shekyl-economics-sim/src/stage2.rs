@@ -795,7 +795,7 @@ pub(crate) const A4_DELTA_SWEEP: [u64; 5] = [100, 1_000, 10_000, 50_000, 100_000
 const A4_HONEST_HOLDINGS_BAND: [u64; 3] = [4, 64, 512];
 
 /// Keep the same small attacker grouping in both arms.
-pub(crate) const A4_ATTACKER_HOLDINGS: u64 = 4;
+const HISTORICAL_A4_ATTACKER_HOLDINGS: u64 = 4;
 
 /// Annual carry for the historical sensitivity only.
 const A4_CARRY_SENSITIVITY: f64 = 0.02;
@@ -879,7 +879,8 @@ fn a4_decompose(
         .expect("a year's share-manipulation Δpool fits the chain's u64 budget operand");
     let dpool_skl_per_year = dpool_atomic as f64 / COIN;
     // Served-work capture of that Δpool: Δn fresh shards at r=1, grouped small.
-    let attacker_milli = attacker_work_milli(delta, A4_ATTACKER_HOLDINGS, work.credit, run);
+    let attacker_milli =
+        attacker_work_milli(delta, HISTORICAL_A4_ATTACKER_HOLDINGS, work.credit, run);
     let sigma_total = work.honest_milli.saturating_add(attacker_milli);
     let capture_frac = if sigma_total == 0 {
         0.0

@@ -51,3 +51,16 @@ fn a_shards_maximum_is_the_shard_length() {
     let length = usize::try_from(shekyl_types::SHARD_LENGTH.to_raw()).expect("fits");
     assert_eq!(archival::SHARD_BODY_MAX, length);
 }
+
+/// The claim source's lists take their consensus caps: the claim window's
+/// epochs, a persona's holdings, and a record's claimed epochs.
+#[test]
+fn a_claim_sources_maximums_are_the_consensus_caps() {
+    use shekyl_types::archival::{
+        MAX_CLAIMED_EPOCH_ENTRIES, MAX_CLAIM_AGE_W_EPOCHS, MAX_HOLDINGS_SHARDS,
+    };
+    let window = usize::try_from(MAX_CLAIM_AGE_W_EPOCHS).expect("fits");
+    assert_eq!(archival::CLAIM_EPOCH_MAX, window);
+    assert_eq!(archival::CLAIM_SHARD_MAX, MAX_HOLDINGS_SHARDS);
+    assert_eq!(archival::CLAIMED_EPOCH_MAX, MAX_CLAIMED_EPOCH_ENTRIES);
+}

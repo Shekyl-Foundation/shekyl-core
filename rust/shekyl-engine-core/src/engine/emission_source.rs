@@ -6,14 +6,9 @@
 //! Emission claim-source RPC client: request shape + response decode
 //! (`EMISSION_CLAIM_BUILDER.md` §7, PR 1).
 //!
-//! The daemon-side handler (`shekyl-daemon-rpc`'s `archival_claim_show`)
-//! serializes the gathered snapshot for every epoch in the claim window,
-//! unconditionally. This module is the wallet-side twin: it decodes that
-//! response into **exactly** the structs
-//! verify already consumes — [`EmissionEpochSource`] + [`ClaimantBondRecord`]
-//! views over owned rows. No builder-private mirror of either
-//! struct exists here (§7.3 decode-locus pin: the §2 step-7 self-check must
-//! consume the same decoded values the assembly consumed).
+//! The response contains the persona's live record and its unclaimed, settled
+//! member epochs. The builder and its self-check borrow the same
+//! [`PersonaEpochView`] values decoded here.
 //!
 //! The wallet asks its operator-owned daemon for the persona's on-chain claim data.
 //! The request carries only `p_id`. It carries no epoch range or claimable subset.
@@ -36,9 +31,8 @@
 use std::fmt;
 
 use shekyl_archival_retention::{
-    settlement_epoch_at_height, BadInterval, ClaimantBondRecord, CreditPair, EmissionEpochSource,
-    EpochCloseBond, EpochCloseInputs, EpochCloseShard, HoldingsDescriptor, HoldingsKind,
-    ShardClose, ShardCloseWire, ShardSet,
+    connecting_epoch, ClaimantBondRecord, HoldingsDescriptor, HoldingsKind, PersonaEpochView,
+    PersonaShard, ShardClose, ShardSet,
 };
 use shekyl_rpc_client::{wire, Rpc, RpcError};
 use shekyl_rpc_types::hash::HashHex;
@@ -61,39 +55,6 @@ pub enum EmissionSourceError {
     /// does not derive), never silently repaired.
     #[error("malformed emission claim-source response: {0}")]
     Malformed(String),
-}
-
-/// One gathered bond row, owned (mirrors the wire's `bond` entry; the
-/// inclusive `failure` intervals become the record's end-exclusive ones at
-/// decode).
-#[derive(Debug, Clone)]
-pub struct BondRow {
-    pub join_settlement_epoch: u64,
-    pub bad_intervals: Vec<BadInterval>,
-}
-
-/// One epoch's as-of-`E` snapshot, owned — the wire twin of the daemon's
-/// `ArchivalEmissionEpochSnapshot` (field-for-field; §7.3 part B).
-#[derive(Debug, Clone)]
-pub struct EpochSnapshot {
-    pub settlement_epoch: u64,
-    /// The close-**processing** height `(E+1)·SEB` (the shard-age operand),
-    /// as the daemon sourced it — the wallet never re-derives it.
-    pub close_block_height: u64,
-    /// The **persisted** `Σwork(E)` — the stored denominator, never a
-    /// recompute (the M1 gate's outcome reaches the wallet only through
-    /// this value, same as verify).
-    pub sigma_work_milli: u64,
-    /// Frozen close-row `budget(E)`; meaningful only when `has_budget_row`.
-    pub budget_atomic: u64,
-    /// Absent close row (`budget: null`) ⇒ this epoch is unclaimable to the
-    /// builder (mirrors the verify shim's reject).
-    pub has_budget_row: bool,
-    pub bonds: Vec<BondRow>,
-    pub shards: Vec<EpochCloseShard>,
-    pub credit_pairs: Vec<CreditPair>,
-    /// `None` = the wire's `claimant: null`, no claiming bond.
-    pub claimant_bond_idx: Option<usize>,
 }
 
 /// The whole-record release-cooldown anchor, as the **daemon folded it**.
@@ -200,7 +161,6 @@ impl BondContext {
     /// `EmissionVerifyContext::bond` operand.
     pub fn record(&self) -> ClaimantBondRecord<'_> {
         ClaimantBondRecord {
-            join_settlement_epoch: self.join_settlement_epoch,
             holdings: &self.holdings,
             claimed_settlement_epochs: &self.claimed_settlement_epochs,
         }
@@ -227,61 +187,20 @@ pub struct EmissionClaimSource {
     /// from the same read (IG-Q84): which chain the record describes.
     pub tip_hash: BlockHash,
     /// The daemon's settled-epoch operand (same helper consensus uses),
-    /// **decode-enforced** equal to `settlement_epoch_at_height(chain_height)`
-    /// — so the step-1 window boundaries (which consume this field) and the
+    /// **decode-enforced** equal to [`connecting_epoch`] of the chain's count,
+    /// the epoch of the next block. The step-1 window boundaries (which consume this field) and the
     /// step-7 self-check / on-chain verify (which recompute settled from
-    /// `chain_height`) provably share one boundary basis. Step 1's window
-    /// bounds derive from this via the landed predicate functions — never
-    /// inline boundary arithmetic (§2 step 1).
+    /// `chain_height`) share that one basis. Step 1's window bounds derive
+    /// from this via the landed predicate functions — never inline boundary
+    /// arithmetic (§2 step 1).
     pub current_settled_epoch: u64,
     /// `None` when the daemon has no bond record for `p_id` — the builder
     /// refuses idle (`NoClaimableEpochs`), not an error.
     pub bond: Option<BondContext>,
     /// One entry per window epoch, in strictly ascending epoch order
     /// (enforced at decode, not assumed).
-    pub epochs: Vec<EpochSnapshot>,
+    pub epochs: Vec<PersonaEpochView>,
 }
-
-impl EpochSnapshot {
-    /// First pass of the two-pass view construction (the verify FFI shim's
-    /// shape): the borrowing bond rows, anchored to `self`.
-    pub fn bonds_view(&self) -> Vec<EpochCloseBond<'_>> {
-        self.bonds
-            .iter()
-            .map(|b| EpochCloseBond {
-                join_settlement_epoch: b.join_settlement_epoch,
-                bad_intervals: &b.bad_intervals,
-            })
-            .collect()
-    }
-
-    /// Second pass: the verify-side source struct over `bonds` from
-    /// [`Self::bonds_view`].
-    ///
-    /// Consensus constants and the close-only M1 operands come from the
-    /// wallet's **own compiled constants pipeline** via the single-sourced
-    /// [`EpochCloseInputs::verify_view`] constructor — the same construction
-    /// the verify FFI shims use (`archival_ffi.rs`), so the wallet's §2
-    /// step-7 self-check and consensus verify cannot drift. They are
-    /// deliberately not on the wire (§7.3: a wire copy is a second source
-    /// that can drift).
-    pub fn source<'a>(&'a self, bonds: &'a [EpochCloseBond<'a>]) -> EmissionEpochSource<'a> {
-        EmissionEpochSource {
-            inputs: EpochCloseInputs::verify_view(
-                self.settlement_epoch,
-                self.close_block_height,
-                bonds,
-                &self.shards,
-                &self.credit_pairs,
-            ),
-            persisted_sigma_work_milli: self.sigma_work_milli,
-            claimant_bond_idx: self.claimant_bond_idx,
-            budget: self.budget_atomic,
-        }
-    }
-}
-
-// ── Decode (untrusted input; loud on malformation) ──────────────────────
 
 fn to_usize(value: u64, field: &str) -> Result<usize, EmissionSourceError> {
     usize::try_from(value)
@@ -311,78 +230,47 @@ fn amount(value: &shekyl_units::wire::AtomicUnitsString) -> u64 {
     value.to_atomic_units().to_raw()
 }
 
-/// The wire's failure interval is inclusive; the record's is end-exclusive.
-fn decode_failure(failure: &reply::Failure) -> Result<BadInterval, EmissionSourceError> {
-    if failure.to.0 < failure.from.0 {
+/// Decode the epoch's stored facts as of the reply's named block.
+fn member_view(
+    epoch: &reply::EpochView,
+    tip: BlockHeight,
+) -> Result<PersonaEpochView, EmissionSourceError> {
+    use shekyl_archival_retention::{EpochClock, SettlementSchedule};
+    let id = shekyl_types::SettlementEpoch::from_raw(epoch.id.0);
+    let clock = EpochClock::for_schedule(id, SettlementSchedule::effective())
+        .filter(|clock| clock.close_height().to_raw() == epoch.closing_height.0)
+        .ok_or_else(|| {
+            EmissionSourceError::Malformed(format!("epoch {id} has inconsistent closing height"))
+        })?;
+    if clock.settling_height() > tip {
         return Err(EmissionSourceError::Malformed(format!(
-            "failure interval {}..={} is inverted",
-            failure.from.0, failure.to.0
+            "epoch {id} settles at {} beyond the snapshot tip {tip}",
+            clock.settling_height()
         )));
     }
-    let end_exclusive = failure.to.0.checked_add(1).ok_or_else(|| {
-        EmissionSourceError::Malformed("failure interval ends past the last epoch".into())
-    })?;
-    Ok(BadInterval {
-        start_epoch: failure.from.0,
-        end_exclusive,
-    })
-}
-
-fn decode_bond_row(bond: &reply::ClaimBond) -> Result<BondRow, EmissionSourceError> {
-    Ok(BondRow {
-        join_settlement_epoch: bond.joined_epoch.0,
-        bad_intervals: bond
-            .failure
-            .iter()
-            .map(decode_failure)
-            .collect::<Result<_, _>>()?,
-    })
-}
-
-fn decode_epoch(epoch: &reply::Epoch) -> Result<EpochSnapshot, EmissionSourceError> {
-    let bonds = epoch
-        .bond
-        .iter()
-        .map(decode_bond_row)
-        .collect::<Result<Vec<_>, _>>()?;
-    // The segment-keyed pair (CEN-L10); [`ShardClose::from_wire`] is the fold.
+    let malformed = |cause| EmissionSourceError::Malformed(format!("epoch {id}: {cause}"));
     let shards = epoch
         .shard
         .iter()
-        .map(|shard| EpochCloseShard {
-            shard_id: shard.id.0,
-            close: ShardClose::from_wire(ShardCloseWire {
-                has_segment: shard.segment,
-                freeze_height: shard.freeze_height.0,
-            }),
+        .map(|row| {
+            let close = row.closing_height.0.map_or(ShardClose::Open, |height| {
+                ShardClose::ClosedAt(BlockHeight::from_raw(height.0))
+            });
+            PersonaShard::new(
+                shekyl_types::ShardId::from_raw(row.id.0),
+                shekyl_types::archival::RMarket::from_raw(row.served_count.0),
+                close,
+            )
+            .map_err(malformed)
         })
-        .collect();
-    let credit_pairs = epoch
-        .credit
-        .iter()
-        .map(|pair| {
-            Ok(CreditPair {
-                bond_idx: to_usize(pair.bond.0, "credit.bond")?,
-                shard_idx: to_usize(pair.shard.0, "credit.shard")?,
-            })
-        })
-        .collect::<Result<Vec<_>, EmissionSourceError>>()?;
-    let claimant_bond_idx = epoch
-        .claimant
-        .0
-        .map(|idx| to_usize(idx.0, "claimant"))
-        .transpose()?;
-    Ok(EpochSnapshot {
-        settlement_epoch: epoch.id.0,
-        close_block_height: epoch.closing_height.0,
-        sigma_work_milli: epoch.work.0,
-        budget_atomic: epoch.budget.0.as_ref().map_or(0, amount),
-        has_budget_row: epoch.budget.0.is_some(),
-        bonds,
+        .collect::<Result<_, _>>()?;
+    PersonaEpochView::new(
+        clock,
+        shekyl_types::archival::SigmaWorkMilli::from_raw(epoch.work.0),
+        epoch.budget.to_atomic_units(),
         shards,
-        credit_pairs,
-        claimant_bond_idx,
-    })
+    )
+    .map_err(malformed)
 }
 
 impl EmissionClaimSource {
@@ -438,16 +326,27 @@ impl EmissionClaimSource {
                 "`exit_outputs` without a bond record".into(),
             ));
         }
+        let tip = BlockHeight::from_raw(reply.height.0);
         let epochs = reply
             .epoch
             .iter()
-            .map(decode_epoch)
+            .map(|epoch| member_view(epoch, tip))
             .collect::<Result<Vec<_>, _>>()?;
-        let epoch_ids: Vec<u64> = epochs.iter().map(|e| e.settlement_epoch).collect();
+        let epoch_ids: Vec<u64> = epochs.iter().map(|e| e.epoch().to_raw()).collect();
         require_strictly_increasing(&epoch_ids, "epoch.id")?;
+        if epoch_ids.iter().any(|id| {
+            bond.as_ref().is_none_or(|record| {
+                *id <= record.join_settlement_epoch
+                    || record.claimed_settlement_epochs.binary_search(id).is_ok()
+            })
+        }) {
+            return Err(EmissionSourceError::Malformed(
+                "member view does not belong to an unclaimed epoch of this bond".into(),
+            ));
+        }
         // The wire carries the tip's height, an ordinal (IG-Q45); the record
         // keeps the chain's count, one more, computed here once.
-        let chain_height = reply.height.0.checked_add(1).ok_or_else(|| {
+        let chain_count = ChainCount::with_tip(tip).ok_or_else(|| {
             EmissionSourceError::Malformed("`height` is the last representable block".into())
         })?;
         let current_settled_epoch = reply.settled_epoch.0;
@@ -459,7 +358,9 @@ impl EmissionClaimSource {
         // loud `Malformed` refusal at the untrusted boundary, never a
         // cause-blind whole-batch `SelfCheckFailed` (deflated settled) or a
         // silently-forfeited claimable epoch (inflated settled).
-        let derived_settled = settlement_epoch_at_height(chain_height);
+        // The epoch of the next block on this chain, the one function the
+        // claim leg and the release leg use.
+        let derived_settled = connecting_epoch(chain_count).to_raw();
         if current_settled_epoch != derived_settled {
             return Err(EmissionSourceError::Malformed(format!(
                 "`settled_epoch` {current_settled_epoch} inconsistent with `height` {} \
@@ -471,7 +372,7 @@ impl EmissionClaimSource {
             // The typed-domain edge (rule 118): the count becomes a
             // ChainCount here, so no consumer can launder it into a
             // BlockHeight without naming which chain fact it means.
-            chain_height: ChainCount::from_raw(chain_height),
+            chain_height: chain_count,
             tip_hash: BlockHash::from_bytes(reply.hash.to_bytes()),
             current_settled_epoch,
             bond,
@@ -507,7 +408,7 @@ pub async fn fetch_emission_claim_source<R: Rpc>(
     p_id: &[u8; 32],
 ) -> Result<EmissionClaimSource, EmissionSourceError> {
     let reply = rpc
-        .call::<wire::ArchivalClaimShow>(PersonaQuery {
+        .call_fixed::<wire::ArchivalClaimShow>(PersonaQuery {
             persona: HashHex::from_bytes(*p_id),
         })
         .await?;

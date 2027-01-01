@@ -6,7 +6,7 @@
 |---|---|---|---|
 | A — the daemon's names | §0–§9 | IG-Q1…IG-Q20 | RULED 2026-10-13 (Rick). IG-Q12's default DERIVED 2026-12-24. |
 | B — the wallet binaries, the console and the tools | §10–§15 | IG-Q21…IG-Q41 | RULED 2026-10-14 (Rick); IG-Q40, the inbound cap, 2026-10-14; IG-Q41, the Tor binary, 2026-10-15. |
-| C — the RPC wire's names | §16–§20 | IG-Q42…IG-Q57, IG-Q126…IG-Q128, IG-Q140 | RULED 2026-10-19 (Rick); IG-Q126, the market stake's names, 2026-12-19. Open: IG-Q127, IG-Q128. |
+| C — the RPC wire's names | §16–§20 | IG-Q42…IG-Q57, IG-Q126…IG-Q128, IG-Q140…IG-Q144 | RULED 2026-10-19 (Rick); IG-Q126, the market stake's names, 2026-12-19; IG-Q141 to IG-Q144, the transaction-key store's names, 2026-12-29 and 2026-12-30. Open: IG-Q127, IG-Q128. |
 | D — checking a configuration, and the file an install ships | §21–§22 | IG-Q58…IG-Q65 | RULED 2026-10-22 (Rick), as written with the IG-Q64 package-header amendment; the sole-member rule it names is shekyl-core #1157. |
 | E — the Tor status fields | §23–§24 | IG-Q66…IG-Q72 | RULED 2026-10-24 (Rick), with amendments. |
 | F — the wire at the rename | §25–§26 | IG-Q73…IG-Q94, IG-Q102, IG-Q136 | RULED 2026-11-10 (Rick), as recommended; IG-Q94, the selector's wire form, 2026-11-11, as posed; IG-Q102, a block's bundle section, 2026-11-12; IG-Q136, a block read's section asked for, 2026-12-26. |
@@ -16,7 +16,7 @@
 | J — a block's draw count | §31 | IG-Q107 | RULED 2026-11-14 (Rick). |
 | K — the channel's clients and the tunnel | §32 | IG-Q108…IG-Q111 | RULED 2026-11-15 (Rick), as recommended. |
 | L — a block's cumulative archival length | §33 | IG-Q112…IG-Q114 | RULED 2026-11-18 (Rick), for the body-store fill; IG-Q113, 2026-11-21; IG-Q114, 2026-11-27, by the grammar lane on Rick's delegation. |
-| M — the wallet's operator alarm board | §34 | IG-Q115…IG-Q122 | PROPOSED 2026-11-28, awaiting Rick's ruling. Open: IG-Q115, IG-Q116, IG-Q117, IG-Q118, IG-Q119, IG-Q120, IG-Q121, IG-Q122. |
+| M — the wallet's alarm board | §34 | IG-Q115…IG-Q122 | RULED 2026-12-29 (Rick): the wallet's subject, the lists as built, IG-Q117 to IG-Q122 as recommended with the save-durability addition and `problem`. |
 | N — the node's service on Windows, and its tunnel | §35 | IG-Q123…IG-Q125 | RULED 2026-12-11 (Rick), as proposed with `remove`. |
 | O — the staking service, `shekyl-stakerd` and `shekyl-shardd` | §36 | IG-Q129…IG-Q135, IG-Q137…IG-Q139 | PROPOSED 2026-12-25 and amended 2026-12-26 for the service's two halves. Ruled of it (Rick): the handoff key is enrolled beside the wallet's channel key (IG-Q131) and `stake collect` stays (IG-Q135), 2026-12-25; the service is two binaries (`STAKING_SERVICE.md` STS-Q17), and a half started after a failed start answers status and does nothing else (IG-Q139), 2026-12-26; and six points, 2026-12-26: `service-failed` (IG-Q139), one value `wallet-enrollment` for the wallet's two keys (IG-Q131), IG-7's class cited in the rows, no `data-dir` on either half, the serving half's node ceiling `chain` and `health` (IG-Q137), and where the serving half's record lives and who may have written it (IG-Q138). Open: IG-Q129, IG-Q130, IG-Q131, IG-Q132, IG-Q133, IG-Q134, IG-Q135, IG-Q137, IG-Q138, IG-Q139. |
 
@@ -92,6 +92,7 @@ The rules IG-1…IG-15 are the cursor rule [`83-input-grammar`](../../.cursor/ru
 | 2026-12-26 | IG-15 | Rule 83 is the rules' one home; this section points there and lists the amendments | Rick, in the review of Part O | #2105 |
 | 2026-12-27 | Scope | The wallet RPC's names and keywords are in scope beside the daemon's wire; the daemon console, which moved into `shekyl-cli` with #1259, is gone from it | Rick, in the review of #2105 | #2105 |
 | 2026-12-27 | IG-14 | The stop the RPC asks for is `daemon_stop`; a plaintext listener beyond loopback is refused by the table, so it has no posture warning | Rick, in the review of #2105 | #2105 |
+| 2026-12-29 | IG-2 | A subject is something the project runs or controls, never the person who uses it | Rick, ruling Part M (IG-Q115) | #2151 |
 
 ---
 
@@ -445,7 +446,8 @@ Rows below add to §3; a term already in §3 is not repeated (its Part B parents
 | set | option, password, note | *verb* — assign a value | option:verb, password:verb, note:verb |
 | show | tx, shard, block, ban, option, key | *verb* — print one item | tx:verb, shard:verb, block:verb, ban:verb, option:verb, key:verb |
 | endpoint | daemon, rpc | a peer-endpoint the binary dials (IG-Q31) | |
-| socket | daemon, rpc, listen | the local socket of RPC_CHANNEL RT-15; under `listen`, the tunnel's own (IG-Q110) | |
+| serve | — | a persona's work of answering requesters for the shards it holds: its host, its onion, and the socket they meet at; the leading segment of the alarm board's `serve-` names. Its endpoint's status is `serving`, under `stake` (ruled by Rick, 2026-12-28; `SERVE_TARGET_SOCKET.md`, IG-Q118) | |
+| socket | daemon, rpc, listen, serve | the local socket of RPC_CHANNEL RT-15; under `listen`, the tunnel's own (IG-Q110); under `serve`, the socket the persona's onion serves from (`SERVE_TARGET_SOCKET.md` SH-4; parent ruled by Rick, 2026-12-28) | |
 | pipe | listen, rpc | the named pipe on Windows: under `listen`, the tunnel's, for the accounts listed (IG-Q125); under `rpc`, the wallet server's for this account and network, named in a record by the network (`STAKING_WALLET_RESTART.md` §2.3; Rick, 2026-12-23) | |
 | account | pipe | a Windows account, by its whole name (kind `account`, IG-Q125) | |
 | mnemonic | create, restore | the wallet's recovery words (IG-Q24) | |
@@ -598,6 +600,8 @@ A command's last term is a verb or a view, and a command that changes state ends
 | `shard show <id>` | same | integer | | K |
 | `shard fetch <id> [--png p] [--size n]` | same | integer | `--png-file <path>`; `--png-pixels` integer | R (IG-Q22) |
 | — | `shard alarm` | | | N (WSS-Q17, 2026-11-19): the shards this wallet's bond owes that its body store did not hold or could not verify this session, what each refill did, and the last check that completed (its height and how many shards it read) — `shard_alarm`'s reply |
+| — | `wallet alarm` | | | N (OA-1; Part M, IG-Q115): every condition the wallet watches, what is wrong with each now, what waits for acknowledgment, and what is not checked — `wallet_alarm`'s reply |
+| — | `wallet alarm acknowledge <incident>` | integer | | N (OA-1; Part M, IG-Q115): `wallet_alarm_acknowledge` |
 | `mine start [threads\|auto]`, `mine stop`, `mine status` | same | integer or `auto` | | K (IG-Q21) |
 | `prove payment <txid> <address> [message...]`, `prove reserve [amount] [message...]` | `prove payment <txid> <address> <path> [message...]`, `prove reserve [amount] <path> [message...]` | hash, address, path, text; amount, path, text | | R (Rick, 2026-12-18): the proof goes to a new file at the path, readable by this account alone; an existing path is refused. Views (IG-Q34) |
 | `check payment <txid> <address> <proof> [message...]`, `check reserve <address> <proof> [message...]` | `check payment <txid> <address> <path> [message...]`, `check reserve <address> <path> [message...]` | hash, address, path, text; address, path, text | | R (Rick, 2026-12-18): the proof is read from the file at the path. Views (IG-Q34) |
@@ -973,6 +977,29 @@ An address string that does not decode as one the wallet uses is refused with on
 
 The wallets write the sentence for each class; the GUI and CLI lanes bring theirs to Rick. Its question is IG-Q140, in §20.
 
+### 16.16 The transaction-key store
+
+The keys of the transactions a wallet sends are in `<name>.wallet.txkeys`, beside the wallet, written only by its key actor (Rick, 2026-12-29). A wallet opens without it, and says so. Its names are IG-Q141 to IG-Q144, in §20.
+
+| Method | Field or parameter | Change | Notes |
+|---|---|---|---|
+| every method that refuses `-29023 WALLET_FILE_UNUSABLE` | `data.file` | value added: `tx-keys` | the `.txkeys` file (IG-Q141) |
+| `get_tx_proof` | — | refusal `PROOF_TX_KEYS_UNAVAILABLE` added (`data.cause`: `missing`, `damaged`, `unrecorded`) | the key an outbound proof needs cannot be read (IG-Q142): with the store missing or damaged the wallet cannot tell whether it sent the transaction; with the store open and no record, `unrecorded` when the ledger holds the send, else `-29301` |
+| `get_wallet_info` | `tx_keys` | added: `{state, unprovable_count}` | `state` one keyword, `present`, `missing` or `damaged`; `unprovable_count` how many of the wallet's own sends have no key it can read (IG-Q143) |
+| `create_wallet`, `restore_wallet` | `-29002`'s `data.file` | added: one of `wallet`, `keys`, `tx-keys` | the file of this name that is in the way; a leftover `.txkeys` whose header does not verify under the new wallet's seal key, is no store, or is a version this build does not read (Rick, 2026-12-29: never deleted or renamed) |
+| `submit_pending_tx` | — | refusal `TX_KEY_UNSTORED` added (`data.cause`: `damaged`, `torn`, `undrawn`, `capped`) | the send's key was not stored, so nothing was sent (IG-Q144). A disk error at the write stays a save code |
+
+### 16.17 The wallet's alarm board
+
+The wallet's alarm board (OA-1) is a read and an acknowledgment, ruled in Part M (§34; Rick, 2026-12-29). Wallet RPC 0.68.0.
+
+| Method | Path | Parameters | Reply | Notes |
+|---|---|---|---|---|
+| `wallet_alarm` | `wallet alarm` (§12.3) | — | `{conditions, unacknowledged}`: `conditions` a list (IG-Q53) of `{condition, arming, fault}`, one per condition, all of them, in a fixed order; `unacknowledged` a list of `{incident, condition, problem}`, oldest first | a view; `arming` one key, `{"armed": null}` or `{"disarmed": <reason>}`; `fault` required-nullable (rule 143), `{incident, problem}` or `null`; `problem` one key, the alarm, its value the payload object or `null` (IG-Q76); no onion address, service id or clock reading but durations. `conditions` and `unacknowledged` keep their names until the wallet's own rename (IG-Q116) |
+| `wallet_alarm_acknowledge` | `wallet alarm acknowledge <incident>` (§12.3) | `incident` (integer) | `{acknowledged}` (switch) | clears the waiting fault with that incident; `false` changes nothing, so a repeat is harmless; a live fault is never in the queue, so it cannot be acknowledged away |
+
+The conditions, the reasons a condition is not checked, the alarms and their payloads, and the persona's Tor causes are IG-Q118 to IG-Q121; their terms are §19's (IG-Q122).
+
 ## 17. The method census
 
 Every method served at `2470176c1`: 68 served names (43 JSON-RPC names and 25 REST paths, aliases counted) over 54 methods, which become 42; RT-W10 step 4 adds IG-Q87's five (§25.3), and SL-D18 adds `shard_show`, 48 in all. The grant is `RPC_CHANNEL.md` §6.1's. A parameter's kind is IG-6's or RW-Q4's.
@@ -1071,9 +1098,8 @@ Each shape's fields today, and their names under this Part. The names the types 
 **Curve tree** (`curve_show`): `root` (free-length hex today) → `root` (hash); `depth` → `layers`; `leaf_count` → `leaf_count`; `height` (`chain_height - 1` in one method) and `block_height` (the other) → `height`, ordinal.
 
 **Archival claim source** (`archival_claim_show`): `p_id` → `persona`; `chain_height` → `height` (ordinal, IG-Q45); — → `hash`, the hash of the block at `height`, read in the same snapshot (IG-Q84); `current_settled_epoch` → `settled_epoch`; `has_bond_record`, `join_settlement_epoch` → `joined_epoch` (`null`: no bond record); `holdings_kind` (0, 1) → `holding`, one-of `shards`, `complete-tree`; `held_shard_ids` → `shard` (a list); `claimed_settlement_epochs` → `claimed` (a list of epochs); `bonded_total_atomic` → `bond_total` (amount); `bad_interval_count` → `failure_count`; `has_last_served_epoch`, `last_served_epoch` → `served_epoch`, the last epoch the record passed a draw inside the release cooldown's window (`null`: no pass in the window; 4.3); — → `exit_outputs`, the hash of the release outputs the join registered (`null`: no bond record; 4.28); `epochs` → `epoch` (a list).
-- Its epoch element: `settlement_epoch` → `id`; `close_block_height` → `closing_height`; `sigma_work_milli` → `work` (milli, IG-Q54); `budget_atomic`, `has_budget_row` → `budget` (amount, `null`: no budget row); `bonds` → `bond`; `shards` → `shard`; `credit_pairs` → `credit`; `claimant_bond_idx` (`u64::MAX` for none) → `claimant` (an index into `bond`, `null` for none).
-- Its bond element: `join_settlement_epoch` → `joined_epoch`; `bad_intervals_flat` (flattened pairs) → `failure`, a list of `{from, to}`, inclusive: the intervals the bond failed.
-- Its shard element: `shard_id` → `id`; `freeze_height` → `freeze_height`; `has_segment` → `segment` (switch). Its credit element: `bond_idx`, `shard_idx` → `bond`, `shard` (indices).
+- From 4.29, each unclaimed member epoch carries its `id`, `closing_height`, stored `work` (milli), stored `budget` (amount), and a `shard` list ordered by id. Its length is the persona's recorded served count.
+- Each served shard carries its `id`, `served_count` (the number of market members on that shard), and `closing_height` (null when open at the epoch).
 
 **Shard coverage** (`shard_coverage`): `as_of_height` → `height`; `leaf_count` → `leaf_count`; `frozen_count` → `frozen_count`; `settled_epoch` → `settled_epoch`; `budget_atomic` → `budget` (amount); `sigma_work_milli` → `work` (milli); `profit_estimate_available` goes (`null` in `profit`); `shards` → `shard`, whose element is `shard_id` → `id`, `bonded_count` → `bonded_count`, `served_count` → `served_count`, `freeze_height` → `freeze_height`, `join_scarcity_micro` → `scarcity` (micro, IG-Q54), `expected_profit_atomic` → `profit` (amount, `null` when not estimated). A shard that no settlement pass has priced has `served_count` `null` (SL-D17). `unfinal` lists the closed shards that are not final, `{id, closing_height, final_height}`, oldest first: nobody can hold one, so they are not rows of `shard`.
 
@@ -1249,7 +1275,7 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | cache | randomx | a RandomX cache: the 256 MiB a seed's hashes are computed from, held by the node's one hasher | |
 | places | cache | the places the hasher has in use for caches, at most three; a count. The quantity the cap bounds: an upper bound on the cache memory, never a reading of it, since a place reserved for a build or one whose cache is being returned counts | |
 | joined | bond, claim | the epoch the bond joined | |
-| closing | epoch, shard | the epoch's closing height | |
+| closing | epoch, shard | the closing height: under `epoch`, the epoch's close; under `shard`, the block whose archival fold closed it (`null` in the claim source's epoch view: still open at that epoch) | |
 | hashing | template, pow | the bytes proof of work hashes | |
 | next | seed | the next seed | |
 | active | mine | the miner is running | |
@@ -1320,6 +1346,104 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | cuts | serving | connections the serving endpoint ended because the requester read too slowly, a count since its host started (`REQUESTER_PROGRESS.md` §3.6) | |
 | stall | cuts | ended because the requester made no progress for 30 seconds | |
 | overrun | cuts | ended because the response was not finished within 600 seconds | |
+| condition | alarm | one thing the wallet's alarm board watches, one keyword (IG-Q118) | |
+| arming | alarm | whether a condition is checked, one key: `armed` or `disarmed` (IG-Q117) | |
+| armed | arming | the condition is checked; its value `null` | |
+| disarmed | arming | the condition is not checked now; its value is why, one keyword (IG-Q119) | |
+| fault | alarm, cause | under `alarm`, what is wrong with a condition now: `{incident, problem}`, or `null` when nothing is (rule 143); under `cause`, with `internal`, a fault in the wallet's own code | |
+| incident | alarm | one continuous fault, by the counter the open session mints from 1; not persisted (IG-Q117) | |
+| problem | alarm | the alarm raised on a condition, one key, its value the payload object or `null` (IG-Q76, IG-Q120) | |
+| decoded | alarm | the entries of the persona's Tor's network view that decoded | |
+| announced | alarm | the entries of that view that were announced | |
+| dropped | alarm | the serve set's members with no pin, with `count` | |
+| member | alarm | the serve set's members, with `count` | |
+| minted | alarm | when the serve set's pins were made, with `height` | |
+| record | alarm | the stake records that carry an outcome, with `count` | |
+| pre | alarm | with `flight`, before any byte of the shard went out | |
+| flight | pre | the shard's send to its requester; with `pre`, the signing refusals before it, a count | |
+| late | alarm | the signing refusals after the shard was sent, a count | |
+| acknowledged | alarm | switch: the acknowledgment cleared a waiting fault; `false` changes nothing (IG-Q115) | |
+| step | alarm | the save's step that failed, one keyword: `write`, `rename`, `folder-sync`, `flush` or `volume-query`, the set `-29131`'s `step` carries | |
+| error | alarm | the system's words for an I/O error, never a path | |
+| transport | condition, disarmed, problem | the persona's Tor, which carries the staking address | |
+| liveness | condition | whether the persona's Tor is working | |
+| reachability | condition | whether the checks of the stake can reach the persona's onion | |
+| vanguard | condition, problem | the persona's Tor's guard set, and its view of the network | |
+| integrity | condition | whether what the condition names is whole | |
+| headroom | condition | room on the volume under the wallet's store | |
+| health | condition | whether the serving host answers its requesters | |
+| forfeiture | condition | claimable value let expire | |
+| pending | condition, disarmed | under `condition`, with `funds`, the funds reserved for a stake; under `disarmed`, a check that has not come back | |
+| funds | condition | money the wallet holds for a purpose | |
+| awake | condition | whether the computer stayed awake while its persona owed reads | |
+| save | condition, problem | the wallet's save of its file | |
+| durability | condition | whether a save is confirmed to survive a power cut | |
+| unready | disarmed | the persona's Tor is starting, bootstrapping, retrying or degraded | |
+| stopped | disarmed | stopped: the persona's Tor, or a check that ended without saying so | |
+| catching | disarmed | with `up`, the wallet is catching up with the chain | |
+| up | disarmed | with `catching` | |
+| unreadable | disarmed | the volume under the wallet's store cannot be read | |
+| down | disarmed | no serving host is running | |
+| driver | disarmed | the engine's cadence driver | |
+| leg | disarmed | one leg of the cadence driver | |
+| parked | disarmed | the driver's leg that runs the check is parked | |
+| unreported | disarmed | no check has reported yet; every row starts here | |
+| first | disarmed | with `check` and `pending`, the onion's first check | |
+| redrawn | problem | the saved guard set was unusable, so a fresh one was drawn | |
+| unpersisted | problem | the guard set could not be saved | |
+| incomplete | problem | part of the network view did not decode | |
+| stale | problem | not refreshed within its bound | |
+| failing | problem | keeps failing | |
+| pins | problem | the serve set's pins on bonded shards | |
+| lost | problem | gone: the store's declaration that it never prunes | |
+| rolled | problem | with `back`, the wallet's tip moved below the height the pins were made at | |
+| back | problem | with `rolled` | |
+| bytes | problem | the bonded shards' bytes | |
+| pruned | problem | already pruned; a chain replay must rebuild them | |
+| low | problem | running out of room | |
+| unclaimed | problem | settled epochs left unclaimed past when they should have been | |
+| forfeited | problem | claimable value let expire this session | |
+| reservation | problem | funds reserved for a stake | |
+| elsewhere | problem, cause | under `problem`, spent by another transaction; under `cause`, with `held`, what the persona serves from held by another program: its Tor directory, or a live server at its socket's path | |
+| signing | problem | the persona key's countersigning of passes | |
+| refused | problem, cause | under `problem`, the persona's key refused to sign; under `cause`, with `onion`, Tor refused to publish the onion (§23) | |
+| lookup | problem | the serving host's lookups for requests | |
+| listener | problem | the serving host's listener | |
+| capacity | problem | the serving host's cap on connections in flight | |
+| unreachable | problem | the checks of the stake cannot reach the staking address | |
+| ambiguous | problem | the record names more than one | |
+| slept | problem | the computer slept while its persona was bonded and serving | |
+| unconfirmed | problem, cause | not confirmed to survive a power cut: under `problem`, a save; under `cause`, with `rename`, the rename | |
+| defect | cause | with `install`, the Tor install is defective (§23) | |
+| launch | cause | with `failed`, Tor did not launch (§23) | |
+| failed | cause | failed: with `launch`, Tor's launch; with `io`, a step of a save | |
+| exited | cause | Tor exited (§23) | |
+| exposed | cause | another account can write a directory the wallet keeps to its account: the persona's Tor directory, or the serving socket's | |
+| unproven | cause | a serving host stopped and nothing proves its Tor has gone | |
+| internal | cause | the wallet's own: the Tor manager ended by itself; with `fault`, a fault in the wallet's code | |
+| peerless | cause | the node has no peer (`tx_alarm`'s word) | |
+| unread | cause | the wallet could not read its node | |
+| drive | cause | with `network`, the wallet is on a network drive | |
+| system | cause | with `file`, Windows does not confirm a save on the volume's file system; its value the file system's name, never a path | |
+| rename | cause, step | the rename that puts the saved file in place of the wallet's; under `cause`, with `unconfirmed`, not the rename Windows confirms | |
+| unwritable | cause | a step after the rename was refused; its value the target, `folder` or `volume` | |
+| folder | unwritable, step | the wallet's folder | |
+| volume | unwritable, step | the drive the wallet's folder is on | |
+| io | cause | with `failed`, a step after the rename failed with an I/O error; its value `{step, error}` | |
+| write | step | writing the record's staged file | |
+| query | step | with `volume`, asking the drive what it is | |
+| path | cause | the serving socket's path: with `long`, longer than the system's socket address holds; with `byte`, holding a byte the onion's port line cannot carry; with `taken`, something the wallet does not remove is there | |
+| long | cause | with `path`, longer than the system allows | |
+| byte | cause | with `path`, a byte the onion's port line cannot carry | |
+| taken | cause | with `path`, something the wallet does not remove is there | |
+| keys | tx | the keys of the transactions this wallet sent, in its `.txkeys` file (IG-Q141); the keys file's `data.file` value `keys` is a keyword, not this term | |
+| present | state | the store is there and opens (IG-Q143) | |
+| damaged | state, cause | under `state`, the store's file is there and does not open; under `cause`, the file or a record a proof or a send needs does not open, or the file is no longer the one this session opened (IG-Q142, IG-Q143, IG-Q144) | |
+| torn | cause | a write to the transaction-key file could not be undone; the next open drops the torn tail (IG-Q144) | |
+| undrawn | cause | the system's random source did not answer, so a send's key was not sealed (IG-Q144) | |
+| capped | cause | the transaction-key file holds as many records as it may (IG-Q144) | |
+| unrecorded | cause | the store opens and holds no record for this send (IG-Q142) | |
+| unprovable | keys | the wallet's own sends whose key it cannot read, with `count`: the payments it cannot prove (IG-Q143) | |
 
 `serving`, `cuts`, `stall` and `overrun`, the rows `staking_info`'s `serving_cuts` walks under `stake` (`STAKING_SERVICE.md` STS-Q8): RULED 2026-12-25 (Rick). `serving` and `cuts` as proposed; `stall`'s meaning is stated by what the requester did, so the row holds once the requester-progress round is built (`REQUESTER_PROGRESS.md`); `overrun` names the second total.
 
@@ -1372,6 +1496,21 @@ Rows below add to §3 and §11. A term already there that gains a parent here ke
 | cause | stake | why there is nothing to bond: what every shard still is | |
 | expected | file | beside `found`, the format version this binary reads | |
 | height | stake | beside `cause`, the block that ends it | |
+| alarm | wallet | *view* — the wallet's alarm board (OA-1): every condition it watches, what is wrong with each now, and the faults that wait for acknowledgment (IG-Q115) | wallet:view |
+| acknowledge | alarm | *verb* — clear a fault that waits for acknowledgment, by its incident (IG-Q115) | alarm:verb |
+| cause | alarm | why, one key, its value the payload or `null` (IG-Q70): the persona's Tor's (IG-Q121), the onion's (§23, IG-Q96), a held start's, an unconfirmed save's (IG-Q120) | |
+| count | alarm, dropped, member, record, held, persona | how many: under `alarm`, what the alarm counts in its window (failed refreshes, failures, connections) | |
+| frozen | alarm | the prefix the store's never-prune declaration covered, with `count` | |
+| height | alarm, minted | under `alarm`, the wallet's height: the last seen when the chain stalled, or now after a roll-back; with `minted`, the height the pins were made at | |
+| free | alarm | bytes free on the volume under the wallet's store; with `min`, the fewest before the alarm is raised | |
+| age | alarm | how long the state has stood, in seconds | |
+| epoch | alarm | the epoch the alarm names: the oldest unclaimed, the newest forfeited, or the one the computer woke in (nullable there); with `count`, how many are outstanding | |
+| amount | alarm | the value forfeited this session, an amount | |
+| held | alarm | the stakes held with every reserved input spent, with `count` | |
+| persona | serve | §19's subject: under `serve`, the persona the record names to serve (IG-Q122) | |
+| state | keys | the store's state: one-of `present`, `missing`, `damaged` (IG-Q143) | |
+| count | unprovable | how many | |
+| missing | state, cause | under `state`, the store's file is not there; under `cause`, the same, for a proof (IG-Q142, IG-Q143) | |
 
 Value keywords added: `open`, `unfinal`, `unpriced` (cause, under `stake`), `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused` (stage), `cancelled`, `unheld`, `balance-short` (outcome, under `stake`), `unspent` (spent), `shards`, `complete-tree` (holding), `clearnet`, `tor` (connector), `white`, `gray` (tier); by Part F, `live`, `halted` (writer), `held`, `overdue`, `public`, `untracked` (publication), `unpeered`, `behind`, `following`, `synced` (sync state), the session modes, and the verdict and cause keywords of IG-Q86. The wallet RPC's `UNWATCHED` (a transfer's state, §16.12) is `unwatched` at the wallet's rename.
 
@@ -1464,6 +1603,30 @@ Three consequences amend RT-O23's wire (`RPC_CHANNEL.md` §6.4), landed with #10
 - **`earlier` and `later` are one pair**, the address's version against the wallet's. `newer` and `unsupported` would be two words for the second.
 - **`spliced` keeps the word the address crate already uses** for the ek-binding failure (`AddressError::EkBindMismatch`'s message), so one fault has one name (IG-5).
 - **`display-only`** is the address crate's word for the classical display form (`AddressError::DisplayOnly`).
+
+**IG-Q141 — the transaction-key store's file word — RULED 2026-12-29 (Rick), as recommended.** `tx-keys`: the `data.file` value, at `-29023 WALLET_FILE_UNUSABLE` and every other `data.file` site, for `<name>.wallet.txkeys`, the file beside the wallet that holds the keys of the transactions it sent (Rick, 2026-12-29: written only by the key actor, sealed, and kept private as the wallet's other files are).
+
+- **One vocabulary (IG-2).** The glossary's word for a transaction is the subject `tx` (§11; `tx alarm`, `tx_resend`); `transaction` is no term. `keys` is already a `data.file` value, the keys file.
+- **A role, not the suffix (IG-Q128).** As `curve-tree` and `persona-store` are. The message names the file as it is on disk (`its .txkeys file`).
+
+**IG-Q142 — a proof whose key is not stored — RULED 2026-12-29 (Rick): a new code; the third cause named by the grammar lane on Rick's word.** `PROOF_TX_KEYS_UNAVAILABLE`: the key an outbound proof needs cannot be read, so the proof is refused. With the store missing or damaged the wallet cannot tell whether it sent the transaction, and answers this, not `-29301`; with the store open and no record, it answers `unrecorded` when its ledger holds the send and `-29301` when it does not. `data.cause` is one keyword: `missing` (the store's file is not there), `damaged` (the record fails its authentication) or `unrecorded` (the store opens and holds no record for this send). `-29301 PROOF_TX_SECRET_UNAVAILABLE` keeps its meaning: this wallet did not send the transaction.
+
+- **One code for each thing the holder should do (IG-Q140).** A send this wallet never made needs nothing; a send whose key it cannot read needs the `.txkeys` file restored, from a backup made after the send.
+- **`unrecorded`, not a second `missing`.** `missing` names the file, and one word keeps one meaning (IG-2). `un-` forms a keyword of its own (IG-Q127), and it says what the store lacks: a record for this send.
+- **No negation (IG-4).** `not-sent` is refused, as is any keyword or code with the segment `not` (IG-Q86).
+
+**IG-Q143 — the store's state — RULED 2026-12-29 (Rick): a wallet-status fact, no alarm-board row; its names by the grammar lane on Rick's word.** `get_wallet_info` gains `tx_keys`, `{state, unprovable_count}`, which the GUI's proofs screen shows. `state` is one keyword: `present` (the store is there and opens), `missing` (no file) or `damaged` (the file is there and does not open). `unprovable_count` is how many of the wallet's own sends have no key it can read: the payments it cannot prove.
+
+- **The names walk (IG-Q42).** `tx_keys` is a reference: `tx` is a subject and `keys` its child. The object's names are under `tx keys`.
+- **The same words as the refusal (IG-5).** `missing` and `damaged` are `PROOF_TX_KEYS_UNAVAILABLE`'s causes for the same faults.
+- **What the reader can do.** A user knows a payment proof, not a per-transaction key (rule 81): the count names what the missing keys cost.
+
+**IG-Q144 — a send whose key was not stored — RULED 2026-12-30.** `-29143 TX_KEY_UNSTORED`: the send's key was not written, so nothing was sent. The disk's refusals stay the save codes (`-29120`, `-29128`…`-29134`): the same disk and the same repair. Every other cause is this code. `data.cause` is one keyword: `damaged` (the file did not open, no longer verifies as this wallet's, or is no longer the file this session opened: make it a file this wallet can read, then open the wallet again), `torn` (a write could not be undone: open the wallet again, and the open drops the torn tail), `undrawn` (the system's random source did not answer, so nothing was sealed: try the send again) or `capped` (the file holds as many records as it may).
+
+- **A missing file is not a send refusal.** The first send creates it. `missing` stays the proof's cause and the status's state (IG-Q142, IG-Q143).
+- **`-29023` stays the file that could not be made this account's alone.** A file that did not open is not that, and a send is not an open.
+- **One code, the repair in the cause (IG-Q140).** The four causes are four repairs. `-29133 SAVE_INTERNAL_FAULT` is a fault in the wallet, and a torn write, a random source that did not answer, and a file at its cap are not that.
+- **The same word (IG-5).** `damaged` is already the proof's cause for a file or a record that does not open.
 
 ## 21. Part D — checking a configuration, and the file an install ships
 
@@ -1999,39 +2162,45 @@ gains the parent `rpc`.
 
 **IG-Q114 — a persistent onion's guards — RULED 2026-11-27 (the grammar lane, on Rick's delegation of 2026-11-27; `TOR_SUPERVISOR.md` §4.4, `TSR-W1`).** An onion that keeps its key (`tor-onion-key-file`, IG-Q113) keeps its second-layer guards too, and it is not published until they are pinned on its Tor. When a pin did not take, the onion's status says why, with two causes, because the operator's fix differs: `guards-refused` (Tor refused the pins; the pinned Tor should accept them, so it is a fault to report; asked again at the supervisor's backoff cap, `Policy::cap`) and `guards-unfilled` (Tor's view of the network could not fill the guard set; it is published once Tor's view is complete). Both are null-payload keys under `tor.onion.cause`, with `state` `unreachable`: nothing is published, so `publishing` would be false. Each names the fault, as every onion cause does; what the supervisor does next is the renderer's sentence. Rejected: `guards-waiting` (`waiting` is already a `tor.state` value, IG-Q69, and a cause names the fault, not the remedy); `guards-scarce` (wrong when the entries did not decode); `short` (already a glossary term). Tor's own `SETCONF` status goes to the daemon's log, never on the wire, as `install-defect`'s detail does (IG-F26). A rotation that fails on a Tor already pinned keeps serving and is said in the log only: no third key. `CORE_RPC_VERSION` 4.10; a 4.9 reader decodes either key as an onion cause it does not know.
 
-## 34. Part M — the wallet's operator alarm board
+## 34. Part M — the wallet's alarm board
 
-**PROPOSED 2026-11-28, awaiting Rick's ruling.** Rick's brief of 2026-11-28 gives the wallet's operator alarm board (OA-1, `shekyl-operator-alarm`) its first production reader: a wallet RPC read, an acknowledgment, and a CLI command. The grammar lane (`RPC connection security`) reviewed the first proposal the same day and cannot rule it; each name below takes that review, and each question gives the recommendation. The code is built with these spellings (`feat/operator-alarm-reader`), so a ruling that changes one is a rename there. When Rick rules, the rows move into §12.3, §16 and §19, and the GUI sync lane is told the method name.
+**RULED 2026-12-29 (Rick).** Rick's brief of 2026-11-28 gives the wallet's alarm board (OA-1, `shekyl-operator-alarm`) its first production reader: a wallet RPC read, an acknowledgment, and a CLI command. The ruling: the board is the wallet's (IG-Q115); the reply's lists keep their names (IG-Q116); IG-Q117 to IG-Q122 as recommended, with a condition and an alarm for a save that is not confirmed durable (IG-Q118, IG-Q120), and the fault's inner key named `problem` (IG-Q117). The internal crate keeps its name; the wire, the contract's types and the console take the wallet's (wallet RPC 0.68.0).
 
 ### 34.1 Rows
 
-| Method | Path | Parameters | Reply | Notes |
-|---|---|---|---|---|
-| `operator_alarm` | `operator alarm` | — | `{conditions, unacknowledged}`: `conditions` a list (IG-Q53) of `{condition, arming, fault}`, one per condition, all of them, in a fixed order; `unacknowledged` a list of `{incident, condition, alarm}`, oldest first | a view; `arming` one key, `{"armed": null}` or `{"disarmed": <reason>}`; `fault` required-nullable (rule 143), `{incident, alarm}` or `null`; `alarm` one key, the alarm, its value the payload object or `null` (IG-Q76); no onion address, service id or clock reading but durations |
-| `operator_alarm_acknowledge` | `operator alarm acknowledge <incident>` | `incident` (integer) | `{acknowledged}` (switch) | clears the waiting fault with that incident; `false` changes nothing, so a repeat is harmless; a live fault is never in the queue, so it cannot be acknowledged away |
-
-| Command (today) | Command | Arguments | Flags | Disposition |
-|---|---|---|---|---|
-| — | `operator alarm` | | | N (OA-1): every condition the wallet watches for its operator, what needs them, what waits for acknowledgment, and what is not checked — `operator_alarm`'s reply |
-| — | `operator alarm acknowledge <incident>` | integer | | N (OA-1): `operator_alarm_acknowledge` |
+The console's two commands are §12.3's rows, the two methods §16.17's, and the terms §19's. The save-durability condition and alarm are ruled here; the PR that raises the alarm builds them, and the wallet RPC's version and its names table take them with it.
 
 ### 34.2 Questions
 
-**IG-Q115 — the subject and the paths.** The board is the wallet's, so two subjects fit: `operator` (the person the board is for; the brief's name for it, and the grammar lane's suggestion) and `wallet` (already a root, and the word a user knows; rule 81). The verb sits under the view it clears (IG-1, IG-3): `operator alarm acknowledge <incident>`, methods `operator_alarm` and `operator_alarm_acknowledge`. `acknowledge_staking_outcome` is verb-first and predates the wire's rename; a new method should not add a second verb-first name. **Recommendation:** `wallet alarm` and `wallet alarm acknowledge <incident>` (`wallet_alarm`, `wallet_alarm_acknowledge`): no new subject term, and a user reads it without knowing what an operator is. The code is built as `operator`; a ruling for `wallet` is a rename in this PR.
+**IG-Q115 — the subject and the paths — RULED 2026-12-29 (Rick).** `wallet alarm` and `wallet alarm acknowledge <incident>`; methods `wallet_alarm` and `wallet_alarm_acknowledge`. The verb sits under the view it clears (IG-1, IG-3). A subject is something the project runs or controls (`wallet`, `daemon`, a staking service), never the person who uses it (IG-2; §2's amendment of 2026-12-29), so `operator` is no subject and has no glossary row. The contract's types follow the methods (`WalletAlarmResult` and below); the internal crate `shekyl-operator-alarm` keeps its name. A new method is not verb-first, as `acknowledge_staking_outcome` is from before the wire's rename.
 
-**IG-Q116 — the reply's lists.** `shard_alarm` landed with the plural `alarms`, while the daemon's wire took singular names at the rename (`bonds` → `bond`). This reply's `conditions` and `unacknowledged` sit on the wallet's precedent. **Recommendation:** keep `conditions` and `unacknowledged` as the wallet wire's list spelling, and rule the singular-or-plural question once for both wires rather than per method.
+**IG-Q116 — the reply's lists — RULED 2026-12-29 (Rick): no change.** IG-Q42 stands. `conditions` and `unacknowledged` stay as built until the wallet's own rename, which rules the singular-or-plural question once for both wires. Until then they are on the list of the names before the rename (§16.11), under `wallet alarm`.
 
-**IG-Q117 — the row.** `arming` is a one-key object, `{"armed": null}` or `{"disarmed": <reason>}` (IG-Q70, IG-Q73). The row's fault is `fault`: `live` is the writer keyword (IG-Q92). `incident` is an integer the open session mints from 1, one per continuous fault; it is not persisted, so a reopen starts again. **Recommendation:** as written.
+**IG-Q117 — the row — RULED 2026-12-29 (Rick), as recommended, with `problem`.** `arming` is a one-key object, `{"armed": null}` or `{"disarmed": <reason>}` (IG-Q70, IG-Q73). The row's fault is `fault`, `{incident, problem}` or `null`: `live` is the writer keyword (IG-Q92). `problem` is the alarm raised, one key; it is the same key in an `unacknowledged` entry, `{incident, condition, problem}`. An alarm inside the alarm board would need `alarm` under `alarm`, a cycle IG-2 refuses, so the inner key is `problem` (Rick, 2026-12-29). `incident` is an integer the open session mints from 1, one per continuous fault; it is not persisted, so a reopen starts again.
 
-**IG-Q118 — the conditions.** `transport-liveness`, `onion-reachability`, `vanguard-integrity`, `serve-set-integrity`, `serve-disk-headroom`, `serve-health`, `chain-progress`, `epoch-claim`, `claim-forfeiture`, `pending-funds-integrity`, `serve-persona` (added 2026-12-10, PROPOSED with the rest of Part M: the record names at most one persona to serve, `SINGLE_STAKE_ENTRY.md` SV-Q4), `serve-start` and `serve-awake` (added 2026-12-11, PROPOSED with the rest of Part M: a start of the persona's host waits for the daemon's tip, and the machine stayed awake while a persona owed reads, `SINGLE_STAKE_ENTRY.md` §4.4). One spelling, `serve-`, throughout. `onion-reachability` is new: whether challengers can reach the persona's onion, written by the onion producer from the verdict the persona's Tor gives its host, with the record agreed with the Tor lane (`TOR_SUPERVISOR_LIFT_ROUND.md` §7). **Recommendation:** as written.
+**IG-Q118 — the conditions — RULED 2026-12-29 (Rick), as recommended, with `save-durability`.** `transport-liveness`, `onion-reachability`, `vanguard-integrity`, `serve-set-integrity`, `serve-disk-headroom`, `serve-health`, `chain-progress`, `epoch-claim`, `claim-forfeiture`, `pending-funds-integrity`, `serve-persona` (the record names at most one persona to serve, `SINGLE_STAKE_ENTRY.md` SV-Q4), `serve-start` and `serve-awake` (a start of the persona's host waits for the daemon's tip, and the machine stayed awake while a persona owed reads, `SINGLE_STAKE_ENTRY.md` §4.4), `serve-socket` (the last start of the persona's host made the socket its onion serves from, `SERVE_TARGET_SOCKET.md` §4.6; the row is the starter's, not the host task's; its name ruled by Rick, 2026-12-28), and `save-durability` (whether the wallet's saves are confirmed to survive a power cut). One spelling, `serve-`, throughout. `onion-reachability` is whether challengers can reach the persona's onion, written by the onion producer from the verdict the persona's Tor gives its host, with the record agreed with the Tor lane (`TOR_SUPERVISOR_LIFT_ROUND.md` §7).
 
-**IG-Q119 — why a condition is not checked.** IG-4 refuses `not` in a keyword, so each state is named positively: `transport-unready` (the persona's Tor is starting, bootstrapping, retrying or degraded), `transport-stopped`, `catching-up`, `disk-unreadable`, `host-down` (no serving host is running: in the launch standoff, after a failed start, or after teardown), `driver-leg-parked`, `unreported` (no check is reporting: every row starts here), `check-stopped` (the check ended without saying so), `first-check-pending` (the onion's first check has not come back; `TSR-W3`, `TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 8). **Recommendation:** as written.
+**IG-Q119 — why a condition is not checked — RULED 2026-12-29 (Rick), as recommended.** IG-4 refuses `not` in a keyword, so each state is named positively: `transport-unready` (the persona's Tor is starting, bootstrapping, retrying or degraded), `transport-stopped`, `catching-up`, `disk-unreadable`, `host-down` (no serving host is running: in the launch standoff, after a failed start, or after teardown), `driver-leg-parked`, `unreported` (no check is reporting: every row starts here), `check-stopped` (the check ended without saying so), `first-check-pending` (the onion's first check has not come back; `TSR-W3`, `TOR_SUPERVISOR_LIFT_ROUND.md` §7 item 8).
 
-**IG-Q120 — the alarms and their payloads.** Units leave names (RW-Q10, IG-Q54), counts end in `_count`, and nothing collides with a landed term (IG-2): `transport-degraded {cause}`, `vanguard-state-redrawn`, `vanguard-state-unpersisted`, `vanguard-view-incomplete {decoded, announced}` (not `-repair-skipped`, IG-4: what the repair hit is a view that did not decode whole), `serve-set-stale {block_count}` (`lag` is the seed lag under `epoch`), `serve-set-refresh-failing {count}`, `serve-set-pins-dropped {dropped_count, member_count}` (`claimed` is the epochs claimed under `claim`), `serve-set-posture-lost {frozen_count}`, `serve-set-rolled-back {minted_height, height}` (`tip` is a selector, IG-Q94), `serve-set-bytes-pruned {member_count}`, `serve-disk-low {free, free_min}` (bytes; `free` is the term under `disk`, `min` IG-3's qualifier), `chain-progress-stalled {height, age}` (`age` a duration in seconds, as under `tor` and `onion`), `epoch-unclaimed {epoch, epoch_count}`, `claim-forfeited {epoch, amount}` (kind amount, as `budget` and `profit`), `reservation-spent-elsewhere {record_count, held_count}`, `serve-signing-refused {pre_flight, late}`, `serve-lookup-failing {count}`, `serve-listener-failing {count}`, `serve-capacity-full {count}` (connections turned away at the in-flight cap; `refused` is the signing key's word under `serve-signing-refused`), `onion-unreachable {cause, age}` (`cause` is §23's onion cause object, IG-Q96, with `unchecked` added for a verdict older than the bound; `age` as under `onion`), `serve-persona-ambiguous {persona_count}` (added 2026-12-10, PROPOSED with the rest of Part M), `serve-held {cause}` (`cause` is one key with a null value: `offline`, `degraded`, `behind`, `peerless`, `unread`) and `serve-slept {epoch}` (`epoch` nullable; both added 2026-12-11, PROPOSED with the rest of Part M). **Recommendation:** as written.
+**IG-Q120 — the alarms and their payloads — RULED 2026-12-29 (Rick), as recommended, with `save-unconfirmed`.** Units leave names (RW-Q10, IG-Q54), counts end in `_count`, and nothing collides with a landed term (IG-2): `transport-degraded {cause}`, `vanguard-state-redrawn`, `vanguard-state-unpersisted`, `vanguard-view-incomplete {decoded, announced}` (not `-repair-skipped`, IG-4: what the repair hit is a view that did not decode whole), `serve-set-stale {block_count}` (`lag` is the seed lag under `epoch`), `serve-set-refresh-failing {count}`, `serve-set-pins-dropped {dropped_count, member_count}` (`claimed` is the epochs claimed under `claim`), `serve-set-posture-lost {frozen_count}`, `serve-set-rolled-back {minted_height, height}` (`tip` is a selector, IG-Q94), `serve-set-bytes-pruned {member_count}`, `serve-disk-low {free, free_min}` (bytes; `free` is the term under `disk`, `min` IG-3's qualifier), `chain-progress-stalled {height, age}` (`age` a duration in seconds, as under `tor` and `onion`), `epoch-unclaimed {epoch, epoch_count}`, `claim-forfeited {epoch, amount}` (kind amount, as `budget` and `profit`), `reservation-spent-elsewhere {record_count, held_count}`, `serve-signing-refused {pre_flight, late}`, `serve-lookup-failing {count}`, `serve-listener-failing {count}`, `serve-capacity-full {count}` (connections turned away at the in-flight cap; `refused` is the signing key's word under `serve-signing-refused`), `onion-unreachable {cause, age}` (`cause` is §23's onion cause object, IG-Q96, with `unchecked` added for a verdict older than the bound; `age` as under `onion`), `serve-persona-ambiguous {persona_count}`, `serve-held {cause}` (`cause` is one key with a null value: `offline`, `degraded`, `behind`, `peerless`, `unread`), `serve-slept {epoch}` (`epoch` nullable), `serve-socket-refused {cause}` (name ruled by Rick, 2026-12-28; `cause` is one key with a null value, and the payload is that key alone, with no path, socket name or directory: the name is derived from the onion, hard invariant 5 of `SERVE_TARGET_SOCKET.md`), and `save-unconfirmed {cause}`.
 
-**IG-Q121 — the persona's Tor causes.** The persona's Tor is an instance of the manager §23 describes (`TSR-W3`), so a cause is §23's key for the same fault (IG-5), with no payload: `outbound-blocked`, `directory-unreachable`, `clock-skew`, `descriptor-limit`, `exited`, `unanswered`, `launch-failed`, `install-defect`, `missing`, `unavailable`, `unusable`, `onion-refused`, `stranded`. Four have no §23 key, because a node that meets them ends with a diagnostic and a wallet stays open: `held-elsewhere` (another program holds the directory the persona's Tor keeps its state in), `exposed` (another account can write that directory), `unproven` (a serving host stopped and nothing proves its Tor has gone, so no other starts in this process) and `internal` (the manager ended by itself). A directory that cannot be made or opened is §23's `unusable`. Each is a one-key object with a `null` value; `cause` is `null` for a cause this build does not know. **Recommendation:** as written.
+`serve-socket-refused`'s keys, ruled 2026-12-28: `session-missing`, `path-long`, `path-byte`, `exposed`, `held-elsewhere`, `path-taken`, `unusable`, `internal`. Four are IG-Q121's, each keeping its one meaning (IG-5): `exposed`, a directory the program keeps to its account alone is open to another account (here the socket's, which another account can enter); `held-elsewhere`, another program on this computer holds what this persona serves from (here a live server at the socket's path); `unusable`, a directory the program needs cannot be used (here the socket's directory, or the socket could not be made in it); `internal`, a fault in the program, not the operator's to fix (here a socket place the wallet itself made that has no directory or does not start at the root).
 
-**IG-Q122 — the new terms.** Each segment of every name and keyword above is a term. Not yet in the glossary: `operator` (or none, under IG-Q115's recommendation), `incident`, `condition`, `arming`, `armed`, `disarmed`, `fault`, `unacknowledged`, `transport`, `liveness`, `reachability`, `vanguard`, `integrity`, `serve`, `headroom`, `health`, `forfeiture`, `pending`, `funds`, `unready`, `stopped`, `catching`, `up`, `unreadable`, `down`, `driver`, `leg`, `parked`, `unreported`, `control`, `channel`, `internal`, `redrawn`, `unpersisted`, `incomplete`, `decoded`, `announced`, `stale`, `failing`, `pins`, `dropped`, `member`, `lost`, `rolled`, `back`, `minted`, `pruned`, `low`, `unclaimed`, `forfeited`, `reservation`, `elsewhere`, `record`, `signing`, `pre`, `flight`, `late`, `lookup`, `listener`, `ambiguous` (added 2026-12-10), `persona` under `serve` and `count` under `persona` (added 2026-12-10; `persona` is a landed subject), and the Tor cause segments `install`, `defect`, `launch`, `failed`, `exited`, `refused`, `guards` where §23 left them as value keywords only. **Recommendation:** add each as a glossary row under its parent, with the meaning the reply's schema gives it (`wallet_rpc.yaml`, `OperatorAlarmResult` and below), in the ruling's commit.
+`save-unconfirmed` is raised on `save-durability` when a save was applied but is not confirmed to survive a power cut. Its `cause` is one key, as `serve-held`'s is, with one of seven:
+
+- `network-drive` (`null`): the wallet is on a network drive.
+- `file-system` (the file system's name, never a path): Windows does not confirm a save on that file system.
+- `rename-unconfirmed` (`null`): the drive refused the rename Windows confirms, and the plain rename replaced the file.
+- `unwritable` (the target, `folder` or `volume`): a step after the rename was refused, by the folder's permissions or a read-only drive.
+- `disk-full` (`null`): a step after the rename found the disk or the quota full.
+- `io-failed` (`{step, error}`): a step after the rename failed with any other I/O error; `step` is one of the save's steps, the set `-29131`'s `step` already carries, and `error` the system's words, never a path.
+- `internal-fault` (`null`): a fault in the wallet's own code.
+
+The key comes from the engine's unconfirmed reason (`Unconfirmed`, `shekyl-engine-file`) and, for a step that failed with an I/O error, that error's kind; it does not come from the refusal code. For the same reason a refused save answers `-29134`, `-29128`, `-29132`, `-29120`, `-29129`, `-29131` and `-29133`, in the keys' order. `-29130` (the file is held) has no key: it is only ever a failed save. The steps after the rename are `folder-sync`, `flush` and `volume-query`. The PR that builds the alarm tests every unconfirmed reason, including a full disk, a permission error and a read-only drive at each of the three steps.
+
+**IG-Q121 — the persona's Tor causes — RULED 2026-12-29 (Rick), as recommended.** The persona's Tor is an instance of the manager §23 describes (`TSR-W3`), so a cause is §23's key for the same fault (IG-5), with no payload: `outbound-blocked`, `directory-unreachable`, `clock-skew`, `descriptor-limit`, `exited`, `unanswered`, `launch-failed`, `install-defect`, `missing`, `unavailable`, `unusable`, `onion-refused`, `stranded`. Four have no §23 key, because a node that meets them ends with a diagnostic and a wallet stays open: `held-elsewhere` (another program holds the directory the persona's Tor keeps its state in), `exposed` (another account can write that directory), `unproven` (a serving host stopped and nothing proves its Tor has gone, so no other starts in this process) and `internal` (the manager ended by itself). A directory that cannot be made or opened is §23's `unusable`. Each is a one-key object with a `null` value; `cause` is `null` for a cause this build does not know.
+
+**IG-Q122 — the new terms — RULED 2026-12-29 (Rick), as recommended, with the save-durability segments.** Each segment of every name and keyword above is a term, and §19 has a row for each the glossary lacked, with the meaning the reply's schema gives it (`wallet_rpc.yaml`, `WalletAlarmResult` and below). A field's segment is under `alarm`, the view that holds it; a keyword's segment is under the field that holds the keyword (`condition`, `disarmed`, `problem`, `cause`, `unwritable`, `step`). A keyword is not a path, so its segments add no edge among themselves (§23), with one exception, as recommended: `persona` gains `serve`, and `count` gains `persona`. `operator` has no row (IG-Q115). Of the persona's Tor causes, §19 adds rows for the segments §23 left as value keywords only (`defect`, `launch`, `failed`, `exited`, `refused`; `install` is a term) and for Part M's own four; the rest are §23's keys and stay its value keywords. `serve` is a subject (§3, ruled 2026-12-28), with `socket` under it; of `serve-socket-refused`'s keys, §19 adds rows for `path`, `long`, `byte` and `taken` (`session` and `missing` are terms). `control`, `channel` and `guards`, in the recommendation's list, are in no name now and have no row.
 
 ## 35. Part N — the node's service on Windows, and its tunnel
 

@@ -144,12 +144,18 @@ impl ChainL {
     /// its seal and the pinned tables digest); a later one opens the chain
     /// the node left.
     fn open(&self, dir: &Path) -> Node {
+        self.open_with(dir, &[])
+    }
+
+    /// [`Self::open`], with `extra` rows after L's.
+    fn open_with(&self, dir: &Path, extra: &[&str]) -> Node {
         let store = dir.join(shekyl_daemon_config::marker::CHAIN_STORE_FILE);
         if !store.exists() {
             std::fs::create_dir_all(dir).expect("dir");
             self.at.open(&self.cached, &store);
         }
-        let rows: Vec<&str> = self.rows.iter().map(String::as_str).collect();
+        let mut rows: Vec<&str> = self.rows.iter().map(String::as_str).collect();
+        rows.extend(extra);
         open_posted_to(dir, &harness_address(), &rows)
     }
 
@@ -450,5 +456,115 @@ fn a_reoffer_through_the_offline_stem_entry_shows_the_entry() {
     assert!(
         after,
         "the offline stem entry shows the re-offered entry at once"
+    );
+}
+
+/// One `dev_block_generate` call, the same bound as
+/// `dev_block_generate_after_dev_chain_pop_completes_on_a_lone_node`.
+const GENERATE_DEADLINE: Duration = Duration::from_secs(120);
+
+/// **A generated block is mined on a job built after every admission
+/// before the call** (Rick 2026-12-29, the reorg e2e's second failure).
+/// The node stands on Chain L ([`ChainL`]) with its job posted. A spend
+/// L's chain keeps is then planted shown. A plant wakes no follower pass,
+/// so the posted job predates the entry. That is the window between an
+/// admission and the pass the admission wakes, held open without a timer.
+/// `dev_block_generate(1)` must not mine that job: its block lists the
+/// spend. A second generate is the control. The spend is in one of the
+/// two blocks, so it was selectable all along, and a first block without
+/// it was mined on the job from before the plant.
+///
+/// Red edit: `dev_block_generate` starts the miner on whatever job is
+/// posted, as it did before.
+#[test]
+fn a_generated_block_lists_a_spend_shown_before_the_call() {
+    use shekyl_daemon_rpc::chain_facts::BlockLookup;
+    use shekyl_daemon_rpc::mining_methods::{codes, dev_block_generate};
+    use shekyl_rpc_channel_http::call::CallWatch;
+    use shekyl_rpc_types::kinds::Count;
+    use shekyl_rpc_types::method::admit_armed;
+    use shekyl_rpc_types::wire::{self, block};
+    let chain_l = ChainL::ready();
+    let dir = tempfile::tempdir().expect("temp");
+    let node = chain_l.open_with(dir.path(), &["--dev-rpc"]);
+    let spend = chain_l.kept_spend(&node);
+    let doors = node.pool_doors().expect("the pool's owner runs");
+    let planted = plant_body(&doors, spend, true);
+    let shown = held(&doors)
+        .iter()
+        .find(|row| row.id == planted)
+        .map(|row| row.shown);
+    drop(doors);
+    let handles = node.handles();
+    let posted = handles
+        .mining
+        .template()
+        .expect("mining control runs")
+        .unwrap_or_else(|why| panic!("a job is posted: {why:?}"));
+    let lanes = shekyl_daemon_rpc::lane::Lanes::start().expect("the lanes");
+    let generate = || {
+        let armed =
+            admit_armed(wire::Id::DevBlockGenerate.row(), node.armed_levers()).expect("armed");
+        a_runtime().block_on(async {
+            tokio::time::timeout(
+                GENERATE_DEADLINE,
+                dev_block_generate(
+                    &handles.mining,
+                    &lanes.mining,
+                    &*handles.door,
+                    &*handles.chain,
+                    armed,
+                    block::GenerateCount { count: Count(1) },
+                    &CallWatch::default(),
+                ),
+            )
+            .await
+            .expect("dev_block_generate answered within its deadline")
+        })
+    };
+    let first = generate();
+    let second = generate();
+    let listed = |height: u64| {
+        handles
+            .chain
+            .block_at(
+                BlockLookup::Height(shekyl_types::BlockHeight::from_raw(height)),
+                false,
+                false,
+            )
+            .expect("the chain answers")
+            .block
+            .unwrap_or_else(|| panic!("block {height} is on the chain"))
+            .tx_hashes
+            .contains(&planted)
+    };
+    let (in_first, in_second) = match (&first, &second) {
+        (Ok(_), Ok(_)) => (listed(chain_l.height() + 1), listed(chain_l.height() + 2)),
+        _ => (false, false),
+    };
+    node.stop();
+    if let Err(refused) = &first {
+        if refused.diagnostic.code == codes::ONE_PERMIT {
+            eprintln!("a one-permit host never mines: nothing to check");
+            return;
+        }
+    }
+    assert_eq!(shown, Some(true), "the spend is planted shown");
+    assert!(
+        posted.backlog.iter().all(|entry| entry.id != planted),
+        "the job posted before the plant does not list the spend"
+    );
+    let first = first.unwrap_or_else(|refused| panic!("the first generate: {refused:?}"));
+    let second = second.unwrap_or_else(|refused| panic!("the second generate: {refused:?}"));
+    assert_eq!(first.height.0, chain_l.height() + 1, "one block");
+    assert_eq!(second.height.0, chain_l.height() + 2, "one more block");
+    assert!(
+        in_first || in_second,
+        "the spend is selectable: one of the two blocks lists it"
+    );
+    assert!(
+        in_first,
+        "the first block lists the spend shown before the call: \
+         its job was built after the plant"
     );
 }

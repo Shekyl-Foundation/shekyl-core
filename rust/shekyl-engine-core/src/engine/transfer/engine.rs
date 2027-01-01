@@ -222,6 +222,9 @@ pub(super) struct BuildSelected {
     /// serve the spend ([`SelectionFunds::not_ready`],
     /// [`SelectionFunds::none_ready`]).
     pub(super) funds: SelectionFunds,
+    /// Candidates a sweep did not take. A payment leaves none: it is not
+    /// a sweep.
+    pub(super) candidates_left: usize,
 }
 
 #[allow(private_bounds)]
@@ -557,6 +560,7 @@ where
                 fee,
                 needed,
                 fee_directive,
+                candidates_left: 0,
             },
             view,
             &partition,
@@ -1214,7 +1218,7 @@ where
                 tx_bytes: held.tx_bytes.clone(),
                 inputs,
                 signer: held.source,
-                retained: shekyl_engine_state::TxSecretKey::new(held.tx_key.store()),
+                tx_key: held.tx_key.store(),
                 recipients: held.request.journal_recipients(),
                 reference_height: held.reference.height,
             };

@@ -74,7 +74,7 @@ use shekyl_engine_file::WalletFile;
 use shekyl_operator_alarm::cadence::{apply_chain_progress, ChainProgressObservation};
 use shekyl_operator_alarm::{CheckOwner, OperatorAlarms, WatchedRows};
 use shekyl_timing_engine::{Asleep, Clock, MonotonicClock, Tick};
-use shekyl_types::BlockHash;
+use shekyl_types::{BlockHash, ChainCount};
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -95,6 +95,7 @@ use self::sync::SyncLeg;
 use super::body_reconcile::{ShardAlarmReport, ShardAlarms};
 
 pub(crate) use self::claim::EpochClaimLeg;
+pub(crate) use self::exit_drain::ExitDrain;
 pub(crate) use self::release::stopped_drain_owed;
 
 /// Wall-clock interval between tip polls (rule 175: rationale + bounds).
@@ -136,7 +137,7 @@ pub(crate) const CHAIN_STALL_HORIZON: Duration = Duration::from_secs(30 * 60);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ObservedTop {
     /// The daemon's block count.
-    pub(crate) count: u64,
+    pub(crate) count: ChainCount,
     /// The hash of the daemon's newest block.
     pub(crate) top_hash: BlockHash,
 }
@@ -175,7 +176,7 @@ impl TipPoll {
     pub(crate) fn at(count: u64) -> Self {
         Self::Tip {
             top: ObservedTop {
-                count,
+                count: ChainCount::from_raw(count),
                 top_hash: crate::engine::test_support::test_block_hash_at(count.saturating_sub(1)),
             },
             synchronized: true,
@@ -203,8 +204,11 @@ pub(crate) trait CadenceLeg: Send + 'static {
     /// the set from [`AlarmCondition::watch`](shekyl_operator_alarm::AlarmCondition::watch).
     fn park_conditions(&self) -> WatchedRows;
 
-    /// One fire at the given observed tip height.
-    fn fire(&mut self, tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
+    /// One fire on a chain of `count` blocks, as the daemon reported it
+    /// ([`DaemonHealth::count`](crate::engine::traits::daemon::DaemonHealth::count)).
+    /// The next block's height is [`ChainCount::next_height`]; the tip's is
+    /// [`ChainCount::tip`].
+    fn fire(&mut self, count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
     /// The top of a synchronized daemon, at a poll whose count did not rise:
     /// `Some` for a leg that follows the daemon's top, with the work that
@@ -454,7 +458,7 @@ where
 pub(crate) fn production_legs<S, D, E, R, P>(
     engine: WeakEngine<S, D, LedgerHandle, E, R, P, WalletFile>,
     sync: &SyncPort,
-    tor_file: &crate::TorFile,
+    options: &crate::ServingOptions,
     serving: &ServingSlot,
     alarms: &Arc<OperatorAlarms>,
     shard_alarms: &ShardAlarms,
@@ -477,7 +481,7 @@ where
         }),
         Box::new(ServingLivenessLeg {
             engine: Weak::clone(&engine),
-            tor_file: tor_file.clone(),
+            options: options.clone(),
             slot: Arc::clone(serving),
             turn: Arc::default(),
             watcher: Arc::default(),
@@ -591,9 +595,9 @@ where
     /// `Arc::try_unwrap` so the exit is deterministic rather than
     /// next-poll.
     ///
-    /// `tor_file`, the host's `tor-file` option, is the serving-liveness
-    /// leg's (§3 leg 2). Every leg reads the chain through the engine's own
-    /// daemon (RT-W12).
+    /// `options`, the serving host's ([`crate::ServingOptions`]), are the
+    /// serving-liveness leg's (§3 leg 2). Every leg reads the chain through
+    /// the engine's own daemon (RT-W12).
     ///
     /// # Panics
     ///
@@ -602,7 +606,10 @@ where
     /// spawns the key-engine actor — but it is asserted here **by name** so
     /// a non-runtime embedder fails with the named requirement instead of a
     /// bare `tokio::spawn` panic (§1 "Runtime context").
-    pub fn into_shared(self, tor_file: &crate::TorFile) -> (Arc<RwLock<Self>>, CadenceHandle) {
+    pub fn into_shared(
+        self,
+        options: &crate::ServingOptions,
+    ) -> (Arc<RwLock<Self>>, CadenceHandle) {
         drop(tokio::runtime::Handle::try_current().expect(
             "Engine::into_shared spawns the cadence driver task and must be \
              called from within a tokio runtime (ENGINE_CADENCE_DRIVER.md §1)",
@@ -610,7 +617,7 @@ where
         let alarms = self.operator_alarms();
         let sync = self.scanner.port().clone();
         let shared = Arc::new(RwLock::new(self));
-        let handle = Self::spawn_cadence(&shared, alarms, &sync, tor_file);
+        let handle = Self::spawn_cadence(&shared, alarms, &sync, options);
         (shared, handle)
     }
 
@@ -632,13 +639,13 @@ where
     /// Same runtime requirement as [`into_shared`](Self::into_shared).
     pub async fn start_cadence(
         self_arc: &Arc<RwLock<Self>>,
-        tor_file: &crate::TorFile,
+        options: &crate::ServingOptions,
     ) -> CadenceHandle {
         let (alarms, sync) = {
             let engine = self_arc.read().await;
             (engine.operator_alarms(), engine.scanner.port().clone())
         };
-        Self::spawn_cadence(self_arc, alarms, &sync, tor_file)
+        Self::spawn_cadence(self_arc, alarms, &sync, options)
     }
 
     /// The one spawn behind [`into_shared`](Self::into_shared) and
@@ -648,14 +655,14 @@ where
         self_arc: &Arc<RwLock<Self>>,
         alarms: Arc<OperatorAlarms>,
         sync: &SyncPort,
-        tor_file: &crate::TorFile,
+        options: &crate::ServingOptions,
     ) -> CadenceHandle {
         let serving = ServingSlot::default();
         let shard_alarms = ShardAlarms::default();
         let legs = production_legs(
             Arc::downgrade(self_arc),
             sync,
-            tor_file,
+            options,
             &serving,
             &alarms,
             &shard_alarms,
@@ -676,7 +683,7 @@ where
                 match daemon.get_health().await {
                     Ok(health) => TipPoll::Tip {
                         top: ObservedTop {
-                            count: health.height,
+                            count: health.count,
                             top_hash: health.top_hash,
                         },
                         synchronized: health.synchronized,
@@ -702,12 +709,15 @@ where
 enum AcceptedCountStep {
     /// Nothing accepted yet, or the count grew. Every leg fires and the
     /// stall clock resets.
-    Advance(u64),
+    Advance(ChainCount),
     /// A synchronized poll whose count did not grow. `accepted` is the
     /// length the next poll is compared with: the same count, or the
     /// shorter one when the chain shrank. The followers see `top`. The
     /// stall clock does not reset.
-    Follow { top: ObservedTop, accepted: u64 },
+    Follow {
+        top: ObservedTop,
+        accepted: ChainCount,
+    },
     /// No leg runs. The accepted length is unchanged. An unsynchronized
     /// shorter count is this: a syncing daemon below the wallet is not
     /// the chain shrinking.
@@ -724,7 +734,7 @@ enum AcceptedCountStep {
 /// follows the top: the hash may have changed, and a check the pass
 /// declined is asked again.
 fn step_accepted_count(
-    accepted: Option<u64>,
+    accepted: Option<ChainCount>,
     top: ObservedTop,
     synchronized: bool,
 ) -> AcceptedCountStep {
@@ -747,7 +757,7 @@ fn step_accepted_count(
 fn note_chain_stall(
     clock: &StallClock,
     last_advance: (Tick, Asleep),
-    accepted_count: Option<u64>,
+    accepted_count: Option<ChainCount>,
     stall_horizon: Duration,
     alarms: &OperatorAlarms,
 ) {
@@ -760,7 +770,7 @@ fn note_chain_stall(
             ChainProgressObservation::Stalled {
                 // No poll has been accepted yet. The alarm's height is the
                 // zero the field carries until the first count arrives.
-                last_height: accepted_count.unwrap_or(0),
+                last_height: accepted_count.map_or(0, ChainCount::to_raw),
                 stalled_for_secs: stalled_for.as_secs(),
             },
         );
@@ -796,7 +806,7 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
     // months evaluates its backlog on its first tick, §4). A taller count
     // is an advance. A shorter synchronized count replaces this length, so
     // the blocks after a shrink are advances ([`step_accepted_count`]).
-    let mut accepted_count: Option<u64> = None;
+    let mut accepted_count: Option<ChainCount> = None;
     // When the accepted length last grew. A shrink does not move it: the
     // stall is how long the chain has not been seen to advance, and the
     // chain advances while this machine sleeps, so the age counts the
@@ -855,7 +865,7 @@ async fn run_cadence_loop<Sched, TipFn, TipFut>(
 #[derive(Clone, Copy)]
 enum Fire {
     /// The chain advanced to this count: every leg ([`CadenceLeg::fire`]).
-    Every(u64),
+    Every(ChainCount),
     /// A synchronized poll whose count did not rise: the legs that follow
     /// the top ([`CadenceLeg::follow_top`]).
     FollowingTheTop(ObservedTop),
@@ -868,7 +878,7 @@ enum Fire {
 async fn fire_legs(slots: &mut [LegSlot], alarms: &OperatorAlarms, fire: Fire) {
     for slot in slots.iter_mut().filter(|s| !s.parked) {
         let fut = match fire {
-            Fire::Every(tip) => slot.leg.fire(tip),
+            Fire::Every(count) => slot.leg.fire(count),
             Fire::FollowingTheTop(top) => match slot.leg.follow_top(top) {
                 Some(fut) => fut,
                 None => continue,

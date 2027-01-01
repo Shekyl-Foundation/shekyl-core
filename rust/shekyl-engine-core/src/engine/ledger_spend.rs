@@ -23,13 +23,14 @@
 //! of a send leave only after the save that records them is on disk, and a
 //! verdict's edit is saved with the verdict.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use kameo::message::{Context, Message};
 use shekyl_curve_tree::AssembleInput;
 use shekyl_engine_state::{
-    with_spend_rule, DispatchHeights, JournalRecipient, KeySet, OutputState, Rule, SendInputRef,
-    SpendHorizon, TransferDetails, TxSecretKey, WalletLedger,
+    with_spend_rule, DispatchHeights, InFlightSpendLocks, JournalRecipient, KeySet, OutputState,
+    Rule, SendInputRef, SpendHorizon, TransferDetails, WalletLedger,
 };
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, GlobalOutputIndex};
 use shekyl_units::AtomicUnits;
@@ -45,6 +46,7 @@ use super::pending::TxHash;
 use super::refresh::LedgerSnapshot;
 use super::rescan::reset_scan_derived_state;
 use super::signing_assembly::{assemble_input, spend_input_of, SpendInput};
+use super::spend_readiness::SpendReadiness;
 use super::submit_lifecycle::ReleasePersistence;
 use super::submit_watchdog::{held_submits, HeldSubmit};
 use super::transfer::TreeSpendGate;
@@ -153,8 +155,6 @@ pub(crate) enum DispatchSaveRefusal {
 pub(crate) struct DispatchEntry {
     /// Canonical transaction id.
     pub(crate) txid: [u8; 32],
-    /// Retained per-transaction secret (the OUTBOUND proof).
-    pub(crate) retained: TxSecretKey,
     /// Realized fee, read from the bytes.
     pub(crate) fee: u64,
     /// Realized recipients, in transaction order.
@@ -185,6 +185,48 @@ pub(crate) fn spend_facts_of(
     ))
 }
 
+/// How one output counts. The build and a slot's exit keys share this
+/// match ([`counted_output`]): a build drops [`Self::InFlight`], because a
+/// reservation is not a candidate, and the exit-key fold keeps it.
+enum CountedOutput {
+    /// Spendable, and `served` says the tree can assemble its path.
+    Ready,
+    /// Spendable by the rule, and the tree cannot serve the path yet.
+    Rebuilding,
+    /// Received and not yet spendable.
+    Incoming {
+        /// The output's eligible height.
+        eligible: BlockHeight,
+        /// Blocks the tip must advance until it is spendable.
+        wait: BlockCount,
+    },
+    /// A send of this wallet carries the output.
+    InFlight,
+}
+
+/// Classify `td` once. `served` is the tree gate the caller holds: the
+/// build passes [`TreeSpendGate::serves`](TreeSpendGate::serves), and the
+/// exit-key read passes the readiness the balance reads. `None` is spent
+/// or unspendable.
+fn counted_output<R: Rule>(
+    td: &TransferDetails,
+    rule: R,
+    locks: &InFlightSpendLocks,
+    served: &impl Fn(SpendHorizon, &TransferDetails) -> bool,
+) -> Option<CountedOutput> {
+    let horizon = rule.horizon();
+    match td.state(rule, locks) {
+        OutputState::Spendable if served(horizon, td) => Some(CountedOutput::Ready),
+        OutputState::Spendable => Some(CountedOutput::Rebuilding),
+        OutputState::Incoming => Some(CountedOutput::Incoming {
+            eligible: td.eligible_height,
+            wait: horizon.wait(td.block_height, td.eligible_height),
+        }),
+        OutputState::InFlight => Some(CountedOutput::InFlight),
+        OutputState::Spent | OutputState::Unspendable => None,
+    }
+}
+
 /// [`spend_facts_of`]'s walk under one resolved rule.
 fn spend_facts_under<R: Rule>(
     wallet: &WalletLedger,
@@ -192,22 +234,19 @@ fn spend_facts_under<R: Rule>(
     rule: R,
     gate: &TreeSpendGate,
 ) -> Vec<SpendFact> {
-    let horizon = rule.horizon();
     let locks = wallet.spend_locks();
+    let served = |horizon, td: &TransferDetails| gate.serves(horizon, td);
     wallet
         .ledger
         .outputs_of(source)
         .filter_map(|td| {
-            let class = match td.state(rule, &locks) {
-                OutputState::Spendable if gate.serves(horizon, td) => SpendClass::Ready,
-                OutputState::Spendable => SpendClass::Rebuilding,
-                OutputState::Incoming => SpendClass::Incoming {
-                    eligible: td.eligible_height,
-                    wait: horizon.wait(td.block_height, td.eligible_height),
-                },
-                OutputState::Spent | OutputState::Unspendable | OutputState::InFlight => {
-                    return None
+            let class = match counted_output(td, rule, &locks, &served)? {
+                CountedOutput::Ready => SpendClass::Ready,
+                CountedOutput::Rebuilding => SpendClass::Rebuilding,
+                CountedOutput::Incoming { eligible, wait } => {
+                    SpendClass::Incoming { eligible, wait }
                 }
+                CountedOutput::InFlight => return None,
             };
             Some(SpendFact {
                 gindex: td.global_output_index,
@@ -422,13 +461,18 @@ impl LedgerHandle {
         self.ask(UnheldSendOf { txid }).await
     }
 
-    /// The staking slots whose exit keys hold an output a build can spend
-    /// at the tip, by the one classifier ([`TransferDetails::state`]): what
-    /// the drain from the exit keys can move now. An output not yet
-    /// mature, or held by a drain in flight, is not counted, so a look
-    /// while one waits builds nothing.
-    pub(crate) async fn exit_slots_holding(&self) -> Result<BTreeSet<u32>, LedgerStopped> {
-        self.ask(ExitSlotsHolding).await
+    /// What each staking slot's exit keys hold at the tip, by the one
+    /// classifier ([`counted_output`]): every slot the exit-key scan has
+    /// seen paid, a slot whose outputs are all spent included. `readiness`
+    /// is the tree the balance reads, taken before this question. An output
+    /// the rule can spend counts as [`ExitHolding::ready`] only when that
+    /// tree can serve its path; otherwise it is [`ExitHolding::rebuilding`].
+    /// Nothing published means nothing is served.
+    pub(crate) async fn exit_holdings(
+        &self,
+        readiness: Option<Arc<SpendReadiness>>,
+    ) -> Result<BTreeMap<u32, ExitHolding>, LedgerStopped> {
+        self.ask(ExitHoldings { readiness }).await
     }
 
     /// The journal's half of every held send.
@@ -564,7 +608,6 @@ impl Message<RecordDispatch> for LedgerActor {
         };
         let DispatchEntry {
             txid,
-            retained,
             fee,
             recipients,
             inputs,
@@ -577,7 +620,6 @@ impl Message<RecordDispatch> for LedgerActor {
             &*self.store,
             DispatchRecord {
                 txid,
-                retained,
                 fee,
                 recipients,
                 inputs,
@@ -729,47 +771,114 @@ impl Message<UnheldSendOf> for LedgerActor {
     }
 }
 
-/// [`LedgerHandle::exit_slots_holding`].
-pub(crate) struct ExitSlotsHolding;
+/// What one staking slot's exit keys hold at the wallet's tip, by
+/// [`counted_output`]. Amounts are the sum of that class. A slot whose
+/// outputs are all spent has every amount zero and `in_flight` false.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ExitHolding {
+    /// Outputs a build would take ([`SpendClass::Ready`]).
+    pub(crate) ready: AtomicUnits,
+    /// Outputs the rule can spend and the tree cannot serve yet
+    /// ([`SpendClass::Rebuilding`]).
+    pub(crate) rebuilding: AtomicUnits,
+    /// Outputs received and not yet spendable.
+    pub(crate) incoming: AtomicUnits,
+    /// An output a send of this wallet carries, in flight.
+    pub(crate) in_flight: bool,
+}
 
-impl Message<ExitSlotsHolding> for LedgerActor {
-    type Reply = Answer<BTreeSet<u32>>;
+impl ExitHolding {
+    /// Whether a build has a candidate on this slot.
+    pub(crate) fn has_ready(self) -> bool {
+        !self.ready.is_zero()
+    }
+
+    /// Whether the slot's exit keys still hold anything unspent.
+    pub(crate) fn holds_any(self) -> bool {
+        self.has_ready() || !self.rebuilding.is_zero() || !self.incoming.is_zero() || self.in_flight
+    }
+}
+
+/// Add `amount` into `total`. A wallet's outputs fit `u64` (the supply
+/// cap); an overflow is a broken ledger, not a balance to report short.
+fn add_holding(total: &mut AtomicUnits, amount: AtomicUnits) {
+    *total = total
+        .checked_add(amount)
+        .expect("a wallet's exit outputs fit in u64");
+}
+
+/// [`LedgerHandle::exit_holdings`].
+pub(crate) struct ExitHoldings {
+    readiness: Option<Arc<SpendReadiness>>,
+}
+
+impl Message<ExitHoldings> for LedgerActor {
+    type Reply = Answer<BTreeMap<u32, ExitHolding>>;
 
     async fn handle(
         &mut self,
-        _: ExitSlotsHolding,
+        msg: ExitHoldings,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(exit_slots_holding_of(
+        let readiness = msg.readiness;
+        // The same predicate the balance applies: nothing published serves
+        // nothing, so a rule-spendable output waits with the rebuild.
+        let served = move |horizon, td: &TransferDetails| {
+            readiness
+                .as_deref()
+                .is_some_and(|readiness| readiness.serves(horizon, td))
+        };
+        Ok(exit_holdings_of(
             &self.state.ledger,
             self.state.send_end.max_reorg_depth,
+            served,
         ))
     }
 }
 
-/// The slots whose exit keys hold an output that can be spent at the
-/// wallet's tip under the session's reorg depth: not spent, not locked by
-/// a send in flight, past its maturity and that depth. A wallet that has
-/// scanned nothing holds nothing to spend.
-fn exit_slots_holding_of(wallet: &WalletLedger, reorg_depth: BlockCount) -> BTreeSet<u32> {
+/// Each slot the exit-key scan has seen paid, with what its exit keys hold
+/// at the wallet's tip under the session's reorg depth. `served` is the
+/// tree gate. A wallet that has scanned nothing has no tip to judge at,
+/// and answers no slot.
+fn exit_holdings_of(
+    wallet: &WalletLedger,
+    reorg_depth: BlockCount,
+    served: impl Fn(SpendHorizon, &TransferDetails) -> bool,
+) -> BTreeMap<u32, ExitHolding> {
     let Some(tip) = wallet.ledger.height() else {
-        return BTreeSet::new();
+        return BTreeMap::new();
     };
     with_spend_rule!(SpendHorizon::at_tip(tip, reorg_depth), |rule| {
-        exit_slots_holding_under(wallet, rule)
+        exit_holdings_under(wallet, rule, &served)
     })
 }
 
-/// [`exit_slots_holding_of`]'s walk under one resolved rule.
-fn exit_slots_holding_under<R: Rule>(wallet: &WalletLedger, rule: R) -> BTreeSet<u32> {
+/// [`exit_holdings_of`]'s walk under one resolved rule.
+fn exit_holdings_under<R: Rule>(
+    wallet: &WalletLedger,
+    rule: R,
+    served: &impl Fn(SpendHorizon, &TransferDetails) -> bool,
+) -> BTreeMap<u32, ExitHolding> {
     let locks = wallet.spend_locks();
-    wallet
-        .ledger
-        .exit_transfers()
-        .iter()
-        .filter(|held| held.details.state(rule, &locks) == OutputState::Spendable)
-        .map(|held| held.slot)
-        .collect()
+    let mut holdings: BTreeMap<u32, ExitHolding> = BTreeMap::new();
+    for held in wallet.ledger.exit_transfers() {
+        let Some(class) = counted_output(&held.details, rule, &locks, served) else {
+            holdings.entry(held.slot).or_default();
+            continue;
+        };
+        let holding = holdings.entry(held.slot).or_default();
+        match class {
+            CountedOutput::Ready => add_holding(&mut holding.ready, held.details.amount()),
+            CountedOutput::Rebuilding => {
+                add_holding(&mut holding.rebuilding, held.details.amount())
+            }
+            CountedOutput::Incoming { .. } => {
+                add_holding(&mut holding.incoming, held.details.amount())
+            }
+            CountedOutput::InFlight => holding.in_flight = true,
+        }
+    }
+    holdings
 }
 
 /// [`LedgerHandle::held_rows`].

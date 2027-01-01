@@ -218,10 +218,10 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         ShardShow => one_id(id, args, |shard_id| ResolvedCommand::ShardShow { shard_id }),
         ShardFetch => parse_shard_fetch(args),
         ShardAlarm => bare(id, args, ResolvedCommand::ShardAlarm),
-        OperatorAlarm => bare(id, args, ResolvedCommand::OperatorAlarm),
-        OperatorAlarmAcknowledge => match args {
+        WalletAlarm => bare(id, args, ResolvedCommand::WalletAlarm),
+        WalletAlarmAcknowledge => match args {
             [raw] => match raw.parse::<u64>() {
-                Ok(incident) => ResolvedCommand::OperatorAlarmAcknowledge { incident },
+                Ok(incident) => ResolvedCommand::WalletAlarmAcknowledge { incident },
                 Err(_) => diag(format!("{}: {raw:?} is not an incident number", usage(id))),
             },
             _ => diag(usage(id)),
@@ -237,9 +237,9 @@ fn parse_ready(id: CommandId, tail: Tail<'_>, args: &[&str]) -> ResolvedCommand 
         Verify => parse_verify(tail, args),
         // Subjects. `walk` asks for a verb before this match; the arm keeps
         // the match exhaustive if that ever changes.
-        Tx | Request | Uri | Shard | ShardList | Operator | Mine | Prove | Check | Block
-        | BlockHeader | Peer | P2p | Sync | Daemon | Txpool | ChainCoinbase | Ban | Option
-        | Rpc | RpcClient | RpcBundle | RpcKey | Service | ServiceDaemon | ServiceTunnel => {
+        Tx | Request | Uri | Shard | ShardList | Mine | Prove | Check | Block | BlockHeader
+        | Peer | P2p | Sync | Daemon | Txpool | ChainCoinbase | Ban | Option | Rpc | RpcClient
+        | RpcBundle | RpcKey | Service | ServiceDaemon | ServiceTunnel => {
             diag(catalog::need_verb(id))
         }
     }
@@ -1477,29 +1477,29 @@ mod tests {
         }
     }
 
-    /// `operator alarm` runs bare; `acknowledge` takes one incident number
+    /// `wallet alarm` runs bare; `acknowledge` takes one incident number
     /// and refuses anything else.
     #[test]
-    fn operator_alarm_and_its_acknowledgment_parse() {
+    fn wallet_alarm_and_its_acknowledgment_parse() {
         assert!(matches!(
-            parse("operator alarm"),
-            ResolvedCommand::OperatorAlarm
+            parse("wallet alarm"),
+            ResolvedCommand::WalletAlarm
         ));
         assert!(matches!(
-            parse("operator alarm acknowledge 7"),
-            ResolvedCommand::OperatorAlarmAcknowledge { incident: 7 }
+            parse("wallet alarm acknowledge 7"),
+            ResolvedCommand::WalletAlarmAcknowledge { incident: 7 }
         ));
         for refused in [
-            "operator alarm acknowledge",
-            "operator alarm acknowledge seven",
-            "operator alarm acknowledge 7 8",
-            "operator alarm now",
+            "wallet alarm acknowledge",
+            "wallet alarm acknowledge seven",
+            "wallet alarm acknowledge 7 8",
+            "wallet alarm now",
+            "operator alarm",
         ] {
             assert!(
                 !matches!(
                     parse(refused),
-                    ResolvedCommand::OperatorAlarm
-                        | ResolvedCommand::OperatorAlarmAcknowledge { .. }
+                    ResolvedCommand::WalletAlarm | ResolvedCommand::WalletAlarmAcknowledge { .. }
                 ),
                 "{refused}"
             );

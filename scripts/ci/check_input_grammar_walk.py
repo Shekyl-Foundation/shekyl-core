@@ -101,7 +101,7 @@ KEYWORD = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 KEYWORD_SURFACES = {"wallet-rpc"}
 # The names that predate the wallet's rename, and how many are left.
 OLD_NAMES_REL = "scripts/ci/wallet_names_before_rename.tsv"
-OLD_NAMES_COUNT = 214
+OLD_NAMES_COUNT = 184
 
 QUALIFIERS = {"max", "min"}
 # Value keywords a parameters cell names that are values, not names.
@@ -743,7 +743,7 @@ def selftest(doc: str, rule: str, schema: str, surfaces: dict[str, str], old_tex
          doc.replace("| C — the RPC wire's names | §16–§20 |", "| C — the RPC wire's names | §16–§19 |", 1),
          schema, "the Part is §16–§20"),
         ("status: Part C's row drops IG-Q126…IG-Q128",
-         doc.replace("| IG-Q42…IG-Q57, IG-Q126…IG-Q128, IG-Q140 |", "| IG-Q42…IG-Q57, IG-Q140 |", 1), schema, "omits [126, 127, 128]"),
+         doc.replace("| IG-Q42…IG-Q57, IG-Q126…IG-Q128, IG-Q140…IG-Q144 |", "| IG-Q42…IG-Q57, IG-Q140…IG-Q144 |", 1), schema, "omits [126, 127, 128]"),
         ("status: Part C's Open list drops IG-Q128",
          doc.replace("Open: IG-Q127, IG-Q128.", "Open: IG-Q127.", 1), schema, "omits [128]"),
         ("status: IG-Q127's line ruled while the Open list still names it",

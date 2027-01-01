@@ -261,11 +261,15 @@ fill reads a shard only if the store lost its body after the gather.
   it.
 - **No drain while a persona serves.** `submit_drain`
   (`engine/drain_dispatch.rs`) takes a witness that the persona owes no exit
-  (`NoExitOwed`, `engine/drain_orchestrator.rs`), and its three
-  constructors are a confirmed release, an ended plan and a slash to zero
-  as deep as the wallet's `max_reorg_depth`. `drain` and `get_drain_balance`
-  are REJECTED method names (`docs/api/wallet_rpc.yaml`). The exit's drain is
-  automatic (SV-Q5), and `collect_unstaked` asks for the same one.
+  (`NoExitOwed`, `engine/drain_orchestrator.rs`), and its two
+  constructors are an ended plan and a slash to zero as deep as the
+  wallet's `max_reorg_depth`. A released persona owes no drain: its
+  release spends its pair with the bond and pays the slot's exit keys
+  (`STAKING_SERVICE.md` §7). `drain` and `get_drain_balance` are REJECTED
+  method names (`docs/api/wallet_rpc.yaml`). The wallet drains the exit
+  keys by itself at an attended open (`engine/cadence/exit_drain.rs`), and
+  `collect_unstaked` runs the same drain when asked (`INPUT_GRAMMAR.md`
+  IG-Q135).
 - **`staking_info`** carries the posture, the balance, the records in
   flight and the last outcomes (`rust/shekyl-wallet-rpc/src/types.rs`).
   It does not carry the shards a persona bonded.
@@ -569,9 +573,10 @@ registers a hash of the release's two output keys, the release pays
 those keys and no others, and the exit drain is sent by the wallet from
 them. Its design is proposed and not ruled (§7 there), and it is a
 consensus change with its own PR. The first build condition below, a
-claim after the release that spends the release's outputs, leaves the
-code: the service makes every owed claim before the release, and the
-consensus rule that admits a backlog claim is unchanged (STS-Q14). A
+claim after the release that spends the release's outputs, is out of
+the code: the wallet makes every owed claim before the release, as the
+service will, and the consensus rule that admits a backlog claim is
+unchanged (STS-Q14). A
 fully slashed persona is stopped by the service, and its pair goes to
 the exit keys (STS-Q15).
 
@@ -655,12 +660,11 @@ exit drain spends exactly two.
 
 1. **Order.** The wallet sends the remaining claims, then the release,
    then the drain. The release consumes the same two coins every claim
-   spends, so a claim still in the pool conflicts with it. A reward for
-   the last served epochs can still be claimed after the release: that
-   claim, of the same shape, spends the two release outputs. The drain
-   waits for the last claim owed. Tests: no reward is stranded across the
-   release, and a claim pending in the pool never conflicts with a
-   release.
+   spends, so a claim still in the pool conflicts with it. The release
+   waits for the last claim owed, and nothing is claimed after it: its
+   outputs are on the exit keys, which no claim spends (STS-Q14). Tests:
+   no reward is stranded across the release, and a claim pending in the
+   pool never conflicts with a release.
 2. **Coin choice is wallet policy.** Consensus enforces the count; it
    cannot see which coins a membership proof spends. The release and the
    drain take exactly the persona's claim pair, and a test pins it.
@@ -708,10 +712,9 @@ like every exit drain.
 [`REWARD_EMISSION_E3_GATING_ROUND.md`](../completed/REWARD_EMISSION_E3_GATING_ROUND.md)
 §2.2) becomes the case for every claim. Its analysis is re-run below.
 
-**The exit drain spends exactly two inputs:** the persona's pair at that
-point, which is the two release outputs (or the pair of a claim made
-after the release), or, after a full slash, the change and the last
-reward. There is no gap before the drain.
+**The exit drain spends exactly two inputs:** the two release outputs,
+from the slot's exit keys, or, after a full slash, the persona's change
+and last reward.
 
 **The Q11 re-run (2026-12-18, at `96bb663e8a`).** Q11 accepted a claim
 that backs and spends the same coin. SL-D13 makes that every claim's
@@ -753,13 +756,15 @@ shape, and the acceptance stands.
   - the add is checked, and an overflow refuses;
   - the public sum is positive: exactly one output carries a public
     amount;
-  - every reader of the public sum counts the fee with it: `CEN-J24`'s
-    `reward_commits`
-    (`rust/shekyl-chain-rules/src/rules/tx_emission.rs:228–258`), its
-    verify crossing (`tx_emission_against.rs:602–625`), step 5 in
-    `emission_verify.rs` (`rust/shekyl-archival-retention/src/emission_verify.rs:666–672`)
+  - `CEN-J24` sums the public outputs in `reward_commits`
+    (`rust/shekyl-chain-rules/src/rules/tx_emission.rs:249–263`).
+    Both the node's `judge_emission_claim`
+    (`rust/shekyl-chain-rules/src/rules/tx_emission_against.rs:225–228`)
     and the wallet's `self_check_claims`
-    (`rust/shekyl-engine-core/src/engine/emission_claim.rs:905–958`).
+    (`rust/shekyl-engine-core/src/engine/emission_claim.rs:638–644`)
+    pass that sum and the fee to the verifier. Step 5 checks their sum
+    against the total reward
+    (`rust/shekyl-archival-retention/src/emission_verify.rs:426–438`).
 - **Criterion (b), a `(P, E)` dedup bypass: none.** Dedup is bond-record
   state and does not read which coins a claim spends.
 - **Criterion (c), the backing publishing a key image: no.** The backing

@@ -59,10 +59,10 @@ use shekyl_crypto_pq::fn_dsa_hybrid::FnDsaHybridSignature;
 use shekyl_types::{BlockHeight, SHARD_LENGTH};
 use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use super::send_buffer::{SEND_BUFFER_BYTES, SEND_BUFFER_KERNEL_SCALE};
+use super::send_buffer::SEND_BUFFER_BYTES;
 use super::{
     fetch, filler, good_get_shard_0, head_of, render_ok, request_head, resolve, write_response,
-    PServeEndpoint, Resolved, StallBound, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
+    Resolved, ServeTarget, StallBound, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
     WRITE_STALL_TIMEOUT, WRITE_TIMEOUT,
 };
 use crate::countersign::{PassKey, PassSigner, SignRefused, TestReceiptKeySigner};
@@ -364,14 +364,13 @@ async fn a_requester_that_takes_everything_costs_every_chunk_and_one_signature()
     let chunks_in_body = 8;
     let provider = CountingProvider::new(filler(chunks_in_body * WRITE_CHUNK_BYTES, 0x55));
     let signer = CountingSigner::new();
-    let ep = PServeEndpoint::bind(
+    let ep = crate::test_support::bind(
         Arc::clone(&provider) as Arc<dyn ShardProvider>,
         Arc::clone(&signer) as Arc<dyn PassSigner>,
     )
-    .await
-    .expect("bind");
+    .await;
 
-    let r = fetch(ep.addr(), "/shard/0").await;
+    let r = fetch(ep.target(), "/shard/0").await;
     assert!(head_of(&r).starts_with("HTTP/1.1 200 OK"));
     assert_eq!(provider.opens(), 1);
     assert_eq!(provider.reads(), chunks_in_body, "every chunk, once");
@@ -384,16 +383,41 @@ async fn a_requester_that_takes_everything_costs_every_chunk_and_one_signature()
     );
 }
 
-/// `SO_RCVBUF` asked of the requester's socket. Small, so that both buffers
-/// together are a small fraction of a shard.
+/// `SO_RCVBUF` asked of the requester's socket over TCP. Small, so that
+/// both buffers together are a small fraction of a shard.
+#[cfg(windows)]
 const PINNED_RECEIVE_BUFFER_BYTES: u32 = 32 * 1024;
 
-/// The TCP listener asks for [`SEND_BUFFER_BYTES`], and the kernel
-/// multiplies that ask by [`SEND_BUFFER_KERNEL_SCALE`] (Linux doubles it;
-/// `socket(7)`, `SO_SNDBUF`). The persona's send buffer holds at most
-/// this. The requester's side is read back from its own socket instead.
-const SEND_BUFFER_CEILING_BYTES: usize =
-    SEND_BUFFER_KERNEL_SCALE as usize * SEND_BUFFER_BYTES as usize;
+/// Every accepted connection reports [`SEND_BUFFER_BYTES`]
+/// ([`EffectiveSendBuffer::apply`] reads it back), so the persona's send
+/// buffer holds at most this.
+const SEND_BUFFER_CEILING_BYTES: usize = SEND_BUFFER_BYTES as usize;
+
+/// Connect a requester whose receive side is fixed, and the bytes that side
+/// can hold apart from what it has read.
+///
+/// Over the Unix socket there is no receive buffer to set or to count: the
+/// sender's own buffer is the only one between the two ends
+/// (`SERVE_TARGET_SOCKET.md` §5.3), so the bound has two terms. Over TCP
+/// (Windows) the requester pins its receive buffer and reads it back.
+async fn requester(target: &ServeTarget) -> (crate::test_support::TestStream, usize) {
+    #[cfg(unix)]
+    {
+        let s = crate::test_support::connect(target).await.expect("connect");
+        (s, 0)
+    }
+    #[cfg(windows)]
+    {
+        let socket = tokio::net::TcpSocket::new_v4().expect("socket");
+        socket
+            .set_recv_buffer_size(PINNED_RECEIVE_BUFFER_BYTES)
+            .expect("pin the receive buffer");
+        let receive_buffer =
+            usize::try_from(socket.recv_buffer_size().expect("read it back")).expect("fits");
+        let s = socket.connect(target.addr()).await.expect("connect");
+        (s, receive_buffer)
+    }
+}
 
 /// A receive queue may run past its limit by the segment that crossed it,
 /// and on loopback one segment can be as large as one chunk. One chunk of
@@ -407,24 +431,24 @@ const RECEIVE_OVERSHOOT_CHUNKS: usize = 1;
 /// and signer for the caller's assertions.
 async fn serve_a_shard_to_a_requester_that_reads(
     body_bytes_wanted: usize,
-) -> (usize, usize, usize, PServeEndpoint, Arc<CountingSigner>) {
+) -> (
+    usize,
+    usize,
+    usize,
+    crate::test_support::TestEndpoint,
+    Arc<CountingSigner>,
+) {
     let body_bytes = full_body_bytes();
     let total_chunks = body_bytes.div_ceil(WRITE_CHUNK_BYTES);
     let provider = CountingProvider::new(filler(body_bytes, 0x44));
     let signer = CountingSigner::new();
-    let ep = PServeEndpoint::bind(
+    let ep = crate::test_support::bind(
         Arc::clone(&provider) as Arc<dyn ShardProvider>,
         Arc::clone(&signer) as Arc<dyn PassSigner>,
     )
-    .await
-    .expect("bind");
+    .await;
 
-    let socket = tokio::net::TcpSocket::new_v4().expect("socket");
-    socket
-        .set_recv_buffer_size(PINNED_RECEIVE_BUFFER_BYTES)
-        .expect("pin the receive buffer");
-    let receive_buffer = socket.recv_buffer_size().expect("read it back") as usize;
-    let mut s = socket.connect(ep.addr()).await.expect("connect");
+    let (mut s, receive_buffer) = requester(ep.target()).await;
     s.write_all(good_get_shard_0().as_bytes())
         .await
         .expect("write request");
@@ -527,30 +551,38 @@ async fn a_requester_that_reads_half_and_closes_costs_about_half_and_no_signatur
 /// its window only after a share of its own size has been read, which this
 /// end neither sees nor sets.
 ///
-/// Red edit: drop `set_send_buffer_size`, which leaves the send buffer to
-/// the kernel. Linux then accepts most of the shard at once and reports no
-/// room until about a third of that has drained. The edit is red on Linux
-/// only: Windows gives a socket 64 KiB to begin with, and reports room as
-/// soon as any of it drains.
+/// Red edit: make the listener's `install_send_buffer` return `Ok(())`
+/// without applying, which leaves the send buffer to the kernel. Linux then
+/// accepts most of the shard at once and reports no room until a large share
+/// of that has drained (`SERVE_TARGET_SOCKET.md` §5.2). The edit is red on
+/// Linux only: Windows gives a socket 64 KiB to begin with, and reports room
+/// as soon as any of it drains.
 #[tokio::test]
 async fn a_requester_at_the_slowest_pace_is_seen_to_read_inside_the_stall_bound() {
     let pace = SHARD_LENGTH.to_raw() / WRITE_TIMEOUT.as_secs();
     let in_one_bound = pace * WRITE_STALL_TIMEOUT.as_secs();
     let provider = CountingProvider::new(filler(full_body_bytes(), 0x66));
-    let ep = PServeEndpoint::bind(
+    let ep = crate::test_support::bind(
         Arc::clone(&provider) as Arc<dyn ShardProvider>,
         CountingSigner::new() as Arc<dyn PassSigner>,
     )
-    .await
-    .expect("bind");
-    let socket = tokio::net::TcpSocket::new_v4().expect("socket");
-    let given = socket.recv_buffer_size().expect("read it back");
-    // Linux doubles what is asked for, so half asks for the size it gave.
-    // Elsewhere the requester runs with half.
-    socket
-        .set_recv_buffer_size(given / 2)
-        .expect("fix the receive buffer");
-    let mut s = socket.connect(ep.addr()).await.expect("connect");
+    .await;
+    // Over the Unix socket the requester sets nothing: there is nothing on
+    // its end to set (`SERVE_TARGET_SOCKET.md` §5.4). Over TCP (Windows) it
+    // fixes its receive buffer, as this test always has.
+    #[cfg(unix)]
+    let mut s = crate::test_support::connect(ep.target())
+        .await
+        .expect("connect");
+    #[cfg(windows)]
+    let mut s = {
+        let socket = tokio::net::TcpSocket::new_v4().expect("socket");
+        let given = socket.recv_buffer_size().expect("read it back");
+        socket
+            .set_recv_buffer_size(given / 2)
+            .expect("fix the receive buffer");
+        socket.connect(ep.target().addr()).await.expect("connect")
+    };
     s.write_all(good_get_shard_0().as_bytes())
         .await
         .expect("write request");

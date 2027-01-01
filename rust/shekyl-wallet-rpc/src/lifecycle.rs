@@ -20,11 +20,11 @@ use shekyl_crypto_pq::bip39::{entropy_from_mnemonic, mnemonic_from_entropy};
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use shekyl_engine_core::{
     creation_floor, CapabilityInput, Credentials, DaemonClient, DaemonExpectation, Engine,
-    EngineCreateParams, Network, OpenedEngine, ServingStartError, SoloSigner, StakeFacade,
-    StakeRequest, TorFile,
+    EngineCreateParams, Network, OpenedEngine, ServingOptions, ServingStartError, SoloSigner,
+    StakeFacade, StakeRequest,
 };
 use shekyl_engine_file::paths::keys_path_from;
-use shekyl_engine_file::SafetyOverrides;
+use shekyl_engine_file::{FamilyFile, SafetyOverrides};
 use shekyl_wallet_contract::stake_request::{StakeChoiceParams, StakePosture};
 use shekyl_wallet_contract::wire_names;
 use shekyl_wallet_contract::StakingRecordState;
@@ -102,21 +102,23 @@ pub(crate) async fn create_wallet(
 
     // Short critical section: refuse if busy, reserve the opening slot,
     // snapshot config, then release the tenant mutex before slow work.
-    let (base, network, daemon, tor_file) = {
+    let (base, network, daemon, serving) = {
         let mut state = tenants.lock().await;
         if state.tenant.is_busy() {
             return Err(WalletRpcError::WalletAlreadyOpen);
         }
         let base = wallet_base(&state.wallet_dir, &p.name);
         if keys_path_from(&base).exists() {
-            return Err(WalletRpcError::WalletFileExists);
+            return Err(WalletRpcError::WalletFileExists {
+                file: FamilyFile::Keys,
+            });
         }
         state.tenant.begin_opening();
         (
             base,
             state.network,
             state.daemon.clone(),
-            state.tor_file.clone(),
+            state.serving.clone(),
         )
     };
 
@@ -143,7 +145,7 @@ pub(crate) async fn create_wallet(
     // A freshly created wallet is a non-staker (no bond record), so
     // `start_pscan_if_staker` parks `None` here; the call is unconditional so
     // the embedder never branches on staking state (`81-no-protocol-knowledge`).
-    let (shared, tasks) = match wrap_and_start_tasks(engine, &tor_file).await {
+    let (shared, tasks) = match wrap_and_start_tasks(engine, &serving).await {
         Ok(v) => v,
         Err(e) => {
             tenants.lock().await.tenant.clear_opening();
@@ -236,21 +238,23 @@ pub(crate) async fn restore_wallet(
     let mnemonic = Zeroizing::new(p.mnemonic);
     let password = Zeroizing::new(p.password.into_bytes());
 
-    let (base, network, daemon, tor_file) = {
+    let (base, network, daemon, serving) = {
         let mut state = tenants.lock().await;
         if state.tenant.is_busy() {
             return Err(WalletRpcError::WalletAlreadyOpen);
         }
         let base = wallet_base(&state.wallet_dir, &p.name);
         if keys_path_from(&base).exists() {
-            return Err(WalletRpcError::WalletFileExists);
+            return Err(WalletRpcError::WalletFileExists {
+                file: FamilyFile::Keys,
+            });
         }
         state.tenant.begin_opening();
         (
             base,
             state.network,
             state.daemon.clone(),
-            state.tor_file.clone(),
+            state.serving.clone(),
         )
     };
 
@@ -276,7 +280,7 @@ pub(crate) async fn restore_wallet(
 
     let restore_hint = (restore_height > 0).then_some(i64::from(restore_height));
     let handle = wallet_handle(&p.name, &engine, restore_hint);
-    let (shared, tasks) = match wrap_and_start_tasks(engine, &tor_file).await {
+    let (shared, tasks) = match wrap_and_start_tasks(engine, &serving).await {
         Ok(v) => v,
         Err(e) => {
             tenants.lock().await.tenant.clear_opening();
@@ -353,7 +357,7 @@ pub(crate) async fn open_named(
 ) -> Result<WalletHandle, WalletRpcError> {
     validate_wallet_name(&name)?;
 
-    let (base, network, daemon, tor_file) = {
+    let (base, network, daemon, serving) = {
         let mut state = tenants.lock().await;
         if state.tenant.is_busy() {
             return Err(WalletRpcError::WalletAlreadyOpen);
@@ -367,7 +371,7 @@ pub(crate) async fn open_named(
             base,
             state.network,
             state.daemon.clone(),
-            state.tor_file.clone(),
+            state.serving.clone(),
         )
     };
 
@@ -385,7 +389,7 @@ pub(crate) async fn open_named(
     // Auto-start the P-scan task for a staker (WI-1); a non-staker parks `None`.
     // A corrupt sealed P-scan state fails the open closed (see
     // `wrap_and_start_pscan`).
-    let (shared, tasks) = match wrap_and_start_tasks(engine, &tor_file).await {
+    let (shared, tasks) = match wrap_and_start_tasks(engine, &serving).await {
         Ok(v) => v,
         Err(e) => {
             tenants.lock().await.tenant.clear_opening();
@@ -444,9 +448,9 @@ async fn take_and_close_tenant(
     tenants: &tokio::sync::Mutex<TenantState>,
     expected_name: Option<&str>,
 ) -> Result<String, WalletRpcError> {
-    let (name, shared, tasks, tor_file) = {
+    let (name, shared, tasks, serving) = {
         let mut state = tenants.lock().await;
-        let tor_file = state.tor_file.clone();
+        let serving = state.serving.clone();
         if let Some(expected) = expected_name {
             // Same mutex hold as `take_open`: check-then-take is atomic.
             if state.tenant.open_name() != Some(expected) {
@@ -457,7 +461,7 @@ async fn take_and_close_tenant(
             .tenant
             .take_open()
             .ok_or(WalletRpcError::WalletClosed)?;
-        (name, shared, tasks, tor_file)
+        (name, shared, tasks, serving)
     };
     tasks.shutdown().await;
     // Nothing funds a stake while the wallet saves and closes; a close that
@@ -466,7 +470,7 @@ async fn take_and_close_tenant(
     let lock = match Arc::try_unwrap(shared) {
         Ok(lock) => lock,
         Err(shared) => {
-            let tasks = restart_tasks(&shared, &tor_file).await;
+            let tasks = restart_tasks(&shared, &serving).await;
             tenants
                 .lock()
                 .await
@@ -483,7 +487,7 @@ async fn take_and_close_tenant(
         // spawn a second driver. The open-wallet ⇒ driver-running property
         // still holds — `restart_tasks` is unconditional on this path.
         let shared: SharedEngine = Arc::new(RwLock::new(engine));
-        let tasks = restart_tasks(&shared, &tor_file).await;
+        let tasks = restart_tasks(&shared, &serving).await;
         tenants.lock().await.tenant.set_open(name, shared, tasks);
         return Err(WalletRpcError::from(e));
     }
@@ -687,9 +691,9 @@ async fn release_aborted(shared: SharedEngine) {
 /// legitimately win the start race, and one live host is the goal either way.
 async fn wrap_and_start_tasks(
     engine: Engine<SoloSigner>,
-    tor_file: &TorFile,
+    serving: &ServingOptions,
 ) -> Result<(SharedEngine, OpenTasks), WalletRpcError> {
-    let (shared, cadence) = engine.into_shared(tor_file);
+    let (shared, cadence) = engine.into_shared(serving);
     let pscan = match StakeFacade::start_pscan_if_staker(shared.clone()).await {
         Ok(handle) => handle,
         Err(e) => {
@@ -720,7 +724,7 @@ async fn wrap_and_start_tasks(
     // open. The task itself does not publish immediately; it waits the gate-6
     // §10.9 launch standoff first, precisely so the onion does not reanimate
     // in lockstep with this open.
-    match StakeFacade::start_serving_if_staker(shared.clone(), tor_file).await {
+    match StakeFacade::start_serving_if_staker(shared.clone(), serving).await {
         Ok(Some(handle)) => cadence.adopt_serving(handle),
         // `Ok(None)`: not a serving persona. `AlreadyRunning`: the driver's
         // first tick fired before this call and won the start race; the
@@ -977,13 +981,13 @@ async fn reopen_with_stake_intent(
     password: Zeroizing<Vec<u8>>,
     slot: u32,
 ) -> Result<SharedEngine, WalletRpcError> {
-    let (base, network, endpoint, tor_file, shared) = {
+    let (base, network, endpoint, serving, shared) = {
         let state = tenants.lock().await;
         (
             wallet_base(&state.wallet_dir, expected_name),
             state.network,
             state.daemon.clone(),
-            state.tor_file.clone(),
+            state.serving.clone(),
             state.tenant.engine().ok_or(WalletRpcError::WalletClosed)?,
         )
     };
@@ -1066,7 +1070,7 @@ async fn reopen_with_stake_intent(
                 let daemon = make_daemon(&tokio::runtime::Handle::current(), &endpoint, network)?;
                 let (engine, _hint) =
                     open_wallet_engine(&base, network, daemon, password.as_slice())?;
-                wrap_and_start_tasks(engine, &tor_file).await
+                wrap_and_start_tasks(engine, &serving).await
             }
             .await;
             let mut state = tenants.lock().await;
@@ -1105,7 +1109,7 @@ async fn reopen_with_stake_intent(
     // wallet stays open with the actor resident and NO parked scan — the
     // exact state the `stake` entry's `has_pscan` check routes back through
     // this reopen, so a retry re-attempts the scan instead of spinning dark.
-    let (shared, cadence) = engine.into_shared(&tor_file);
+    let (shared, cadence) = engine.into_shared(&serving);
     match Engine::start_pscan(shared.clone()).await {
         Ok(handle) => {
             // The scan is the fail-closed one on this path (above); serving is
@@ -1113,7 +1117,7 @@ async fn reopen_with_stake_intent(
             // stake the operator is in the middle of. The driver's
             // serving-liveness leg re-attempts it on the next chain advance
             // (`ENGINE_CADENCE_DRIVER.md` §3 leg 2).
-            match StakeFacade::start_serving_if_staker(shared.clone(), &tor_file).await {
+            match StakeFacade::start_serving_if_staker(shared.clone(), &serving).await {
                 Ok(Some(h)) => cadence.adopt_serving(h),
                 // `None`: not a serving persona. `AlreadyRunning`: the
                 // driver's leg won the start race and parked the handle.
@@ -1173,8 +1177,8 @@ async fn reopen_with_stake_intent(
 /// already-shared form of the wrap (`ENGINE_CADENCE_DRIVER.md` §1) — and
 /// that one is infallible: the driver polls its way to health rather than
 /// failing to start.
-async fn restart_tasks(shared: &SharedEngine, tor_file: &TorFile) -> OpenTasks {
-    let cadence = Engine::start_cadence(shared, tor_file).await;
+async fn restart_tasks(shared: &SharedEngine, serving: &ServingOptions) -> OpenTasks {
+    let cadence = Engine::start_cadence(shared, serving).await;
     let pscan = match StakeFacade::start_pscan_if_staker(shared.clone()).await {
         Ok(handle) => handle,
         Err(e) => {
@@ -1194,7 +1198,7 @@ async fn restart_tasks(shared: &SharedEngine, tor_file: &TorFile) -> OpenTasks {
     // re-attempts on the next chain advance. A fresh standoff is drawn either
     // way, so the re-armed host does not republish in lockstep with the
     // failed close.
-    match StakeFacade::start_serving_if_staker(shared.clone(), tor_file).await {
+    match StakeFacade::start_serving_if_staker(shared.clone(), serving).await {
         Ok(Some(handle)) => cadence.adopt_serving(handle),
         // `None`: not a serving persona. `AlreadyRunning`: the freshly
         // re-armed driver's first tick won the start race and parked the
@@ -1293,7 +1297,10 @@ mod tests {
             // tip fetch fails-and-retries inside the spawned loop), so the
             // lifecycle wiring is exercised without a live node.
             shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Testnet).daemon(),
-            crate::server::TorFile::discover(),
+            crate::server::ServingOptions::new(
+                crate::server::TorFile::discover(),
+                crate::server::ServeSocketPlace::Session,
+            ),
         ))
     }
 
@@ -1654,8 +1661,14 @@ mod tests {
                 };
                 assert_eq!(held(), [true, true], "an open engine holds both files");
 
-                let refused =
-                    wrap_and_start_tasks(engine, &crate::server::TorFile::discover()).await;
+                let refused = wrap_and_start_tasks(
+                    engine,
+                    &crate::server::ServingOptions::new(
+                        crate::server::TorFile::discover(),
+                        crate::server::ServeSocketPlace::Session,
+                    ),
+                )
+                .await;
                 let held_after = held();
                 assert_eq!(
                     refused.err().map(|error| error.code()),
@@ -1914,7 +1927,10 @@ mod tests {
             dir.to_path_buf(),
             Network::Stagenet,
             shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
-            crate::server::TorFile::discover(),
+            crate::server::ServingOptions::new(
+                crate::server::TorFile::discover(),
+                crate::server::ServeSocketPlace::Session,
+            ),
         ))
     }
 
@@ -2027,7 +2043,12 @@ mod tests {
         )
         .await
         .expect_err("file exists");
-        assert!(matches!(collision, WalletRpcError::WalletFileExists));
+        assert!(matches!(
+            collision,
+            WalletRpcError::WalletFileExists {
+                file: shekyl_engine_file::FamilyFile::Keys
+            }
+        ));
 
         // Every network takes the same 24 words: a testnet tenant refuses
         // garbage as typed InvalidParams, and does not echo it (the positive

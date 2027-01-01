@@ -2560,7 +2560,7 @@ mod tests {
                 );
                 // Fresh ledger: no transfers, no tx_meta, no bookkeeping.
                 assert!(ledger.ledger.transfers.is_empty());
-                assert!(ledger.tx_meta.tx_keys.is_empty());
+                assert!(ledger.tx_meta.scanned_pool_txs.is_empty());
                 assert!(ledger.bookkeeping.primary_label.is_none());
             }
             OpenOutcome::StateLoaded(_) => panic!("expected StateLost for missing .wallet"),

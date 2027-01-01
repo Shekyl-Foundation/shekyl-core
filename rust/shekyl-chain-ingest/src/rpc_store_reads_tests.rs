@@ -157,15 +157,9 @@ async fn the_alt_reads_are_the_alt_table_walked_into_chains() {
     z.close().await;
 }
 
-/// The claim source over a levered chain mined through several settled
-/// epochs, for a persona with no bond. Every epoch of the claim window is
-/// listed, ascending; its budget and `Σwork` are the store's rows; it
-/// carries a gather (`has_budget_row`) exactly when both rows exist, with
-/// no bonds or credits on a chain that has none; the chain count and the
-/// settled epoch are the tip's. A `p_id` that is not 32 bytes of hex is
-/// refused with the C++ wording.
+/// Empty member windows preserve the snapshot tip and settled epoch.
 #[tokio::test]
-async fn the_claim_source_lists_the_window_and_gathers_what_the_gate_admits() {
+async fn a_stranger_has_no_member_views() {
     use crate::scenario::FreeHash;
     use crate::scenario_shard::{levered_rules, levered_schedule};
     let rules = levered_rules();
@@ -179,7 +173,6 @@ async fn the_claim_source_lists_the_window_and_gathers_what_the_gate_admits() {
             shekyl_chain_store::apply_policy::ApplyPolicy::Full,
         ));
         let facts = facts_over(Arc::clone(&store), path, rules);
-        let snap = store.begin_read().expect("read");
         let ask = |persona: [u8; 32]| {
             archival_claim_show(
                 &facts,
@@ -194,58 +187,12 @@ async fn the_claim_source_lists_the_window_and_gathers_what_the_gate_admits() {
         let settled = levered_schedule().epoch_at(h(connecting)).to_raw();
         assert_eq!(source.settled_epoch.0, settled);
         assert_eq!(source.joined_epoch.0, None, "no bond record");
-        let window: Vec<u64> = (shekyl_archival_retention::claim_window_floor(
-            settled,
-            shekyl_archival_retention::archival_params(),
-        )..settled)
-            .collect();
-        assert_eq!(
-            source.epoch.iter().map(|e| e.id.0).collect::<Vec<_>>(),
-            window
-        );
-        let mut admitted = 0;
-        // The same claimable floor the citing gate reads through: a window
-        // epoch the boundary has retired is SI-32, not a missing row.
-        let claimable =
-            EpochFloor::<Claimable>::under(BlockHeight::from_raw(connecting), levered_schedule());
-        for epoch in &source.epoch {
-            let e = shekyl_types::SettlementEpoch::from_raw(epoch.id.0);
-            let budget = snap
-                .budget(e, claimable)
-                .expect("read")
-                .map(shekyl_units::AtomicUnits::to_raw);
-            let sigma = snap
-                .sigma_work(e, claimable)
-                .expect("read")
-                .map(shekyl_types::archival::SigmaWorkMilli::to_raw);
-            let gathered = budget.is_some() && sigma.is_some();
-            assert_eq!(
-                epoch.budget.0.map(|b| b.to_atomic_units().to_raw()),
-                budget.filter(|_| gathered),
-                "epoch {} carries its budget exactly when both rows exist",
-                epoch.id.0
-            );
-            assert_eq!(epoch.work.0, sigma.unwrap_or(0));
-            assert_eq!(
-                epoch.closing_height.0,
-                levered_schedule()
-                    .close_height(epoch.id.0)
-                    .expect("a window epoch closes")
-            );
-            assert!(epoch.bond.is_empty() && epoch.credit.is_empty());
-            assert_eq!(epoch.claimant.0, None);
-            admitted += u64::from(epoch.budget.0.is_some());
-        }
-        assert!(
-            admitted > 0 && admitted < u64::try_from(window.len()).expect("fits"),
-            "the window holds both an admitted epoch and one awaiting its pass"
-        );
+        assert!(source.epoch.is_empty());
         // A persona that is not 32 bytes of hex is not a request: the
         // envelope refuses it as `rpc.params` before the handler runs.
         assert!(
             serde_json::from_value::<PersonaQuery>(serde_json::json!({ "persona": "zz" })).is_err()
         );
-        drop(snap);
         drop(facts);
         drop(store);
     })
@@ -253,15 +200,9 @@ async fn the_claim_source_lists_the_window_and_gathers_what_the_gate_admits() {
     s.close().await;
 }
 
-/// The claim window is cause-blind: a persona that holds a bond is listed
-/// the same window as one that holds none. On a levered chain with one
-/// bonded persona, the claim source for that persona and for a stranger
-/// list the same epochs with the same budget, `Σwork`, gather flag and
-/// bonds; only the bond record and the claimant's index differ. The twin
-/// of the no-bond test above; supersedes the C++ `archival_claim_source_rpc`
-/// case `window_is_unconditional_and_cause_blind`.
+/// A live bond alone gives no claim on epochs it did not serve.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_claim_window_is_the_same_for_a_persona_with_a_bond() {
+async fn a_bond_without_served_shards_has_no_member_views() {
     use crate::archival_driver::{first_spending_height, ENDPOINT, FEE};
     use crate::scenario::FreeHash;
     use crate::scenario_archival::{complete_tree, Persona};
@@ -312,22 +253,10 @@ async fn the_claim_window_is_the_same_for_a_persona_with_a_bond() {
             "the joined persona holds a bond"
         );
         assert!(without.joined_epoch.0.is_none(), "the stranger holds none");
-        assert!(!with_bond.epoch.is_empty(), "the window lists epochs");
-        let window = |source: &shekyl_rpc_types::wire::archival::ClaimSource| {
-            source
-                .epoch
-                .iter()
-                .map(|e| (e.id, e.budget, e.work, e.closing_height, e.bond.clone()))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            window(&with_bond),
-            window(&without),
-            "the window does not branch on the bond"
-        );
+        assert!(with_bond.epoch.is_empty());
+        assert!(without.epoch.is_empty());
         assert_eq!(with_bond.height, without.height);
         assert_eq!(with_bond.settled_epoch, without.settled_epoch);
-        assert!(without.epoch.iter().all(|e| e.claimant.0.is_none()));
         drop(facts);
         drop(store);
     })

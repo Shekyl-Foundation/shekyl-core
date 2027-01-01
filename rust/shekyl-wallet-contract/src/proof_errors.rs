@@ -25,6 +25,9 @@ impl From<ProofsError> for WalletRpcError {
                 WalletRpcError::ProofMalformed
             }
             ProofsError::TxSecretUnavailable => WalletRpcError::ProofTxSecretUnavailable,
+            ProofsError::TxKeysUnavailable(cause) => WalletRpcError::ProofTxKeysUnavailable {
+                cause: cause.into(),
+            },
             ProofsError::TxSecretMismatch => {
                 tracing::warn!("retained tx secret is not the transaction's");
                 WalletRpcError::InternalError("retained tx secret is not the transaction's".into())

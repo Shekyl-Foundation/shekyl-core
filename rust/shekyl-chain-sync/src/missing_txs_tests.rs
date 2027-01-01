@@ -28,7 +28,7 @@ use shekyl_chain_rules::{form_header, AtHeight, HeaderRecord, HeaderView, RuleSe
 use shekyl_difficulty::CumulativeDifficulty;
 use shekyl_draw_rng::RelayRng;
 use shekyl_types::{BlockHash, BlockHeight, ChainCount, Timestamp};
-use shekyl_wire::{BlockBody, PowBlob, TxBody};
+use shekyl_wire::{BlockBody, PowBlob, SkeletonTx, Transaction, TxBody};
 
 use crate::model::{Event, HashClass, Outcome, Proved, Sync};
 use crate::proof::{fixed, serialized};
@@ -304,6 +304,88 @@ impl World {
         assert!(asked_any(&out).is_empty(), "{out:?}");
         let (tag, _) = self.offer();
         self.entry(tag, Outcome::MissingBodies { indices: missing })
+    }
+
+    /// The block's only announcer has been silent for [`ASK_ANOTHER_AFTER`],
+    /// and session 2's claim names the block. The id of the 2013 to
+    /// session 2.
+    fn fetched_from_the_holder(&mut self) -> u64 {
+        let hash = self.hash;
+        let out = self.found_short(vec![1]);
+        assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+        self.open(2);
+        let tip = self.records.last().expect("eight records").clone();
+        self.claim_as(
+            2,
+            9,
+            tip.cumulative_difficulty.to_raw().saturating_add(64),
+            hash,
+        );
+        self.drive(Event::Room { seats: 4 });
+        self.advance(
+            ASK_ANOTHER_AFTER
+                .checked_sub(Duration::from_secs(1))
+                .expect("over a second"),
+        );
+        let mut out = self.advance(Duration::from_secs(1));
+        out.extend(self.drive(Event::Room { seats: 4 }));
+        out.iter()
+            .find_map(|command| match command {
+                Command::RequestBodies {
+                    session: 2,
+                    id,
+                    request,
+                    ..
+                } if request.hashes.as_slice() == [*hash.as_bytes()] => Some(*id),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("one 2013 to the session that holds the block: {out:?}"))
+    }
+
+    /// `session`'s answer to body request `id`, carrying `body`.
+    fn answer_bodies(&mut self, session: u8, request: u64, body: BlockBody) -> Vec<Command<u8>> {
+        use shekyl_levin::PortableMap as _;
+        let bytes = shekyl_levin::ResponseBodies {
+            bodies: vec![body],
+            deferred: Vec::new(),
+            missed_ids: Vec::new(),
+        }
+        .store()
+        .expect("the response encodes");
+        self.drive(Event::Bodies {
+            session,
+            request,
+            bytes,
+        })
+    }
+
+    /// The block with each listed transaction carried as a skeleton. It
+    /// binds to the header and [`OfferedBody::from_full`] refuses it.
+    fn skeleton_body(&self) -> BlockBody {
+        let txs = self
+            .txs
+            .iter()
+            .map(|tx| {
+                let TxBody::Full(bytes) = tx else {
+                    panic!("the fixture is whole");
+                };
+                let parsed = Transaction::from_bytes(bytes).expect("the transaction parses");
+                let segments = parsed.write_segments().expect("the transaction splits");
+                let archival_len = segments.archival_len();
+                TxBody::Skeleton(SkeletonTx {
+                    unprunable: segments.pruned,
+                    prunable_hash: parsed.prunable_hash(),
+                    pqc_auth_hash: parsed.pqc_auth_hash(),
+                    archival_len,
+                })
+            })
+            .collect();
+        BlockBody {
+            block: self.block.clone(),
+            txs,
+            bundle_references: Vec::new(),
+            bundle_bodies: Vec::new(),
+        }
     }
 
     fn whole(&self, index: usize) -> Vec<u8> {
@@ -743,12 +825,150 @@ fn a_silent_first_announcer_has_the_next_asked_after_ten_seconds() {
     assert!(closes(&out).is_empty(), "{out:?}");
 }
 
+/// The block's only announcer goes silent on its 2009, and another
+/// session's claim names the block as its tip, so that session holds it
+/// (CS-F8). At [`ASK_ANOTHER_AFTER`] the block is fetched from that
+/// session in a 2013, not at the 2009's deadline about 1,024 s on (#2140's
+/// follow-up, Rick 2026-12-29: a silent announcer must not keep a block
+/// from peers that would deliver it). That session is not asked a 2009,
+/// which closes the asker when its peer does not hold the block
+/// (`MissingTxsRefused::UnknownBlock`); nobody is closed; and its answer
+/// is the copy offered.
+///
+/// Red edits, each run red:
+/// - send no span for a widened fill (`holders` in `plan_bodies`): nothing
+///   is fetched until the 2009's deadline;
+/// - arm no wake for a fill with no announcer left to ask: the wake that
+///   widens the reach is not armed when the 2009 goes out;
+/// - in `RequestKind::Holder`, skip nobody: the 2013 goes to the silent
+///   announcer.
+#[test]
+fn a_silent_lone_announcer_leaves_the_block_to_a_session_that_holds_it() {
+    let mut world = World::new();
+    let hash = world.hash;
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    assert_eq!(
+        armed_fill(&out),
+        Some(world.now + ASK_ANOTHER_AFTER),
+        "the wake that widens the reach: {out:?}"
+    );
+    world.open(2);
+    let tip = world.records.last().expect("eight records").clone();
+    let mut out = world.claim_as(
+        2,
+        9,
+        tip.cumulative_difficulty.to_raw().saturating_add(64),
+        hash,
+    );
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert!(!fetched(&out, hash), "the 2009 is young: {out:?}");
+    let mut out = world.advance(
+        ASK_ANOTHER_AFTER
+            .checked_sub(Duration::from_secs(1))
+            .expect("over a second"),
+    );
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert!(!fetched(&out, hash), "not yet: {out:?}");
+    let mut out = world.advance(Duration::from_secs(1));
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    let request = out
+        .iter()
+        .find_map(|command| match command {
+            Command::RequestBodies {
+                session: 2,
+                id,
+                request,
+                ..
+            } if request.hashes.as_slice() == [*hash.as_bytes()] => Some(*id),
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!("one 2013, for this block, to the session that holds it: {out:?}")
+        });
+    assert!(
+        asked_any(&out).is_empty(),
+        "no 2009 to a session that did not announce: {out:?}"
+    );
+    assert!(closes(&out).is_empty(), "{out:?}");
+    let bytes = {
+        use shekyl_levin::PortableMap as _;
+        shekyl_levin::ResponseBodies {
+            bodies: vec![world.body(world.txs.len())],
+            deferred: Vec::new(),
+            missed_ids: Vec::new(),
+        }
+        .store()
+        .expect("the response encodes")
+    };
+    let out = world.drive(Event::Bodies {
+        session: 2,
+        request,
+        bytes,
+    });
+    assert!(closes(&out).is_empty(), "{out:?}");
+    let offered_now = world.offered_under(&out);
+    let offered_later = if offered_now.is_some() {
+        None
+    } else {
+        let room = world.drive(Event::Room { seats: 4 });
+        world.offered_under(&room)
+    };
+    assert_eq!(
+        offered_now.or(offered_later).map(|(_, session)| session),
+        Some(2),
+        "the 2013's copy is offered: {out:?}"
+    );
+}
+
+/// A holder answers the widened fill's 2013 with a skeleton. The skeleton
+/// binds to the header and is not an offer, so the fill stays, and the
+/// announcer's 2009 still fills the block.
+///
+/// Red edit: in `on_bodies`, end the fill before [`OfferedBody::from_full`]
+/// accepts the copy. The 2009's reply offers nothing.
+#[test]
+fn a_skeleton_from_a_holder_leaves_the_fill_to_its_announcer() {
+    let mut world = World::new();
+    let hash = world.hash;
+    let request = world.fetched_from_the_holder();
+    let out = world.answer_bodies(2, request, world.skeleton_body());
+    assert!(closes(&out).is_empty(), "{out:?}");
+    assert!(
+        offered(&out).is_empty(),
+        "a skeleton is not an offer: {out:?}"
+    );
+    assert!(
+        matches!(
+            world.sync.fills.get(&hash).map(|fill| &fill.stage),
+            Some(crate::runs::fill::Stage::Asked { .. })
+        ),
+        "the fill stays asked: {out:?}"
+    );
+    let out = world.drive(Event::MissingTxs {
+        session: 1,
+        block: hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    assert_eq!(
+        world.offered_under(&out).map(|(_, session)| session),
+        Some(1),
+        "the 2009 still fills the block: {out:?}"
+    );
+    assert!(closes(&out).is_empty(), "{out:?}");
+}
+
 /// Inbound sessions announce first and go silent: two are asked, ten
 /// seconds apart, and the third place stays empty for an outbound
 /// session. One that announces later is asked at once.
 ///
-/// Red edit: set `ASKED_INBOUND_MOST` to `ASKED_MOST`. The third inbound
-/// announcer is asked at twenty seconds.
+/// Full places do not widen the fill to the block's holders while an
+/// announcer is still to be asked: that is for when every announcer has
+/// been asked (#2140's follow-up).
+///
+/// Red edits: set `ASKED_INBOUND_MOST` to `ASKED_MOST`: the third inbound
+/// announcer is asked at twenty seconds. In `ask_for`, widen whenever
+/// nobody can be asked now: the fill's reach widens with session 3 unasked.
 #[test]
 fn two_silent_inbound_announcers_do_not_take_the_outbound_place() {
     let mut world = World::with_first(crate::Direction::Inbound);
@@ -761,6 +981,14 @@ fn two_silent_inbound_announcers_do_not_take_the_outbound_place() {
     }
     let sessions: Vec<u8> = sent.iter().map(|(session, _, _)| *session).collect();
     assert_eq!(sessions, vec![1, 2], "two inbound places only");
+    assert!(
+        world
+            .sync
+            .fills
+            .get(&world.hash)
+            .is_some_and(crate::runs::fill::Fill::reserves),
+        "session 3 is an announcer not yet asked: the block stays the announcers'"
+    );
     let body = world.body(0);
     let out = world.announce_as(4, body);
     let next = asked_any(&out);

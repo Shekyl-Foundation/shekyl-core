@@ -3,7 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! `operator alarm` and `operator alarm acknowledge <incident>` (OA-1): what
+//! `wallet alarm` and `wallet alarm acknowledge <incident>` (OA-1): what
 //! the wallet watches for its operator, said in plain words.
 //!
 //! Each fault is said as what is wrong and what to do about it (rule 82). A
@@ -18,32 +18,29 @@ use shekyl_rpc_types::operator::Command;
 use crate::reply::Replies;
 use shekyl_rpc_types::Nullable;
 use shekyl_wallet_rpc::types::{
-    AlarmConditionView, AlarmView, ArmingView, DisarmedReasonView, OperatorAlarmAcknowledgeResult,
-    OperatorAlarmResult, ServeHoldCauseView, TransportCauseView,
+    AlarmConditionView, AlarmView, ArmingView, DisarmedReasonView, ServeHoldCauseView,
+    ServeSocketCauseView, TransportCauseView, WalletAlarmAcknowledgeResult, WalletAlarmResult,
 };
 
 use super::{format_amount, require_open};
 use crate::outcome::CommandResult;
 use crate::rpc_client::RpcSession;
 
-/// `operator alarm`: the wallet's board.
-pub fn cmd_operator_alarm(rpc: &RpcSession) -> CommandResult {
+/// `wallet alarm`: the wallet's board.
+pub fn cmd_wallet_alarm(rpc: &RpcSession) -> CommandResult {
     require_open(rpc)?;
-    rpc.call("operator_alarm", json!({}))
+    rpc.call("wallet_alarm", json!({}))
         .map_err(|e| rpc.report("Failed to read the wallet's alarms", &e))
 }
 
-/// `operator alarm acknowledge <incident>`.
-pub fn cmd_operator_alarm_acknowledge(rpc: &RpcSession, incident: u64) -> CommandResult {
+/// `wallet alarm acknowledge <incident>`.
+pub fn cmd_wallet_alarm_acknowledge(rpc: &RpcSession, incident: u64) -> CommandResult {
     require_open(rpc)?;
-    rpc.call(
-        "operator_alarm_acknowledge",
-        json!({ "incident": incident }),
-    )
-    .map_err(|e| rpc.report("Failed to acknowledge the alarm", &e))
+    rpc.call("wallet_alarm_acknowledge", json!({ "incident": incident }))
+        .map_err(|e| rpc.report("Failed to acknowledge the alarm", &e))
 }
 
-pub(crate) fn show_operator_alarm(val: &Value, replies: &Replies) {
+pub(crate) fn show_wallet_alarm(val: &Value, replies: &Replies) {
     for line in board_lines(val, replies) {
         crate::out_line!("{line}");
     }
@@ -55,13 +52,13 @@ pub(crate) fn show_acknowledged(val: &Value) {
 
 fn board_lines(val: &Value, replies: &Replies) -> Vec<String> {
     match serde_json::from_value(val.clone()) {
-        Ok(board) => operator_alarm_lines(&board, replies),
-        Err(_) => vec!["(the wallet's answer was not an operator alarm board)".to_owned()],
+        Ok(board) => wallet_alarm_lines(&board, replies),
+        Err(_) => vec!["(the wallet's answer was not an alarm board)".to_owned()],
     }
 }
 
 fn acknowledged_line(val: &Value) -> &'static str {
-    match serde_json::from_value::<OperatorAlarmAcknowledgeResult>(val.clone()) {
+    match serde_json::from_value::<WalletAlarmAcknowledgeResult>(val.clone()) {
         Ok(result) if result.acknowledged => "Acknowledged.",
         Ok(_) => {
             "Nothing waiting for acknowledgment carries that incident number. A fault that is \
@@ -71,13 +68,13 @@ fn acknowledged_line(val: &Value) -> &'static str {
     }
 }
 
-/// `operator alarm`'s lines: what needs the operator, what is waiting for
+/// `wallet alarm`'s lines: what needs the operator, what is waiting for
 /// acknowledgment, what was checked and found clean, and what is not
 /// checked.
 ///
 /// The board is the wallet RPC's view. A new condition, reason, alarm or
 /// cause does not compile here until it has a sentence.
-fn operator_alarm_lines(board: &OperatorAlarmResult, replies: &Replies) -> Vec<String> {
+fn wallet_alarm_lines(board: &WalletAlarmResult, replies: &Replies) -> Vec<String> {
     let mut faults = Vec::new();
     let mut clean = Vec::new();
     let mut unchecked = Vec::new();
@@ -85,7 +82,7 @@ fn operator_alarm_lines(board: &OperatorAlarmResult, replies: &Replies) -> Vec<S
     // is turning the checks away.
     let serving_full = board.conditions.iter().any(|row| {
         matches!(
-            row.fault.0.as_ref().map(|fault| &fault.alarm),
+            row.fault.0.as_ref().map(|fault| &fault.problem),
             Some(AlarmView::ServeCapacityFull { .. })
         )
     });
@@ -95,7 +92,7 @@ fn operator_alarm_lines(board: &OperatorAlarmResult, replies: &Replies) -> Vec<S
         if let Some(fault) = fault {
             faults.push(format!(
                 "  {name}: {} [incident {}]",
-                alarm_sentence(&fault.alarm, serving_full),
+                alarm_sentence(&fault.problem, serving_full),
                 fault.incident
             ));
         }
@@ -130,8 +127,8 @@ fn operator_alarm_lines(board: &OperatorAlarmResult, replies: &Replies) -> Vec<S
             lines.push(format!(
                 "  {}: {} Run `{}`.",
                 condition_name(fault.condition),
-                alarm_sentence(&fault.alarm, serving_full),
-                replies.command(Command::OperatorAlarmAcknowledge {
+                alarm_sentence(&fault.problem, serving_full),
+                replies.command(Command::WalletAlarmAcknowledge {
                     incident: fault.incident
                 }),
             ));
@@ -163,6 +160,7 @@ fn condition_name(condition: AlarmConditionView) -> &'static str {
         AlarmConditionView::ServePersona => "Which stake is serving",
         AlarmConditionView::ServeStart => "Starting to serve your stake",
         AlarmConditionView::ServeAwake => "This computer staying awake",
+        AlarmConditionView::ServeSocket => "Where this computer serves your stake",
     }
 }
 
@@ -313,6 +311,56 @@ fn alarm_sentence(alarm: &AlarmView, serving_full: bool) -> String {
         AlarmView::ServeSlept { .. } => "This machine slept while serving. Reads during the \
             sleep and just after it are missed, and missed reads can cost an epoch's reward."
             .to_owned(),
+        AlarmView::ServeSocketRefused { cause } => format!(
+            "the staking service did not start: {}. Your staking address stays down until it \
+             does, and checks of your stake are missed meanwhile.",
+            serve_socket_cause(cause)
+        ),
+    }
+}
+
+/// Why this computer could not make the place its stake is served from.
+/// No path: the wire carries none (its name is derived from the onion),
+/// so the words name the folder by what chose it.
+fn serve_socket_cause(cause: ServeSocketCauseView) -> &'static str {
+    match cause {
+        ServeSocketCauseView::SessionMissing(()) => {
+            "this account has no session folder to make its connection in; run the wallet \
+             in a login session, or start it with rpc-socket-file in a folder only your \
+             account can open"
+        }
+        ServeSocketCauseView::PathLong(()) => {
+            "the folder it makes its connection in has a name too long for this system; \
+             start the wallet with rpc-socket-file in a folder with a shorter name"
+        }
+        ServeSocketCauseView::PathByte(()) => {
+            "the name of the folder it makes its connection in has a character Tor cannot \
+             take, where only A-Z, a-z, 0-9, '/', '.', '_' and '-' can go; start the wallet \
+             with rpc-socket-file in a folder named with those alone"
+        }
+        ServeSocketCauseView::Exposed(()) => {
+            "another account on this computer can open the folder it makes its connection \
+             in (your session folder, or rpc-socket-file's); make that folder private to \
+             your account, then reopen the wallet"
+        }
+        ServeSocketCauseView::HeldElsewhere(()) => {
+            "another program on this computer is already serving this stake; close the \
+             other copy of this wallet, then reopen this one"
+        }
+        ServeSocketCauseView::PathTaken(()) => {
+            "something the wallet will not remove has the name it makes its connection \
+             under; close every other copy of this wallet, then reopen this one, and \
+             report it if it stays"
+        }
+        ServeSocketCauseView::Unusable(()) => {
+            "the folder it makes its connection in (your session folder, or \
+             rpc-socket-file's) cannot be used; check that it is a folder, not a link, and \
+             your account's, and the wallet tries again at the next block"
+        }
+        ServeSocketCauseView::Internal(()) => {
+            "a fault in the wallet; close this program and start it again, and please \
+             report it"
+        }
     }
 }
 
@@ -442,8 +490,8 @@ mod tests {
     /// command never calls it fine. Red edit: count a disarmed row as clean.
     #[test]
     fn a_condition_not_checked_never_reads_fine() {
-        let lines = operator_alarm_lines(
-            &OperatorAlarmResult {
+        let lines = wallet_alarm_lines(
+            &WalletAlarmResult {
                 conditions: vec![
                     unchecked(AlarmConditionView::TransportLiveness),
                     unchecked(AlarmConditionView::OnionReachability),
@@ -468,13 +516,13 @@ mod tests {
     /// a one-shot's whole line. Red edit: print the words in a one-shot.
     #[test]
     fn a_fault_says_what_is_wrong_and_what_to_do() {
-        let board = OperatorAlarmResult {
+        let board = WalletAlarmResult {
             conditions: vec![AlarmRowView {
                 condition: AlarmConditionView::ChainProgress,
                 arming: ArmingView::Armed(()),
                 fault: Nullable::value(AlarmIncidentView {
                     incident: 4,
-                    alarm: AlarmView::ChainProgressStalled {
+                    problem: AlarmView::ChainProgressStalled {
                         height: 40,
                         age: 900,
                     },
@@ -483,13 +531,13 @@ mod tests {
             unacknowledged: vec![AlarmOutstandingView {
                 incident: 2,
                 condition: AlarmConditionView::PendingFundsIntegrity,
-                alarm: AlarmView::ReservationSpentElsewhere {
+                problem: AlarmView::ReservationSpentElsewhere {
                     record_count: 1,
                     held_count: 0,
                 },
             }],
         };
-        let text = operator_alarm_lines(&board, &Replies::Words).join("\n");
+        let text = wallet_alarm_lines(&board, &Replies::Words).join("\n");
         assert!(text.contains("Needs you now:"), "{text}");
         assert!(
             text.contains("no new block for 15 minutes (last height 40)"),
@@ -500,19 +548,19 @@ mod tests {
         assert!(
             text.contains(&format!(
                 "Run `{}`.",
-                Command::OperatorAlarmAcknowledge { incident: 2 }.words()
+                Command::WalletAlarmAcknowledge { incident: 2 }.words()
             )),
             "{text}"
         );
         let one = Replies::for_source(
-            &crate::commands::CommandSource::One(vec!["operator".to_owned()]),
+            &crate::commands::CommandSource::One(vec!["wallet".to_owned()]),
             crate::reply::RunTarget::on(shekyl_wallet_rpc::Network::Testnet),
         );
-        let text = operator_alarm_lines(&board, &one).join("\n");
+        let text = wallet_alarm_lines(&board, &one).join("\n");
         assert!(
             text.contains(&format!(
                 "Run `{}`.",
-                Command::OperatorAlarmAcknowledge { incident: 2 }
+                Command::WalletAlarmAcknowledge { incident: 2 }
                     .invocation(shekyl_wallet_rpc::Network::Testnet)
             )),
             "{text}"
@@ -522,8 +570,8 @@ mod tests {
     /// Checked rows with nothing wrong are said once, as checked.
     #[test]
     fn checked_and_clean_rows_are_said_as_checked() {
-        let lines = operator_alarm_lines(
-            &OperatorAlarmResult {
+        let lines = wallet_alarm_lines(
+            &WalletAlarmResult {
                 conditions: vec![
                     armed_clean(AlarmConditionView::TransportLiveness),
                     armed_clean(AlarmConditionView::OnionReachability),
@@ -548,14 +596,14 @@ mod tests {
     /// fails this, not a later operator.
     #[test]
     fn a_wire_reply_renders_the_typed_board() {
-        let board = OperatorAlarmResult {
+        let board = WalletAlarmResult {
             conditions: vec![armed_clean(AlarmConditionView::ChainProgress)],
             unacknowledged: Vec::new(),
         };
         let json = serde_json::to_value(&board).expect("the view serializes");
         assert_eq!(
             board_lines(&json, &Replies::Words),
-            operator_alarm_lines(&board, &Replies::Words)
+            wallet_alarm_lines(&board, &Replies::Words)
         );
     }
 
@@ -588,7 +636,7 @@ mod tests {
     fn a_reply_that_is_not_a_board_says_so() {
         assert_eq!(
             board_lines(&json!({}), &Replies::Words),
-            vec!["(the wallet's answer was not an operator alarm board)".to_owned()]
+            vec!["(the wallet's answer was not an alarm board)".to_owned()]
         );
     }
 

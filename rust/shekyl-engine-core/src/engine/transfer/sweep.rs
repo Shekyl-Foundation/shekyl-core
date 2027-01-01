@@ -35,7 +35,7 @@ use super::super::ledger_spend::SpendView;
 use super::super::output_selector::{
     OutputCandidate, OutputSelector, SelectedInputs, SelectedOutputs,
 };
-use super::super::pending::{FeePriority, TxDestination, TxRecipient, TxRequest};
+use super::super::pending::{FeePriority, PendingTx, TxDestination, TxRecipient, TxRequest};
 use super::super::signer::Signer;
 use super::super::stake_engine::split_across_minimum_outputs;
 use super::super::traits::key::FeeDirective;
@@ -45,6 +45,20 @@ use super::engine::{BuildSelected, LocalPendingTx};
 use super::reserve::PricedSelection;
 use super::support::build_error_kind;
 use super::types::PendingTxState;
+
+/// A sweep the pending-tx engine has built and not submitted.
+///
+/// [`PendingTx`] is the reservation, submitted and discarded as a payment's
+/// is. `candidates_left` is how many of the key set's candidates the input
+/// limit did not take. The next sweep moves them. Zero means this sweep
+/// took every candidate.
+#[derive(Clone, Debug)]
+pub(crate) struct BuiltSweep {
+    /// The reservation.
+    pub(crate) pending: PendingTx,
+    /// Candidates left on the key set.
+    pub(crate) candidates_left: usize,
+}
 
 /// What a build is asked to do.
 pub(crate) enum BuildPlan {
@@ -119,6 +133,9 @@ pub(super) struct Swept {
     /// The payments' amounts, in request order. They and the fee sum to
     /// what the inputs hold.
     pub(super) payments: [u64; MIN_NON_COINBASE_OUTPUTS],
+    /// Candidates past the input limit, left for the next sweep. Zero
+    /// means this sweep took every candidate.
+    pub(super) candidates_left: usize,
 }
 
 /// Take `candidates`, the `max_inputs` that hold the most when there are
@@ -145,6 +162,7 @@ pub(super) fn sweep(
     ranked.sort_by_key(|(_, c)| std::cmp::Reverse(c.amount.to_raw()));
     ranked.truncate(max_inputs);
     ranked.sort_by_key(|(at, _)| *at);
+    let candidates_left = candidates.len().saturating_sub(ranked.len());
     let taken: Vec<&OutputCandidate> = ranked.into_iter().map(|(_, c)| c).collect();
     if taken.is_empty() {
         return Err(NothingSwept::NoCandidate);
@@ -170,6 +188,7 @@ pub(super) fn sweep(
         },
         fee: AtomicUnits::from_raw(fee),
         payments,
+        candidates_left,
     })
 }
 
@@ -214,6 +233,7 @@ where
             selection,
             fee,
             payments,
+            candidates_left,
         } = sweep(&partition.candidates, max_inputs, |inputs| {
             directive_for(inputs).map(|directive| directive.fee_no_change)
         })
@@ -240,6 +260,7 @@ where
                 fee,
                 needed,
                 fee_directive,
+                candidates_left,
             },
             view,
             partition,
@@ -280,11 +301,13 @@ mod tests {
         assert_eq!(swept.fee.to_raw(), 100);
         assert_eq!(swept.payments, [450, 451]);
         assert_eq!(swept.payments.iter().sum::<u64>() + 100, 1_001);
+        assert_eq!(swept.candidates_left, 0);
     }
 
     /// More candidates than one transaction spends: the sweep takes the
-    /// limit's count of the largest and prices that count. Red edit: drop
-    /// the `truncate`.
+    /// limit's count of the largest, prices that count, and names how many
+    /// candidates remain. Red edit: drop the `truncate`, or report no
+    /// candidates left.
     #[test]
     fn a_sweep_takes_no_more_inputs_than_one_transaction_spends() {
         let swept = sweep(&candidates(&[10, 20, 30]), 2, |inputs| {
@@ -294,6 +317,7 @@ mod tests {
         .expect("two inputs cover the fee");
         assert_eq!(swept.selection.indices.as_slice(), &[1, 2]);
         assert_eq!(swept.payments, [23, 23]);
+        assert_eq!(swept.candidates_left, 1);
     }
 
     /// Small outputs ahead of a large one do not hold it back: a sweep
@@ -310,6 +334,7 @@ mod tests {
         assert_eq!(swept.selection.indices.as_slice(), &[0, 2]);
         assert_eq!(swept.selection.total_covered.to_raw(), 1_001);
         assert_eq!(swept.payments, [450, 451]);
+        assert_eq!(swept.candidates_left, 2);
     }
 
     /// Each refusal names its case.

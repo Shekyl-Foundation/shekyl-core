@@ -388,7 +388,7 @@ impl<T: WireNames> WireNames for Nullable<T> {
 /// ```ignore
 /// wire_names!(["tx"] struct TxAlarmView { id, alarm, sent_height });
 /// wire_names!(struct StakeParams flat { choice, call });
-/// wire_names!(["operator alarm"] enum AlarmView {
+/// wire_names!(["wallet alarm"] enum AlarmView {
 ///     OnionUnreachable { cause: leaf, age },
 /// });
 /// ```

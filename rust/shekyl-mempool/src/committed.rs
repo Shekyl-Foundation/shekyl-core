@@ -89,7 +89,8 @@ pub enum TipChange {
     Extended(Vec<CommittedBlock>),
     /// The tip left its chain: blocks were popped, or a switch replaced
     /// them. The pool's last judgement may stand on blocks no longer on the
-    /// chain, so its next reconcile judges every entry at the door.
+    /// chain, so its next reconcile judges every entry at the door, and the
+    /// tip it was judged at is forgotten ([`crate::Pool::note_committed`]).
     Rewound,
 }
 

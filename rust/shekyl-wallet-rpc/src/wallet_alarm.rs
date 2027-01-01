@@ -3,8 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! `operator_alarm` and `operator_alarm_acknowledge` (OA-1): the wallet's
-//! operator alarm board on the wire.
+//! `wallet_alarm` and `wallet_alarm_acknowledge` (OA-1): the wallet's
+//! alarm board on the wire.
 //!
 //! The board is the engine's, one for the open span
 //! ([`Engine::operator_alarms`](shekyl_engine_core::Engine::operator_alarms)):
@@ -37,7 +37,7 @@
 use serde_json::Value;
 use shekyl_engine_core::{
     AlarmBoard, AlarmCondition, Arming, DegradedCause, DisarmedReason, HoldCause, IncidentId,
-    InstanceFault, OperatorAlarm, RaisedAlarm, TransportFault,
+    InstanceFault, OperatorAlarm, RaisedAlarm, ServeSocketFault, TransportFault,
 };
 use shekyl_rpc_types::Nullable;
 
@@ -46,46 +46,46 @@ use crate::params::{parse_required_object, require_empty_object};
 use crate::tenant::{require_open_engine, TenantState};
 use crate::types::{
     AlarmConditionView, AlarmIncidentView, AlarmOutstandingView, AlarmRowView, AlarmView,
-    ArmingView, DisarmedReasonView, OperatorAlarmAcknowledgeParams, OperatorAlarmAcknowledgeResult,
-    OperatorAlarmResult, ServeHoldCauseView, TransportCauseView,
+    ArmingView, DisarmedReasonView, ServeHoldCauseView, ServeSocketCauseView, TransportCauseView,
+    WalletAlarmAcknowledgeParams, WalletAlarmAcknowledgeResult, WalletAlarmResult,
 };
 
-/// `operator_alarm`: the board as it stands.
-pub(crate) async fn operator_alarm(
+/// `wallet_alarm`: the board as it stands.
+pub(crate) async fn wallet_alarm(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
 ) -> Result<Value, WalletRpcError> {
-    require_empty_object(params, "operator_alarm")?;
+    require_empty_object(params, "wallet_alarm")?;
     let shared = require_open_engine(tenants).await?;
     let board = shared.read().await.operator_alarms().board();
-    serde_json::to_value(operator_alarm_result(&board))
-        .map_err(|e| WalletRpcError::InternalError(format!("serialize operator_alarm: {e}")))
+    serde_json::to_value(wallet_alarm_result(&board))
+        .map_err(|e| WalletRpcError::InternalError(format!("serialize wallet_alarm: {e}")))
 }
 
-/// `operator_alarm_acknowledge`: clear the outstanding fault the operator
+/// `wallet_alarm_acknowledge`: clear the outstanding fault the operator
 /// was shown. A live fault is not in the queue, so this cannot silence one
 /// that is still happening.
-pub(crate) async fn operator_alarm_acknowledge(
+pub(crate) async fn wallet_alarm_acknowledge(
     tenants: &tokio::sync::Mutex<TenantState>,
     params: &Value,
 ) -> Result<Value, WalletRpcError> {
-    let p: OperatorAlarmAcknowledgeParams =
-        parse_required_object(params, "operator_alarm_acknowledge")?;
+    let p: WalletAlarmAcknowledgeParams =
+        parse_required_object(params, "wallet_alarm_acknowledge")?;
     let shared = require_open_engine(tenants).await?;
     let acknowledged = shared
         .read()
         .await
         .operator_alarms()
         .acknowledge(IncidentId::from_raw(p.incident));
-    serde_json::to_value(OperatorAlarmAcknowledgeResult { acknowledged }).map_err(|e| {
-        WalletRpcError::InternalError(format!("serialize operator_alarm_acknowledge: {e}"))
+    serde_json::to_value(WalletAlarmAcknowledgeResult { acknowledged }).map_err(|e| {
+        WalletRpcError::InternalError(format!("serialize wallet_alarm_acknowledge: {e}"))
     })
 }
 
-/// Project the board to `operator_alarm`'s result: every condition's row in
+/// Project the board to `wallet_alarm`'s result: every condition's row in
 /// the board's order, then the acknowledgment queue, oldest first.
-pub fn operator_alarm_result(board: &AlarmBoard) -> OperatorAlarmResult {
-    OperatorAlarmResult {
+pub fn wallet_alarm_result(board: &AlarmBoard) -> WalletAlarmResult {
+    WalletAlarmResult {
         conditions: board
             .conditions()
             .map(|(condition, state)| AlarmRowView {
@@ -100,7 +100,7 @@ pub fn operator_alarm_result(board: &AlarmBoard) -> OperatorAlarmResult {
             .map(|raised| AlarmOutstandingView {
                 incident: raised.incident().get(),
                 condition: condition_view(raised.condition()),
-                alarm: alarm_view(raised.alarm()),
+                problem: alarm_view(raised.alarm()),
             })
             .collect(),
     }
@@ -109,7 +109,7 @@ pub fn operator_alarm_result(board: &AlarmBoard) -> OperatorAlarmResult {
 fn incident_view(raised: RaisedAlarm) -> AlarmIncidentView {
     AlarmIncidentView {
         incident: raised.incident().get(),
-        alarm: alarm_view(raised.alarm()),
+        problem: alarm_view(raised.alarm()),
     }
 }
 
@@ -130,6 +130,7 @@ fn condition_view(condition: AlarmCondition) -> AlarmConditionView {
         AlarmCondition::ServingPersona => AlarmConditionView::ServePersona,
         AlarmCondition::ServingStart => AlarmConditionView::ServeStart,
         AlarmCondition::ServingAwake => AlarmConditionView::ServeAwake,
+        AlarmCondition::ServeSocket => AlarmConditionView::ServeSocket,
     }
 }
 
@@ -280,9 +281,21 @@ fn alarm_view(alarm: OperatorAlarm) -> AlarmView {
         OperatorAlarm::SleptWhileServing { epoch } => AlarmView::ServeSlept {
             epoch: Nullable::from(epoch),
         },
+        OperatorAlarm::ServeSocketRefused { cause } => AlarmView::ServeSocketRefused {
+            cause: match cause {
+                ServeSocketFault::SessionMissing => ServeSocketCauseView::SessionMissing(()),
+                ServeSocketFault::PathLong => ServeSocketCauseView::PathLong(()),
+                ServeSocketFault::PathByte => ServeSocketCauseView::PathByte(()),
+                ServeSocketFault::Exposed => ServeSocketCauseView::Exposed(()),
+                ServeSocketFault::HeldElsewhere => ServeSocketCauseView::HeldElsewhere(()),
+                ServeSocketFault::PathTaken => ServeSocketCauseView::PathTaken(()),
+                ServeSocketFault::Unusable => ServeSocketCauseView::Unusable(()),
+                ServeSocketFault::Internal => ServeSocketCauseView::Internal(()),
+            },
+        },
     }
 }
 
 #[cfg(test)]
-#[path = "operator_alarm_tests.rs"]
+#[path = "wallet_alarm_tests.rs"]
 mod tests;

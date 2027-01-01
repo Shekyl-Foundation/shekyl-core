@@ -49,7 +49,8 @@ use shekyl_harness_spender::Persona;
 use shekyl_network::envelope::Framed64;
 use shekyl_network::Network;
 use shekyl_p_host::{PassKey, PassTranscript, SignRefused};
-use shekyl_p_loopback::Timeouts;
+use shekyl_p_loopback::{client_for, one_shard, Timeouts};
+use shekyl_p_serve::test_support;
 use shekyl_types::{BlockHeight, SettlementEpoch};
 use tokio::sync::watch;
 
@@ -327,8 +328,8 @@ pub(super) async fn step(
         },
     ));
     let signer = shekyl_p_host::signer_over_tip(Arc::clone(&tip), key);
-    let (endpoint, client) =
-        shekyl_p_loopback::endpoint_and_client(shard.to_raw(), body, signer, timeouts()).await;
+    let endpoint = test_support::bind(one_shard(shard.to_raw(), body), signer).await;
+    let client = client_for(&endpoint, timeouts()).await;
     let mut producing = Producing::start(
         forge.scenario.as_ref().expect("home"),
         forge.rules,

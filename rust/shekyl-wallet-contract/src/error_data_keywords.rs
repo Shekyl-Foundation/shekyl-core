@@ -37,8 +37,6 @@ const NOT_KEYWORDS: &[(&str, &str, &str)] = &[
         "a method name, which is snake_case (-29555)",
     ),
     ("RESCAN_BLOCKED", "detail", "free text"),
-    ("COLLECT_SYNCING", "detail", "free text"),
-    ("COLLECT_DAEMON_UNREACHABLE", "detail", "free text"),
     ("SHARD_STILL_OPEN", "detail", "free text"),
     ("SHARD_UNFINAL", "detail", "free text"),
     ("SHARD_UNHELD", "detail", "free text"),
@@ -198,6 +196,7 @@ fn samples() -> Vec<WalletRpcError> {
         FamilyFile::Pending,
         FamilyFile::Outcomes,
         FamilyFile::Multisig,
+        FamilyFile::TxKeys,
     ];
     let attempts = shekyl_rpc_types::shard_refusal::AttemptOutcome::ALL.to_vec();
     one_of_each! {
@@ -221,7 +220,7 @@ fn samples() -> Vec<WalletRpcError> {
         Unauthorized => [E::Unauthorized],
         WalletAlreadyOpen => [E::WalletAlreadyOpen],
         WalletClosed => [E::WalletClosed],
-        WalletFileExists => [E::WalletFileExists],
+        WalletFileExists => files.map(|file| E::WalletFileExists { file }),
         WalletFileMissing => [E::WalletFileMissing],
         InvalidPassword => [E::InvalidPassword],
         WalletSessionEnded => [E::WalletSessionEnded],
@@ -361,6 +360,12 @@ fn samples() -> Vec<WalletRpcError> {
         }),
         ProofMalformed => [E::ProofMalformed],
         ProofTxSecretUnavailable => [E::ProofTxSecretUnavailable],
+        ProofTxKeysUnavailable => TxKeysCause::MEMBERS
+            .iter()
+            .map(|&cause| E::ProofTxKeysUnavailable { cause }),
+        TxKeyUnstored => TxKeyUnstoredCause::MEMBERS
+            .iter()
+            .map(|&cause| E::TxKeyUnstored { cause }),
         ProofOutputsEmpty => [E::ProofOutputsEmpty],
         ProofTxUnknown => [E::ProofTxUnknown],
         ProofTxUnconfirmed => [E::ProofTxUnconfirmed],
@@ -390,12 +395,8 @@ fn samples() -> Vec<WalletRpcError> {
         UnstakeExitInProgress => [E::UnstakeExitInProgress],
         CollectExitMissing => [E::CollectExitMissing],
         CollectImmature => [E::CollectImmature],
-        CollectClaimsOwed => [E::CollectClaimsOwed],
         CollectDustRemainder => [E::CollectDustRemainder],
-        CollectSyncing => [E::CollectSyncing { detail: text() }],
-        CollectDaemonUnreachable => [E::CollectDaemonUnreachable { detail: text() }],
         CollectPassInFlight => [E::CollectPassInFlight],
-        CollectInputRaced => [E::CollectInputRaced],
         StakeStateVersionUnsupported => [E::StakeStateVersionUnsupported {
             file: text(),
             found: 1,

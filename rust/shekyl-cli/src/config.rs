@@ -746,7 +746,7 @@ mod tests {
                     | Command::ServiceDaemonRemove
                     | Command::ServiceTunnelRemove
                     | Command::TxAlarm
-                    | Command::OperatorAlarmAcknowledge { .. } => listed,
+                    | Command::WalletAlarmAcknowledge { .. } => listed,
                 };
                 let printed = command.invocation(network);
                 let (on, resolved) = loaded(&printed);
@@ -815,8 +815,8 @@ mod tests {
                         }),
                     ) => got_name == name && got_value == value,
                     (
-                        Command::OperatorAlarmAcknowledge { incident },
-                        ResolvedCommand::OperatorAlarmAcknowledge { incident: got },
+                        Command::WalletAlarmAcknowledge { incident },
+                        ResolvedCommand::WalletAlarmAcknowledge { incident: got },
                     ) => got == incident,
                     (_, other) => panic!("{printed} parsed as {other:?}"),
                 };
@@ -1297,7 +1297,10 @@ mod tests {
             },
             auth: AuthConfig::Disabled,
             kdf: shekyl_crypto_pq::wallet_envelope::KdfParams::default(),
-            tor_file: TorFile::discover(),
+            serving: shekyl_wallet_rpc::server::ServingOptions::new(
+                TorFile::discover(),
+                shekyl_wallet_rpc::server::ServeSocketPlace::Session,
+            ),
         };
         for start in ["first", "restarted"] {
             let server = runtime

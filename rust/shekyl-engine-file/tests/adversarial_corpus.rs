@@ -77,10 +77,8 @@ use shekyl_engine_file::payload::{
 };
 use shekyl_engine_file::{CreateParams, SafetyOverrides, WalletFile, WalletFileError};
 use shekyl_engine_state::{
-    TxMetaBlock, TxSecretKey, TxSecretKeys, WalletLedger, WalletLedgerError,
-    WALLET_LEDGER_FORMAT_VERSION,
+    LedgerBlock, TxMetaBlock, WalletLedger, WalletLedgerError, WALLET_LEDGER_FORMAT_VERSION,
 };
-use std::collections::BTreeMap;
 
 // ---------------------------------------------------------------------------
 // On-disk byte offsets referenced by the surgery helpers. Pinned here rather
@@ -567,31 +565,25 @@ fn ledger_postcard_truncated_is_refused() {
 // ---------------------------------------------------------------------------
 
 /// Every version gate passes, the postcard decodes cleanly, but the
-/// aggregator-level invariant I-2 (`tx-keys-no-orphans`) fires: the
-/// tx-meta block carries a tx-hash whose key material has no live
-/// reference in the transfers, the pool, or the pending-tx set.
-/// Landed in §3.6; this test pins the "invariants also gate the open
-/// path of an on-disk wallet" contract at the integration boundary.
+/// aggregator-level invariant I-3 (`reorg-trail-monotonic`) fires: the
+/// ledger keeps a block in its reorg window and has no tip, a window no
+/// scan can leave. Landed in §3.6; this test pins the "invariants also gate
+/// the open path of an on-disk wallet" contract at the integration
+/// boundary.
 #[test]
-fn ledger_invariant_orphan_tx_key_is_refused() {
+fn ledger_invariant_window_without_tip_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     let base = make_valid_wallet(&tmp, TEST_PW);
 
-    // Build a tx-meta block whose only tx_keys entry is keyed by a
-    // tx-hash nothing else in the bundle references.
-    let orphan_hash = [0xAB; 32];
-    let mut tx_keys = BTreeMap::new();
-    tx_keys.insert(
-        orphan_hash,
-        TxSecretKeys {
-            primary: TxSecretKey::new(shekyl_crypto_pq::TxKey::seeded([0xCD; 32]).store()),
-        },
-    );
-    let tx_meta = TxMetaBlock::new(tx_keys, BTreeMap::new());
+    let mut ledger = LedgerBlock::empty();
+    ledger.reorg_blocks.blocks.push((
+        shekyl_types::BlockHeight::from_raw(7),
+        shekyl_types::BlockHash::from_bytes([0xAB; 32]),
+    ));
     let w = WalletLedger::new(
-        shekyl_engine_state::LedgerBlock::empty(),
+        ledger,
         shekyl_engine_state::BookkeepingBlock::empty(),
-        tx_meta,
+        TxMetaBlock::empty(),
         shekyl_engine_state::SyncStateBlock::empty(),
         shekyl_engine_state::StakingBlock::empty(),
     );
@@ -609,7 +601,7 @@ fn ledger_invariant_orphan_tx_key_is_refused() {
         WalletFileError::Ledger(WalletLedgerError::InvariantFailed { invariant, .. }) => {
             assert_eq!(
                 invariant,
-                shekyl_engine_state::invariants::INV_TX_KEYS_NO_ORPHANS
+                shekyl_engine_state::invariants::INV_REORG_TRAIL_MONOTONIC
             );
         }
         other => panic!("expected Ledger(InvariantFailed), got {other:?}"),

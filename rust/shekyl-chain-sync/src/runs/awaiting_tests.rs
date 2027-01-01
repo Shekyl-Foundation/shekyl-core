@@ -469,7 +469,8 @@ impl World {
         let mut out = Vec::new();
         let dropped = self
             .sync
-            .hold_or_await(arrival, self.start + after, &mut out);
+            .hold_or_await(arrival, self.start + after, &mut out)
+            .dropped();
         self.sync.bodies_dropped(dropped);
         out
     }
@@ -734,6 +735,79 @@ fn a_waiting_block_is_not_asked_for_again_in_a_body_span() {
     let out = world.drive(Event::Room { seats: 4 }, Duration::from_secs(1));
     assert_eq!(spans(&out), 0, "the waiting block was asked for: {out:?}");
     assert!(world.sync.awaiting.contains_key(&block.hash));
+}
+
+/// A 2013 that only joins a wait already under way does not end a fill
+/// whose reach has widened. The arrival is not stored, so the older copy
+/// keeps waiting and the fill's 2009 stays.
+///
+/// The reach is set on the fill the announce opened: the entry has not
+/// been offered the block yet, and widening waits on that offer. The body
+/// path does not know that, and `Hold::Joined` is what stops it ending
+/// the fill here.
+///
+/// Red edit: in `on_bodies`, end the fill on `Hold::Joined` as on
+/// `Hold::Kept`. The fill is gone.
+#[test]
+fn a_holder_copy_that_only_joins_a_wait_leaves_the_fill() {
+    let mut world = World::new();
+    world.open(2);
+    let block = world.listing_block_with_section(510);
+    world.announce(&block);
+    assert!(
+        world.sync.awaiting.contains_key(&block.hash),
+        "the announce waits"
+    );
+    world
+        .sync
+        .fills
+        .get_mut(&block.hash)
+        .expect("the short announce is a fill")
+        .reach = crate::runs::fill::Reach::Holders;
+    let id = world.sync.next_id;
+    world.sync.next_id = world.sync.next_id.saturating_add(1);
+    world
+        .sync
+        .peers
+        .get_mut(&2)
+        .expect("session 2")
+        .spans
+        .push(crate::peer::BodySpan::new(
+            id,
+            vec![block.hash],
+            world.start,
+            Duration::from_secs(1),
+            None,
+        ));
+    use shekyl_levin::PortableMap as _;
+    // Whole transactions, so the 2013 binds, and no bundle body, so it
+    // joins the wait instead of being stored.
+    let mut body = block.body.clone();
+    body.txs = block.txs.clone();
+    let bytes = shekyl_levin::ResponseBodies {
+        bodies: vec![body],
+        deferred: Vec::new(),
+        missed_ids: Vec::new(),
+    }
+    .store()
+    .expect("the response encodes");
+    let out = world.drive(
+        Event::Bodies {
+            session: 2,
+            request: id,
+            bytes,
+        },
+        Duration::ZERO,
+    );
+    assert!(closed(&out).is_empty(), "{out:?}");
+    assert!(
+        world.sync.fills.contains_key(&block.hash),
+        "joining the wait does not end the fill: {out:?}"
+    );
+    assert!(
+        world.sync.awaiting.contains_key(&block.hash),
+        "the older copy still waits"
+    );
 }
 
 /// A copy that carries the bundle body, announced while the block waits,

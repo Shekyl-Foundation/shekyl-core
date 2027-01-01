@@ -528,6 +528,31 @@ Where the code contradicted this document, and what was built instead.
   (`more_bundles_than_a_sessions_places_each_reach_a_peer_in_a_returned_place`).
   The owner tells the model a session has room for bodies by its free 2013
   places. Were it to say so of a session whose places are all out, the
-  request would find none and nothing would free it: the slow drip's test
-  holds that no request was planned with no place, and with that edit it
-  fails waiting for the sync.
+  request would find none: the slow drip's test holds that no request was
+  planned with no place, and with that edit it fails waiting for the sync.
+  A request that finds none is logged as an error and its wait still ends
+  (Rick, 2026-12-28): a body request is told to the model as unsent for
+  want of a place, which frees its span and blames nobody
+  (`a_request_with_no_place_frees_its_span_and_marks_nothing`,
+  `a_body_request_with_no_place_is_told_as_unsent_for_no_place`), and a
+  header request has its deadline armed, whose expiry closes nobody.
+- **A batch drains before the model hears what it raised** (Rick,
+  2026-12-28). The model plans each request into a place the tables showed
+  when it was called, and the owner runs its commands in order after it
+  returns. An event raised while they run, the door's room sampled after
+  a span's offer among them, waits until the batch has drained; handed
+  straight back to the model, the sample planned the next span into the
+  place a request later in the same batch was to take, and that request
+  was never sent
+  (`a_span_offered_in_a_batch_leaves_the_next_request_its_place`).
+  The delivery loop (`Owner::drain` in the sync owner) runs a batch,
+  delivers what the batch raised, runs the batch each delivery returns,
+  depth first, and publishes the frontier and the stall line once, when
+  nothing is left. The one other publisher is the warnings wake: when it
+  comes due, the input loop weighs the standing warnings again and
+  publishes the view, between loops. No batch runs inside another, and no
+  line is published from a model that has heard part of what a batch
+  raised. Two
+  room asks with nothing raised between them are one sample, taken when
+  the loop reaches it
+  (`a_room_sample_beside_another_with_nothing_between_is_one_sample`).

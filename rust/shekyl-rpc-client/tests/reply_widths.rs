@@ -279,7 +279,7 @@ fn largest_refusal() -> Value {
 /// is read under its bound through the wallet's client; one byte more is
 /// refused as past it; and the largest refusal is read as a refusal under
 /// it.
-fn fits<M: RpcMethod>(request: M::Request)
+fn fits<M: RpcMethod>(request: M::Request) -> &'static str
 where
     M::Request: Send + Clone,
     M::Reply: core::fmt::Debug,
@@ -331,6 +331,7 @@ where
         "{}: the largest refusal is read as one: {answered:?}",
         M::NAME
     );
+    M::NAME
 }
 
 /// The largest refusal and the envelope stay inside what the bound gives
@@ -344,33 +345,6 @@ fn the_largest_refusal_fits_the_room_its_bound_gives_it() {
     assert!(envelope <= REPLY_ENVELOPE_MAX);
 }
 
-/// **Each fixed reply the wallet reads fits its bound at its largest, and
-/// so does the largest refusal.** Red edits: count a hash at 64 bytes in
-/// `reply_width::scalar`, and the width is not reached; in
-/// `ReplyBound::answer`, leave out the error object, and the largest
-/// refusal is past every fixed read's bound.
-#[test]
-fn every_fixed_read_s_largest_reply_fits_its_bound() {
-    use wire::block::{BlockSelect, HeaderSelect};
-    use wire::shared::Selector;
-    fits::<wire::Version>(NoParams);
-    fits::<wire::ChainHeight>(NoParams);
-    fits::<wire::Fee>(NoParams);
-    fits::<wire::BlockHeaderShow>(HeaderSelect(BlockSelect {
-        select: Selector::Height(shekyl_rpc_types::kinds::Height(7)),
-        pow: true,
-        prune: None,
-        section: None,
-    }));
-    fits::<wire::TxSubmit>(wire::tx::TxBody {
-        body: shekyl_rpc_types::kinds::Bytes(vec![0; 4]),
-    });
-    fits::<wire::DaemonStatus>(NoParams);
-    fits::<wire::ShardFetch>(wire::archival::ShardId {
-        id: shekyl_rpc_types::kinds::Integer(7),
-    });
-}
-
 /// The reads whose reply grows with their request, each bounded by its
 /// caller from that request (`shekyl-engine-core`'s `reply_bounds`).
 const BUILT_FROM_THE_REQUEST: [&str; 5] = [
@@ -381,27 +355,37 @@ const BUILT_FROM_THE_REQUEST: [&str; 5] = [
     "shard_coverage",
 ];
 
-/// The fixed reads above, by name.
-fn fixed() -> [&'static str; 7] {
-    [
-        <wire::Version as RpcMethod>::NAME,
-        <wire::ChainHeight as RpcMethod>::NAME,
-        <wire::Fee as RpcMethod>::NAME,
-        <wire::BlockHeaderShow as RpcMethod>::NAME,
-        <wire::TxSubmit as RpcMethod>::NAME,
-        <wire::DaemonStatus as RpcMethod>::NAME,
-        <wire::ShardFetch as RpcMethod>::NAME,
-    ]
-}
-
 /// **Every read the wallet makes is fixed or built from its request, and
 /// none is both.** A read the RPC types add to `WALLET_READS` fails here
 /// until it is one or the other. Red edit: drop `shard_fetch` from
-/// `fixed`.
+/// the tested fixed replies. The names come from testing the maximum and
+/// one byte past it for that method, so a name alone cannot cover a read.
 #[test]
 fn every_wallet_read_is_fixed_or_built_from_its_request() {
     let listed: BTreeSet<&str> = WALLET_READS.iter().map(|read| read.method).collect();
-    let fixed: BTreeSet<&str> = fixed().into_iter().collect();
+    use wire::block::{BlockSelect, HeaderSelect};
+    use wire::shared::Selector;
+    let fixed = BTreeSet::from([
+        fits::<wire::Version>(NoParams),
+        fits::<wire::ChainHeight>(NoParams),
+        fits::<wire::Fee>(NoParams),
+        fits::<wire::BlockHeaderShow>(HeaderSelect(BlockSelect {
+            select: Selector::Height(shekyl_rpc_types::kinds::Height(7)),
+            pow: true,
+            prune: None,
+            section: None,
+        })),
+        fits::<wire::TxSubmit>(wire::tx::TxBody {
+            body: shekyl_rpc_types::kinds::Bytes(vec![0; 4]),
+        }),
+        fits::<wire::DaemonStatus>(NoParams),
+        fits::<wire::ShardFetch>(wire::archival::ShardId {
+            id: shekyl_rpc_types::kinds::Integer(7),
+        }),
+        fits::<wire::ArchivalClaimShow>(wire::archival::PersonaQuery {
+            persona: shekyl_rpc_types::HashHex::ZERO,
+        }),
+    ]);
     let built: BTreeSet<&str> = BUILT_FROM_THE_REQUEST.into_iter().collect();
     assert!(fixed.is_disjoint(&built));
     assert_eq!(listed, fixed.union(&built).copied().collect());

@@ -102,9 +102,9 @@ pub async fn dispatch(
         Method::ShardAlarm => staking::shard_alarm(tenants, params).await,
         // OA-1: the wallet's operator alarm board, and acknowledging a fault
         // whose condition cleared while its damage stands.
-        Method::OperatorAlarm => crate::operator_alarm::operator_alarm(tenants, params).await,
-        Method::OperatorAlarmAcknowledge => {
-            crate::operator_alarm::operator_alarm_acknowledge(tenants, params).await
+        Method::WalletAlarm => crate::wallet_alarm::wallet_alarm(tenants, params).await,
+        Method::WalletAlarmAcknowledge => {
+            crate::wallet_alarm::wallet_alarm_acknowledge(tenants, params).await
         }
         // The exit pair; the wire never names a slot.
         Method::Unstake => staking_actions::unstake(params, AtTip::new(tenants)).await,
@@ -178,7 +178,10 @@ mod tests {
             std::env::temp_dir(),
             Network::Stagenet,
             shekyl_rpc_transport::fake_owner::FakeOwner::absent(Network::Stagenet).daemon(),
-            crate::server::TorFile::discover(),
+            crate::server::ServingOptions::new(
+                crate::server::TorFile::discover(),
+                crate::server::ServeSocketPlace::Session,
+            ),
         ))
     }
 

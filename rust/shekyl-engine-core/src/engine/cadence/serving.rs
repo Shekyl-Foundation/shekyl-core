@@ -20,6 +20,8 @@ use super::super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
 };
 use super::super::Engine;
+use shekyl_types::ChainCount;
+
 use super::{CadenceLeg, ServingSlot, WeakEngine};
 
 /// Predicate — **"a serving obligation exists AND the serving task is not
@@ -59,9 +61,9 @@ where
     P: PendingTxEngine,
 {
     pub(super) engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
-    /// The serving host's `tor-file` option, threaded from the embedder at
+    /// The serving host's options, threaded from the embedder at
     /// driver start (`into_shared` / `start_cadence`).
-    pub(super) tor_file: crate::TorFile,
+    pub(super) options: crate::ServingOptions,
     pub(super) slot: ServingSlot,
     /// One reconcile at a time, between a fire and the watcher: two starts
     /// racing would each read the slot empty.
@@ -100,9 +102,9 @@ where
         shekyl_operator_alarm::WatchedRows::NONE
     }
 
-    fn fire(&mut self, _tip: u64) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+    fn fire(&mut self, _count: ChainCount) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         let weak = Weak::clone(&self.engine);
-        let tor_file = self.tor_file.clone();
+        let options = self.options.clone();
         let slot = Arc::clone(&self.slot);
         let turn = Arc::clone(&self.turn);
         let watcher = Arc::clone(&self.watcher);
@@ -112,7 +114,7 @@ where
             let changes = subscribe_unless_watching(&weak, &watcher).await;
             {
                 let _turn = turn.lock().await;
-                reconcile(&weak, &tor_file, &slot).await;
+                reconcile(&weak, &options, &slot).await;
             }
             if let Some(changes) = changes {
                 let cancel = CancellationToken::new();
@@ -120,7 +122,7 @@ where
                     changes,
                     cancel.clone(),
                     weak,
-                    tor_file,
+                    options,
                     slot,
                     turn,
                 ));
@@ -187,7 +189,7 @@ async fn watch_serving<S, D, L, E, R, P>(
     mut changes: tokio::sync::watch::Receiver<Option<PSlot>>,
     cancel: CancellationToken,
     weak: WeakEngine<S, D, L, E, R, P, WalletFile>,
-    tor_file: crate::TorFile,
+    options: crate::ServingOptions,
     slot: ServingSlot,
     turn: Arc<tokio::sync::Mutex<()>>,
 ) where
@@ -209,7 +211,7 @@ async fn watch_serving<S, D, L, E, R, P>(
             }
         }
         let _turn = turn.lock().await;
-        reconcile(&weak, &tor_file, &slot).await;
+        reconcile(&weak, &options, &slot).await;
     }
 }
 
@@ -217,7 +219,7 @@ async fn watch_serving<S, D, L, E, R, P>(
 /// no longer serves, and start the one that serves now, if any.
 async fn reconcile<S, D, L, E, R, P>(
     weak: &WeakEngine<S, D, L, E, R, P, WalletFile>,
-    tor_file: &crate::TorFile,
+    options: &crate::ServingOptions,
     slot: &ServingSlot,
 ) where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -293,7 +295,7 @@ async fn reconcile<S, D, L, E, R, P>(
         };
         stopped.shutdown().await;
     }
-    match Engine::start_serving_if_staker(engine, tor_file).await {
+    match Engine::start_serving_if_staker(engine, options).await {
         Ok(Some(handle)) => {
             *slot.lock().expect("serving slot lock") = Some(handle);
         }
