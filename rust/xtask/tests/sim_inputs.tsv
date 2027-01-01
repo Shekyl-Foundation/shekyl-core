@@ -235,19 +235,28 @@ assessment	E/goal6.rs::Probe<'p>::trace	+:1
 assessment	E/goal6.rs::fold	last_valid_year:0 assert_eq!:0 opening:0 previous_shards:0 share.>:0
 work	E/goal6/observations.rs::Historical::read	by_archivers.every_epoch:1
 selection	E/goal6/observations.rs::Summary::read	+=:1 pairs:0 +=:1
+claims	E/goal6/observations.rs::fee_point	shards:2
+work	E/goal6/observations/regrouping.rs::SIZES	4 1 2 5 10
+work	E/goal6/observations/regrouping.rs::read	!=:10 pooled:0 sum:0 +=:1 zero_credit_bonds:0 lost_fraction.>:0
 work	E/goal6/observations/stranding.rs::Market	3
 work	E/goal6/observations/stranding.rs::Market::read	read.allocated:0u128 read.minted:0u128 read.refused:0 read.paid:0 read.==:0 read.==:0 zero_credit_personas:0 every_epoch:1 one_transaction_per_window:1
 work	E/goal6/observations/stranding.rs::measure	assert!:0 minted:0 unclaimed:0 non_claiming:0 personas:0 paid.>:0 ==:0 fraction.!=:0 non_claiming_fraction.!=:0
 padding	E/goal6/observations/stuffing.rs::Cohort	4
-padding	E/goal6/observations/stuffing.rs::Market<'_>::income	0
-padding	E/goal6/observations/stuffing.rs::Market<'_>::payout	paid.+:1 assert!:0 dust.+:1 assert_eq!:0 compare.first_holder_count_below_cost.>:0 compare.first_holder_count_below_cost:1 compare.income_over_cost.>:0
-padding	E/goal6/observations/stuffing.rs::Market<'_>::responses	4 ==:0
-padding	E/goal6/observations/stuffing.rs::Market<'_>::split	assert!:0
+padding	E/goal6/observations/stuffing.rs::Market<'_>::award	assert_eq!:0 ratio.>:0
+padding	E/goal6/observations/stuffing.rs::Market<'_>::cells	0 unit.+:1 pooled_fixed_four.>:0 prior:0 sizes.sigma.+:1 sizes.first_total_holders_below_cost.==:0
+padding	E/goal6/observations/stuffing.rs::Market<'_>::control	threshold:0
 padding	E/goal6/observations/stuffing.rs::Response	4 4
-padding	E/goal6/observations/stuffing.rs::Summary::read_stuffing	age.-:1 fresh:0
+padding	E/goal6/observations/stuffing.rs::Summary::read_stuffing	age.-:1 sweep.fresh:0 fresh:0 immediate.fresh.+:1 immediate.held.+:1 fresh:0 held:0
 padding	E/goal6/observations/stuffing.rs::YEARS	3 1 10 30
 padding	E/goal6/observations/stuffing.rs::in_scope	1 <=:18_709 10 <=:19_132 30 <=:80_475
 assessment	E/goal6/selection.rs::PlacementScope::parse	year:1
+attacker	E/grouping.rs::CONTROL	4
+attacker	E/grouping.rs::Grouping::crossing	==:0 first:0 first:1 first.*=:2 first.>:1 first.mid./:2 first:1 assert!:1 assert!:-1
+attacker	E/grouping.rs::Grouping::fees	total:0
+attacker	E/grouping.rs::Grouping::parts	!=:0 >:0
+attacker	E/grouping.rs::Work::summary	zero_credit_bonds.==:0
+attacker	E/grouping.rs::sizes	1 2
+attacker	E/grouping.rs::split	==:0 dust:0 assert_eq!:0 unallocated_atomic:0
 diagnostics	E/growth_gate.rs::BASELINE_TABLE_YEARS	25
 diagnostics	E/growth_gate.rs::ONE_TRANSACTION_PER_BLOCK	1
 diagnostics	E/growth_gate.rs::admits_one_more	==:0
@@ -306,9 +315,14 @@ assessment	E/jg_report.rs::write_opening	2 writeln!:0 writeln!:1
 padding	E/launch.rs::Launch<'_>::seen	end.+:1 settlement.+=:1 previous:0
 padding	E/launch.rs::path	scenario.sim_years:1 probe.accrued:0 annual:0 assert_eq!:0 assert_eq!:0 offered_per_block:0 first_earning_epoch.>:0
 padding	E/launch.rs::run	5 1
-padding	E/launch/rewards.rs::Bond::read	payments:1 compare.first_total_holders_below_cost.>:0 compare.first_total_holders_below_cost:1 compare.income_over_cost.>:0 first_paid_epoch.>:0
-padding	E/launch/rewards.rs::Campaign::read	payment:1 assert!:0 assert!:0 income_over_cost.>:0
-padding	E/launch/rewards.rs::settle	==:0 pay.honest_atomic.-:1 assert_eq!:0
+padding	E/launch/rewards.rs::Bond::read	payments.w:1 payments:1 gross:1 compare.income_over_cost.>:0 first_paid_epoch.>:0
+padding	E/launch/rewards.rs::Campaign::earning_bonds	0
+padding	E/launch/rewards.rs::Campaign::read	assert!:0 assert!:0 income_over_cost.>:0
+padding	E/launch/rewards.rs::payment	pay:1 pay.-:1
+padding	E/launch/rewards.rs::settle	micro:1 /:2 1 1
+padding	E/launch/sweep.rs::PURCHASES	3 64
+padding	E/launch/sweep.rs::REACH_PCT	33
+padding	E/launch/sweep.rs::read	offers.unit:1 offers.unit:0 offers.single_bond_fees:0
 mechanics	E/main.rs::main	argv:1 !=:1
 mechanics	E/main.rs::overrides_from_args	i:1 text.+:1 +=:2 +=:1
 mechanics	E/main.rs::refuse	2
@@ -514,7 +528,6 @@ mechanics	E/seed_spread.rs::spread	0 0 places:0 median.-:1 median./:2 0 -:1
 work	E/stage2.rs::A1YearAgg::inclusion_ages	longest:0 0 0
 timing	E/stage2.rs::A1_RAMP_YEARS	2
 padding	E/stage2.rs::A3_ARCHIVER_BAND	3 2_000 20_000 60_000
-attacker	E/stage2.rs::A4_ATTACKER_HOLDINGS	4
 attacker	E/stage2.rs::A4_CARRY_SENSITIVITY	0.02
 padding	E/stage2.rs::A4_DELTA_SWEEP	5 100 1_000 10_000 50_000 100_000
 padding	E/stage2.rs::A4_HONEST_HOLDINGS_BAND	3 4 64 512
@@ -523,6 +536,7 @@ timing	E/stage2.rs::A4_RESPONSE_LAG_YEARS	2
 work	E/stage2.rs::BYTES_PER_KB	1_000.0
 work	E/stage2.rs::ESCALATION_PREVIEW_N	5 0 0 /:5 0 1 2
 work	E/stage2.rs::FoldProbe	0
+attacker	E/stage2.rs::HISTORICAL_A4_ATTACKER_HOLDINGS	4
 work	E/stage2.rs::ShardRewardOperands::over	max_per_epoch_skl:0.0_f64
 work	E/stage2.rs::a1_sustained_years	>:0
 work	E/stage2.rs::a1_year_aggs_probed	total_burned:0 year_emission_atomic:0 year_burn_atomic:0 year_fees_atomic:0 year_total_emission_atomic:0 0 +:1 ==:0 year.+:1 start_height.-:1 year_emission_atomic:0 year_burn_atomic:0 year_fees_atomic:0 year_total_emission_atomic:0
@@ -733,10 +747,11 @@ goal	S/coupled/fees/free_entry.rs::SMALL	10
 entry	S/coupled/fees/free_entry.rs::measure	exits:1 json!:1
 entry	S/coupled/fees/free_entry.rs::run	years:1 reservation:0. years:1 years:2 years:5 shards:2 arm.offline_pct:0
 purse	S/coupled/fees/free_entry/annual.rs::MarketYear::validate	end:1 fee_weight:1 fee_weight.+:4 fee_weight.*:2 +:1 2 0 1 2 ==:0 <:0. *:8.
-pricing	S/coupled/fees/free_entry/annual.rs::locks	multiples:10_000 multiples:1 multiples:100 multiples:10_000
 entry	S/coupled/fees/free_entry/annual.rs::experiment	arm.offline_pct:0 life:1 reservation:0.
+pricing	S/coupled/fees/free_entry/annual.rs::locks	multiples:10_000 multiples:1 multiples:100 multiples:10_000
 entry	S/coupled/fees/free_entry/annual.rs::price_year	shards:2
 work	S/coupled/fees/free_entry/annual.rs::response	assert!:0 retained.+:1 retained.+:2
+claims	S/coupled/fees/free_entry/annual/bond_quote.rs::FeePoint::quote	assert!:1 quote.max_batch_epochs:0 quote.claims:0 ==:0 quote.window_fee_atomic:0 rows:0 total:0 +=:1 quote.window.==:1
 claims	S/coupled/fees/free_entry/annual/claim_schedule.rs::MarketYear::claim_schedule	2 ==:0 >:0 spends:0 every_epoch:1 scheduled_reward_atomic:0
 selection	S/coupled/fees/free_entry/annual/placement.rs::Band::new	shards:0 pairs:0
 selection	S/coupled/fees/free_entry/annual/placement.rs::cohorts	start:0 2 band:0 span.+:1
@@ -757,7 +772,7 @@ claims	S/coupled/fees/free_entry/lifetime.rs::longest_prefix	1
 entry	S/coupled/fees/free_entry/lifetime.rs::simulate	send:1 allowance:0 0 0 0 0 0 0 claimed_epochs:0 expired_amount:0 assert!:0 assert!:2 assert!:0 assert!:1 0 +=:1 /:100. +:1 +=:1 +:1 +:1 capital.+:1 higher_rates.*:3 higher_rates./:2 higher_rates.*:2
 entry	S/coupled/fees/free_entry/market.rs::Basket::classes	assert!:0 crowded.+:1 full:1 rem:1 ordinary.!=:0 groups.!=:0 groups:0 sigma.>:0 sigma:0
 entry	S/coupled/fees/free_entry/market.rs::Basket::crowded_at	+:1
-entry	S/coupled/fees/free_entry/market.rs::Basket::new	assert!:0 ids:0 ids:2 ids.+:1 ids:2
+entry	S/coupled/fees/free_entry/market.rs::Basket::holdings	assert!:0 ids:0 ids:2 ids.+:1 ids:2
 entry	S/coupled/fees/free_entry/market.rs::Basket::trace	==:0 offline_draws:0 earned:0
 entry	S/coupled/fees/free_entry/market.rs::Book::new	below_floor.+:1 below_floor:0
 entry	S/coupled/fees/free_entry/market.rs::Classes	3
