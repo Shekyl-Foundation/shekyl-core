@@ -6,11 +6,12 @@
 //! What `staking_info` reports about staking work in flight and how it
 //! ended (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q1, WR-Q2, WR-Q5, WR-Q6).
 //!
-//! A pure projection over the sealed [`PendingPostBlock`] and the wallet
-//! ledger's synced tip. Every state comes from sealed records, never from the
-//! dispatcher's in-memory sets, so a restart reads the same answer. The one
-//! addition is how far an unfunded stake's gather is, which the stake engine
-//! publishes ([`StakeProgress`]) and a restart starts over.
+//! A pure projection over the sealed [`PendingPostBlock`], the wallet
+//! ledger's synced tip, and, for whether a sealed stake is due, the
+//! daemon-claimed chain count. Every state comes from sealed records, never
+//! from the dispatcher's in-memory sets, so a restart reads the same answer.
+//! The one addition is how far an unfunded stake's gather is, which the
+//! stake engine publishes ([`StakeProgress`]) and a restart starts over.
 //!
 //! Nothing here names a persona, a slot, a funding output or the bond-post
 //! delay (WR-Q5): the report says what kind of work it was and where it
@@ -31,6 +32,7 @@ use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::ledger_owner::LedgerHandle;
+use super::pscan::dispatch_select::first_send_ready;
 use super::pscan::end_date::REFERENCE_MAX_AGE;
 use super::signer::EngineSignerKind;
 use super::stake_engine::{GatherWait, OpenStakePhase, StakeProgress};
@@ -114,12 +116,14 @@ pub enum InFlightState {
     },
     /// Sealed, not yet sent.
     Pending,
-    /// A stake sealed at its due and not yet sent, because this wallet does
-    /// not yet serve its persona over Tor: the post names the persona to the
-    /// market, so it leaves only once the persona can be reached
-    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4). The wire calls it `pending`; why the
-    /// wallet cannot serve is the serving alarm's to say.
-    Unserved,
+    /// A stake the send would offer this moment, held because this wallet
+    /// does not yet serve its persona over Tor. The post names the persona
+    /// to the market, so it leaves only once the persona can be reached
+    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4). "This moment" is
+    /// [`first_send_ready`] on the daemon-claimed tip: due, at the canonical
+    /// reference, and still able to land. The wire calls it `pending`; why
+    /// the wallet cannot serve is the serving alarm's to say.
+    AwaitingServe,
     /// Offered to the node at least once and still able to land.
     Dispatched,
     /// A daemon refused it outright and its end date has not passed. Not
@@ -168,7 +172,7 @@ impl InFlightState {
             | Self::Ready { .. }
             | Self::Planned { .. }
             | Self::Pending
-            | Self::Unserved
+            | Self::AwaitingServe
             | Self::Dispatched
             | Self::Held => None,
         }
@@ -216,7 +220,7 @@ impl InFlightState {
                     .to_owned(),
             ),
             Self::Planned { wait: Some(wait) } => Some(plan_wait(*wait).to_owned()),
-            Self::Unserved => Some(
+            Self::AwaitingServe => Some(
                 "Your stake is due and signed. It is sent once this wallet can serve it over \
                  Tor, which takes a few minutes after it starts; if it takes longer, the \
                  wallet's alarms say why."
@@ -771,10 +775,13 @@ pub(crate) struct ReservedOverflow;
 /// Every live record in `block`, judged at `ledger_tip` (the wallet ledger's
 /// synced height, inclusive; `None` before the first block is scanned)
 /// against `evidence`. `open` is how far the stake engine says an unfunded
-/// stake is; one of another persona is not read. `onion_confirmed` is the
-/// serving lane's answer for a slot, the one the dispatch tick sends by: a
-/// post sealed and not sent whose persona it does not confirm reads
-/// [`InFlightState::Unserved`].
+/// stake is; one of another persona is not read.
+///
+/// `chain_tip` is the daemon-claimed count the send uses, when the node has
+/// claimed one. A post [`first_send_ready`] at that count whose persona
+/// `onion_confirmed` does not confirm reads [`InFlightState::AwaitingServe`].
+/// `None` — the node is syncing, or did not answer — claims nothing is due,
+/// so the stake stays [`InFlightState::Pending`].
 ///
 /// # Errors
 ///
@@ -784,6 +791,7 @@ pub(crate) fn in_flight(
     ledger_tip: Option<BlockHeight>,
     evidence: ScanEvidence<'_>,
     open: Option<StakeProgress>,
+    chain_tip: Option<ChainCount>,
     onion_confirmed: impl Fn(PSlot) -> bool,
 ) -> Result<Vec<InFlightRecord>, ReservedOverflow> {
     // The stake not yet funded, then plans (not yet signed), then the sealed
@@ -815,17 +823,27 @@ pub(crate) fn in_flight(
             reserved: reserved_amount(&plan.funding_gindexes, evidence)?,
         })
     });
-    let unserved = |record: &SealedRecord<'_>| {
-        record.kind == RecordKind::Post
-            && block
+    // One pass over the posts. The set is the personas the send would offer
+    // now but for the onion; the sealed walk below only renames a `Pending`
+    // projection that is one of them, so a re-sign wait, a terminal, or an
+    // end date still wins.
+    let awaiting_serve: BTreeSet<PCanonicalId> = chain_tip
+        .map(|tip| {
+            block
                 .posts()
                 .iter()
-                .find(|post| post.persona == *record.persona)
-                .is_some_and(|post| !onion_confirmed(post.p_slot))
-    };
+                .filter(|post| first_send_ready(post, tip) && !onion_confirmed(post.p_slot))
+                .map(|post| post.persona)
+                .collect()
+        })
+        .unwrap_or_default();
     let sealed = block.sealed_records().map(|record| {
         let state = match project(record, ledger_tip, evidence) {
-            InFlightState::Pending if unserved(&record) => InFlightState::Unserved,
+            InFlightState::Pending
+                if record.kind == RecordKind::Post && awaiting_serve.contains(record.persona) =>
+            {
+                InFlightState::AwaitingServe
+            }
             state => state,
         };
         Ok(InFlightRecord {

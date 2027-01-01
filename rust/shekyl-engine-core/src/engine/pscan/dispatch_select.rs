@@ -91,8 +91,11 @@ pub(super) fn onion_up(
 }
 
 /// The slots of every live post whose persona's onion is not confirmed,
-/// whatever else holds it.
-pub(super) fn unserved(
+/// whatever else holds the post. The hold log keeps a slot while it is
+/// here, including a tick the post waits on a re-sign and is not sendable.
+/// That is a different question from [`held_for_onion`], which is only the
+/// posts this tick would send.
+pub(super) fn onion_still_down(
     posts: &[PendingBondPost],
     onion_confirmed: impl Fn(PSlot) -> bool,
 ) -> BTreeSet<PSlot> {
@@ -110,11 +113,11 @@ pub(super) fn unserved(
 pub(super) struct OnionHolds(BTreeSet<PSlot>);
 
 impl OnionHolds {
-    /// Note this tick's holds: `held` from [`held_for_onion`], `unserved`
-    /// from [`unserved`]. A slot leaves only once its post is gone or its
-    /// onion is up: a tick its post waits on a re-sign does not end the
-    /// hold.
-    pub(super) fn note(&mut self, held: BTreeSet<PSlot>, unserved: &BTreeSet<PSlot>) {
+    /// Note this tick's holds: `held` from [`held_for_onion`], `still_down`
+    /// from [`onion_still_down`]. A slot leaves only once its post is gone
+    /// or its onion is up: a tick its post waits on a re-sign does not end
+    /// the hold.
+    pub(super) fn note(&mut self, held: BTreeSet<PSlot>, still_down: &BTreeSet<PSlot>) {
         if held.difference(&self.0).next().is_some() {
             tracing::info!(
                 "staking: a signed stake is due and is not sent until this wallet can serve \
@@ -123,20 +126,34 @@ impl OnionHolds {
             );
         }
         self.0.extend(held);
-        self.0.retain(|slot| unserved.contains(slot));
+        self.0.retain(|slot| still_down.contains(slot));
     }
 }
 
-/// Whether `p` may leave this tick but for its onion: no terminal verdict,
-/// still able to land, and a first send at the canonical reference once
-/// due, or a resubmit of a persona not held.
+/// Whether a sealed post would be sent for the first time at `tip`: no
+/// terminal verdict, still able to land, still [`PendingPostState::Pending`],
+/// at the canonical reference, and due.
+///
+/// The dispatch tick's selection and `staking_info`'s serve sentence both
+/// ask this, so "due and signed" is the send's own gate ([`is_due`],
+/// BD-Q3 Rule 1). A resubmit is not this: it was already sent.
+pub(crate) fn first_send_ready(post: &PendingBondPost, tip: ChainCount) -> bool {
+    matches!(post.state, PendingPostState::Pending)
+        && post.terminal.is_none()
+        && can_still_land(post.reference_height, tip)
+        && Some(post.reference_height) == canonical_reference(tip)
+        && is_due(post.due, tip)
+}
+
+/// Whether `p` may leave this tick but for its onion: a first send
+/// [`first_send_ready`] at `tip`, or a resubmit of a persona not held.
 fn sendable(p: &PendingBondPost, tip: ChainCount, held: &BTreeSet<PCanonicalId>) -> bool {
-    p.terminal.is_none()
-        && can_still_land(p.reference_height, tip)
-        && match p.state {
-            PendingPostState::Pending => {
-                Some(p.reference_height) == canonical_reference(tip) && is_due(p.due, tip)
-            }
-            PendingPostState::Dispatched { .. } => !held.contains(&p.persona),
+    match p.state {
+        PendingPostState::Pending => first_send_ready(p, tip),
+        PendingPostState::Dispatched { .. } => {
+            p.terminal.is_none()
+                && can_still_land(p.reference_height, tip)
+                && !held.contains(&p.persona)
         }
+    }
 }

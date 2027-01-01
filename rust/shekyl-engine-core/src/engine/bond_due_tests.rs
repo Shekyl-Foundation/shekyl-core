@@ -317,9 +317,10 @@ fn begin_serving_refusals_map_to_their_class() {
 
 /// A gather that fails says which class it failed in, and no log line of it
 /// names the shard (SL-D12): every failure that carries one, through the one
-/// classifier the gather and the due both use.
-/// Red edit: log `refusal.diagnostic` whole in `from_handoff`, or the failure
-/// in `from_fill`.
+/// classifier the gather and the due both use. A market scan that has not
+/// reached the shard logs the two heights and not the shard.
+/// Red edit: log `refusal.diagnostic` whole in `from_handoff`, the failure
+/// in `from_fill`, or `MarketFillError` itself in `from_market_fill`.
 #[test]
 fn a_failed_gather_logs_no_shard() {
     use shekyl_rpc_client::{Diagnostic, ErrorClass};
@@ -352,6 +353,11 @@ fn a_failed_gather_logs_no_shard() {
             let _class = DueBlock::from_fill(failure);
         }
         let _class = DueBlock::from_market_fill(MarketFillError::NotFinal { shard });
+        let _class = DueBlock::from_market_fill(MarketFillError::ScanBehind {
+            shard,
+            scanned: BlockHeight::from_raw(4),
+            needed: BlockHeight::from_raw(9),
+        });
     });
     assert!(
         said.contains("shard.elsewhere"),

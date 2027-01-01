@@ -263,14 +263,18 @@ one entry per live pending record, in no meaningful order.
 
 - **`kind`**: `stake`, `claim`, `drain` or `exit`.
 - **`state`**, one of:
-  - `pending`: sealed, not yet sent. A stake sealed at its due that waits
-    for its persona's onion (`SINGLE_STAKE_ENTRY.md` SV-Q4) carries a
-    `reason`: "Your stake is due and signed. It is sent once this wallet
-    can serve it over Tor, which takes a few minutes after it starts; if
-    it takes longer, the wallet's alarms say why." The sentence names no
-    cause, and shows whether or not an alarm is raised: why the wallet
-    cannot serve is the serving alarms' to say (Rick, 2027-01-01, the
-    seed-post walk);
+  - `pending`: sealed, not yet sent. A stake the send would offer now,
+    held because its persona's onion is not confirmed
+    (`SINGLE_STAKE_ENTRY.md` SV-Q4), carries a `reason`: "Your stake is
+    due and signed. It is sent once this wallet can serve it over Tor,
+    which takes a few minutes after it starts; if it takes longer, the
+    wallet's alarms say why." "Now" is the send's own gate on the
+    daemon-claimed tip: due, at the canonical reference, and still able
+    to land. A stake that is not yet due, whose reference must be signed
+    again, or read while the node has not claimed a tip, stays `pending`
+    with no such sentence. The sentence names no cause, and shows whether
+    or not an alarm is raised: why the wallet cannot serve is the serving
+    alarms' to say (Rick, 2027-01-01, the seed-post walk);
   - `dispatched`, with `dispatched_at_height` and `attempts`;
   - `expired`, with `funds_return_at`: the end date has passed, so the
     transaction can never be mined. SUPERSEDED 2026-12-30 for a stake:

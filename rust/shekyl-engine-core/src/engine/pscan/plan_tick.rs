@@ -404,16 +404,16 @@ pub(super) fn plan_pass(
         .find(|e| e.holds_funding(evidence.live_funding) && !block.has_live_drain_for(&e.persona))
         .map(|e| (e.p_slot, e.persona));
     // Signing only from a covered seal: a save not yet confirmed on disk
-    // holds a due stake until one is.
-    let sign = select_sign_target(block, evidence.funding, reorg_depth, tip).filter(|_| {
-        if !covered {
-            tracing::info!(
-                "staking: a due stake is not signed this tick: the pending file's last save \
-                 is not yet confirmed on disk"
-            );
-        }
-        covered
-    });
+    // holds a due stake until one is. The log is the hold, said on the tick
+    // a due target exists; the filter only decides whether this tick signs.
+    let sign = select_sign_target(block, evidence.funding, reorg_depth, tip);
+    if sign.is_some() && !covered {
+        tracing::info!(
+            "staking: a due stake is not signed this tick: the pending file's last save \
+             is not yet confirmed on disk"
+        );
+    }
+    let sign = sign.filter(|_| covered);
     (
         changed,
         PlanPass {

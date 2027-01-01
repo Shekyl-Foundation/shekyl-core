@@ -51,13 +51,12 @@ use shekyl_archival_retention::bond_floor;
 use shekyl_engine_file::WalletFileError;
 use shekyl_engine_state::pscan_state::{MintLineageOutput, PScanState};
 use shekyl_engine_state::{PendingPostBlock, PlannedPosture, WalletLedgerError};
-#[cfg(test)]
-use shekyl_types::ChainCount;
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 
 use super::bond_orchestrator::planned_holdings;
 use super::ledger_owner::{LedgerHandle, LedgerStopped, StakingFacts};
+use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::pending_file::{open_pending_records, PendingFileError};
 use super::signer::EngineSignerKind;
 use super::staking_outcomes::{self, InFlightRecord, ReportedOutcome};
@@ -429,13 +428,17 @@ impl<
     /// wallet is closing.
     pub async fn staking_read_view(&self) -> Result<StakingReadView, StakingReadError> {
         let facts = self.ledger.staking_facts().await?;
-        self.staking_read_view_with_facts(&facts)
+        let chain_tip = daemon_claimed_tip(&self.daemon).await.ok();
+        self.staking_read_view_with_facts(&facts, chain_tip)
     }
 
     /// Like [`Self::staking_read_view`], but over ledger facts the caller
     /// already read (`staking_enabled`, the session-adoption flag, the
     /// ledger's tip), so a read that also needs the balance asks the ledger
-    /// owner once and both halves agree.
+    /// owner once and both halves agree. `chain_tip` is the daemon-claimed
+    /// count from that same moment, or `None` when the node has not claimed
+    /// one: the serve sentence is judged on it, and a missing clock does
+    /// not fail this read.
     ///
     /// # Errors
     ///
@@ -444,6 +447,7 @@ impl<
     pub(crate) fn staking_read_view_with_facts(
         &self,
         facts: &StakingFacts,
+        chain_tip: Option<ChainCount>,
     ) -> Result<StakingReadView, StakingReadError> {
         let staking_enabled = facts.staking_enabled;
         let recovery_pending_reopen = facts.recovery_pending_reopen;
@@ -473,6 +477,7 @@ impl<
                         ledger_tip,
                         scan.evidence(),
                         self.stake_handle().and_then(|stake| stake.stake_progress()),
+                        chain_tip,
                         |slot| self.open_slots.serving.onion_confirmed(slot),
                     )
                     .map_err(|_| StakingReadError::Overflow)?,

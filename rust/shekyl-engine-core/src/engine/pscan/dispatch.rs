@@ -99,7 +99,7 @@ use crate::engine::bond_assembly::{PBoundBytes, ReadSeal};
 pub(crate) use super::pending_store::{PendingPostStore, PendingSealStore};
 // Selection (pure, gates 1 and 2): `pscan/dispatch_select.rs`.
 use super::dispatch_select::{
-    held_for_onion, onion_up, select_dispatch_candidate, unserved, OnionHolds,
+    held_for_onion, onion_still_down, onion_up, select_dispatch_candidate, OnionHolds,
 };
 // The plan half of the tick (BD-Q3): the signing seam, what to sign, the
 // endings decided from the scan's evidence.
@@ -632,7 +632,7 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
                 let onion_held = covered_now.then(|| {
                     let posts = block.posts();
                     let waits = held_for_onion(posts, tip, &held, may_leave);
-                    (waits, unserved(posts, may_leave))
+                    (waits, onion_still_down(posts, may_leave))
                 });
                 let candidate = covered_now
                     .then(|| select_dispatch_candidate(block.posts(), tip, &held, may_leave))
@@ -656,8 +656,8 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchTick
             .await
             .map_err(|e| DispatchError::Store(Box::new(e)))?;
         let (marked, onion_held) = marked;
-        if let Some((waits, unserved)) = onion_held {
-            self.onion_held.note(waits, &unserved);
+        if let Some((waits, still_down)) = onion_held {
+            self.onion_held.note(waits, &still_down);
         }
 
         // -- Phase 5: the single send; an owed drain only on a tick with no post

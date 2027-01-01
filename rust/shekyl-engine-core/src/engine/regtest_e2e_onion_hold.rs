@@ -21,7 +21,9 @@ use super::*;
 
 use crate::engine::stake_timing::DEFAULT_SERVING_LAUNCH_WINDOW;
 use crate::engine::staking_outcomes::InFlightState;
-use shekyl_operator_alarm::{AlarmCondition, OperatorAlarm, RaisedAlarm};
+use shekyl_operator_alarm::{
+    AlarmCondition, DegradedCause, OperatorAlarm, RaisedAlarm, TransportFault,
+};
 
 /// The slot the walks stake from.
 const SLOT: u32 = 0;
@@ -152,7 +154,7 @@ async fn assert_held_and_said(daemon: &RegtestDaemon, held: &Held) {
             .iter()
             .find(|record| record.kind == shekyl_engine_state::pending_post_block::RecordKind::Post)
             .expect("the stake is in flight");
-        if stake.state != InFlightState::Unserved {
+        if stake.state != InFlightState::AwaitingServe {
             daemon.panic_with_log(
                 "a signed post held for its onion did not read as waiting to be served",
                 format!("{stake:?}"),
@@ -197,8 +199,9 @@ fn live_alarms(arc_alarms: &shekyl_operator_alarm::OperatorAlarms) -> Vec<Operat
 /// (`SINGLE_STAKE_ENTRY.md` §4.4). The post is signed at its due and never
 /// sent; `staking_info` reads it as pending with the sentence.
 ///
-/// Red edit: drop the `Unserved` arm in `staking_outcomes::in_flight`: the
-/// held post reads pending with no reason, and the walk fails on its state.
+/// Red edit: drop the `AwaitingServe` arm in `staking_outcomes::in_flight`:
+/// the held post reads pending with no reason, and the walk fails on its
+/// state.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a stake signed at its due under a daemon with no peer, held for its onion"]
 async fn e2e_a_post_held_for_its_onion_under_a_peerless_daemon_says_why() {
@@ -252,14 +255,17 @@ async fn e2e_a_post_held_for_its_onion_under_a_peerless_daemon_says_why() {
 /// The daemon has a peer, so the persona's host is not held. Discovery
 /// finds no Tor, so no onion comes up. The post is signed at its due and
 /// never sent; `staking_info` reads it as pending with the sentence, and
-/// within the launch standoff's bound the board holds a live alarm.
+/// within the launch standoff's bound the transport row names the missing
+/// Tor. Discovery's miss is the supervisor's `BundleMissing`, which the
+/// posture reads as `TransportFault::Missing`.
 ///
 /// The walk first asserts that discovery finds nothing on this machine: a
 /// machine with the bundle installed would serve, and the walk would test
 /// nothing (rule 47).
 ///
-/// Red edit: drop the `Unserved` arm in `staking_outcomes::in_flight`: the
-/// held post reads pending with no reason, and the walk fails on its state.
+/// Red edit: drop the `AwaitingServe` arm in `staking_outcomes::in_flight`,
+/// or accept any live alarm: the held post reads pending with no reason, or
+/// a peer-loss alarm passes a walk that never saw the missing Tor.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN and no Tor where discovery looks; a stake signed at its due with no Tor to serve it, held for its onion"]
 async fn e2e_a_post_held_for_its_onion_with_no_tor_found_says_why() {
@@ -279,21 +285,31 @@ async fn e2e_a_post_held_for_its_onion_with_no_tor_found_says_why() {
     let alarms = held.arc.read().await.operator_alarms();
     assert_held_and_said(&daemon, &held).await;
 
+    let missing = OperatorAlarm::TransportDegraded {
+        cause: Some(DegradedCause::Named(TransportFault::Missing)),
+    };
     let said = Instant::now() + ALARMED_WITHIN;
-    let live = loop {
-        let live = live_alarms(&alarms);
-        if !live.is_empty() {
-            break live;
+    let transport = loop {
+        let transport = alarms
+            .board()
+            .condition(AlarmCondition::TransportLiveness)
+            .live()
+            .map(RaisedAlarm::alarm);
+        if transport.as_ref() == Some(&missing) {
+            break transport;
         }
         if Instant::now() >= said {
             daemon.panic_with_log(
-                "a due stake with no Tor to serve it and nothing on the wallet's alarms",
-                format!("{} s after it was signed", ALARMED_WITHIN.as_secs()),
+                "a due stake with no Tor to serve it did not name the missing Tor",
+                format!(
+                    "transport row: {transport:?}; board: {:?}",
+                    live_alarms(&alarms)
+                ),
             );
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
     };
-    eprintln!("the wallet's alarms: {live:?}");
+    eprintln!("the transport row reads {transport:?}");
     assert_held_and_said(&daemon, &held).await;
     held.cadence.shutdown().await;
     held.pscan.shutdown().await;

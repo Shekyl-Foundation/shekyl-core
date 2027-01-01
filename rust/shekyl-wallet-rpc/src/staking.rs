@@ -555,13 +555,16 @@ mod tests {
         let planned = entry(InFlightState::Planned { wait: None });
         assert_eq!(planned["state"], "pending");
         assert_eq!(planned["funds_return_at"], Value::Null);
-        // A post waiting on its onion is pending on the wire, and says so.
-        let unserved = entry(InFlightState::Unserved);
-        assert_eq!(unserved["state"], "pending");
-        assert_eq!(unserved["funds_return_at"], Value::Null);
+        // A post the send would offer, held for its onion, is pending on
+        // the wire, and says so.
+        let awaiting = entry(InFlightState::AwaitingServe);
+        assert_eq!(awaiting["state"], "pending");
+        assert_eq!(awaiting["funds_return_at"], Value::Null);
         assert_eq!(
-            unserved["reason"],
-            InFlightState::Unserved.reason().expect("it has a sentence")
+            awaiting["reason"],
+            InFlightState::AwaitingServe
+                .reason()
+                .expect("it has a sentence")
         );
     }
 
