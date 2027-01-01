@@ -64,6 +64,10 @@ impl Tips {
         self.heaviest.insert((Reverse(work), hash));
     }
 
+    fn contains(&self, hash: &BlockHash) -> bool {
+        self.work.contains_key(hash)
+    }
+
     fn remove(&mut self, hash: &BlockHash) {
         if let Some(work) = self.work.remove(hash) {
             self.heaviest.remove(&(Reverse(work), *hash));
@@ -230,6 +234,12 @@ impl HeaderTree {
     pub(crate) fn branch_base(&self, hash: BlockHash) -> Option<BlockHeight> {
         let branch = self.nodes.get(&hash)?.branch;
         self.branches.get(&branch).map(|branch| branch.base)
+    }
+
+    /// Whether `hash` is a tip: in `T` with no valid header standing on
+    /// it. A lookup in the tip set, not a walk of its children.
+    pub(crate) fn is_tip(&self, hash: BlockHash) -> bool {
+        self.tips.contains(&hash)
     }
 
     /// A header already marked invalid, so a later child of it is not a
@@ -494,6 +504,12 @@ impl HeaderTree {
     /// The height of `hash` when it is in `T`.
     pub(crate) fn connecting(&self, hash: BlockHash) -> Option<BlockHeight> {
         self.nodes.get(&hash).map(|node| node.judged.connecting())
+    }
+
+    /// The parent of `hash`, when `T` holds it. A lookup by key: it is not
+    /// an ancestor walk and loads no node.
+    pub(crate) fn parent(&self, hash: BlockHash) -> Option<BlockHash> {
+        self.nodes.get(&hash).map(|node| node.parent)
     }
 
     /// The judged header, when `T` holds it. Bodies bind against this token.

@@ -424,15 +424,20 @@ impl PServeEndpoint {
     ) -> Self {
         let counters = ServeCounterReader::zeroed();
         let writer = counters.writer();
-        // Bounds concurrency without queueing: an arrival past the cap is
-        // closed immediately rather than parked, so the refusal costs one
-        // accept and frees the descriptor at once.
+        // Bounds served connections without queueing. A connection this
+        // listener does not serve is closed at admission and never takes
+        // a slot. An admitted connection past the cap is closed at once
+        // rather than parked, so the refusal costs one accept and frees
+        // the descriptor.
         let permits = Arc::new(Semaphore::new(MAX_INFLIGHT));
         // Decoupled accept loop: its own task, one spawned task per
-        // connection, so a stalled rendezvous circuit blocks only itself.
+        // served connection, so a stalled rendezvous circuit blocks only
+        // itself. Admission stays on this loop. On Windows the lookup
+        // holds the listener's record across its table read, so the next
+        // connection waits for that one read anyway (`SH-14`).
         let accept_task = tokio::spawn(async move {
             loop {
-                let Ok(stream) = listener.accept().await else {
+                let Ok(accepted) = listener.accept().await else {
                     // No peer address is kept (`Accepting::accept`): it is a
                     // forensic surface and nothing here may record it. Back
                     // off on accept failure so FD exhaustion
@@ -444,6 +449,18 @@ impl PServeEndpoint {
                     tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
                     continue;
                 };
+                // Admitted before a slot is taken. One this listener does
+                // not serve is closed unread and counted nowhere. A check
+                // that failed is the listener failing, counted as an
+                // accept error, which the operator's board raises.
+                let stream = match L::admit(accepted).await {
+                    Ok(Some(stream)) => stream,
+                    Ok(None) => continue,
+                    Err(_) => {
+                        writer.record_accept_error();
+                        continue;
+                    }
+                };
                 // Over capacity: drop the stream, which closes it. Not a
                 // 503 — a status code would add a response shape and hand
                 // a prober a free capacity oracle; a closed connection is
@@ -453,23 +470,19 @@ impl PServeEndpoint {
                     drop(stream);
                     continue;
                 };
-                // The effective send buffer, before the first write (§5.2).
-                // A socket that will not report it is not served: the stall
-                // rule's reading of room rests on that size. Counted as an
-                // accept error, which the operator's board raises — unless
-                // the peer had already gone, which is a requester dropping
+                // The effective send buffer, before the first write
+                // (§5.2). A socket that will not report it is not
+                // served: the stall rule's reading of room rests on
+                // that size. Counted as an accept error — unless the
+                // peer had already gone, which is a requester dropping
                 // its connection, not the listener failing.
                 match L::install_send_buffer(&stream) {
                     Ok(()) => {}
-                    Err(InstalledSendBufferError::PeerGone) => {
-                        drop(stream);
-                        continue;
-                    }
+                    Err(InstalledSendBufferError::PeerGone) => continue,
                     Err(
                         InstalledSendBufferError::Io(_) | InstalledSendBufferError::Reported { .. },
                     ) => {
                         writer.record_accept_error();
-                        drop(stream);
                         continue;
                     }
                 }

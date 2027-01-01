@@ -33,7 +33,7 @@ use shekyl_peer_policy::InboundCeiling;
 use shekyl_relay::owner::{
     start, Port, RefillKey, RelayConfig, RelayHandle, RelayParts, RelaySnapshot, Started,
 };
-use shekyl_relay::{ConnectorId, NodeSync, TxId};
+use shekyl_relay::{ConnectorId, SyncPosition, SyncStance, TxId};
 use shekyl_timing_engine::{EngineService, Handle, ManualClock, OwnerClass, OwnerHandle, Tick};
 use shekyl_transport_layer::Sockets;
 use tokio::sync::watch;
@@ -177,9 +177,7 @@ pub mod pool;
 use pool::FakePool;
 
 /// Wait for `read` on a thread of its own and send its answer on the
-/// returned receiver. Not on the rig's runtime: a held offer blocks the
-/// worker the relay task runs on, and a reader woken there would wait with
-/// it, so the answer would seem not given while the task is held.
+/// returned receiver, which the test's thread reads with a timeout.
 fn asked_on_a_thread<T: Send + 'static>(
     read: impl std::future::Future<Output = T> + Send + 'static,
 ) -> std::sync::mpsc::Receiver<T> {
@@ -302,7 +300,7 @@ pub enum Draws {
 #[derive(Clone, Copy)]
 pub struct Build {
     pub noise: bool,
-    pub node_sync: NodeSync,
+    pub node_sync: SyncPosition,
     /// Build the relay with no connector: a node with no network.
     pub offline: bool,
     /// Configure a connector that hides this node's address beside the
@@ -322,7 +320,7 @@ impl Default for Build {
     fn default() -> Self {
         Self {
             noise: false,
-            node_sync: NodeSync::Synchronised,
+            node_sync: SyncPosition::Synced,
             offline: false,
             hidden: false,
             draws: Draws::Seeded,
@@ -338,7 +336,7 @@ pub struct Rig {
     pub pool: Arc<FakePool>,
     pub relay: RelayHandle,
     pub port: Arc<Port>,
-    pub node_sync: watch::Sender<NodeSync>,
+    pub node_sync: watch::Sender<SyncPosition>,
     pub timing: Handle<ManualClock>,
     pub others: Arc<Others>,
     /// Every lease dropped so far, as the layer reports it (`Owners::holds`):
@@ -490,7 +488,10 @@ impl Rig {
             start_refill: std::sync::atomic::AtomicBool::new(
                 build.answer_start_refill
                     && !build.offline
-                    && build.node_sync == NodeSync::Synchronised,
+                    && match build.node_sync.stance() {
+                        SyncStance::Synchronised => true,
+                        SyncStance::Unsynchronised => false,
+                    },
             ),
             engine,
             runtime,

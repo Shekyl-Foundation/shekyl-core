@@ -37,7 +37,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use crossbeam_channel::SendError;
-use shekyl_types::{BlockHash, TxHash};
+use shekyl_types::{BlockHash, SyncPosition, TxHash};
 use shekyl_wire::Transaction;
 
 use super::lanes::{Charge, Outside, Source, SourceBound};
@@ -259,7 +259,7 @@ impl Drop for ReadLatch {
 
 /// What the node's door and the proof workers send.
 pub(super) enum NodeMsg {
-    Behind(bool),
+    Position(SyncPosition),
     Shown(TxHash),
     Committed(TipChange),
     TipMoved(Sender<TipDone>),
@@ -615,10 +615,11 @@ impl NodeDoor {
         }));
     }
 
-    /// The node is behind the chain it knows of, or is synchronised again
-    /// (A4). While behind, relayed offers wait and are not judged.
-    pub fn set_behind(&self, behind: bool) {
-        let _stopped = self.inbox.send(NodeMsg::Behind(behind));
+    /// Where the node stands against the chain it knows of, as chain
+    /// sync publishes it (A4). Relayed offers are judged while the
+    /// stance is [`shekyl_types::SyncStance::Synchronised`] and wait otherwise.
+    pub fn set_position(&self, position: SyncPosition) {
+        let _stopped = self.inbox.send(NodeMsg::Position(position));
     }
 
     /// The relay showed `txid`.

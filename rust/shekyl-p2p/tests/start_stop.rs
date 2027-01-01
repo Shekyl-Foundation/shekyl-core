@@ -18,9 +18,9 @@ use std::time::{Duration, Instant};
 use shekyl_p2p::{
     Admit, BanSpan, BanTarget, Charged, ClaimCarrier, ClearnetPlan, ComplementAnswer, CoreSyncData,
     DialEnd, Established, Intake, LinkLimits, LinkTally, Network, NetworkParts, NetworkPlan,
-    NodeSync, OriginVerdict, PathFact, PeerPlan, PerConnector, PoolDoor, ProbeArrival, ProbeSink,
+    OriginVerdict, PathFact, PeerPlan, PerConnector, PoolDoor, ProbeArrival, ProbeSink,
     SessionDoor, SessionFacts, SessionIntake, ShownAnswer, SocketId, Sockets, SupervisorFeeds,
-    SyncInbound, SyncOwner, SyncPlace, SyncPlaces, Taken, TorPlan, TxId,
+    SyncInbound, SyncOwner, SyncPlace, SyncPlaces, SyncPosition, Taken, TorPlan, TxId,
 };
 use shekyl_p2p_session::harness::{handshake_request, Reassembly};
 use shekyl_p2p_session::Command;
@@ -65,8 +65,8 @@ impl SyncOwner for NoSync {
 /// The node's synchronised watch, held for the process as the node holds
 /// it: the relay actor ends when its sender drops, and with it every
 /// session it held places on.
-static NODE_SYNC: std::sync::LazyLock<watch::Sender<NodeSync>> =
-    std::sync::LazyLock::new(|| watch::channel(NodeSync::Unsynchronised).0);
+static NODE_SYNC: std::sync::LazyLock<watch::Sender<SyncPosition>> =
+    std::sync::LazyLock::new(|| watch::channel(SyncPosition::Behind).0);
 
 struct EmptyPool;
 

@@ -14,6 +14,7 @@
 //! the daemon does not have. Admitting real spends needs a chain that carries
 //! them, and is the callers' conversion's to test.
 
+use shekyl_types::SyncPosition;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
@@ -547,6 +548,29 @@ fn an_outside_caller_never_sees_an_entry_held_unpublished() {
     assert_eq!(seen.recv_timeout(WAIT), Ok((true, true)), "the operator");
 }
 
+/// While the next block is arriving the pool judges a relayed offer, as
+/// it does when synchronised (Rick 2026-12-31). `Arriving` is
+/// `SyncStance::Synchronised`.
+///
+/// Red edit: classify `Arriving` as `Unsynchronised` in `SyncPosition::stance`.
+#[test]
+fn relayed_offers_are_judged_while_the_next_block_arrives() {
+    let chain = spendable_chain();
+    let rig = rig("arriving", Vec::new(), &judge(Vec::new()));
+    let node = rig.owner.node();
+    node.set_position(SyncPosition::Arriving);
+    let (told, answers) = mpsc::channel();
+    let peer = rig.owner.outside(Outside::Peer(4));
+    peer.offer(
+        listed_on(&chain, [0x91; 32]),
+        Carriage::Broadcast,
+        Box::new(Told(told)),
+    );
+    answers
+        .recv_timeout(WAIT)
+        .expect("judged while the next block arrives");
+}
+
 /// A4: while the node is behind, offers that will be relayed wait at the
 /// owner and are not judged, the operator's among them (A1: one source
 /// among the others); reads are still answered. Once it is synchronised
@@ -558,7 +582,7 @@ fn relayed_offers_wait_while_the_node_is_behind() {
     let chain = spendable_chain();
     let rig = rig("behind", Vec::new(), &judge(Vec::new()));
     let node = rig.owner.node();
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let (told, answers) = mpsc::channel();
     let peer = rig.owner.outside(Outside::Peer(3));
     peer.offer(
@@ -577,7 +601,7 @@ fn relayed_offers_wait_while_the_node_is_behind() {
         Err(mpsc::RecvTimeoutError::Timeout),
         "nothing relayed is judged while behind"
     );
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     for _ in 0..2 {
         answers
             .recv_timeout(WAIT)
@@ -597,7 +621,7 @@ fn a_callers_offer_is_told_it_waits_while_behind_and_a_peers_is_not() {
     let chain = spendable_chain();
     let rig = rig("told-behind", Vec::new(), &judge(Vec::new()));
     let node = rig.owner.node();
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let (told, answers) = mpsc::channel();
     let peer = rig.owner.outside(Outside::Peer(5));
     peer.offer(
@@ -628,7 +652,7 @@ fn a_callers_offer_is_told_it_waits_while_behind_and_a_peers_is_not() {
         Err(mpsc::RecvTimeoutError::Timeout),
         "the peer is never told, and nothing is judged while behind"
     );
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     let told = told_until_answered(&answers, &["peer", "operator", "caller"]);
     assert_eq!(told["peer"], ["settled"], "{told:?}");
     assert_eq!(told["operator"], ["settled"], "told once: {told:?}");
@@ -810,7 +834,7 @@ fn an_offer_left_in_the_outside_inbox_when_the_owner_stops_is_answered_as_a_faul
 fn a_stopped_owner_answers_the_offers_it_holds_as_faults() {
     let chain = spendable_chain();
     let rig = rig("stopped", Vec::new(), &judge(Vec::new()));
-    rig.owner.node().set_behind(true);
+    rig.owner.node().set_position(SyncPosition::Behind);
     let (told, answers) = mpsc::channel();
     let peer = rig.owner.outside(Outside::Peer(4));
     peer.offer(
@@ -845,7 +869,7 @@ fn a_read_by_call_is_made_with_what_the_pool_shows() {
     let id = tx.txid_parts().hash;
     let rig = rig("call", vec![tx], &judge(Vec::new()));
     let node = rig.owner.node();
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let (made, read) = mpsc::channel();
     node.read_shown_then(Box::new(move |rows: PoolRead| {
         let _gone = made.send(rows.iter().map(|row| row.id).collect::<Vec<_>>());
@@ -917,17 +941,17 @@ fn a_closed_outside_inbox_leaves_the_node_served() {
         matches!(inboxes.poll(), Ok(None)),
         "the closed side is empty"
     );
-    node.send(NodeMsg::Behind(true))
+    node.send(NodeMsg::Position(SyncPosition::Behind))
         .expect("the node's inbox is open");
     assert!(matches!(
         inboxes.wait(),
-        Ok(Inbound::Node(NodeMsg::Behind(true)))
+        Ok(Inbound::Node(NodeMsg::Position(SyncPosition::Behind)))
     ));
-    node.send(NodeMsg::Behind(false))
+    node.send(NodeMsg::Position(SyncPosition::Synced))
         .expect("the node's inbox is open");
     assert!(matches!(
         inboxes.poll(),
-        Ok(Some(Inbound::Node(NodeMsg::Behind(false))))
+        Ok(Some(Inbound::Node(NodeMsg::Position(SyncPosition::Synced))))
     ));
     drop(node);
     assert!(matches!(inboxes.wait(), Err(Closed)));

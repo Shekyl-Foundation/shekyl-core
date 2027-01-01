@@ -105,8 +105,8 @@ use shekyl_tor_control_client::control::onion::AddOnion;
 use shekyl_tor_control_client::control::onion::{OnionFlags, OnionPow, ServiceId};
 use shekyl_tor_control_client::control::{
     parse_socks_listeners, wait_until_ready, BootstrapReadiness, Command, DiskWrites,
-    EventReceiver, EventSink, ManagedTor, Signal, SocksPort, SocksTimeout, TorControlClient,
-    TorControlClientConfig, TorLaunch, WaitReadyError,
+    EventReceiver, EventSink, ManagedTor, ServingListener, Signal, SocksPort, SocksTimeout,
+    TorControlClient, TorControlClientConfig, TorLaunch, WaitReadyError,
 };
 use shekyl_types::PSlot;
 use zeroize::Zeroizing;
@@ -248,6 +248,7 @@ impl ManagedInstance {
         tor_binary: &Path,
         data_dir: PathBuf,
         events: EventSink,
+        listener: ServingListener,
     ) -> Result<Self, ApparatusError> {
         let (readiness, mut ready_rx) = BootstrapReadiness::new();
         let verified = shekyl_tor_control_client::binary::discover_and_verify_at(tor_binary)
@@ -262,6 +263,7 @@ impl ManagedInstance {
                 disk_writes: DiskWrites::Deferred,
                 exit_observer: None,
                 handshake: shekyl_tor_control_client::control::HandshakeWait::Bounded,
+                listener,
             }),
             events,
             readiness,
@@ -644,50 +646,16 @@ impl Apparatus {
             return Err(ApparatusError::NoObjects);
         }
 
-        // Launch every tor at once: the client's and one per persona.
-        let tor_binary = Arc::<Path>::from(tor_binary);
-        let mut launches = tokio::task::JoinSet::new();
-        // The client tor's async control events. Nothing arrives until a
-        // caller subscribes with [`Apparatus::observe_client`].
-        let (client_sink, client_events_rx) = EventSink::bounded();
-        {
-            let bin = Arc::clone(&tor_binary);
-            let dir = data_dir.join("client-tor");
-            launches.spawn(
-                async move { (None, ManagedInstance::launch(&bin, dir, client_sink).await) },
-            );
-        }
-        for slot in 0..persona_count {
-            let bin = Arc::clone(&tor_binary);
-            let dir = data_dir.join(format!("persona-{slot}-tor"));
-            launches.spawn(async move {
-                let sink = EventSink::unsubscribed();
-                (Some(slot), ManagedInstance::launch(&bin, dir, sink).await)
-            });
-        }
-        let mut client_tor = None;
-        let mut serving_tors: Vec<Option<ManagedInstance>> =
-            (0..persona_count).map(|_| None).collect();
-        while let Some(joined) = launches.join_next().await {
-            let (which, launched) = joined.map_err(|e| ApparatusError::Control(e.to_string()))?;
-            let instance = launched?;
-            match which {
-                None => client_tor = Some(instance),
-                Some(slot) => {
-                    serving_tors[usize::try_from(slot).expect("slot fits usize")] = Some(instance);
-                }
-            }
-        }
-        let client_tor = client_tor.ok_or(ApparatusError::Bootstrap)?;
-
         // One derivation context for this apparatus (see
         // `fresh_apparatus_seed`): its own seed under mainnet/bip39. Explicit
         // here, not hidden in the derivation.
         let seed = fresh_apparatus_seed();
-        let mut personas = Vec::new();
-        for (slot, tor) in serving_tors.into_iter().enumerate() {
-            let tor = tor.ok_or(ApparatusError::Bootstrap)?;
-            let slot = PSlot::from_raw(u32::try_from(slot).expect("slot fits u32"));
+        // Every persona's endpoint is bound BEFORE any tor is launched: on
+        // Windows an endpoint serves only the Tor its target holds, and the
+        // persona's Tor is held there at its launch (`SH-14`).
+        let mut bound = Vec::new();
+        for slot in 0..persona_count {
+            let slot = PSlot::from_raw(slot);
             let identity = derive_onion_identity(&seed, Network::Mainnet, slot);
             let service_id = identity.service_id().clone();
             // The "bond record" the client leg will dial from: the endpoint
@@ -714,6 +682,58 @@ impl Apparatus {
             )
             .await
             .map_err(ApparatusError::Bind)?;
+            bound.push((slot, identity, service_id, serving, verifying_key, endpoint));
+        }
+
+        // Launch every tor at once: the client's and one per persona.
+        let tor_binary = Arc::<Path>::from(tor_binary);
+        let mut launches = tokio::task::JoinSet::new();
+        // The client tor's async control events. Nothing arrives until a
+        // caller subscribes with [`Apparatus::observe_client`].
+        let (client_sink, client_events_rx) = EventSink::bounded();
+        {
+            let bin = Arc::clone(&tor_binary);
+            let dir = data_dir.join("client-tor");
+            launches.spawn(async move {
+                (
+                    None,
+                    ManagedInstance::launch(&bin, dir, client_sink, ServingListener::none()).await,
+                )
+            });
+        }
+        for (slot, .., endpoint) in &bound {
+            let bin = Arc::clone(&tor_binary);
+            let dir = data_dir.join(format!("persona-{}-tor", slot.to_raw()));
+            let listener = listener_of(endpoint);
+            let slot = slot.to_raw();
+            launches.spawn(async move {
+                let sink = EventSink::unsubscribed();
+                (
+                    Some(slot),
+                    ManagedInstance::launch(&bin, dir, sink, listener).await,
+                )
+            });
+        }
+        let mut client_tor = None;
+        let mut serving_tors: Vec<Option<ManagedInstance>> =
+            (0..persona_count).map(|_| None).collect();
+        while let Some(joined) = launches.join_next().await {
+            let (which, launched) = joined.map_err(|e| ApparatusError::Control(e.to_string()))?;
+            let instance = launched?;
+            match which {
+                None => client_tor = Some(instance),
+                Some(slot) => {
+                    serving_tors[usize::try_from(slot).expect("slot fits usize")] = Some(instance);
+                }
+            }
+        }
+        let client_tor = client_tor.ok_or(ApparatusError::Bootstrap)?;
+
+        let mut personas = Vec::new();
+        for ((slot, identity, service_id, serving, verifying_key, endpoint), tor) in
+            bound.into_iter().zip(serving_tors)
+        {
+            let tor = tor.ok_or(ApparatusError::Bootstrap)?;
             // MaxStreams is pinned conservatively here; see SPIKE-PIN-1 in the
             // measurement report. A shard read is one stream per connection and
             // the harness never opens more, so 8 leaves headroom without letting
@@ -1344,6 +1364,20 @@ fn add_onion_to(
             .with_flags(flags)
             .with_pow(pow),
     )
+}
+
+/// The listener a persona's Tor is held in at its launch: on Windows its
+/// endpoint's record (`SH-14`), and none on a Unix system, where only this
+/// account can reach the endpoint's socket.
+#[cfg(windows)]
+fn listener_of(endpoint: &PServeEndpoint) -> ServingListener {
+    ServingListener::serving(endpoint.target().served_tor().clone())
+}
+
+/// See the Windows form.
+#[cfg(unix)]
+fn listener_of(_endpoint: &PServeEndpoint) -> ServingListener {
+    ServingListener::none()
 }
 
 /// See the Unix form.

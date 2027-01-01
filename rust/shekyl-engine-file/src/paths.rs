@@ -5,7 +5,8 @@
 
 //! Path rules for wallet files: companion names, and the default directory.
 //!
-//! A Shekyl v1 wallet is always a pair of files sharing a base name:
+//! [`COMPANIONS`] is every name that shares a wallet's base. The two a person
+//! opens are the wallet file and its keys file:
 //!
 //! ```text
 //! <base>.wallet.keys    ← the seed/capability file; written once at
@@ -18,8 +19,11 @@
 //!                         postcard payload.
 //! ```
 //!
+//! Every other companion is the same base and a suffix, and that list is
+//! what a reader of "every file of this wallet" takes.
+//!
 //! Every orchestrator entry point takes a single `base` path and this
-//! module derives both companion paths from it. Centralizing the rule
+//! module derives every companion path from it. Centralizing the rule
 //! prevents the "some call sites use `.wallet.keys`, some use
 //! `_keys.wallet`, some forget the dot" drift we saw in the Monero-
 //! lineage codebase.
@@ -57,9 +61,9 @@
 //! It does not touch the filesystem. All functions are pure path
 //! manipulation.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::family::FamilyFile;
 use crate::Network;
 
 /// Extension suffix appended to the user-provided base path to derive
@@ -88,16 +92,16 @@ pub const KEYS_FILE_SUFFIX: &str = ".keys";
 /// );
 /// ```
 pub fn keys_path_from(base: &Path) -> PathBuf {
-    let mut os: OsString = base.as_os_str().to_owned();
-    os.push(KEYS_FILE_SUFFIX);
-    PathBuf::from(os)
+    by_suffix(KEYS_FILE_SUFFIX).path(base)
 }
 
-/// Derive the `.wallet` (state-file) path. Currently the identity
-/// function; wrapped for symmetry with [`keys_path_from`] and to give
-/// us a single change point if the naming rule ever evolves.
+/// The wallet file is the base itself: nothing follows its name.
+const WALLET_FILE_SUFFIX: &str = "";
+
+/// Derive the `.wallet` (state-file) path. The base, unchanged: the wallet
+/// file's suffix is empty. Wrapped for symmetry with [`keys_path_from`].
 pub fn state_path_from(base: &Path) -> PathBuf {
-    base.to_path_buf()
+    by_suffix(WALLET_FILE_SUFFIX).path(base)
 }
 
 /// Extension suffix appended to the user-provided base path to derive
@@ -126,9 +130,7 @@ pub const P_STORE_SUFFIX: &str = ".pstore";
 /// );
 /// ```
 pub fn p_store_path_from(base: &Path) -> PathBuf {
-    let mut os: OsString = base.as_os_str().to_owned();
-    os.push(P_STORE_SUFFIX);
-    PathBuf::from(os)
+    by_suffix(P_STORE_SUFFIX).path(base)
 }
 
 /// Derive the curve-tree store path from a user-provided base, per the
@@ -149,9 +151,7 @@ pub fn p_store_path_from(base: &Path) -> PathBuf {
 /// );
 /// ```
 pub fn curve_tree_store_path_from(base: &Path) -> PathBuf {
-    let mut os: OsString = base.as_os_str().to_owned();
-    os.push(CURVE_TREE_STORE_SUFFIX);
-    PathBuf::from(os)
+    by_suffix(CURVE_TREE_STORE_SUFFIX).path(base)
 }
 
 /// Extension suffix appended to the base path to derive this wallet's **Tor
@@ -190,9 +190,7 @@ pub const TOR_DATA_DIR_SUFFIX: &str = ".tor";
 /// );
 /// ```
 pub fn tor_data_dir_from(base: &Path) -> PathBuf {
-    let mut os: OsString = base.as_os_str().to_owned();
-    os.push(TOR_DATA_DIR_SUFFIX);
-    PathBuf::from(os)
+    by_suffix(TOR_DATA_DIR_SUFFIX).path(base)
 }
 
 /// Extension suffix appended to the base path to derive the `P`-isolated
@@ -218,9 +216,7 @@ pub const PSCAN_STATE_SUFFIX: &str = ".pscan";
 /// );
 /// ```
 pub fn pscan_state_path_from(base: &Path) -> PathBuf {
-    let mut os: OsString = base.as_os_str().to_owned();
-    os.push(PSCAN_STATE_SUFFIX);
-    PathBuf::from(os)
+    by_suffix(PSCAN_STATE_SUFFIX).path(base)
 }
 
 /// Extension suffix appended to the base path to derive the `P`-isolated
@@ -246,9 +242,7 @@ pub const PENDING_POST_SUFFIX: &str = ".pending";
 /// );
 /// ```
 pub fn pending_post_path_from(base: &Path) -> PathBuf {
-    let mut os: OsString = base.as_os_str().to_owned();
-    os.push(PENDING_POST_SUFFIX);
-    PathBuf::from(os)
+    by_suffix(PENDING_POST_SUFFIX).path(base)
 }
 
 /// Extension suffix appended to the base path to derive the staking endings'
@@ -268,9 +262,7 @@ pub const STAKING_OUTCOMES_SUFFIX: &str = ".outcomes";
 /// );
 /// ```
 pub fn staking_outcomes_path_from(base: &Path) -> PathBuf {
-    let mut os: OsString = base.as_os_str().to_owned();
-    os.push(STAKING_OUTCOMES_SUFFIX);
-    PathBuf::from(os)
+    by_suffix(STAKING_OUTCOMES_SUFFIX).path(base)
 }
 
 /// Extension suffix appended to the base path to derive a group wallet's
@@ -293,9 +285,7 @@ pub const MULTISIG_STATE_SUFFIX: &str = ".multisig";
 /// );
 /// ```
 pub fn multisig_state_path_from(base: &Path) -> PathBuf {
-    let mut os: OsString = base.as_os_str().to_owned();
-    os.push(MULTISIG_STATE_SUFFIX);
-    PathBuf::from(os)
+    by_suffix(MULTISIG_STATE_SUFFIX).path(base)
 }
 
 /// Extension suffix appended to the base path to derive the transaction-key
@@ -319,10 +309,146 @@ pub const TX_KEYS_SUFFIX: &str = ".txkeys";
 /// );
 /// ```
 pub fn txkeys_path_from(base: &Path) -> PathBuf {
-    let mut os: OsString = base.as_os_str().to_owned();
-    os.push(TX_KEYS_SUFFIX);
-    PathBuf::from(os)
+    by_suffix(TX_KEYS_SUFFIX).path(base)
 }
+
+/// What a wallet's companion is on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionShape {
+    /// One of the wallet's files, by what it holds.
+    File(FamilyFile),
+    /// The wallet's Tor data directory ([`tor_data_dir_from`]).
+    Directory,
+}
+
+/// What a create does with a companion a deleted wallet left at the same base.
+///
+/// The create matches every variant, so a new one does not compile until the
+/// create performs it. A variant is only an action that create takes. A check
+/// that runs somewhere else is named on the row, not as a variant this match
+/// would leave empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AtCreate {
+    /// A file already there refuses the create, and nothing is removed. The
+    /// keys file ([`crate::WalletFileError::KeysFileAlreadyExists`]).
+    Refused,
+    /// Removed before the new wallet writes anything. A directory goes with
+    /// everything in it. A link or a file at its name is removed and not
+    /// followed.
+    Removed,
+    /// Not removed, and not a refusal. The row says who, if anyone, acts on it.
+    Untouched,
+}
+
+/// One name that follows a wallet's base, and what it is.
+#[derive(Debug, Clone, Copy)]
+pub struct Companion {
+    /// What follows the wallet file's name; empty for the wallet file.
+    pub suffix: &'static str,
+    /// A file of the wallet's, or its Tor directory.
+    pub shape: CompanionShape,
+    /// What a create does with one already there.
+    pub at_create: AtCreate,
+}
+
+impl Companion {
+    /// This companion's path for `base`: the base with [`Self::suffix`] appended.
+    ///
+    /// Appended as raw bytes, never via `set_extension`, so `primary.wallet`
+    /// stays `primary.wallet` and then the suffix.
+    #[must_use]
+    pub fn path(self, base: &Path) -> PathBuf {
+        append(base, self.suffix)
+    }
+}
+
+/// The row whose suffix is `suffix`. Every suffix this module publishes is a
+/// row; a path function calls this rather than appending on its own.
+fn by_suffix(suffix: &str) -> Companion {
+    COMPANIONS
+        .into_iter()
+        .find(|companion| companion.suffix == suffix)
+        .expect("every companion suffix is a row of COMPANIONS")
+}
+
+/// Append `suffix` to `base` as raw bytes. The empty suffix is the base.
+fn append(base: &Path, suffix: &str) -> PathBuf {
+    let mut name = base.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Every name that shares a wallet's base, in one list: the wallet file
+/// and each file and directory beside it whose name is the wallet file's
+/// name and a suffix.
+///
+/// A create ([`AtCreate`]) refuses, removes, or leaves each leftover by its
+/// row. The sweep that makes the wallet's files private
+/// ([`crate::family`]) classifies a name by its row. A person moving a
+/// wallet closes it and renames every one of these
+/// (`docs/USER_GUIDE.md`, "Moving a wallet"); that section is checked
+/// against this list. A new [`FamilyFile`] does not compile into the
+/// exhaustiveness walk until it has a row here.
+pub const COMPANIONS: [Companion; 10] = [
+    // One already there refuses the create.
+    Companion {
+        suffix: KEYS_FILE_SUFFIX,
+        shape: CompanionShape::File(FamilyFile::Keys),
+        at_create: AtCreate::Refused,
+    },
+    // The create writes this path.
+    Companion {
+        suffix: WALLET_FILE_SUFFIX,
+        shape: CompanionShape::File(FamilyFile::Wallet),
+        at_create: AtCreate::Untouched,
+    },
+    // The engine checks it before create, and keeps it only when it opens
+    // under the new wallet's seal key (Rick, 2026-12-29).
+    Companion {
+        suffix: TX_KEYS_SUFFIX,
+        shape: CompanionShape::File(FamilyFile::TxKeys),
+        at_create: AtCreate::Untouched,
+    },
+    // Sealed under the old wallet's keys, which the new wallet could never open.
+    Companion {
+        suffix: PSCAN_STATE_SUFFIX,
+        shape: CompanionShape::File(FamilyFile::PScan),
+        at_create: AtCreate::Removed,
+    },
+    Companion {
+        suffix: PENDING_POST_SUFFIX,
+        shape: CompanionShape::File(FamilyFile::Pending),
+        at_create: AtCreate::Removed,
+    },
+    Companion {
+        suffix: STAKING_OUTCOMES_SUFFIX,
+        shape: CompanionShape::File(FamilyFile::Outcomes),
+        at_create: AtCreate::Removed,
+    },
+    Companion {
+        suffix: MULTISIG_STATE_SUFFIX,
+        shape: CompanionShape::File(FamilyFile::Multisig),
+        at_create: AtCreate::Removed,
+    },
+    Companion {
+        suffix: P_STORE_SUFFIX,
+        shape: CompanionShape::File(FamilyFile::PStore),
+        at_create: AtCreate::Removed,
+    },
+    // Chain data. A new wallet opens the store the old one built.
+    Companion {
+        suffix: CURVE_TREE_STORE_SUFFIX,
+        shape: CompanionShape::File(FamilyFile::CurveTree),
+        at_create: AtCreate::Untouched,
+    },
+    // Entry guards. A new wallet that inherited them would be linked to the
+    // old one ([`tor_data_dir_from`]; Rick, 2026-12-31).
+    Companion {
+        suffix: TOR_DATA_DIR_SUFFIX,
+        shape: CompanionShape::Directory,
+        at_create: AtCreate::Removed,
+    },
+];
 
 /// The wallet directory's name inside the per-account root (rule 83 IG-13).
 pub const WALLET_DIR_NAME: &str = "wallets";
@@ -495,6 +621,75 @@ mod tests {
             p_store_path_from(base).parent(),
             state_path_from(base).parent()
         );
+    }
+
+    /// Each companion's path is its base plus its suffix, and no two share a
+    /// path. Red edit: give two rows the same suffix.
+    #[test]
+    fn every_companion_path_is_the_base_plus_its_suffix() {
+        let base = Path::new("/w/primary.wallet");
+        let mut paths = std::collections::BTreeSet::new();
+        for companion in COMPANIONS {
+            let mut expected = base.as_os_str().to_owned();
+            expected.push(companion.suffix);
+            let path = companion.path(base);
+            assert_eq!(path, PathBuf::from(expected), "{companion:?}");
+            assert!(paths.insert(path), "{companion:?} is listed twice");
+        }
+    }
+
+    /// The keys file is the one leftover that refuses a create. Red edit: mark
+    /// a second row [`AtCreate::Refused`].
+    #[test]
+    fn the_keys_file_is_the_one_a_create_refuses() {
+        let refused: Vec<_> = COMPANIONS
+            .iter()
+            .filter(|companion| companion.at_create == AtCreate::Refused)
+            .collect();
+        assert_eq!(refused.len(), 1);
+        assert!(matches!(
+            refused[0].shape,
+            CompanionShape::File(FamilyFile::Keys)
+        ));
+    }
+
+    /// The operator's move table names every companion, so a row added here
+    /// and not there fails. Red edit: drop one name from "Moving a wallet".
+    #[test]
+    fn the_user_guide_names_every_companion() {
+        let guide = include_str!("../../../docs/USER_GUIDE.md");
+        let after = guide
+            .split_once("### Moving a wallet")
+            .expect("the section")
+            .1;
+        let section = after.split_once("\n---").expect("the section ends").0;
+        for companion in COMPANIONS {
+            let named = format!("`<name>.wallet{}`", companion.suffix);
+            assert!(
+                section.contains(&named),
+                "{named} is missing from Moving a wallet"
+            );
+        }
+    }
+
+    /// The Tor directory is the one directory; every other companion is one
+    /// of the wallet's files, each kind once.
+    #[test]
+    fn every_companion_but_the_tor_directory_is_a_file_of_its_own_kind() {
+        let mut kinds = Vec::new();
+        for companion in COMPANIONS {
+            match companion.shape {
+                CompanionShape::File(kind) => kinds.push(kind.name()),
+                CompanionShape::Directory => {
+                    assert_eq!(companion.suffix, TOR_DATA_DIR_SUFFIX);
+                }
+            }
+        }
+        let listed = kinds.len();
+        kinds.sort_unstable();
+        kinds.dedup();
+        assert_eq!(kinds.len(), listed);
+        assert_eq!(listed, COMPANIONS.len() - 1);
     }
 
     /// The default wallet directory is `wallets/<network>` in the per-account

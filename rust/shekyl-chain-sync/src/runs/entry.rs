@@ -408,14 +408,7 @@ where
                         let body = announced.body;
                         self.tree.insert(main, header)?;
                         self.reselect(main)?;
-                        if let Some(peer) = self.peers.get_mut(&session) {
-                            let higher = peer
-                                .frontier
-                                .is_none_or(|(have, _)| height.to_raw() >= have.to_raw());
-                            if higher {
-                                peer.frontier = Some((height, hash));
-                            }
-                        }
+                        self.note_frontier(session, height, hash);
                         self.finish_announced(session, hash, &body, now, out);
                         Ok(())
                     }
@@ -446,6 +439,36 @@ where
         }
     }
 
+    /// `session` announced `hash`, which is in `T`: it holds the block, and
+    /// its frontier rises to it, so the body planner may fetch it there.
+    fn announced_source(&mut self, session: K, hash: BlockHash) {
+        let Some(height) = self.tree.connecting(hash) else {
+            return;
+        };
+        self.note_frontier(session, height, hash);
+    }
+
+    /// Whether `parent` is a block this node has.
+    ///
+    /// Absent from `T`, the parent is on main: the child was judged
+    /// against it, and `T` keeps only headers main does not hold. Still
+    /// in `T`, its body is with the entry. A short announce may start a
+    /// fill only when this holds and the block is a tip
+    /// ([`Self::short_announce_may_fill`]).
+    fn parent_is_usable(&self, parent: BlockHash) -> bool {
+        !self.tree.contains(parent) || self.body_with_the_entry(parent)
+    }
+
+    /// Whether a short announce of `hash` may start a fill.
+    ///
+    /// `parent` is a block the node has, and no valid header in `T`
+    /// stands on `hash`. Otherwise the announce is only a source. A fill
+    /// already started ends at the next [`Self::plan_fills`] once a
+    /// header stands on its block.
+    fn short_announce_may_fill(&self, hash: BlockHash, parent: Option<BlockHash>) -> bool {
+        parent.is_some_and(|parent| self.parent_is_usable(parent)) && self.tree.is_tip(hash)
+    }
+
     /// Bind an announced body to the header now in `T` and offer it to the
     /// entry. A body short of what its block lists binds what it carries
     /// (`bind_announced`) and is filled (`runs::fill`). A body that does
@@ -459,9 +482,11 @@ where
         out: &mut Vec<Command<K>>,
     ) {
         let mut short = false;
+        let mut parent = None;
         // A block that does not parse lists nothing: it goes on to the
         // binding, which refuses it.
         if let Ok(block) = Block::from_bytes(&body.block) {
+            parent = Some(block.header.previous);
             // More than any valid block lists: filling it would ask for
             // what the server must refuse, and the answer could only be a
             // block that does not bind. The counts are carried as `u32`
@@ -485,6 +510,16 @@ where
             return;
         }
         if short {
+            // A fill starts only for a tip above a block the node has
+            // (Rick, 2026-12-31). Anything else is a source: below a
+            // block the node lacks the entry cannot use it yet, and a
+            // block a header already stands on belongs to a catch-up.
+            // A silent announcer would otherwise hold it from the
+            // planner for `ASK_ANOTHER_AFTER` a block.
+            if !self.short_announce_may_fill(hash, parent) {
+                self.announced_source(session, hash);
+                return;
+            }
             if let Some(fill) = self.fills.get_mut(&hash) {
                 fill.announced_by(session);
                 return;
