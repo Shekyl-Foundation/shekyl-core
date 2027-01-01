@@ -43,6 +43,8 @@ mod state;
 mod wallet;
 
 #[cfg(test)]
+mod edge_tests;
+#[cfg(test)]
 mod save_tests;
 #[cfg(test)]
 mod tests;

@@ -110,7 +110,7 @@ pub(super) fn acts(effects: &[Effect]) -> usize {
 }
 
 /// `U1` at `O0`, saved: the open stake is gathering.
-fn gathering(lifecycle: &mut Lifecycle) -> OpeningId {
+pub(super) fn gathering(lifecycle: &mut Lifecycle) -> OpeningId {
     let effects = lifecycle.handle(WorldEvent::Stake {
         ask: AskId(1),
         stake: stake(1_000),
@@ -666,7 +666,7 @@ fn a_withdrawal_during_the_plan_save_is_refused_stage() {
 }
 
 /// A wallet whose persona at [`SLOT`] has a sent post, loaded (`P7`).
-fn sent() -> Lifecycle {
+pub(super) fn sent() -> Lifecycle {
     let block = PendingPostBlock::from_parts(PendingPostParts {
         posts: vec![PendingBondPost {
             p_slot: SLOT,
@@ -724,7 +724,7 @@ fn a_confirmed_bond_serves_only_once_its_save_commits() {
 }
 
 /// A tick in which the persona at [`SLOT`] holds `coins`.
-fn claim_tick(tip: u64, coins: &[u64]) -> Tick {
+pub(super) fn claim_tick(tip: u64, coins: &[u64]) -> Tick {
     Tick {
         tip: ChainCount::from_raw(tip),
         scan: scanned_through(tip - 1).coins(coins, SLOT).evidence(),
@@ -855,7 +855,7 @@ fn a_release_waits_for_a_live_claim() {
 }
 
 /// A confirmed write when `ok`, else a failed one.
-fn written(ok: bool) -> SaveOutcome {
+pub(super) fn written(ok: bool) -> SaveOutcome {
     if ok {
         SaveOutcome::Confirmed
     } else {
@@ -1062,324 +1062,4 @@ fn a_funding_settlement_after_its_output_was_found_is_dropped() {
             "{fate:?}"
         );
     }
-}
-
-/// `D3` after `F3`: while the funding's submit runs, a tick asks nothing;
-/// once the send settles sent or in flight, the send journal holds it and
-/// the next tick asks its fate. Red edit: leave the round's `funding` in
-/// the stage on `F3` sent in `persona::bonding::unresolved`, and no tick of
-/// the session ever asks.
-#[test]
-fn a_settled_funding_send_is_asked_its_fate_on_the_next_tick() {
-    for fate in [event::FundingSent::Sent, event::FundingSent::InFlight] {
-        let mut lifecycle = empty();
-        let (_, seq) = funded(&mut lifecycle);
-        lifecycle.handle(WorldEvent::Saved {
-            seq,
-            outcome: SaveOutcome::Confirmed,
-        });
-        let asks_fates = |effects: &[Effect]| {
-            effects
-                .iter()
-                .any(|e| matches!(e, Effect::AskFates { sends } if sends.iter().any(|(s, _)| *s == SLOT)))
-        };
-        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(100, &[]))));
-        assert!(
-            !asks_fates(&effects),
-            "{fate:?}: submit in flight: {effects:?}"
-        );
-
-        lifecycle.handle(WorldEvent::FundingSettled { slot: SLOT, fate });
-        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(101, &[]))));
-        assert!(asks_fates(&effects), "{fate:?}: {effects:?}");
-    }
-}
-
-/// `N1` at `P7`: once the node admitted the post, a later answer is an
-/// older offer's, and neither un-admits it nor records a cause, so no tick
-/// offers it again. Red edit: drop the admitted guard in
-/// `persona::bonding::sent_post`, and the late unjudged answer makes the
-/// post offerable again.
-#[test]
-fn an_admitted_post_stays_admitted_after_a_late_answer() {
-    for late in [
-        NodeAnswer::Unjudged,
-        NodeAnswer::NotSent,
-        NodeAnswer::Refused(shekyl_engine_state::pending_post_block::TerminalCause::DoubleSpend),
-    ] {
-        let mut lifecycle = sent();
-        let answered = |answer| WorldEvent::Answered {
-            slot: SLOT,
-            kind: RecordKind::Post,
-            answer,
-        };
-        lifecycle.handle(answered(NodeAnswer::Admitted));
-        let effects = lifecycle.handle(answered(late));
-        assert!(
-            !effects.iter().any(|e| matches!(e, Effect::Save { .. })),
-            "{late:?}: {effects:?}"
-        );
-        let Stage::Sent(post) = &lifecycle.state.personas[&SLOT].stage else {
-            panic!("{late:?}: the post left P7");
-        };
-        assert_eq!(post.heard, Some(super::state::Heard::Admitted), "{late:?}");
-        assert_eq!(post.post.terminal, None, "{late:?}");
-    }
-}
-
-/// A save after a post's round answered, whose write failed, puts back the
-/// plan (`P2`), which the next due proves again; never `P3`, whose round is
-/// gone and which no tick restarts. Red edit: drop the predecessor's
-/// normalisation at the top of `persona::bonding::proving`, and the undone
-/// persona is left proving.
-#[test]
-fn a_failed_save_after_a_round_answered_puts_back_the_plan() {
-    for result in [
-        ProofResult::Failed,
-        ProofResult::Wait(shekyl_engine_state::pending_post_block::PlanWait::AssemblyFailed),
-        ProofResult::Gap(shekyl_types::BlockCount::from_raw(3)),
-    ] {
-        let (mut lifecycle, round) = proving_post();
-        let effects = lifecycle.handle(WorldEvent::Proved {
-            round,
-            result: result.clone(),
-        });
-        let seq = save_of(&effects);
-        lifecycle.handle(WorldEvent::Saved {
-            seq,
-            outcome: SaveOutcome::Failed,
-        });
-        assert!(
-            matches!(lifecycle.state.personas[&SLOT].stage, Stage::Planned(_)),
-            "{result:?}: {:?}",
-            lifecycle.state.personas[&SLOT].stage
-        );
-    }
-}
-
-/// `C7` at `P13`: an ended plan holding a coin at its slot other than its
-/// funding drains it, rather than being called coinless and left at `P14`,
-/// where no drain starts and retirement refuses the coin. Red edit: read
-/// only the plan's funding in `admit::holds_no_coins`, and the persona
-/// moves on with the coin stranded.
-#[test]
-fn an_ended_plan_drains_a_coin_beside_its_funding() {
-    let mut lifecycle = planned();
-    let effects = lifecycle.handle(WorldEvent::Unstake {
-        ask: AskId(7),
-        slot: SLOT,
-    });
-    answer_save(&mut lifecycle, &effects, true);
-    assert!(matches!(
-        lifecycle.state.personas[&SLOT].stage,
-        Stage::Ended(_)
-    ));
-    // The funding (11) is gone; another coin (99) is at the slot.
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(200, &[99]))));
-    let drained: Vec<_> = effects
-        .iter()
-        .filter_map(|e| match e {
-            Effect::StartRound {
-                what:
-                    RoundKind::Record {
-                        kind: super::state::Kind::Drain,
-                        reserved,
-                    },
-                ..
-            } => Some(reserved.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        drained,
-        vec![vec![GlobalOutputIndex::from_raw(99)]],
-        "{effects:?}"
-    );
-    assert!(
-        matches!(lifecycle.state.personas[&SLOT].stage, Stage::Ended(_)),
-        "{:?}",
-        lifecycle.state.personas[&SLOT].stage
-    );
-}
-
-/// `fates` at `P12`: a plan withdrawn before its funding was found asks the
-/// funding's fate each tick, and an unfunded answer clears the wait, so the
-/// persona is not held as a stake whose funds are returning for ever. Red
-/// edit: drop the `P12` arm from `admit::plans`, and no tick asks.
-#[test]
-fn an_ended_plan_awaiting_its_funding_asks_its_fate() {
-    let mut lifecycle = empty();
-    let (_, seq) = funded(&mut lifecycle);
-    lifecycle.handle(WorldEvent::Saved {
-        seq,
-        outcome: SaveOutcome::Confirmed,
-    });
-    let effects = lifecycle.handle(WorldEvent::Unstake {
-        ask: AskId(7),
-        slot: SLOT,
-    });
-    answer_save(&mut lifecycle, &effects, true);
-    let Stage::Ended(ended) = &lifecycle.state.personas[&SLOT].stage else {
-        panic!("not ended: {:?}", lifecycle.state.personas[&SLOT].stage);
-    };
-    let tx = ended.awaiting_funding.expect("the funding is awaited");
-
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(200, &[]))));
-    assert!(
-        effects.contains(&Effect::AskFates {
-            sends: vec![(SLOT, tx)]
-        }),
-        "{effects:?}"
-    );
-    let effects = lifecycle.handle(WorldEvent::Fates(BTreeMap::from([(
-        SLOT,
-        FundingFateSeen::Unfunded,
-    )])));
-    answer_save(&mut lifecycle, &effects, true);
-    let Stage::Ended(ended) = &lifecycle.state.personas[&SLOT].stage else {
-        panic!("not ended");
-    };
-    assert_eq!(ended.awaiting_funding, None);
-}
-
-/// `C1` after a load: a sent post the file kept although the ledger holds
-/// the persona's stop lands at `P9` when the scan confirms it, with the
-/// post removed and no serving begun. Red edit: drop the `after_post` arm
-/// from `persona::bonding::confirmed`, and the stopped persona serves again.
-#[test]
-fn a_kept_post_confirms_into_the_ledgers_stop() {
-    let mut lifecycle = sent();
-    lifecycle
-        .state
-        .wallet
-        .after_post
-        .insert(SLOT, super::state::AfterPost::Stopped);
-    let confirm = Tick {
-        tip: ChainCount::from_raw(170),
-        scan: scanned_through(169).confirmed(persona(3)).evidence(),
-        ..Tick::default()
-    };
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(confirm)));
-    let effects = answer_save(&mut lifecycle, &effects, true);
-    assert!(!effects.contains(&Effect::BeginServing { slot: SLOT }));
-    assert!(
-        matches!(lifecycle.state.personas[&SLOT].stage, Stage::Stopped),
-        "{:?}",
-        lifecycle.state.personas[&SLOT].stage
-    );
-    assert_eq!(lifecycle.state.wallet.active, None);
-}
-
-/// The load reads the ledger's stop for a slot whose post the file kept,
-/// for its confirmation to land on. Red edit: skip the slot before reading
-/// its facts in `record::load`, and no stop is kept.
-#[test]
-fn the_load_keeps_the_ledgers_stop_for_a_kept_post() {
-    let mut facts = LoadFacts::default();
-    facts.bonded.insert(SLOT, persona(3));
-    facts.stopped.insert(SLOT);
-    let kept = PendingPostBlock::from_parts(PendingPostParts {
-        posts: vec![PendingBondPost {
-            p_slot: SLOT,
-            persona: persona(3),
-            tx_bytes: vec![9; 4],
-            posture: PlannedPosture::SupportCompleteTree,
-            due: ChainCount::from_raw(150),
-            funded_through: BlockHeight::from_raw(90),
-            funding_gindexes: vec![GlobalOutputIndex::from_raw(11)],
-            state: PendingPostState::Dispatched {
-                at: ChainCount::from_raw(160),
-                attempts: 1,
-            },
-            reference_height: BlockHeight::from_raw(150),
-            terminal: None,
-            wait: None,
-        }],
-        ..PendingPostParts::default()
-    });
-    let (lifecycle, _) = Lifecycle::load(kept, &facts, Tick::default()).expect("load");
-    assert!(matches!(
-        lifecycle.state.personas[&SLOT].stage,
-        Stage::Sent(_)
-    ));
-    assert_eq!(
-        lifecycle.state.wallet.after_post.get(&SLOT),
-        Some(&super::state::AfterPost::Stopped)
-    );
-}
-
-/// §6.0: a gather result that arrives while the confirm's save is in flight
-/// waits for the save's outcome. Run at once it would start the funding and
-/// end the gather, and the confirm's undo would then put back a gathering
-/// stake with its funding running and its gather ended. Red edit: drop the
-/// undo's `covers` wait in `Lifecycle::run_one`, and the funding starts
-/// before the save answers.
-#[test]
-fn a_delivery_to_a_machine_a_save_may_undo_waits_for_it() {
-    for ok in [true, false] {
-        let mut lifecycle = empty();
-        let opening = gathering(&mut lifecycle);
-        let held = || WorldEvent::Gathered {
-            opening,
-            result: GatherResult::Held {
-                need: AtomicUnits::from_raw(1_000),
-                funds_returning: false,
-            },
-        };
-        lifecycle.handle(held());
-        let effects = lifecycle.handle(WorldEvent::Confirm {
-            ask: AskId(2),
-            opening,
-            amount: AtomicUnits::from_raw(1_000),
-        });
-        let seq = save_of(&effects);
-        let effects = lifecycle.handle(held());
-        assert!(
-            !effects
-                .iter()
-                .any(|e| matches!(e, Effect::StartFunding { .. })),
-            "ok = {ok}: {effects:?}"
-        );
-        let effects = lifecycle.handle(WorldEvent::Saved {
-            seq,
-            outcome: written(ok),
-        });
-        let funds = effects
-            .iter()
-            .any(|e| matches!(e, Effect::StartFunding { .. }));
-        assert_eq!(funds, ok, "ok = {ok}: {effects:?}");
-        assert_eq!(
-            matches!(lifecycle.state.open, Open::Building { .. }),
-            ok,
-            "ok = {ok}"
-        );
-    }
-}
-
-/// A close while a tick waits behind a save drops the tick: when the save
-/// answers, the closed owner starts nothing. Red edit: keep the queue on a
-/// close in `Lifecycle::handle`, and the waiting tick starts the post's
-/// round after the close.
-#[test]
-fn a_close_drops_the_work_waiting_on_a_save() {
-    let mut lifecycle = planned();
-    // A withdrawal's save is in flight; the due tick waits behind it.
-    let effects = lifecycle.handle(WorldEvent::Unstake {
-        ask: AskId(7),
-        slot: SLOT,
-    });
-    let seq = save_of(&effects);
-    lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150, Some(DUE)))));
-    lifecycle.handle(WorldEvent::Close);
-    let effects = lifecycle.handle(WorldEvent::Saved {
-        seq,
-        outcome: SaveOutcome::Failed,
-    });
-    assert!(
-        !effects.iter().any(|e| matches!(
-            e,
-            Effect::StartRound { .. } | Effect::Save { .. } | Effect::BeginServing { .. }
-        )),
-        "{effects:?}"
-    );
 }
