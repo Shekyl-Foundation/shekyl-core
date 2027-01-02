@@ -971,8 +971,10 @@ pub(super) fn signed(spent: u64) -> ProofResult {
 
 /// The bond line (`P2` to `P7`): the due starts the round, the signed post
 /// replaces the plan on its save's commit (`P4` then `P5`), and the select
-/// marks it sent and submits it on that save's commit. Red edit: put the
-/// select's `Submit` in the change's `now`, and it is emitted before the save.
+/// marks it sent and submits it on that save's commit. The signed post is
+/// saved as not yet sent. Red edits: put the select's `Submit` in the
+/// change's `now`, and it is emitted before the save; save the signed post
+/// as sent once in `persona::bonding`'s `Proved` arm.
 #[test]
 fn a_due_plan_is_proved_saved_and_then_sent() {
     let (mut lifecycle, round) = proving_post();
@@ -982,6 +984,11 @@ fn a_due_plan_is_proved_saved_and_then_sent() {
         reading: None,
     });
     assert_eq!(acts(&effects), 0);
+    assert_eq!(
+        saved_record(&effects).posts()[0].state,
+        PendingPostState::Pending,
+        "a signed post is saved as not yet sent"
+    );
     let effects = answer_save(&mut lifecycle, &effects, true);
     assert_eq!(acts(&effects), 0, "the send waits for a later tick (P5)");
     assert!(matches!(
