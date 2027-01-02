@@ -7,9 +7,8 @@
 //! so a peer that stops reading cannot grow the queue past the cap.
 //!
 //! The queue has two lanes, each with its own room ([`QueueRoom`]): one
-//! for the cells a session's send scheduler paces out, and one for a
-//! carrier window, which leaves at its own tick whatever the paced lane
-//! holds. A send that does not fit its lane is refused and nothing else
+//! for the cells a session's send scheduler cuts, and one for a carrier
+//! window, which leaves at its own tick whatever the cell lane holds. A send that does not fit its lane is refused and nothing else
 //! happens: the sender keeps the bytes and offers them again when
 //! [`ByteQueue::turned`] says the writer finished some.
 //!
@@ -61,7 +60,7 @@ impl Eq for Report {}
 /// taken, and whether the writer waits on this node's own upload limiter.
 #[derive(Debug)]
 pub struct Reported {
-    /// The paced lane's report: the cell it held was taken.
+    /// The cell lane's report: the cell it held was taken.
     pub cell: Option<Took<CellLane>>,
     /// The window lane's report: the window it held was taken.
     pub window: Option<Took<WindowLane>>,
@@ -72,8 +71,8 @@ pub struct Reported {
 /// Which of a queue's two rooms a buffer is counted in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lane {
-    /// A cell the send scheduler paced out.
-    Paced,
+    /// A cell the send scheduler cut.
+    Cell,
     /// A carrier window.
     Window,
 }
@@ -81,7 +80,7 @@ pub enum Lane {
 impl Lane {
     const fn at(self) -> usize {
         match self {
-            Self::Paced => 0,
+            Self::Cell => 0,
             Self::Window => 1,
         }
     }
@@ -90,8 +89,8 @@ impl Lane {
 /// The bytes a queue holds in each lane at most.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct QueueRoom {
-    /// The paced lane's room.
-    pub paced: usize,
+    /// The cell lane's room.
+    pub cell: usize,
     /// The window lane's room.
     pub window: usize,
 }
@@ -175,7 +174,7 @@ impl ByteQueue {
     pub(crate) fn new(room: QueueRoom) -> Self {
         Self {
             inner: Arc::new(Mutex::new(ByteQueueInner {
-                limit: [room.paced, room.window],
+                limit: [room.cell, room.window],
                 used: [0; 2],
                 limited: false,
                 discarded: false,
@@ -449,10 +448,10 @@ impl LinkHalf {
         Self { queue, key }
     }
 
-    /// Queue one paced cell.
+    /// Queue one cell.
     pub fn push_cell(&self, cut: Cut<CellLane>) {
         let (bytes, took) = cut.open(&self.key);
-        self.queue.push_unit(Lane::Paced, bytes, Report::Cell(took));
+        self.queue.push_unit(Lane::Cell, bytes, Report::Cell(took));
     }
 
     /// Queue one carrier window.
@@ -497,8 +496,8 @@ mod tests {
 
     use super::{ByteQueue, CloseReason, Lane, LinkHalf, PushError, QueueRoom};
 
-    fn queue(paced: usize, window: usize) -> ByteQueue {
-        ByteQueue::new(QueueRoom { paced, window })
+    fn queue(cell: usize, window: usize) -> ByteQueue {
+        ByteQueue::new(QueueRoom { cell, window })
     }
 
     /// A link unit's report comes back to the session only once the
@@ -537,11 +536,11 @@ mod tests {
     #[test]
     fn the_cap_counts_bytes_and_holds_more_than_one_buffer() {
         let queue = queue(4, 0);
-        queue.try_push(Lane::Paced, b"ab".to_vec()).expect("first");
+        queue.try_push(Lane::Cell, b"ab".to_vec()).expect("first");
         let first = queue.pop_now().expect("queued");
         queue.release(first);
         queue
-            .try_push(Lane::Paced, b"cdef".to_vec())
+            .try_push(Lane::Cell, b"cdef".to_vec())
             .expect("the release freed the cap");
     }
 
@@ -554,44 +553,44 @@ mod tests {
     #[test]
     fn a_send_that_does_not_fit_is_refused_and_closes_nothing() {
         let queue = queue(4, 0);
-        queue.try_push(Lane::Paced, b"ab".to_vec()).expect("fits");
+        queue.try_push(Lane::Cell, b"ab".to_vec()).expect("fits");
         assert_eq!(
-            queue.try_push(Lane::Paced, b"cde".to_vec()),
+            queue.try_push(Lane::Cell, b"cde".to_vec()),
             Err(PushError::Full)
         );
-        assert!(queue.fits(Lane::Paced, 2));
-        assert!(!queue.fits(Lane::Paced, 3));
-        queue.try_push(Lane::Paced, b"cd".to_vec()).expect("fits");
+        assert!(queue.fits(Lane::Cell, 2));
+        assert!(!queue.fits(Lane::Cell, 3));
+        queue.try_push(Lane::Cell, b"cd".to_vec()).expect("fits");
         let first = queue.pop_now().expect("queued");
         assert_eq!(first.bytes, b"ab");
-        assert!(!queue.fits(Lane::Paced, 1), "taken, not yet written");
+        assert!(!queue.fits(Lane::Cell, 1), "taken, not yet written");
         queue.release(first);
-        assert!(queue.fits(Lane::Paced, 2));
+        assert!(queue.fits(Lane::Cell, 2));
     }
 
-    /// Each lane has its own room: a full paced lane does not refuse a
-    /// window, and a window does not take a paced cell's place.
+    /// Each lane has its own room: a full cell lane does not refuse a
+    /// window, and a window does not take a cell's place.
     ///
     /// Red edit: in `Lane::at`, give both lanes index 0.
     #[test]
     fn the_lanes_have_their_own_room() {
         let queue = queue(2, 6);
-        queue.try_push(Lane::Paced, b"ab".to_vec()).expect("paced");
+        queue.try_push(Lane::Cell, b"ab".to_vec()).expect("cell");
         assert_eq!(
-            queue.try_push(Lane::Paced, b"c".to_vec()),
+            queue.try_push(Lane::Cell, b"c".to_vec()),
             Err(PushError::Full)
         );
         queue
             .try_push(Lane::Window, b"window".to_vec())
-            .expect("a window beside a full paced lane");
+            .expect("a window beside a full cell lane");
         assert_eq!(
             queue.try_push(Lane::Window, b"w".to_vec()),
             Err(PushError::Full)
         );
-        let paced = queue.pop_now().expect("first in, first out");
-        assert_eq!(paced.bytes, b"ab");
-        queue.release(paced);
-        assert!(queue.fits(Lane::Paced, 2));
+        let cell = queue.pop_now().expect("first in, first out");
+        assert_eq!(cell.bytes, b"ab");
+        queue.release(cell);
+        assert!(queue.fits(Lane::Cell, 2));
         assert!(!queue.fits(Lane::Window, 1));
     }
 
@@ -600,7 +599,7 @@ mod tests {
     #[tokio::test]
     async fn a_release_and_a_limiter_change_wake_the_sender() {
         let queue = queue(4, 0);
-        queue.try_push(Lane::Paced, b"ab".to_vec()).expect("fits");
+        queue.try_push(Lane::Cell, b"ab".to_vec()).expect("fits");
         let taken = queue.pop_now().expect("queued");
         queue.release(taken);
         queue.turned().await;
@@ -618,10 +617,10 @@ mod tests {
     #[test]
     fn a_local_close_is_local() {
         let queue = queue(4, 0);
-        queue.try_push(Lane::Paced, b"ab".to_vec()).expect("fits");
+        queue.try_push(Lane::Cell, b"ab".to_vec()).expect("fits");
         queue.close();
         assert_eq!(
-            queue.try_push(Lane::Paced, b"c".to_vec()),
+            queue.try_push(Lane::Cell, b"c".to_vec()),
             Err(PushError::Closed)
         );
         assert_eq!(queue.pop_blocking().map(|t| t.bytes), Ok(b"ab".to_vec()));
@@ -634,7 +633,7 @@ mod tests {
     #[test]
     fn a_discard_drops_the_tail() {
         let queue = queue(8, 0);
-        queue.try_push(Lane::Paced, b"ab".to_vec()).expect("fits");
+        queue.try_push(Lane::Cell, b"ab".to_vec()).expect("fits");
         queue.discard();
         assert_eq!(queue.pop_blocking(), Err(CloseReason::Local));
     }

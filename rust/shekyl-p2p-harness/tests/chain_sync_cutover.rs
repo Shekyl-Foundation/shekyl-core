@@ -69,7 +69,6 @@ async fn a_sync_times_every_phase_of_each_block() {
         2,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let (peer, _asked) = ServingPeer::new(Arc::clone(&held.store), Bodies::Honest);
@@ -275,7 +274,6 @@ async fn a_node_posts_no_template_while_it_is_behind() {
         2,
         rng(),
         session_rng(),
-        support::pace,
         keys,
     )
     .await;
@@ -397,7 +395,6 @@ async fn the_last_supplier_closing_stalls_and_a_new_claim_recovers() {
         2,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let (own, work, top) = node.chain.tip().expect("a chain");
@@ -453,7 +450,6 @@ async fn a_retired_chain_request_is_refused_by_the_ingress() {
         1,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let (peer, _) = HeaderChainPeer::new(Vec::new(), 0);
@@ -505,7 +501,6 @@ async fn the_owner_serves_a_missing_tx_request_and_closes_on_its_faults() {
         1,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let (hash, listed) = {
@@ -597,7 +592,6 @@ async fn an_owner_whose_engine_closes_reports_the_cause() {
         2,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let mut ended = node.ended();
@@ -624,7 +618,6 @@ async fn an_owner_asked_to_stop_reports_a_stop() {
         2,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let ended = node.ended();

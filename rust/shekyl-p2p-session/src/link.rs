@@ -17,11 +17,10 @@
 //! # Sending
 //!
 //! A message is handed to the session's [`Sender`] with its place, which
-//! cuts it into cells of one size and says when each may leave.
-//! [`LinkState::pump`] moves the cells that are due into the connector's
-//! queue while that has room. It runs when a message is handed over, when
-//! the connector's writer reports a unit taken, and when the next cell
-//! falls due.
+//! cuts it into cells of one size. [`LinkState::pump`] moves the cells
+//! into the connector's queue while that has room: nothing waits while it
+//! can take one. It runs when a message is handed over and when the
+//! connector's writer reports a unit taken.
 //!
 //! The scheduler does not know what a message is. It counts places by
 //! class, and the command table numbers the classes
@@ -70,15 +69,15 @@ pub(crate) fn tick(at: Duration) -> Tick {
 }
 
 /// What the connector's queue holds of one session's cells (`WSZ-7`,
-/// amended 2026-12-24): one paced cell, and one carrier window beside it.
+/// amended 2026-12-24): one cell, and one carrier window beside it.
 /// The same on every session, whether or not a carrier runs on it.
 ///
 /// The scheduler decides what leaves next, so what waits behind it in the
 /// connector is as little as lets the writer work: the cell it is
-/// writing. A window leaves at its own tick whatever the paced lane
+/// writing. A window leaves at its own tick whatever the cell lane
 /// holds, so it has its own room.
 pub const CONNECTOR_QUEUE: QueueRoom = QueueRoom {
-    paced: SEND_CELL_LEN,
+    cell: SEND_CELL_LEN,
     window: WINDOW_LEN,
 };
 
@@ -238,10 +237,6 @@ pub(crate) enum Back {
 /// What [`LinkState::pump`] did and left the task to wait for.
 #[derive(Debug)]
 pub(crate) struct Pumped {
-    /// When the next paced cell is due, when one is held and the
-    /// connector has room for it. `None`: nothing is held, or the
-    /// connector's writer reports when it has room.
-    pub(crate) due: Option<Duration>,
     /// When the first message's deadline has passed. `None` while none
     /// runs.
     pub(crate) deadline: Option<Duration>,
@@ -575,9 +570,9 @@ impl<K> LinkState<K> {
         replies.fold(started, u64::saturating_add)
     }
 
-    /// Move the cells that are due at `now` into the connector's queue
-    /// while it has room, and say what is waited for next and what came
-    /// back. The deadlines' clock follows the connector's writer: it
+    /// Move the held cells into the connector's queue while it has room,
+    /// and say what is waited for next and what came back. The deadlines'
+    /// clock follows the connector's writer: it
     /// stops while that waits on this node's own upload limiter.
     ///
     /// A closed queue takes nothing: the connector's write failed, and it
@@ -585,7 +580,6 @@ impl<K> LinkState<K> {
     /// cut, so no message is said to have finished that was never queued.
     pub(crate) fn pump(&mut self, now: Duration) -> Pumped {
         self.hear(now);
-        let mut due = None;
         let mut back = Vec::new();
         while !self.half.is_closed() {
             match self.sender.poll(now) {
@@ -595,15 +589,10 @@ impl<K> LinkState<K> {
                         self.finished(now, finished, &mut back);
                     }
                 }
-                Poll::Due(at) => {
-                    due = Some(at);
-                    break;
-                }
                 Poll::Idle | Poll::Untaken => break,
             }
         }
         Pumped {
-            due,
             deadline: self.sender.next_deadline(),
             back,
         }

@@ -52,7 +52,7 @@ fn attacker_on(scene: &mut Scene, to_successor: bool, tag: &mut u8) -> Wire {
         let probe = blob(*tag);
         *tag += 1;
         scene.inbound[at].inject_blocking(stem_notice(probe.clone()));
-        // A session's next cell waits its turn on the paced clock.
+        // A session's next cell waits its turn.
         support::wait_until("the probe was admitted", || {
             scene.rig.pool.admits().contains(&probe)
         });

@@ -54,7 +54,7 @@ fn dial_a_listener(sockets: Sockets) -> (Option<DialEnd>, bool) {
             let _sent = end_tx.send(end);
         }),
         send_queue: QueueRoom {
-            paced: 65_536,
+            cell: 65_536,
             window: 65_536,
         },
         admitted: super::super::publish_on(admitted_tx),

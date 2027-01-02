@@ -11,17 +11,17 @@
 //! side registered, give a carrier a message to send by windows, or let
 //! time pass. The rig is the session: it holds the places the sender
 //! made, spends one for each message and takes it back with the message's
-//! last cell. It is also a transport that takes every cell at the instant
-//! it is due and hands its lane's report straight back. Whatever the
+//! last cell. It is also a transport that takes every cell as it is
+//! given and hands its lane's report straight back. Whatever the
 //! sender gives goes straight to a [`Receiver`] under the same command
 //! table, whose requests the far side registers with places of its own.
 //!
 //! What must hold for every script:
 //!
-//! - every paced cell is [`SEND_CELL_LEN`] bytes and every window
+//! - every cell in the turns is [`SEND_CELL_LEN`] bytes and every window
 //!   [`WINDOW_LEN`], whatever they carry;
 //! - the receiver closes on nothing the sender gives: no cell is one it
-//!   refuses, and with the transport taking each cell when due, no
+//!   refuses, and with the transport taking each cell as given, no
 //!   message, reply or second cell is late by the receiver's own
 //!   deadlines, however many messages are open;
 //! - nor is any message late by the sender's;
@@ -94,7 +94,7 @@ const TABLE: CommandTable<()> = CommandTable::new(
 
 /// The commands the sending side starts in turn, each with its cap. The
 /// handshake is done, and command 2 is the carrier's.
-const PACED: [(u16, u32); 3] = [(1, 70_000), (3, 2_000), (5, 700)];
+const STARTED: [(u16, u32); 3] = [(1, 70_000), (3, 2_000), (5, 700)];
 
 /// The requests the far side sends, each with its answer and the most
 /// its reply may be.
@@ -239,27 +239,25 @@ impl Rig {
         self.sender.window_taken(took);
     }
 
-    /// Time passes to `target`, the transport taking each cell at the
-    /// instant it is due and the carrier sending a window at each tick
-    /// while it has a message.
+    /// Time passes to `target`, the transport taking each cell as it is
+    /// given and the carrier sending a window at each tick while it has a
+    /// message.
     fn run_to(&mut self, target: Duration) {
         loop {
-            let due = match self.sender.poll(self.now) {
+            match self.sender.poll(self.now) {
                 Poll::Cell { cut, finished } => {
                     let (bytes, took) = cut.open(&self.key);
                     assert_eq!(bytes.len(), SEND_CELL_LEN);
                     self.feed(&bytes);
                     self.place_finished(finished);
-                    // Taken at the instant it was due.
+                    // Taken as it was given.
                     self.sender.cell_taken(took);
                     continue;
                 }
-                Poll::Due(at) => Some(at),
-                Poll::Idle => None,
+                Poll::Idle => (),
                 Poll::Untaken => panic!("every report went straight back"),
-            };
-            let tick = self.carried.map(|_| self.tick);
-            let Some(next) = [due, tick].into_iter().flatten().min() else {
+            }
+            let Some(next) = self.carried.map(|_| self.tick) else {
                 break;
             };
             if next > target {
@@ -267,19 +265,17 @@ impl Rig {
             }
             self.now = self.now.max(next);
             self.in_time();
-            if tick == Some(next) {
-                self.window();
-                self.tick = self.now + TICK;
-            }
+            self.window();
+            self.tick = self.now + TICK;
         }
         self.now = self.now.max(target);
         self.in_time();
     }
 
-    /// A message of a paced command, when the command has a place: open,
-    /// or waiting behind the one that is.
+    /// A message of a command started in turn, when the command has a
+    /// place: open, or waiting behind the one that is.
     fn start(&mut self, script: &mut Script<'_>) -> Option<()> {
-        let (command, most) = PACED[usize::from(script.byte()?) % PACED.len()];
+        let (command, most) = STARTED[usize::from(script.byte()?) % STARTED.len()];
         let payload = script.payload(most)?;
         let class = TABLE
             .class(Command::new(command), false)

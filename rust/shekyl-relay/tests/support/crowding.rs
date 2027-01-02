@@ -60,8 +60,6 @@ pub fn scene(tor: bool) -> Scene {
     let mut two = rig.outbound(2);
     let inbound: Vec<Wire> = (10..16).map(|last| rig.inbound(last)).collect();
     thread::sleep(SETTLE);
-    rig.freeze();
-    rig.advance(Duration::from_secs(1));
     let probe = blob(0x01);
     assert!(rig.relay.relay_local(id_of(&probe), probe.clone()));
     let mut read = rig.batches_after_one(&mut [&mut one, &mut two], "this node's probe");
