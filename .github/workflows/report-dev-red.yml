@@ -213,7 +213,12 @@ jobs:
             // A push run passes as a whole. A call passes when every one of
             // its jobs does, whatever the run's other calls did; the newest
             // RECENT runs are read, and a call with no pass among them says so.
+            // Only a run that started before this one is a start: a re-run
+            // of an older run, or one that finishes late, would otherwise
+            // take a newer green as its start and the range would run
+            // backwards, dropping the merges that led to this red.
             const RECENT = 30;
+            const earlier = (r) => r.run_number < run.run_number;
             let lastGreenSha = null;
             if (!callerJob) {
               const { data: greens } = await github.rest.actions.listWorkflowRuns({
@@ -223,9 +228,10 @@ jobs:
                 branch: run.head_branch,
                 event: run.event,
                 status: 'success',
-                per_page: 1,
+                per_page: RECENT,
               });
-              lastGreenSha = greens.workflow_runs.length ? greens.workflow_runs[0].head_sha : null;
+              const lastGreen = greens.workflow_runs.find(earlier);
+              lastGreenSha = lastGreen ? lastGreen.head_sha : null;
             } else {
               const { data: recent } = await github.rest.actions.listWorkflowRuns({
                 owner,
@@ -237,7 +243,7 @@ jobs:
                 per_page: RECENT,
               });
               for (const r of recent.workflow_runs) {
-                if (r.id === run.id) continue;
+                if (!earlier(r)) continue;
                 const its = await callJobs(r.id);
                 const passed = its.some((job) => job.conclusion === 'success')
                   && its.every((job) => job.conclusion === 'success' || job.conclusion === 'skipped');
@@ -251,7 +257,7 @@ jobs:
             if (!lastGreenSha) {
               since.push(callerJob
                 ? `No call of this workflow on \`${callerJob}\` passed in the last ${RECENT} ${run.event} runs; every merge in that time is in scope.`
-                : `No ${run.event} run of this workflow has passed on \`${run.head_branch}\`; every merge so far is in scope.`);
+                : `No ${run.event} run of this workflow on \`${run.head_branch}\` that started before this one is among its last ${RECENT} passes; every merge in that time is in scope.`);
             } else {
               const { data: cmp } = await github.rest.repos.compareCommits({
                 owner,
