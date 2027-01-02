@@ -31,8 +31,9 @@ pause of a whole fetch was 81.57 s. On those figures Rick ruled
 is `P`, and `P` is an Assumption whose probe is the alpha.14 testnet's
 cut counters (§5.5). The cutover is built first, then `SH-15` (§10).
 The cutover and `SH-14` are merged. `SH-15` is built (2027-01-01, §5.5
-"As built"); its acceptance run, with the rule live, is RULED and
-still to run, on the merged head and gating alpha.14 (§10 item 5).
+"As built"), and its acceptance run, with the rule live, ran on the
+merged head and is accepted, closing its alpha.14 gate (`BA-T68`; Rick,
+2027-01-01; §10 item 5).
 
 **Decision authority:** this document proposes; Rick rules.
 
@@ -987,7 +988,11 @@ accepted for the response, counted from the response's first write:
 
 **Assumption (Rick, 2026-12-28):** `P` is 120 s on `BA-T65`'s 52
 fetches. Its probe is the alpha.14 testnet's cut counters, which count
-pause cuts and pace cuts apart (§10 item 5).
+pause cuts and pace cuts apart (§10 item 5). It stays an Assumption
+until the testnet's pause counts are in (Rick, 2027-01-01). The
+acceptance run (`BA-T68`) is no evidence on it: no honest fetch there
+was cut for a pause, and its one slow cut at 7,000 waited at most 9.2 s
+for room.
 
 **What `BA-T65` measured** (2026-12-28,
 [`serve_pace_pause_20261228.md`](../benchmarks/serve_pace_pause_20261228.md)):
@@ -1070,6 +1075,16 @@ longer.
     slot and is counted served without finishing; on the Unix socket
     the same requester is cut slow about three minutes earlier than the
     30 s rule let it run. No replayed connection met a pause cut.
+  - **A stopped reader, unshaped, on both transports** (`BA-T68`,
+    [`serve_sh15_acceptance_20270101.md`](../benchmarks/serve_sh15_acceptance_20270101.md)).
+    When the requester had read 262,144 bytes and stopped, the holder
+    had handed off 2.44 to 2.95 MB of the 3,002,943-byte response before
+    its pause cut: 2,441,172 to 2,801,364 bytes on the Unix socket and
+    2,818,132 to 2,949,204 over TCP on Windows, the last 53,739 bytes
+    short of the whole. So `served_count` can count a shard whose
+    requester read only part of it, and the lead is far larger than
+    `BA-T66`'s figure at 5,000 bytes a second. Where those bytes sat,
+    in which Tor or which buffer, was not measured.
 
 **What a holder's count of whole responses reaches** (Rick,
 2026-12-28: confirm that no credit or record a holder earns reads it).
@@ -1095,9 +1110,9 @@ never finished files no pass. The daemon's `served_count` in
 count. One plan reads the holder's count: `ARCHIVAL_BOND_SIZING.md`'s
 prediction for the alpha.14 market test, which estimates organic
 fetches from its increase. It is a measurement, not a credit or a
-record, and it includes responses no requester finished: on Windows
-by the lead above, and on the Unix socket by the smaller lead of the
-holder's Tor.
+record, and it includes responses no requester finished, on both
+transports: with a stopped reader the holder had handed off up to
+2.95 MB of a 3 MB response (`BA-T68`, "The lead" above).
 
 ---
 
@@ -1353,9 +1368,19 @@ All ruled by Rick on 2026-12-23, on the pull request.
    and closes any other before reading, on the conditions of §4.2. It
    gates alpha.14. Built (§4.2, "`SH-14`, as built").
 5. `SH-15`, in its own pull request after `SH-14`'s (Rick,
-   2026-12-28), on these conditions. It gates alpha.14. Built (§5.5,
-   "As built"); its acceptance run is still to run. Its arms and bar
-   are RULED (Rick, 2027-01-01):
+   2026-12-28), on these conditions. It gated alpha.14. Built (§5.5,
+   "As built"). Its acceptance run is `BA-T68`
+   ([`serve_sh15_acceptance_20270101.md`](../benchmarks/serve_sh15_acceptance_20270101.md)),
+   run 2027-01-01 to 01-02 and accepted with no rerun, closing the
+   alpha.14 gate (Rick, 2027-01-01). Every arm met the bar but Linux at
+   7,000, where one fetch was cut slow while its circuit stayed up; that
+   line is recorded as missed and accepted, not met, because its
+   requester received 4,686 bytes a second, below the 5,000 a whole
+   shard in 600 s needs, and its longest wait for room, 9.2 s, is no
+   evidence on `P`. **For later runs the 7,000 line reads:** no pause
+   cut, and no slow cut of a fetch whose requester was receiving at
+   least 5,000 bytes a second of response. Its arms and bar are RULED
+   (Rick, 2027-01-01):
    - the run includes Windows, runs on the merged head, and gates
      alpha.14, not the merge; `SF-D14`'s build does not wait for it;
    - unshaped and at 7,000 bytes a second of link: every fetch that

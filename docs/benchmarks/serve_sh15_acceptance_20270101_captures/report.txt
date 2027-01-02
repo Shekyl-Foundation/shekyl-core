@@ -1,0 +1,83 @@
+== l16 u: fetched 12, not reached 0, counted 12, whole at the client 12
+   holder outcomes: {'whole': 12}
+   client outcomes: {'whole': 12}
+   whole fetch time s: median 9.1, min 5.8, max 18.5
+== l16 7000: fetched 12, not reached 0, counted 12, whole at the client 11
+   holder outcomes: {'whole': 11, 'slow-cut': 1}
+   client outcomes: {'whole': 11, 'Stall': 1}
+   whole fetch time s: median 499.2, min 492.3, max 585.7
+   CUT l16-7000-ns2-f2-t1: holder slow-cut at 599.0 s after accept, 2981716 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 603.5 s, relay got 2828106, longest gap 4.9 s; timeline timeline-l16-7000-ns2-f2-t1-0.tsv
+== l16 5000: fetched 13, not reached 1, counted 12, whole at the client 0
+   holder outcomes: {'slow-cut': 12}
+   client outcomes: {'Stall': 12}
+   CUT l16-5000-ns1-f1-t1: holder slow-cut at 467.2 s after accept, 2154132 bytes accepted; client Stall(Truncated { declared: 3002859, received: 2154048 }) (client whole-body bound or other) at 507.2 s, relay got 2154146, longest gap 4.1 s; timeline timeline-l16-5000-ns1-f1-t1-0.tsv
+   CUT l16-5000-ns1-f2-t1: holder slow-cut at 460.7 s after accept, 2113492 bytes accepted; client Stall(Truncated { declared: 3002859, received: 2113408 }) (client whole-body bound or other) at 498.9 s, relay got 2113506, longest gap 3.9 s; timeline timeline-l16-5000-ns1-f2-t1-0.tsv
+   CUT l16-5000-ns1-f3-t1: holder slow-cut at 472.5 s after accept, 2195284 bytes accepted; client Stall(Truncated { declared: 3002859, received: 2195200 }) (client whole-body bound or other) at 531.1 s, relay got 2195298, longest gap 5.3 s; timeline timeline-l16-5000-ns1-f3-t1-0.tsv
+   CUT l16-5000-ns1-f4-t2: holder slow-cut at 483.0 s after accept, 2260820 bytes accepted; client Stall(Truncated { declared: 3002859, received: 2260736 }) (client whole-body bound or other) at 518.7 s, relay got 2260834, longest gap 4.3 s; timeline timeline-l16-5000-ns1-f4-t2-0.tsv
+   CUT l16-5000-ns2-f1-t1: holder slow-cut at 460.2 s after accept, 2113492 bytes accepted; client Stall(Truncated { declared: 3002859, received: 2113408 }) (client whole-body bound or other) at 501.8 s, relay got 2113506, longest gap 3.8 s; timeline timeline-l16-5000-ns2-f1-t1-0.tsv
+   CUT l16-5000-ns2-f2-t1: holder slow-cut at 333.6 s after accept, 1327060 bytes accepted; client Stall(Truncated { declared: 3002859, received: 1326976 }) (client whole-body bound or other) at 373.2 s, relay got 1327074, longest gap 5.2 s; timeline timeline-l16-5000-ns2-f2-t1-0.tsv
+   CUT l16-5000-ns2-f3-t1: holder slow-cut at 460.4 s after accept, 2113492 bytes accepted; client Stall(Truncated { declared: 3002859, received: 2113408 }) (client whole-body bound or other) at 497.8 s, relay got 2113506, longest gap 3.6 s; timeline timeline-l16-5000-ns2-f3-t1-0.tsv
+   CUT l16-5000-ns2-f4-t1: holder slow-cut at 366.3 s after accept, 1523668 bytes accepted; client Stall(Truncated { declared: 3002859, received: 1523584 }) (client whole-body bound or other) at 415.7 s, relay got 1523682, longest gap 5.1 s; timeline timeline-l16-5000-ns2-f4-t1-0.tsv
+   CUT l16-5000-ns3-f1-t1: holder slow-cut at 494.0 s after accept, 2326356 bytes accepted; client Stall(Truncated { declared: 3002859, received: 2326272 }) (client whole-body bound or other) at 533.9 s, relay got 2326370, longest gap 3.8 s; timeline timeline-l16-5000-ns3-f1-t1-0.tsv
+   CUT l16-5000-ns3-f2-t1: holder slow-cut at 485.5 s after accept, 2277076 bytes accepted; client Stall(Truncated { declared: 3002859, received: 2276992 }) (client whole-body bound or other) at 518.7 s, relay got 2277090, longest gap 4.0 s; timeline timeline-l16-5000-ns3-f2-t1-0.tsv
+   CUT l16-5000-ns3-f3-t1: holder slow-cut at 497.4 s after accept, 2342612 bytes accepted; client Stall(Truncated { declared: 3002859, received: 2342528 }) (client whole-body bound or other) at 533.6 s, relay got 2342626, longest gap 3.6 s; timeline timeline-l16-5000-ns3-f3-t1-0.tsv
+   CUT l16-5000-ns3-f4-t1: holder slow-cut at 488.9 s after accept, 2293332 bytes accepted; client Stall(Truncated { declared: 3002859, received: 2293248 }) (client whole-body bound or other) at 526.8 s, relay got 2293346, longest gap 3.6 s; timeline timeline-l16-5000-ns3-f4-t1-0.tsv
+== l16 stop: fetched 4, not reached 0, counted 4, whole at the client 0
+   holder outcomes: {'pause-cut': 4}
+   client outcomes: {'Stall': 4}
+   CUT l16-stop-ns1-f1-t1: holder pause-cut at 126.3 s after accept, 2768852 bytes accepted; client Stall(BodyTimeout) (client gap limit) at 147.0 s, relay got 262158, longest gap 0.3 s; timeline timeline-l16-stop-ns1-f1-t1-0.tsv
+   CUT l16-stop-ns1-f2-t1: holder pause-cut at 127.9 s after accept, 2801364 bytes accepted; client Stall(BodyTimeout) (client gap limit) at 124.0 s, relay got 262158, longest gap 0.1 s; timeline timeline-l16-stop-ns1-f2-t1-0.tsv
+   CUT l16-stop-ns2-f1-t1: holder pause-cut at 134.2 s after accept, 2441172 bytes accepted; client Stall(BodyTimeout) (client gap limit) at 124.4 s, relay got 262158, longest gap 0.1 s; timeline timeline-l16-stop-ns2-f1-t1-0.tsv
+   CUT l16-stop-ns2-f2-t1: holder pause-cut at 128.7 s after accept, 2522964 bytes accepted; client Stall(BodyTimeout) (client gap limit) at 123.5 s, relay got 262158, longest gap 0.3 s; timeline timeline-l16-stop-ns2-f2-t1-0.tsv
+   STOP l16-stop-ns1-f1-t1: holder pause-cut, cut 120.001 s after the last accepted byte, 2768852 bytes accepted; relay stopped at 27.004 s, drained 2506708 (0 short of accepted), client Stall(BodyTimeout), relay tor-eof -> MEETS
+   STOP l16-stop-ns1-f2-t1: holder pause-cut, cut 120.001 s after the last accepted byte, 2801364 bytes accepted; relay stopped at 4.0 s, drained 2539220 (0 short of accepted), client Stall(BodyTimeout), relay tor-eof -> MEETS
+   STOP l16-stop-ns2-f1-t1: holder pause-cut, cut 120.002 s after the last accepted byte, 2441172 bytes accepted; relay stopped at 4.364 s, drained 2179028 (0 short of accepted), client Stall(BodyTimeout), relay tor-eof -> MEETS
+   STOP l16-stop-ns2-f2-t1: holder pause-cut, cut 120.002 s after the last accepted byte, 2522964 bytes accepted; relay stopped at 3.495 s, drained 2260820 (0 short of accepted), client Stall(BodyTimeout), relay tor-eof -> MEETS
+== l16 smoke: fetched 1, not reached 0, counted 1, whole at the client 0
+   holder outcomes: {'pause-cut': 1}
+   client outcomes: {'Stall': 1}
+   CUT l16-smoke-ns1-t1: holder pause-cut at 127.3 s after accept, 2612884 bytes accepted; client Stall(BodyTimeout) (client gap limit) at 123.3 s, relay got 262158, longest gap 0.3 s; timeline timeline-l16-smoke-ns1-t1-0.tsv
+   STOP l16-smoke-ns1-t1: holder pause-cut, cut 120.001 s after the last accepted byte, 2612884 bytes accepted; relay stopped at 3.336 s, drained 2350740 (0 short of accepted), client Stall(BodyTimeout), relay tor-eof -> MEETS
+   holder connections joined to no fetch: 1 pause-cut
+== w16 u: fetched 13, not reached 1, counted 12, whole at the client 12
+   holder outcomes: {'whole': 12}
+   client outcomes: {'whole': 12}
+   whole fetch time s: median 10.4, min 6.4, max 16.7
+== w16 7000: fetched 12, not reached 0, counted 12, whole at the client 12
+   holder outcomes: {'whole': 12}
+   client outcomes: {'whole': 12}
+   whole fetch time s: median 489.7, min 485.0, max 545.5
+== w16 5000: fetched 12, not reached 0, counted 12, whole at the client 0
+   holder outcomes: {'whole': 9, 'whole-response-cut': 1, 'slow-cut': 2}
+   client outcomes: {'Stall': 12}
+   CUT w16-5000-ns4-f1-t1: holder whole at 587.7 s after accept, 3002943 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 608.1 s, relay got 2661410, longest gap 3.9 s; timeline timeline-w16-5000-ns4-f1-t1-0.tsv
+   CUT w16-5000-ns4-f2-t1: holder whole at 583.1 s after accept, 3002943 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 615.8 s, relay got 2648960, longest gap 5.8 s; timeline timeline-w16-5000-ns4-f2-t1-0.tsv
+   CUT w16-5000-ns4-f3-t1: holder whole at 577.6 s after accept, 3002943 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 617.1 s, relay got 2663402, longest gap 5.0 s; timeline timeline-w16-5000-ns4-f3-t1-0.tsv
+   CUT w16-5000-ns4-f4-t1: holder whole at 584.8 s after accept, 3002943 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 626.7 s, relay got 2670374, longest gap 5.1 s; timeline timeline-w16-5000-ns4-f4-t1-0.tsv
+   CUT w16-5000-ns5-f1-t1: holder whole-response-cut at 600.7 s after accept, 3001587 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 607.2 s, relay got 2577248, longest gap 5.0 s; timeline timeline-w16-5000-ns5-f1-t1-0.tsv
+   CUT w16-5000-ns5-f2-t1: holder slow-cut at 595.0 s after accept, 2949204 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 618.8 s, relay got 2484122, longest gap 4.2 s; timeline timeline-w16-5000-ns5-f2-t1-0.tsv
+   CUT w16-5000-ns5-f3-t1: holder whole at 583.2 s after accept, 3002943 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 647.9 s, relay got 2673362, longest gap 4.5 s; timeline timeline-w16-5000-ns5-f3-t1-0.tsv
+   CUT w16-5000-ns5-f4-t1: holder slow-cut at 562.9 s after accept, 2752596 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 626.9 s, relay got 2473166, longest gap 4.0 s; timeline timeline-w16-5000-ns5-f4-t1-0.tsv
+   CUT w16-5000-ns6-f1-t1: holder whole at 601.0 s after accept, 3002943 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 607.2 s, relay got 2577248, longest gap 3.6 s; timeline timeline-w16-5000-ns6-f1-t1-0.tsv
+   CUT w16-5000-ns6-f2-t1: holder whole at 598.4 s after accept, 3002943 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 614.2 s, relay got 2609618, longest gap 3.6 s; timeline timeline-w16-5000-ns6-f2-t1-0.tsv
+   CUT w16-5000-ns6-f3-t1: holder whole at 594.3 s after accept, 3002943 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 615.4 s, relay got 2645454, longest gap 3.6 s; timeline timeline-w16-5000-ns6-f3-t1-0.tsv
+   CUT w16-5000-ns6-f4-t1: holder whole at 590.5 s after accept, 3002943 bytes accepted; client Stall(BodyTimeout) (client whole-body bound or other) at 623.5 s, relay got 2656928, longest gap 3.6 s; timeline timeline-w16-5000-ns6-f4-t1-0.tsv
+== w16 stop: fetched 4, not reached 0, counted 4, whole at the client 0
+   holder outcomes: {'pause-cut': 4}
+   client outcomes: {'Stall': 4}
+   CUT w16-stop-ns4-f1-t1: holder pause-cut at 129.4 s after accept, 2883668 bytes accepted; client Stall(BodyTimeout) (client gap limit) at 123.9 s, relay got 262158, longest gap 0.4 s; timeline timeline-w16-stop-ns4-f1-t1-0.tsv
+   CUT w16-stop-ns4-f2-t1: holder pause-cut at 127.5 s after accept, 2883668 bytes accepted; client Stall(BodyTimeout) (client gap limit) at 123.4 s, relay got 262158, longest gap 0.3 s; timeline timeline-w16-stop-ns4-f2-t1-0.tsv
+   CUT w16-stop-ns5-f1-t1: holder pause-cut at 129.0 s after accept, 2949204 bytes accepted; client Stall(BodyTimeout) (client gap limit) at 124.8 s, relay got 262158, longest gap 0.3 s; timeline timeline-w16-stop-ns5-f1-t1-0.tsv
+   CUT w16-stop-ns5-f2-t1: holder pause-cut at 128.2 s after accept, 2818132 bytes accepted; client Stall(BodyTimeout) (client gap limit) at 124.5 s, relay got 262158, longest gap 0.1 s; timeline timeline-w16-stop-ns5-f2-t1-0.tsv
+   STOP w16-stop-ns4-f1-t1: holder pause-cut, cut 120.010 s after the last accepted byte, 2883668 bytes accepted; relay stopped at 3.857 s, drained 2425348 (196176 short of accepted), client Stall(BodyTimeout), relay still-open -> MEETS
+   STOP w16-stop-ns4-f2-t1: holder pause-cut, cut 120.005 s after the last accepted byte, 2883668 bytes accepted; relay stopped at 3.421 s, drained 2425412 (196112 short of accepted), client Stall(BodyTimeout), relay still-open -> MEETS
+   STOP w16-stop-ns5-f1-t1: holder pause-cut, cut 120.003 s after the last accepted byte, 2949204 bytes accepted; relay stopped at 4.836 s, drained 2504528 (182532 short of accepted), client Stall(BodyTimeout), relay still-open -> MEETS
+   STOP w16-stop-ns5-f2-t1: holder pause-cut, cut 120.002 s after the last accepted byte, 2818132 bytes accepted; relay stopped at 4.454 s, drained 2377732 (178256 short of accepted), client Stall(BodyTimeout), relay still-open -> MEETS
+== w16 smoke: fetched 1, not reached 0, counted 1, whole at the client 0
+   holder outcomes: {'pause-cut': 1}
+   client outcomes: {'Stall': 1}
+   CUT w16-smoke-ns4-t1: holder pause-cut at 126.3 s after accept, 3001587 bytes accepted; client Stall(BodyTimeout) (client gap limit) at 127.9 s, relay got 262158, longest gap 0.2 s; timeline timeline-w16-smoke-ns4-t1-0.tsv
+   STOP w16-smoke-ns4-t1: holder pause-cut, cut 120.005 s after the last accepted byte, 3001587 bytes accepted; relay stopped at 7.913 s, drained 2537412 (202031 short of accepted), client Stall(BodyTimeout), relay still-open -> MEETS
+   every holder connection joined
+== bar: FAILURES:
+   l16 7000: 1 pause/slow cut(s) or client gap-limit end(s): l16-7000-ns2-f2-t1
