@@ -35,8 +35,12 @@ const WAITS: &str = "an ended stake's funds could not be sent back this tick; re
 /// drains again. It is a wait, not a fault: the operator's log has one
 /// line for it, at `INFO`, and nothing at `WARN` or above.
 ///
-/// Red edit: log the refusal with `tracing::warn!` in `run_drain_round`,
-/// and the operator is warned on every tick the drain waits.
+/// The engine world's reads before the round (the scan, the wallet's tip,
+/// the node's fees) wait through the same [`super::drain_waits`], so this
+/// case holds their level too.
+///
+/// Red edit: log the wait with `tracing::warn!` in `drain_waits`, and the
+/// operator is warned on every tick the drain waits.
 #[tokio::test]
 async fn a_drain_round_that_cannot_build_its_drain_fails_and_warns_nothing() {
     let stake = spawn_over(&[SLOT], &[]);

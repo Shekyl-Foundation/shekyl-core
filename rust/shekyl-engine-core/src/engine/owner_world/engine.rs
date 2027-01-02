@@ -199,13 +199,7 @@ where
     ) -> Boxed<'_, ProofResult> {
         Box::pin(async move {
             let services = &self.services;
-            let waits = |cause: &dyn std::fmt::Display| {
-                tracing::info!(
-                    %cause,
-                    "staking: an ended stake's funds could not be sent back this tick; retrying"
-                );
-                ProofResult::Failed
-            };
+            let waits = super::drain::drain_waits;
             let scanned = match load_pscan_state(services.files.clone()).await {
                 Ok(scanned) => scanned,
                 Err(error) => return waits(&error),
@@ -260,13 +254,7 @@ where
     ) -> Boxed<'_, ReleaseRound> {
         Box::pin(async move {
             let services = &self.services;
-            let waits = |cause: &dyn std::fmt::Display| {
-                tracing::info!(
-                    %cause,
-                    "staking: a stopped stake's release could not be built this tick; retrying"
-                );
-                ReleaseRound::failed()
-            };
+            let waits = ReleaseRound::waits;
             let scanned = match load_pscan_state(services.files.clone()).await {
                 Ok(scanned) => scanned,
                 Err(error) => return waits(&error),

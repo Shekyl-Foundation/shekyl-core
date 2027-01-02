@@ -74,10 +74,12 @@ pub(crate) struct ReleaseRound {
 }
 
 impl ReleaseRound {
-    /// A round that failed before it read the record.
-    pub(crate) fn failed() -> Self {
+    /// A round that could not build its release this tick, before it read
+    /// the record: the engine world's reads (the scan, the wallet's tip, the
+    /// node's fees) failed. It waits as the round's own refusals do.
+    pub(crate) fn waits(cause: &dyn std::fmt::Display) -> Self {
         Self {
-            result: ProofResult::Failed,
+            result: release_waits(cause),
             reading: None,
         }
     }
@@ -148,16 +150,21 @@ pub(crate) async fn run_release_round<R: WalletChainReader, L: LedgerEngine>(
                 );
                 ProofResult::NotReady(wait)
             }
-            None => {
-                tracing::info!(
-                    %cause,
-                    "staking: a stopped stake's release could not be built this tick; retrying"
-                );
-                ProofResult::Failed
-            }
+            None => release_waits(&cause),
         },
     };
     ReleaseRound { result, reading }
+}
+
+/// A release that cannot be built this tick, for a cause that names no wait
+/// of its own: said at `INFO`, and the owner builds it again at a later
+/// tick.
+fn release_waits(cause: &dyn std::fmt::Display) -> ProofResult {
+    tracing::info!(
+        %cause,
+        "staking: a stopped stake's release could not be built this tick; retrying"
+    );
+    ProofResult::Failed
 }
 
 /// The wait a refusal names, when it read the record and found the exit not

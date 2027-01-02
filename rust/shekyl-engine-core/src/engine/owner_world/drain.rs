@@ -70,14 +70,21 @@ pub(crate) async fn run_drain_round(
 ) -> ProofResult {
     match drain_round(parts, subject, reference).await {
         Ok(result) => result,
-        Err(cause) => {
-            tracing::info!(
-                %cause,
-                "staking: an ended stake's funds could not be sent back this tick; retrying"
-            );
-            ProofResult::Failed
-        }
+        Err(cause) => drain_waits(&cause),
     }
+}
+
+/// A drain's round that cannot send its drain this tick, for any cause: the
+/// round's own refusals and the engine world's reads before it (the scan,
+/// the wallet's tip, the node's fees). It is a wait, said once at `INFO`:
+/// nothing else returns these funds, so the owner drains again at a later
+/// tick, and the operator is not warned on every tick it waits.
+pub(crate) fn drain_waits(cause: &dyn std::fmt::Display) -> ProofResult {
+    tracing::info!(
+        %cause,
+        "staking: an ended stake's funds could not be sent back this tick; retrying"
+    );
+    ProofResult::Failed
 }
 
 async fn drain_round(
