@@ -11,12 +11,13 @@
 //! own carry. Nothing here reaches into the stake engine.
 //!
 //! The world answers the ledger, the scan's record and the file's save;
-//! every round, reference and submit waits for ever, so a test that
-//! reaches one sees the owner wait, not a made-up answer. A world built
+//! every round and reference waits for ever, and so does a submit whose
+//! test gave the node no answer for it, so a test that reaches one sees
+//! the owner wait, not a made-up answer. A world built
 //! to claim ([`TestWorld::claiming`]) also answers each round's reference,
 //! and each claim round with the next answer its test sends.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -57,11 +58,18 @@ pub(crate) struct Asked {
     pub(crate) ledger: Vec<(PSlot, LedgerAsk)>,
     pub(crate) saves: Vec<SaveSeq>,
     pub(crate) retirements: Vec<(PSlot, PCanonicalId)>,
+    /// The personas whose onion a post's send asked after, one per send.
+    pub(crate) onion_asks: Vec<PSlot>,
+    /// What was submitted to the node: the persona and the bytes.
+    pub(crate) submits: Vec<(PCanonicalId, Vec<u8>)>,
 }
 
 /// A world answering from memory: the ledger answers every ask `ledger`,
 /// the scan seals every retirement, and every save is confirmed unless its
 /// test says the storage confirms none ([`TestWorld::storage_confirms`]).
+/// Every persona's onion is up unless its test says none is
+/// ([`TestWorld::onions_are_up`]), and the node answers a submit with the
+/// next answer its test gave ([`TestWorld::node_answers`]).
 pub(crate) struct TestWorld {
     alarms: OperatorAlarms,
     ledger: bool,
@@ -82,6 +90,11 @@ pub(crate) struct TestWorld {
     /// While set, every save applies with its durability unconfirmed, as
     /// on a volume that confirms no write.
     unconfirmed: std::sync::atomic::AtomicBool,
+    /// While set, no persona's onion is confirmed at a send.
+    onions_down: std::sync::atomic::AtomicBool,
+    /// The node's answers to the submits to come, in order. A submit with
+    /// none left waits for ever.
+    node: Mutex<VecDeque<NodeAnswer>>,
     pub(crate) asked: Mutex<Asked>,
 }
 
@@ -96,6 +109,8 @@ impl TestWorld {
             services: None,
             no_tip: std::sync::atomic::AtomicBool::new(false),
             unconfirmed: std::sync::atomic::AtomicBool::new(false),
+            onions_down: std::sync::atomic::AtomicBool::new(false),
+            node: Mutex::default(),
             asked: Mutex::default(),
         })
     }
@@ -112,6 +127,8 @@ impl TestWorld {
             services: Some(services),
             no_tip: std::sync::atomic::AtomicBool::new(false),
             unconfirmed: std::sync::atomic::AtomicBool::new(false),
+            onions_down: std::sync::atomic::AtomicBool::new(false),
+            node: Mutex::default(),
             asked: Mutex::default(),
         })
     }
@@ -130,6 +147,8 @@ impl TestWorld {
             services: None,
             no_tip: std::sync::atomic::AtomicBool::new(false),
             unconfirmed: std::sync::atomic::AtomicBool::new(false),
+            onions_down: std::sync::atomic::AtomicBool::new(false),
+            node: Mutex::default(),
             asked: Mutex::default(),
         });
         (world, answers)
@@ -147,6 +166,22 @@ impl TestWorld {
     pub(crate) fn storage_confirms(&self, confirms: bool) {
         self.unconfirmed
             .store(!confirms, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether a persona's onion is confirmed reachable when a post's send
+    /// asks.
+    pub(crate) fn onions_are_up(&self, up: bool) {
+        self.onions_down
+            .store(!up, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The node's answers to the next submits, in order, after those
+    /// already given.
+    pub(crate) fn node_answers(&self, answers: impl IntoIterator<Item = NodeAnswer>) {
+        self.node
+            .lock()
+            .expect("the test world's node")
+            .extend(answers);
     }
 
     /// A world whose ledger answers `true` once the returned gate is
@@ -172,6 +207,8 @@ impl TestWorld {
             services: None,
             no_tip: std::sync::atomic::AtomicBool::new(false),
             unconfirmed: std::sync::atomic::AtomicBool::new(false),
+            onions_down: std::sync::atomic::AtomicBool::new(false),
+            node: Mutex::default(),
             asked: Mutex::default(),
         });
         (world, gate)
@@ -304,13 +341,23 @@ impl OwnerWorld for TestWorld {
         never()
     }
 
+    fn onion_confirmed(&self, slot: PSlot) -> bool {
+        self.asked().onion_asks.push(slot);
+        !self.onions_down.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn submit(
         &self,
-        _persona: PCanonicalId,
-        _tx_bytes: Vec<u8>,
+        persona: PCanonicalId,
+        tx_bytes: Vec<u8>,
         _durability: Durability,
     ) -> Boxed<'_, NodeAnswer> {
-        never()
+        self.asked().submits.push((persona, tx_bytes));
+        let answer = self.node.lock().expect("the test world's node").pop_front();
+        match answer {
+            Some(answer) => Box::pin(async move { answer }),
+            None => never(),
+        }
     }
 
     fn fates(

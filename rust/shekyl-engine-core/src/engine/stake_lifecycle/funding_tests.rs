@@ -14,7 +14,8 @@ use shekyl_units::AtomicUnits;
 use shekyl_types::TxHash;
 
 use super::event::{
-    FundingBuild, FundingId, FundingWait, GatherResult, OpeningId, SaveOutcome, WorldEvent,
+    FundingBuild, FundingId, FundingSent, FundingWait, GatherResult, OpeningId, SaveOutcome,
+    WorldEvent,
 };
 use super::state::{Open, Stage};
 use super::tests::{
@@ -185,6 +186,11 @@ const REBOUND: TxHash = TxHash::from_bytes([0x5a; 32]);
 /// A persona at `P1` whose plan saved and whose funding is being
 /// submitted.
 fn submitting() -> Lifecycle {
+    submitting_funding().0
+}
+
+/// [`submitting`], with the funding round whose submit runs.
+fn submitting_funding() -> (Lifecycle, FundingId) {
     let mut lifecycle = empty();
     let (funding, seq) = funded(&mut lifecycle);
     let effects = lifecycle.handle(WorldEvent::Saved {
@@ -195,7 +201,87 @@ fn submitting() -> Lifecycle {
         funding,
         slot: SLOT
     }));
-    lifecycle
+    (lifecycle, funding)
+}
+
+/// The funding rounds `effects` end.
+fn fundings_ended(effects: &[Effect]) -> Vec<FundingId> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::EndFunding { funding } => Some(*funding),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `U4` at `P1` while the funding is being sent: the submit in flight is
+/// ended first, ahead of the save that withdraws the plan, so the
+/// withdrawal never lands between the record and the send. Once the submit
+/// has settled there is none to end. Red edit: drop the `EndFunding` the
+/// `Unstake` arm of `persona::bonding::unresolved` puts first.
+#[test]
+fn a_withdrawal_while_a_funding_is_sent_ends_the_send_first() {
+    let withdrawal = WorldEvent::Unstake {
+        ask: AskId(7),
+        slot: SLOT,
+    };
+    let (mut lifecycle, funding) = submitting_funding();
+    let effects = lifecycle.handle(withdrawal.clone());
+    assert_eq!(
+        effects.first(),
+        Some(&Effect::EndFunding { funding }),
+        "the send ends before anything else: {effects:?}"
+    );
+    assert!(
+        saved_record(&effects).plans().is_empty(),
+        "and the save that follows withdraws the plan"
+    );
+
+    let (mut lifecycle, _) = submitting_funding();
+    lifecycle.handle(WorldEvent::FundingSettled {
+        slot: SLOT,
+        fate: FundingSent::Sent,
+    });
+    let effects = lifecycle.handle(withdrawal);
+    assert_eq!(
+        fundings_ended(&effects),
+        [],
+        "a settled submit: {effects:?}"
+    );
+    assert!(saved_record(&effects).plans().is_empty());
+}
+
+/// `L2` at `P1` while the funding is being sent: the close ends the submit
+/// in flight, so a wallet's close meets no funding half made; the send
+/// journal settles one already under way, and the plan stays saved. Once
+/// the submit has settled the close ends nothing. Red edit: answer
+/// `Step::none()` to `Close` in `persona::bonding::unresolved`.
+#[test]
+fn a_close_ends_a_funding_being_sent() {
+    let (mut lifecycle, funding) = submitting_funding();
+    let effects = lifecycle.handle(WorldEvent::Close);
+    assert_eq!(fundings_ended(&effects), [funding], "{effects:?}");
+    assert!(
+        !effects.iter().any(|e| matches!(e, Effect::Save { .. })),
+        "the close saves nothing: the plan is in the file already"
+    );
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Unresolved { .. }
+    ));
+
+    let (mut lifecycle, _) = submitting_funding();
+    lifecycle.handle(WorldEvent::FundingSettled {
+        slot: SLOT,
+        fate: FundingSent::Sent,
+    });
+    let effects = lifecycle.handle(WorldEvent::Close);
+    assert_eq!(
+        fundings_ended(&effects),
+        [],
+        "a settled submit: {effects:?}"
+    );
 }
 
 /// The funding transaction the plan of the persona at `P1` names.

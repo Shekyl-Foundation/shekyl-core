@@ -523,6 +523,12 @@ impl Owner {
     /// was confirmed; the node's answer comes back as
     /// [`WorldEvent::Answered`]. A newer submit of the same record replaces
     /// a held one.
+    ///
+    /// A post asks its gate again here (`SINGLE_STAKE_ENTRY.md` SV-Q4): the
+    /// tick that selected it read the onion before the delay, and that
+    /// reading says nothing about this moment. A post whose onion is not
+    /// confirmed now is not sent and answers `N5`, so a later tick that
+    /// finds the onion up offers it again.
     #[allow(clippy::too_many_arguments)] // one effect's fields, and the persona it names
     pub(super) fn submit(
         &mut self,
@@ -545,8 +551,16 @@ impl Owner {
                 if !delay.is_zero() {
                     tokio::time::sleep(delay).await;
                 }
-                // Only a confirmed save's commit submits (`SLO-4`).
-                let answer = world.submit(persona, tx_bytes, Durability::Confirmed).await;
+                let answer = if kind == RecordKind::Post && !world.onion_confirmed(slot) {
+                    tracing::debug!(
+                        "staking: the persona's onion was not confirmed at the send; the \
+                         post waits for a tick that finds it confirmed"
+                    );
+                    NodeAnswer::NotSent
+                } else {
+                    // Only a confirmed save's commit submits (`SLO-4`).
+                    world.submit(persona, tx_bytes, Durability::Confirmed).await
+                };
                 OwnerMsg::Event(WorldEvent::Answered { slot, kind, answer })
             },
             failed,

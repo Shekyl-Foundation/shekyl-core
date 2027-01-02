@@ -361,6 +361,8 @@ mod plan_withdraw_tests;
 // did not load refuse staking asks with their cause.
 #[cfg(test)]
 mod stake_records_tests;
+#[cfg(test)]
+mod stake_start_tests;
 pub mod submit;
 // Transfer / pending-tx workflow (extracted from the former monofile
 // `local_pending_tx.rs` — see `docs/design/ENGINE_COMPOSITION_DECOMPOSITION.md`).

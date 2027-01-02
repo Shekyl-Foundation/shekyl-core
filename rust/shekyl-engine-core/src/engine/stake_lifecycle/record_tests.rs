@@ -14,7 +14,7 @@ use shekyl_engine_state::pending_post_block::{
 use shekyl_engine_state::{EndedPlan, PlanEnding};
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex};
 
-use super::state::Kind;
+use super::state::{Kind, Record, Stage};
 use super::tests::{
     acts, answer_save, claim_tick, epoch_after, loaded, persona, plan_tick, read_no_claim,
     release_tick, saved_record, sent, SLOT,
@@ -260,6 +260,70 @@ fn each_offer_is_counted_and_the_first_sends_tip_is_kept() {
         None,
         "an admitted post is not offered again"
     );
+}
+
+/// `select` at `R3` and at `P7`: an unanswered record is offered for the
+/// last time at the tip whose next block can still take it. Past that every
+/// node refuses its reference, so the bytes are not sent again and no save
+/// counts an offer; the record stays, with its reservation, until the scan
+/// covers its end date (`C3`). The scan here is short of the end date
+/// throughout, as a scan that trails the tip is: only the tip moves. The
+/// same holds for a sent post. Red edit: `rules::can_land` answers `true`.
+#[test]
+fn a_record_is_offered_for_the_last_time_at_the_tip_whose_next_block_can_take_it() {
+    use crate::engine::pscan::end_date::REFERENCE_MAX_AGE;
+    use shekyl_engine_state::pending_post_block::end_date;
+
+    let behind = |mut at: Tick, tip: u64| {
+        at.tip = ChainCount::from_raw(tip);
+        at
+    };
+    let end = end_date(REFERENCE, REFERENCE_MAX_AGE).to_raw();
+    for kind in KINDS {
+        let record = kind.record_kind();
+        let (mut lifecycle, reserved) = sealed(kind);
+        assert_eq!(
+            offered(&mut lifecycle, behind(live(kind, TIP + 1), end), record),
+            Some(Row {
+                state: sent_once_at(TIP, 2),
+                terminal: None,
+                reserved: reserved.clone(),
+            }),
+            "{kind:?}: the next block is its end date, which can still take it"
+        );
+        let effects = lifecycle.handle(tick(behind(live(kind, TIP + 1), end + 1)));
+        assert_eq!(
+            effects,
+            [],
+            "{kind:?}: past its end date nothing is saved or sent"
+        );
+        let Some(Record::Sealed(kept)) = lifecycle.state.records.get(&(SLOT, kind)) else {
+            panic!("{kind:?}: the record stays until the scan covers its end date");
+        };
+        assert_eq!(kept.gindexes, reserved, "{kind:?}: with its reservation");
+        assert_eq!(
+            kept.state,
+            sent_once_at(TIP, 2),
+            "{kind:?}: no offer counted"
+        );
+    }
+
+    // The post the file holds was proved against block 150 and sent once.
+    let end = end_date(BlockHeight::from_raw(150), REFERENCE_MAX_AGE).to_raw();
+    let mut lifecycle = sent();
+    let row = offered(
+        &mut lifecycle,
+        behind(plan_tick(161), end),
+        RecordKind::Post,
+    )
+    .expect("the post is offered while its next block can take it");
+    assert_eq!(row.state, sent_once_at(160, 2));
+    let effects = lifecycle.handle(tick(behind(plan_tick(161), end + 1)));
+    assert_eq!(effects, [], "past its end date the post is not sent again");
+    let Stage::Sent(kept) = &lifecycle.state.personas[&SLOT].stage else {
+        panic!("the post stays until the scan covers its end date");
+    };
+    assert_eq!(kept.post.state, sent_once_at(160, 2), "no offer counted");
 }
 
 /// `N3`: the node's refusal is saved on the record, which stays with its

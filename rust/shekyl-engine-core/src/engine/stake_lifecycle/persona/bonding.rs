@@ -130,14 +130,20 @@ pub(super) fn unresolved(
                 None,
             ),
         },
+        // `L2`, `L3`: a submit still in flight ends with the close, as at
+        // a withdrawal: the wallet's close meets no funding half made. The
+        // send journal settles one already under way, and the next open's
+        // `fates` asks it.
+        PersonaEvent::Close => funding.map_or_else(Step::none, |funding| {
+            Step::effects(vec![Effect::EndFunding { funding }])
+        }),
         // None can name a persona with no reserved funding.
         PersonaEvent::SpentElsewhere { .. }
         | PersonaEvent::Retired
         | PersonaEvent::NoCoins
         | PersonaEvent::Released
         | PersonaEvent::ZeroJudged { .. }
-        | PersonaEvent::ServingDown { .. }
-        | PersonaEvent::Close => Step::none(),
+        | PersonaEvent::ServingDown { .. } => Step::none(),
         PersonaEvent::Confirmed
         | PersonaEvent::EndDate { .. }
         | PersonaEvent::Due { .. }

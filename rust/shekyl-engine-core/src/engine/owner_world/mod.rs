@@ -140,6 +140,12 @@ pub(crate) trait OwnerWorld: Send + Sync + 'static {
         reference: ReferenceBlock,
     ) -> Boxed<'_, ProofResult>;
 
+    /// Whether the onion of the persona at `slot` is confirmed reachable
+    /// now (`SINGLE_STAKE_ENTRY.md` SV-Q4). A post's send asks it after its
+    /// delay and immediately before the submit: the tick that selected the
+    /// post read the onion at an earlier moment.
+    fn onion_confirmed(&self, slot: PSlot) -> bool;
+
     /// Submit `persona`'s saved record, whose save was `durability`
     /// (`N1` to `N5`).
     fn submit(

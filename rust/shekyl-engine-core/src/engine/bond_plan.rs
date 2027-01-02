@@ -133,7 +133,7 @@ pub(crate) fn canonical_reference(tip: ChainCount) -> Option<BlockHeight> {
 /// Whether bytes proved against `reference_height` can still land at `tip`:
 /// the next block is the soonest they can, and past the end date every node
 /// refuses the reference.
-fn can_still_land(reference_height: BlockHeight, tip: ChainCount) -> bool {
+pub(crate) fn can_still_land(reference_height: BlockHeight, tip: ChainCount) -> bool {
     tip.next_height() <= end_date(reference_height, REFERENCE_MAX_AGE)
 }
 

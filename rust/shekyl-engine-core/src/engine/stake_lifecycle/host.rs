@@ -242,6 +242,16 @@ impl Host {
             cause,
         } = report;
         let effects = self.lifecycle.handle(WorldEvent::Saved { seq, outcome });
+        // A write that failed is undone. An ask that waited on it is told
+        // the cause; a save the owner started itself (a record's seal, an
+        // ending) has no one to tell, so the cause is said here, and what
+        // still owes the save starts it again.
+        if let (SaveOutcome::Failed, Some(why)) = (outcome, &cause) {
+            tracing::warn!(
+                %why, ?seq,
+                "a staking save was not written; what it held is undone and nothing of it was sent"
+            );
+        }
         // The hold's start is logged once; its probes, one a tick, are not.
         if let (SaveOutcome::Unconfirmed, Some(why)) = (outcome, &cause) {
             if effects.contains(&Effect::HoldRaised) {

@@ -278,7 +278,8 @@ pub(crate) enum NodeAnswer {
     Refused(shekyl_engine_state::pending_post_block::TerminalCause),
     /// `N4`: refused as another persona's.
     OtherPersona,
-    /// `N5`: not sent; the transport refused before the wire.
+    /// `N5`: not sent; the transport refused before the wire, or a post's
+    /// onion was not confirmed at its send.
     NotSent,
 }
 

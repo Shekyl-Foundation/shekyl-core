@@ -556,6 +556,7 @@ where
                     "the principal view key does not map to a valid X25519 point".into(),
                 )
             })?;
+            let serving = g.open_slots.serving.clone();
             let make: MakeWorld = Box::new(move || {
                 Arc::new(EngineOwnerWorld::new(
                     Arc::clone(&services),
@@ -563,6 +564,7 @@ where
                     dest.clone(),
                     engine.clone(),
                     scan.clone(),
+                    serving.clone(),
                 )) as Arc<dyn OwnerWorld>
             });
             make

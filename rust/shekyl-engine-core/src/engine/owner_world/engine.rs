@@ -34,6 +34,7 @@ use super::super::pending::PendingTx;
 use super::super::pscan::pending_file::WalletFilePendingSealStore;
 use super::super::pscan::start::load_pscan_state;
 use super::super::signer::EngineSignerKind;
+use super::super::stake_engine::serving::lane::ServingLane;
 use super::super::stake_engine::StakeEngine;
 use super::super::stake_lifecycle::{
     write, FundingFateSeen, LedgerAsk, NodeAnswer, ProofResult, ReferenceBlock, SaveReport, SaveSeq,
@@ -74,6 +75,9 @@ where
     dest: DrainDestination,
     engine: WeakEngine<S, D, L, E, R, P>,
     scan: PScanSlot,
+    /// The session's serving lane, whose holder says whether its onion is
+    /// up.
+    serving: ServingLane,
 }
 
 impl<S, D, L, E, R, P> EngineOwnerWorld<S, D, L, E, R, P>
@@ -87,14 +91,15 @@ where
 {
     /// The world over `services` and the operator's `alarms`, draining to
     /// the wallet's own principal address `dest`, offering funding sends
-    /// again through `engine`, and ordering retirements through the persona
-    /// scan's `scan` slot.
+    /// again through `engine`, ordering retirements through the persona
+    /// scan's `scan` slot, and reading a persona's onion from `serving`.
     pub(crate) fn new(
         services: Arc<EngineStakeServices<D, P>>,
         alarms: Arc<OperatorAlarms>,
         dest: DrainDestination,
         engine: WeakEngine<S, D, L, E, R, P>,
         scan: PScanSlot,
+        serving: ServingLane,
     ) -> Self {
         Self {
             services,
@@ -102,6 +107,7 @@ where
             dest,
             engine,
             scan,
+            serving,
         }
     }
 }
@@ -330,6 +336,10 @@ where
             };
             run_post_round(parts, subject, reference).await
         })
+    }
+
+    fn onion_confirmed(&self, slot: PSlot) -> bool {
+        self.serving.onion_confirmed(slot)
     }
 
     fn submit(

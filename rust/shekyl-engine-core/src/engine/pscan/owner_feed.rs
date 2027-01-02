@@ -120,7 +120,15 @@ impl OwnerFeed {
                 return;
             }
             Ok(Some(tip)) => match self.tick(tip, &scan, &retired).await {
-                Ok(snapshot) => self.load(snapshot).await,
+                Ok(mut snapshot) => {
+                    // This tip is the wallet's own count, and no node was
+                    // asked. A stopped persona's serving end is the tip a
+                    // synchronized node gave once its host was down (Rick,
+                    // 2026-12-23), so this tick shows no host as down: the
+                    // first sweep, at the node's tip, records the end.
+                    snapshot.serving_down.clear();
+                    self.load(snapshot).await
+                }
                 Err(error) => Err(error),
             },
             Err(error) => Err(error),

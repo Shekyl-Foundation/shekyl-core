@@ -278,7 +278,7 @@ fn an_unsent_post_shows_why_its_re_sign_is_blocked() {
     assert_eq!(sent.reason(), None);
 }
 
-/// The ledger's boundary is the driver's no-send rule: at a ledger one
+/// The ledger's boundary is the owner's no-send rule (`rules::can_land`): at a ledger one
 /// below the end date the next block can still include the record; at the
 /// end date it cannot, and the record reads `confirming` until the scan
 /// covers the end date (Rick, 2026-12-31). Then the judge ends it, and it

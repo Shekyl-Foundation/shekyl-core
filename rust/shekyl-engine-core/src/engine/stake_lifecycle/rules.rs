@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use shekyl_engine_state::PendingBondPost;
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PSlot};
 
-use super::super::bond_plan::{canonical_reference, is_due};
+use super::super::bond_plan::{can_still_land, canonical_reference, is_due};
 
 use super::effect::Refusal;
 use super::event::{HeldCause, ReleaseWait};
@@ -152,6 +152,15 @@ pub(super) fn serving_ok(state: &State, slot: PSlot) -> bool {
 /// stake leaves before its drawn delay has passed (BD-Q2).
 pub(super) fn post_due(post: &PendingBondPost, tip: ChainCount) -> bool {
     is_due(post.due, tip)
+}
+
+/// **Still able to land.** A record sent and not yet judged is offered
+/// again only at a tip whose next block can still take it. Past its end
+/// date every node refuses its reference: the bytes are dead, and the
+/// record waits, with its reservation, for the scan to cover the end date
+/// (`C3`), however far behind the scan is.
+pub(super) fn can_land(reference_height: BlockHeight, tip: ChainCount) -> bool {
+    can_still_land(reference_height, tip)
 }
 
 /// **Aged.** A post never sent has aged once it is due at `tip` and its

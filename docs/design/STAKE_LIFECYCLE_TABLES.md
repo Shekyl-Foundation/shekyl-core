@@ -106,7 +106,8 @@ plan's time check. `aged` is an unsent post whose reference has aged.
 `select` is this tick's one send: the lowest reference, then the persona
 (`pscan/dispatch_select.rs:49-67`), among the posts whose persona's onion
 the tick confirms (SV-Q4). A post whose onion is down is not offered, first
-or again.
+or again. The send asks the onion again after its dispersal delay: a post
+whose onion is down then is not sent, and the send answers `N5`.
 
 **`P2 Planned`**
 
@@ -167,10 +168,10 @@ is admitted while the slot holds this save. The next tick reads `P5` or
 | `N2` | Unjudged: the next `select` may offer it again. |
 | `N3` | Record the terminal cause, save. The post is held to its end date. |
 | `N4` | The node refused the post as another persona's. Nothing was admitted. The post is held to its end date, and `C3` ends it. This is the post's own cell. `SLO-C6` is the claim, the drain and the release. |
-| `N5` | The transport refused before the wire. The next `select` may offer it again, as `N2` does. |
+| `N5` | The transport refused before the wire, or the onion was not confirmed at the send. The next `select` may offer it again, as `N2` does. |
 | `C1` | Remove the post and save. The save's commit is `P8`, and serving begins unless the persona is stopped. A post the file kept past the ledger's stop, or past the release the scan saw, lands at `P9` or `P10` as the load read them, and does not serve. |
 | `C3` | By the end-date judge (`StakeScan`'s `Judge`, once the scan reaches the end date): every input spent, held, and no event (the scan has not matched the block yet); some spent, end `SpentElsewhere`; otherwise end `NeverLanded`, expired or rejected. The event carries the judge's outcome. Save. `P12` when it ends. |
-| `select` | Offered again, still unjudged: attempts + 1, then the re-offer save. Its commit submits. Its undo sends nothing and stays `P7`. |
+| `select` | Offered again, still unjudged and still able to land: attempts + 1, then the re-offer save. Its commit submits. Its undo sends nothing and stays `P7`. Past its end date it is not offered again, and `C3` ends it once the scan reaches the end date. |
 
 A post loaded at `P7` is unjudged: the session's answers are gone, and the
 mark is saved before the bytes leave, so a post marked sent may never have

@@ -834,7 +834,12 @@ fn plans(state: &State, tick: &Tick) -> Vec<Delivery> {
                 }
             }
             Stage::Sent(sent) => {
-                if sent.heard == Heard::Unjudged && sent.post.terminal.is_none() {
+                // Past its end date a sent post is not offered again; the
+                // scan's verdict ends it (`C3`).
+                if sent.heard == Heard::Unjudged
+                    && sent.post.terminal.is_none()
+                    && rules::can_land(sent.post.reference_height, tip)
+                {
                     candidates.push((sent.post.reference_height, p.id, *slot));
                 }
             }
@@ -863,7 +868,10 @@ fn plans(state: &State, tick: &Tick) -> Vec<Delivery> {
     }
     for ((slot, kind), record) in &state.records {
         if let Record::Sealed(sealed) = record {
-            if sealed.heard == Some(Heard::Unjudged) && !sealed.refused() {
+            if sealed.heard == Some(Heard::Unjudged)
+                && !sealed.refused()
+                && rules::can_land(sealed.reference_height, tip)
+            {
                 out.push(Delivery::Record(
                     *slot,
                     *kind,

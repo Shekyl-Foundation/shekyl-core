@@ -599,7 +599,8 @@ is faulting. These are the operator's readings of the rounds; no event of
 **The node's answer to a submit** (`pscan/offer.rs:98-117`): `N1` admitted
 (broadcast, or already in the chain), `N2` unjudged (queued, retryable,
 ambiguous), `N3` refused with a terminal cause, `N4` refused as another
-persona's, `N5` not sent (the transport refused before the wire).
+persona's, `N5` not sent (the transport refused before the wire, or a
+post's onion was not confirmed at its send).
 
 **Persistence:** `S1` saved (n), `S2` save failed (n).
 
@@ -937,7 +938,10 @@ the ledger's and the saved scan's. So a wallet whose node cannot be reached
 still answers its asks, and a plan is withdrawn with no dial (Rick,
 2026-12-10). A post still leaves only once its persona's onion is up, and
 every round reads the chain at its own reference, so nothing is sent on the
-saved tip alone. A wallet that has verified no block has no height to write
+saved tip alone. Nor is a stopped persona's serving end recorded on it: that
+end is the tip a synchronized node gave once the host was down (Rick,
+2026-12-23), so the spawn's snapshot shows no host as down and the first
+sweep records the end (`C12`). A wallet that has verified no block has no height to write
 an ending at: it is not loaded at the start, its asks are refused as not
 synced, and its first sweep loads it at that sweep's tip. An owner that
 closed, or whose load failed, is loaded again at the next sweep.
