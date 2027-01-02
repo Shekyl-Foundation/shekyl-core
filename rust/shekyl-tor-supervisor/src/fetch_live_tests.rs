@@ -27,8 +27,9 @@ const REACHABLE_BOUND: Duration = Duration::from_secs(600);
 /// own; this is only the test's.
 const FETCH_BOUND: Duration = Duration::from_secs(120);
 
-/// More asks than Tor has directories to try for one onion: two replicas
-/// of three each (tor 0.4.9.18 `hs_get_responsible_hsdirs`).
+/// How many times the missing onion is asked, a fixed count: more than the
+/// directories Tor would try for one onion, two replicas of three each
+/// (tor 0.4.9.18 `hs_get_responsible_hsdirs`).
 const ASKS: usize = 12;
 
 async fn published(instance: &mut LiveInstance, what: &str) -> ServiceId {
@@ -43,11 +44,14 @@ async fn published(instance: &mut LiveInstance, what: &str) -> ServiceId {
 /// **A fetch ends as Tor ends it: received, failed, or not launched.**
 /// The holder publishes and its probe arrives, so its descriptor is on
 /// the directories. The other instance's two asks for it, at once, are
-/// received. An onion nobody publishes fails at each directory Tor tries;
-/// once every directory it would ask has been asked within its 15 minutes,
-/// Tor launches nothing and says nothing, and the fence answers
-/// `NotLaunched`. Red edit: end a fetch at its fence's answer even when
-/// its `REQUESTED` came first (the holder's asks read `NotLaunched`).
+/// received. An onion nobody publishes is asked a fixed number of times.
+/// The first ask fails at the directory Tor tries. A later ask fails, or
+/// Tor launches nothing and says nothing (`NotLaunched`) once every
+/// directory it would ask was asked within 15 minutes; which one depends on
+/// timing, since Tor chains fetches of its own after each failure and
+/// clears its record of directories asked when none is left (§4.13). No
+/// ask for it is ever received. Red edit, run 2027-01-02: answer
+/// `NotLaunched` to every fetch (the test fails).
 ///
 /// This checks that Tor writes a fetch's events where §4.13 reads them:
 /// its `REQUESTED` between the `HSFETCH` reply and the fence's. Another
@@ -87,28 +91,21 @@ async fn a_fetch_ends_as_tor_ends_it() {
         .expect("an onion identity")
         .service_id()
         .clone();
-    let mut answers = Vec::new();
+    let mut answers = Vec::with_capacity(ASKS);
     for _ in 0..ASKS {
-        let answer = asker.fetch(&missing, FETCH_BOUND).await;
-        answers.push(answer);
-        if answer != DescriptorFetched::Failed {
-            break;
-        }
+        answers.push(asker.fetch(&missing, FETCH_BOUND).await);
     }
-    let Some((last, before)) = answers.split_last() else {
-        unreachable!("at least one ask");
-    };
     assert_eq!(
-        *last,
-        DescriptorFetched::NotLaunched,
-        "Tor ran out of directories: {answers:?}"
+        answers.first(),
+        Some(&DescriptorFetched::Failed),
+        "the first ask fails at the directory Tor tries: {answers:?}"
     );
     assert!(
-        !before.is_empty()
-            && before
-                .iter()
-                .all(|answer| *answer == DescriptorFetched::Failed),
-        "each directory tried failed first: {answers:?}"
+        answers.iter().all(|answer| matches!(
+            answer,
+            DescriptorFetched::Failed | DescriptorFetched::NotLaunched
+        )),
+        "every later ask fails or launches nothing: {answers:?}"
     );
 
     asker.stop().await.expect("the asker stops");
