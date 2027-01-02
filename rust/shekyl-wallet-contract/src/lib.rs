@@ -31,6 +31,7 @@ pub mod stake_request;
 mod staking_wire;
 pub mod transfer_id;
 mod transfer_state;
+pub mod wallet_alarm;
 pub mod wire_words;
 
 pub use staking_wire::{
