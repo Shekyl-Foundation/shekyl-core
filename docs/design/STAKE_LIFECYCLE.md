@@ -517,12 +517,12 @@ the scanned height, and the evidence in the order today's Phase 1 reads it
 | `C8` | settled epochs a bonded persona has not claimed | the claim leg |
 | `C9` | a stopped persona still bonded and not exited, whose last not-ready answer's wait has lifted | `release_candidates` |
 | `C10` | an exited or slashed persona holding coins | `drain_owed` |
-| `C11` | the ledger's window, against which the owner judges a bonded or stopped persona's kept zero reading final | `note_if_final` |
+| `C11` | the ledger's window, against which the owner judges a bonded or stopped persona's kept zero reading final, and the scan's last verified block final before a retirement (`C6`, `C7`) | `note_if_final` |
 | `C12` | the slots whose serving host the serving lane shows down and gone, and the serving ends the ledger records: a stopped persona whose host is down and whose end is unrecorded has it recorded at the tip | `record_serving_ends` |
 | `C13` | the slots the ledger's staking block holds a stop for: a bonded persona among them is stopped and serves no more. The owner hears a stop it asked for from the ledger's answer; this reads one the ledger holds that the owner did not hear saved | the stopped arm of `start_serving_if_staker` |
 
 **The tick carries observations, not conclusions** (Rick, 2027-01-01): the
-daemon tip; the scan's evidence (`pscan::end_date::StakeScan`: its frontier,
+daemon tip; the scan's evidence (`pscan::end_date::StakeScan`: its frontier as a height and a block hash,
 every unspent coin with its paying transaction and heights, the stakes it
 confirmed, the releases it matched); the scan's retired records, which are
 the owner's own retirements read back, not chain evidence (`C6`); the ledger's
@@ -819,8 +819,33 @@ earlier tables can find them. They are not a second copy of the stage.
 
 Retirement has one decider, the owner (Rick, 2027-01-01). At `P14` the
 owner judges the persona retirable (`admit::retirable`: not serving, no
-coin of its own live, no ask in flight) and orders it. Each step is durable
-before the next:
+coin of its own live, no ask in flight, and the scan's last verified block
+final) and orders it.
+
+Retirement waits for finality, for every kind (Rick, 2027-01-02). It wipes
+the persona's keys, and the evidence that the persona holds nothing stands
+on the scan's last verified block, which the tick carries as a height and
+the block's hash. The owner retires a drained persona, and `C6` finishes an
+interrupted retirement, only when the wallet's own chain holds that block
+with the session's reorg depth on top of it: the judgment `C11` makes of a
+zero reading (`zero::slash_depth`), against the ledger's verified height
+and reorg window.
+
+- A block the wallet's chain has not reached, or has not buried that deep,
+  is a wait. Nothing is retired and nothing is raised.
+- Another block at that height retires nothing, and the owner raises the
+  beyond-finality alarm (`Effect::BeyondFinality`, naming the scan's
+  block): the scan and the ledger disagree below the reorg depth, which no
+  reorg the wallet follows explains. It is raised once, again for another
+  block, and cleared (`Effect::BeyondFinalityCleared`) once the two agree
+  or no persona waits to retire. The stake engine logs both.
+- The scan trails the tip by the archival reorg depth, so a wallet that has
+  caught up holds the scan's last block exactly that deep. Where that depth
+  is at least the session's reorg depth the wait ends as soon as the ledger
+  reaches the tip. A session whose reorg depth is raised above it retires
+  no persona.
+
+Each step is durable before the next:
 
 1. The owner parks the persona and orders the persona scan to record the
    retirement (`Effect::RecordRetirement`). Nothing is written.

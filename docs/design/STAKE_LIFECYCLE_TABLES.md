@@ -237,10 +237,10 @@ release `R`, and claims-first (§6.6) is what keeps it from starting early.
 
 | Event | Decision |
 | --- | --- |
-| `C7` | Retirable (not active, no coin of its own live, no ask in flight): park, and order the persona scan to record the retirement (§6.0, "Retirement"). |
+| `C7` | Retirable (not active, no coin of its own live, no ask in flight, and the scan's last verified block final in the wallet's chain at the session's reorg depth): park, and order the persona scan to record the retirement (§6.0, "Retirement"). That block not reached or not buried: stay. Another block at its height: stay, and the owner raises the beyond-finality alarm. |
 | `D5` recorded | Park the ledger's retirement of the slot. The persona shows `P15` while it is parked. |
 | `D5` not recorded | Un-park. The next tick judges it again. |
-| `C6` | The scan holds a retired record for it: a crash came after the scan's seal. Park the ledger's retirement of the slot. |
+| `C6` | The scan holds a retired record for it: a crash came after the scan's seal. Park the ledger's retirement of the slot, on `C7`'s judgment of the scan's last verified block. |
 | `U4` | Refuse `ExitInProgress`. |
 
 **`P15 Retiring`** is that ledger park's label (§6.0). `D1` wipes the

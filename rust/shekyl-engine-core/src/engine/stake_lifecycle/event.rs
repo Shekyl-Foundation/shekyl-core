@@ -302,8 +302,9 @@ pub(crate) struct Tick {
     pub(crate) retired: BTreeSet<PCanonicalId>,
     /// The wallet ledger's verified height and the hashes of its reorg
     /// window. `C11` judges a kept zero reading's depth against it
-    /// ([`super::zero::slash_depth`]); the daemon's claimed tip is not used
-    /// for that.
+    /// ([`super::zero::slash_depth`]), and `C6` and `C7` judge the depth of
+    /// the scan's last verified block against it before a retirement; the
+    /// daemon's claimed tip is not used for either.
     pub(crate) ledger: LedgerSnapshot,
     /// The slots whose persona's onion the serving lane confirmed this tick,
     /// one reading per slot. A post, first sent or sent again, leaves only

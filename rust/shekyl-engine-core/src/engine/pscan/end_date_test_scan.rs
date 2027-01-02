@@ -13,10 +13,13 @@ use std::collections::BTreeMap;
 use shekyl_engine_state::pscan_state::{
     BondPostRecord, MintLineageOutput, PFundingOutputRecord, PScanState,
 };
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, SettlementEpoch, TxHash};
+use shekyl_types::{
+    BlockHash, BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, SettlementEpoch, TxHash,
+};
 use shekyl_units::AtomicUnits;
 
 use super::StakeScan;
+use crate::engine::refresh::LedgerSnapshot;
 
 /// A saved scan under construction.
 #[derive(Clone, Debug)]
@@ -25,6 +28,8 @@ pub(crate) struct SavedScan {
     coins: Vec<PFundingOutputRecord>,
     matches: Vec<BondPostRecord>,
     releases: BTreeMap<PCanonicalId, SettlementEpoch>,
+    /// The hash the scan holds for its frontier's block.
+    hash: [u8; 32],
 }
 
 /// A saved scan that has verified every block up to `through`, inclusive.
@@ -34,6 +39,35 @@ pub(crate) fn scanned_through(through: u64) -> SavedScan {
         coins: Vec::new(),
         matches: Vec::new(),
         releases: BTreeMap::new(),
+        hash: [0; 32],
+    }
+}
+
+/// The blocks [`final_ledger`] puts on top of a scan's last block: the
+/// deepest reorg depth a test session runs, the test sources' 17
+/// (`owner_test_world::TestSources`), which covers the default's 10.
+const BURIED: u64 = 17;
+
+/// The wallet's own chain in which a scan through `through` is final at
+/// every reorg depth a test session runs, so a retirement judged on that
+/// scan goes ahead: the ledger is synced [`BURIED`] past `through`, and its
+/// window holds every block from `through` up, hashed zero as a scan built
+/// here holds its frontier's.
+pub(crate) fn final_ledger(through: u64) -> LedgerSnapshot {
+    ledger_over(through, [0; 32], BURIED)
+}
+
+/// A ledger synced `above` blocks past `through`, whose window holds the
+/// blocks from `through` up, each hashed `hash`.
+pub(crate) fn ledger_over(through: u64, hash: [u8; 32], above: u64) -> LedgerSnapshot {
+    let tip = through + above;
+    LedgerSnapshot {
+        synced_height: Some(BlockHeight::from_raw(tip)),
+        reorg_blocks: shekyl_engine_state::ReorgBlocks {
+            blocks: (through..=tip)
+                .map(|height| (BlockHeight::from_raw(height), BlockHash::from_bytes(hash)))
+                .collect(),
+        },
     }
 }
 
@@ -44,6 +78,7 @@ pub(crate) fn scanned_nothing() -> SavedScan {
         coins: Vec::new(),
         matches: Vec::new(),
         releases: BTreeMap::new(),
+        hash: [0; 32],
     }
 }
 
@@ -135,7 +170,7 @@ impl SavedScan {
             BlockHeight::from_raw(through.to_raw() + 1)
         });
         PScanState::new(
-            PScanCursor::at(next, [0; 32], ArchivalFold::genesis()),
+            PScanCursor::at(next, self.hash, ArchivalFold::genesis()),
             Default::default(),
             self.releases.clone(),
             self.matches.clone(),
@@ -143,6 +178,23 @@ impl SavedScan {
             Vec::new(),
             Default::default(),
         )
+    }
+
+    /// The scan's frontier block hashed `b` in every byte, where a test
+    /// tells two chains apart; a scan built without this holds zeros.
+    pub(crate) fn hashed(mut self, b: u8) -> Self {
+        self.hash = [b; 32];
+        self
+    }
+
+    /// The wallet's own chain in which this scan's frontier is final
+    /// ([`final_ledger`]), its block hashed as the scan holds it. A scan
+    /// that has verified nothing gives the empty ledger.
+    pub(crate) fn ledger(&self) -> LedgerSnapshot {
+        self.through
+            .map_or_else(LedgerSnapshot::default, |through| {
+                ledger_over(through.to_raw(), self.hash, BURIED)
+            })
     }
 
     /// The evidence, through the one constructor.

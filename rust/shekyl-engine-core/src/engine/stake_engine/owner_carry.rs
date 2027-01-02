@@ -209,6 +209,22 @@ impl StakeEngine {
                     "staking: the stake lifecycle met a defect; nothing changed"
                 );
             }
+            // The operator's alarm row for these waits for its keyword
+            // (the input grammar's): until then the log is where they show.
+            Effect::BeyondFinality { frontier } => {
+                tracing::error!(
+                    height = %frontier.height,
+                    hash = %frontier.hash,
+                    "staking: the staking scan's last verified block is not in the wallet's \
+                     chain, below the reorg depth; no persona is retired while they disagree"
+                );
+            }
+            Effect::BeyondFinalityCleared => {
+                tracing::info!(
+                    "staking: the staking scan's last verified block is in the wallet's chain \
+                     again, or no persona waits to retire"
+                );
+            }
             // The host's own: asks are answered by the host, a round asks
             // its own reference, and the host logs a hold.
             Effect::Answer { .. }

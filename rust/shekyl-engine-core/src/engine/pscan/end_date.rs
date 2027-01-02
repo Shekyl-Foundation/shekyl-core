@@ -33,8 +33,12 @@ use shekyl_engine_state::pending_post_block::{
 };
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::SendEndRule;
-use shekyl_types::{BlockCount, BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
+use shekyl_types::{
+    BlockCount, BlockHash, BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
+};
 use shekyl_units::AtomicUnits;
+
+use crate::engine::daemon::synced_chain_facts::ChainAnchor;
 
 /// The consensus reference age limit, `FCMP_REFERENCE_BLOCK_MAX_AGE`, as the
 /// span a pending record's end date is computed with
@@ -120,8 +124,11 @@ impl Coin {
 /// has been reached, and what a record holds cannot be read.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub(crate) struct StakeScan {
-    /// The last block the scan has verified, inclusive.
-    frontier: Option<BlockHeight>,
+    /// The last block the scan has verified, inclusive, with the hash the
+    /// scan recomputed for it: the block its evidence stands on. The owner
+    /// judges that block against the wallet's own chain before it retires a
+    /// persona on this evidence (`STAKE_LIFECYCLE.md` §6.0, "Retirement").
+    frontier: Option<ChainAnchor>,
     /// Every unspent funding output, by global index.
     coins: BTreeMap<GlobalOutputIndex, Coin>,
     /// Personas whose JoinMarket post the scan matched.
@@ -152,8 +159,12 @@ impl StakeScan {
         let Some(saved) = saved else {
             return Self::default();
         };
-        let Some(frontier) = saved.synced_height().checked_sub_count(BlockCount::ONE) else {
+        let Some(height) = saved.synced_height().checked_sub_count(BlockCount::ONE) else {
             return Self::default();
+        };
+        let frontier = ChainAnchor {
+            height,
+            hash: BlockHash::from_bytes(saved.cursor().frontier_hash()),
         };
         let coins = saved
             .funding_outputs()
@@ -189,13 +200,20 @@ impl StakeScan {
     /// The last block the scan has verified, inclusive; `None` without
     /// evidence.
     pub(crate) fn frontier(&self) -> Option<BlockHeight> {
+        self.frontier.map(|frontier| frontier.height)
+    }
+
+    /// The last block the scan has verified, by height and hash; `None`
+    /// without evidence.
+    pub(crate) fn frontier_anchor(&self) -> Option<ChainAnchor> {
         self.frontier
     }
 
     /// Whether the scan has verified the block at `height`: an inclusive
     /// frontier against an inclusive height, such as an end date.
     pub(crate) fn covers(&self, height: BlockHeight) -> bool {
-        self.frontier.is_some_and(|frontier| frontier >= height)
+        self.frontier
+            .is_some_and(|frontier| frontier.height >= height)
     }
 
     /// Whether there is evidence at all.

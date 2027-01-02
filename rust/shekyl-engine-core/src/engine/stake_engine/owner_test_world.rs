@@ -40,7 +40,7 @@ use crate::engine::owner_world::reference::{NoReference, ReferenceRule};
 use crate::engine::owner_world::release::ReleaseRound;
 use crate::engine::owner_world::{Follow, OwnerWorld};
 use crate::engine::pending::PendingTx;
-use crate::engine::pscan::end_date::test_scan::scanned_through;
+use crate::engine::pscan::end_date::test_scan::{final_ledger, scanned_through};
 use crate::engine::pscan::retire_order::order_retirement;
 use crate::engine::pscan::task::PScanSlot;
 use crate::engine::stake_lifecycle::{
@@ -472,6 +472,7 @@ pub(crate) async fn retired_by_the_scan(stake: &StakeEngineHandle, slot: PSlot) 
     let snapshot = Tick {
         tip: ChainCount::from_raw(tip),
         scan: scanned_through(tip - 1).evidence(),
+        ledger: final_ledger(tip - 1),
         retired: BTreeSet::from([persona]),
         ..Tick::default()
     };

@@ -20,6 +20,7 @@ use shekyl_engine_state::PendingBondPlan;
 use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 
 use super::super::bond_plan::FundingPlace;
+use super::super::daemon::synced_chain_facts::ChainAnchor;
 
 use super::deliver::{Delivery, OpenEvent, PersonaEvent, RecordEvent, WalletEvent};
 use super::event::{Tick, WorldEvent};
@@ -714,15 +715,57 @@ fn holds_no_coins(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> boo
 }
 
 /// Whether a drained persona may be retired: not serving, holding no coin
-/// it owes back ([`owed_coins`]), and with no ask in flight. The owner is
-/// retirement's one decider, and this is its judgment (Rick, 2027-01-01).
-/// A stray coin stays at the retired persona's address (SL-D13, "A stray
-/// coin is never recovered").
+/// it owes back ([`owed_coins`]), with no ask in flight, and the scan's
+/// evidence final ([`frontier_depth`]). The owner is retirement's one
+/// decider, and this is its judgment (Rick, 2027-01-01). A stray coin
+/// stays at the retired persona's address (SL-D13, "A stray coin is never
+/// recovered").
+///
+/// Retirement waits for finality, for every kind of drained persona and
+/// for a retirement a crash interrupted alike (Rick, 2027-01-02): it wipes
+/// the persona's keys, and the scan's evidence that nothing is owed stands
+/// on the scan's last verified block. Until the wallet's own chain holds
+/// that block with the session's reorg depth on top of it, a reorg the
+/// wallet follows could bring a coin back to keys it no longer holds.
 fn retirable(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> bool {
+    retires_but_for_finality(state, tick, slot, stage)
+        && frontier_depth(state, tick) == zero::SlashDepth::Final
+}
+
+/// [`retirable`] without the frontier's depth: everything the persona's
+/// own state and coins say.
+fn retires_but_for_finality(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> bool {
     matches!(stage, Stage::Drained(_))
         && state.wallet.active != Some(slot)
         && owed_coins(tick, slot, stage).is_empty()
         && state.personas.get(&slot).is_some_and(|p| p.park.is_none())
+}
+
+/// Where the scan's last verified block stands in the wallet's own chain,
+/// at the session's reorg depth: the judgment `C11` makes of a zero
+/// reading's block ([`zero::slash_depth`]). A scan with no evidence waits.
+fn frontier_depth(state: &State, tick: &Tick) -> zero::SlashDepth {
+    tick.scan
+        .frontier_anchor()
+        .map_or(zero::SlashDepth::Waiting, |frontier| {
+            zero::slash_depth(frontier, &tick.ledger, state.wallet.reorg_depth)
+        })
+}
+
+/// The scan's last verified block, when a persona is ready to retire and
+/// the wallet's chain holds another block at that height: the scan and the
+/// ledger disagree below the reorg depth, which no reorg the wallet follows
+/// explains. Nothing is retired, and the owner raises the beyond-finality
+/// alarm ([`Effect::BeyondFinality`](super::effect::Effect::BeyondFinality)).
+pub(super) fn retirement_replaced(state: &State, tick: &Tick) -> Option<ChainAnchor> {
+    let frontier = tick.scan.frontier_anchor()?;
+    let replaced = zero::slash_depth(frontier, &tick.ledger, state.wallet.reorg_depth)
+        == zero::SlashDepth::Replaced;
+    let held = state
+        .personas
+        .iter()
+        .any(|(slot, p)| retires_but_for_finality(state, tick, *slot, &p.stage));
+    (replaced && held).then_some(frontier)
 }
 
 /// `C4`: the outputs `funding_tx` paid `slot`, among the scan's live coins,

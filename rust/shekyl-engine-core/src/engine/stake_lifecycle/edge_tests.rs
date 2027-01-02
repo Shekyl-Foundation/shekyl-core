@@ -20,7 +20,7 @@ use super::tests::{
     sent, sent_block, stake, written, SLOT,
 };
 use super::*;
-use crate::engine::pscan::end_date::test_scan::scanned_through;
+use crate::engine::pscan::end_date::test_scan::{final_ledger, scanned_through};
 
 /// `D3` after `F3`: while the funding's submit runs, a tick asks nothing;
 /// once the send settles sent or in flight, the send journal holds it and
@@ -134,6 +134,7 @@ fn an_ended_plan_leaves_a_stray_coin_and_retires() {
     let stray = |tip: u64| Tick {
         tip: ChainCount::from_raw(tip),
         scan: scanned_through(tip - 1).coin(99, SLOT, 5).evidence(),
+        ledger: final_ledger(tip - 1),
         ..Tick::default()
     };
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(stray(200))));

@@ -100,6 +100,7 @@ fn reading(tip: u64, own: bool) -> Tick {
     };
     Tick {
         tip: ChainCount::from_raw(tip),
+        ledger: scan.ledger(),
         scan: scan.evidence(),
         ..Tick::default()
     }

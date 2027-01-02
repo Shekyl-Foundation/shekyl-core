@@ -8399,3 +8399,44 @@ reservation and the `Unprotected` capability (`SECRET_STORAGE.md` §3,
 §5, §9, §15). Alternatives rejected: a separate arena start held in
 place by a gate, and a lazily started test arena (a path production
 never takes); a fixed-size scrub after each job, and a thread per job.
+
+## 2027-01-02 — Retirement waits for finality; a late refusal keeps its cause; an output reserved twice does not load
+
+Rick ruled three things of the stake lifecycle's owner before #2135
+merges.
+
+1. **Retirement waits for finality, for every kind.** The scan's evidence
+   carries its last verified block as a height and a hash. The owner
+   retires a drained persona, and finishes a retirement a crash
+   interrupted, only when that block reads final against the wallet's own
+   chain at the session's reorg depth, by the function that judges a zero
+   reading (`stake_lifecycle::zero::slash_depth`). Not reached or not
+   buried is a wait. Another block at that height retires nothing and
+   raises the beyond-finality alarm.
+2. **A refusal that arrives after the node admitted a record keeps its
+   cause.** The admission stands and the record is not offered again; the
+   cause is saved once and is the ending's should the record not land.
+3. **A pending file in which two reservations hold one output does not
+   load** (`LoadError::ReservedTwice`), the fourth load refusal.
+
+The other differences from the deleted writers stand: a claim over coins
+another record holds reserves only the free coins; claims come first; one
+stake is in flight per wallet.
+
+**Why.** Retirement wipes keys. A retirement judged on a block a reorg
+could replace could leave a coin at keys the wallet no longer holds, and
+the owner judged a slash at the reorg depth already; the ended plan and
+the released persona were judged at the scan's frontier alone. The
+deleted writers kept a late refusal's cause and refused an overlapping
+reservation at the seal, and the owner had dropped both.
+
+**What moved.** `pscan::end_date::StakeScan` carries the frontier as a
+`ChainAnchor`. `admit::retirable` reads it through `zero::slash_depth`
+for `C6` and `C7`. `Effect::BeyondFinality` and `BeyondFinalityCleared`
+are the alarm's two changes. The scan trails the tip by the archival
+reorg depth, so the wait ends with the ledger's catch-up wherever that
+depth is at least the session's; a session whose reorg depth is raised
+above it retires no persona (`STAKE_LIFECYCLE.md` §6.0, "Retirement").
+
+**Reopen** if a persona must be retired on evidence the wallet's own
+chain does not yet hold final, with the case named.

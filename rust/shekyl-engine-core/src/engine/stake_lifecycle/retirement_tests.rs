@@ -61,6 +61,7 @@ fn tick(tip: u64, own: bool, retired: bool) -> Tick {
     let scan = if own { scan.own_coin(7, SLOT, 1) } else { scan };
     Tick {
         tip: ChainCount::from_raw(tip),
+        ledger: scan.ledger(),
         scan: scan.evidence(),
         retired: if retired {
             BTreeSet::from([persona(3)])

@@ -6468,11 +6468,31 @@ async fn sealed_plan_dues(
 async fn start_driving_pscan(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
 ) -> super::pscan::start::PScanHandle {
+    start_pscan_behind(arc, BlockCount::from_raw(PSCAN_TEST_REORG_DEPTH)).await
+}
+
+/// [`start_driving_pscan`] for a wait that ends in a retirement: the scan
+/// trails the tip by the session's reorg depth, not the shallow test
+/// horizon. The owner retires a persona only once the wallet's chain holds
+/// the scan's last verified block with that depth on top of it, and a scan
+/// four blocks behind the tip never shows it one: its frontier follows the
+/// tip. Production trails by the archival reorg depth, which is deeper.
+async fn start_retiring_pscan(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+) -> super::pscan::start::PScanHandle {
+    let depth = arc.read().await.file().effective_max_reorg_depth();
+    start_pscan_behind(arc, depth).await
+}
+
+async fn start_pscan_behind(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    behind: BlockCount,
+) -> super::pscan::start::PScanHandle {
     use super::pscan::task::PScanConfig;
     super::Engine::start_pscan_with(
         arc.clone(),
         PScanConfig {
-            reorg_depth: BlockCount::from_raw(PSCAN_TEST_REORG_DEPTH),
+            reorg_depth: behind,
             batch_blocks: PSCAN_SEAL_BATCH,
         },
         Duration::from_millis(150),
@@ -6487,8 +6507,9 @@ async fn start_driving_pscan(
 /// more. Answers the sealed scan state.
 ///
 /// The owner orders a released persona's retirement at the first tick that
-/// shows it holding no coin of its own, and the scan's record of the
-/// retirement replaces the persona's pending release in the same seal. A
+/// shows it holding no coin of its own on a scan frontier the wallet's
+/// chain holds final ([`start_retiring_pscan`]), and the scan's record of
+/// the retirement replaces the persona's pending release in the same seal. A
 /// wait for the pending release can therefore miss it between two reads of
 /// the file; the retirement is the state that stays. The wait is by
 /// condition and names no height the retirement comes at.
@@ -6503,7 +6524,7 @@ async fn retired_by_the_owner(
     /// mined between them.
     const LOOKS: usize = 60;
 
-    let pscan = start_driving_pscan(arc).await;
+    let pscan = start_retiring_pscan(arc).await;
     let mut retired = None;
     // The last look's two halves, for the refusal: the scan's record
     // sealed, and the slot still in the ledger's bonded list.
@@ -6823,7 +6844,7 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
         "the drain owed survives the reopen"
     );
 
-    let pscan = start_driving_pscan(&arc).await;
+    let pscan = start_retiring_pscan(&arc).await;
     let mut retired = false;
     let mut drains_seen = std::collections::BTreeSet::new();
     for _ in 0..120 {

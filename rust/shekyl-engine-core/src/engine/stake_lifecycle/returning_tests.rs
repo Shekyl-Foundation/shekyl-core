@@ -24,7 +24,7 @@ use super::tests::{
     saved_record, SLOT,
 };
 use super::*;
-use crate::engine::pscan::end_date::test_scan::scanned_through;
+use crate::engine::pscan::end_date::test_scan::{final_ledger, scanned_through};
 
 /// The transaction the fixture's plan names as its funding.
 const FUNDING_TX: TxHash = TxHash::from_bytes([0x57; 32]);
@@ -83,8 +83,13 @@ fn drain_round(effects: &[Effect]) -> Option<(RoundId, Vec<GlobalOutputIndex>)> 
 
 /// Whether the owner orders the retirement of the persona at `slot` within
 /// two ticks of `at`: the first finds it holding no coins, the second
-/// orders the retirement.
+/// orders the retirement. The wallet's chain holds the scan's frontier
+/// final, so the tick's own evidence is what decides.
 fn retires(lifecycle: &mut Lifecycle, slot: PSlot, at: &Tick) -> bool {
+    let mut at = at.clone();
+    if let Some(frontier) = at.scan.frontier() {
+        at.ledger = final_ledger(frontier.to_raw());
+    }
     (0..2).any(|_| {
         lifecycle
             .handle(tick(at.clone()))
@@ -330,16 +335,7 @@ fn a_slashed_exit_is_retired_only_once_covered_with_no_coin_and_no_drain() {
         result: ProofResult::Failed,
         reading: None,
     });
-    let effects: Vec<Effect> = (0..2)
-        .flat_map(|_| lifecycle.handle(tick(gone.clone())))
-        .collect();
-    assert!(
-        effects.contains(&Effect::RecordRetirement {
-            slot: SLOT,
-            persona: persona(3),
-        }),
-        "nothing holds it: {effects:?}"
-    );
+    assert!(retires(&mut lifecycle, SLOT, &gone), "nothing holds it");
 }
 
 /// `D1` at `P15`: a retirement drops the retired persona's finding from
@@ -358,6 +354,7 @@ fn a_retired_slashed_exit_leaves_the_file_and_the_other_stays() {
     let at = Tick {
         tip: ChainCount::from_raw(200),
         scan: scanned_through(199).evidence(),
+        ledger: final_ledger(199),
         ..Tick::default()
     };
     let effects: Vec<Effect> = (0..2)

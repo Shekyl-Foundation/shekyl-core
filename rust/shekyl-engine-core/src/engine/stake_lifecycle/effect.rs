@@ -9,6 +9,7 @@
 //! the step that takes the `saved` event of the record describing it
 //! (`SLO-4`).
 
+use crate::engine::daemon::synced_chain_facts::ChainAnchor;
 use shekyl_engine_state::pending_post_block::{
     PendingBondPlan, PendingBondPost, PendingPostBlock, RecordKind,
 };
@@ -116,6 +117,16 @@ pub(crate) enum Effect {
     /// A write was confirmed while the owner held: the alarm clears, and
     /// what the hold kept from starting is built again.
     HoldCleared,
+    /// A persona is ready to retire, and the wallet's own chain holds
+    /// another block where the staking scan's last verified block is
+    /// (`C11`'s `Replaced`, §6.0 "Retirement"). The two disagree below the
+    /// reorg depth, so no persona is retired. The owner raises the
+    /// operator's alarm: once for a frontier, and again if the frontier
+    /// moves and is still replaced.
+    BeyondFinality { frontier: ChainAnchor },
+    /// The scan's last verified block is in the wallet's chain again, or
+    /// no persona waits to retire: the alarm clears.
+    BeyondFinalityCleared,
 }
 
 impl Effect {
@@ -147,7 +158,9 @@ impl Effect {
             | Self::GatherShows { .. }
             | Self::Defect { .. }
             | Self::HoldRaised
-            | Self::HoldCleared => false,
+            | Self::HoldCleared
+            | Self::BeyondFinality { .. }
+            | Self::BeyondFinalityCleared => false,
         }
     }
 
@@ -180,7 +193,9 @@ impl Effect {
             | Self::GatherShows { .. }
             | Self::Defect { .. }
             | Self::HoldRaised
-            | Self::HoldCleared => false,
+            | Self::HoldCleared
+            | Self::BeyondFinality { .. }
+            | Self::BeyondFinalityCleared => false,
         }
     }
 }

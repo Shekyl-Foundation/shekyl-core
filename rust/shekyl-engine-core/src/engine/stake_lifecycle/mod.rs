@@ -43,6 +43,8 @@ mod edge_tests;
 #[cfg(test)]
 mod ending_tests;
 #[cfg(test)]
+mod finality_tests;
+#[cfg(test)]
 mod funding_tests;
 #[cfg(test)]
 mod hosted_tests;
@@ -75,6 +77,7 @@ mod timing_tests;
 #[cfg(test)]
 mod zero_step_tests;
 
+use crate::engine::daemon::synced_chain_facts::ChainAnchor;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -154,6 +157,11 @@ pub(crate) struct Lifecycle {
     /// as it is, which needs neither. It lives for the session only: the
     /// file is not where a storage that does not confirm is recorded.
     hold: Option<Hold>,
+    /// The scan frontier the beyond-finality alarm stands for
+    /// ([`Effect::BeyondFinality`]): the last one a ready retirement was
+    /// refused on as replaced in the wallet's chain. Each tick judges it
+    /// again, so it lives for the session only.
+    beyond: Option<ChainAnchor>,
 }
 
 /// What a hold keeps.
@@ -192,6 +200,7 @@ impl Lifecycle {
             state,
             queue: VecDeque::new(),
             hold: None,
+            beyond: None,
         };
         // What the load read of who serves, for the serve-persona alarm.
         // The persona that serves by it is the state's (`Self::serving`).
@@ -220,6 +229,10 @@ impl Lifecycle {
         if self.state.closed && !matches!(event, WorldEvent::Saved { .. }) {
             return Vec::new();
         }
+        let finality = match &event {
+            WorldEvent::Tick(tick) => self.finality(tick),
+            _ => None,
+        };
         match event {
             // A save's outcome is never queued: it is what the queue waits on.
             WorldEvent::Saved { seq, outcome } => {
@@ -251,6 +264,7 @@ impl Lifecycle {
                 if ticking {
                     effects.extend(self.probe());
                 }
+                effects.extend(finality);
                 effects
             }
         }
@@ -341,6 +355,21 @@ impl Lifecycle {
             effects.push(self.start_save(subject));
         }
         false
+    }
+
+    /// The beyond-finality alarm's change at `tick`, if it changes: raised
+    /// for a frontier a ready retirement is refused on, raised again for a
+    /// new one, cleared once none is.
+    fn finality(&mut self, tick: &Tick) -> Option<Effect> {
+        let replaced = admit::retirement_replaced(&self.state, tick);
+        if replaced == self.beyond {
+            return None;
+        }
+        self.beyond = replaced;
+        Some(match replaced {
+            Some(frontier) => Effect::BeyondFinality { frontier },
+            None => Effect::BeyondFinalityCleared,
+        })
     }
 
     /// Put `subject` in the empty slot and seal the state as it now is.

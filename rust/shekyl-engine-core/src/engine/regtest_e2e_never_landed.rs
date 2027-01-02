@@ -24,7 +24,7 @@ use shekyl_wire::Transaction;
 
 use super::super::test_support::{sealed_scan, PendingFixtureBlock as _};
 use super::{
-    pending_block, plan_persona_stake, refresh, start_driving_pscan, FixtureStake, PersonaFunding,
+    pending_block, plan_persona_stake, refresh, start_retiring_pscan, FixtureStake, PersonaFunding,
     PlannedPersonaStake, RegtestDaemon,
 };
 
@@ -110,7 +110,7 @@ async fn a_sent_post_that_never_lands_returns_its_coin_to_the_principal() {
     .await;
     let funded: u64 = coins.iter().map(|(_, amount, _)| amount.to_raw()).sum();
 
-    let pscan = start_driving_pscan(&arc).await;
+    let pscan = start_retiring_pscan(&arc).await;
     let mut ending = None;
     let mut drain_tx = None;
     let mut retired = false;
