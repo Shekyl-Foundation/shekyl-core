@@ -13,10 +13,15 @@ own (§4, §5). On 2027-01-01 Rick ruled the spare count (32) and what a custody
 half that lost its state plans for (§4), and where the tunnel's lock check
 runs (§8).
 **Round 1 (§16, `LS-Q10`…`LS-Q15`) was posed on 2027-01-01, at Rick's
-brief of that day, and is not ruled.** It reopens the shape in which the
-secret types move onto the arena. Two of the HeapSecret PR's questions
-are ruled and recorded there (A3, A4), and three are reopened (A1, A2,
-A5). No arena code lands before Rick rules.
+brief of that day, and ruled by him the same day**, each with the
+conditions recorded in its section (§16.4–§16.9). It reopened the shape
+in which the secret types move onto the arena: the arena is mandatory,
+a secret's slot is reserved at admission, `HeapSecret<N>` is the arena's
+handle, and work on secrets runs on a stack the crate owns. Two of the
+HeapSecret PR's questions were ruled there (A3, A4), and three were
+replaced by the round (A1, A2, A5). Crypto Audit builds the order from
+step 2a (§16.9); the staking service lane reviews those PRs, and Crypto
+Audit reviews the staking service lane's.
 The earlier round's ids stay here (§14): `SSR-R1` is retired into `LS-R2`,
 `SSR-R2` (rule 44's decoder gate) follows this work, `SSR-Q3` is answered
 and built, `SSR-Q4` stays open.
@@ -188,6 +193,10 @@ makes the OS calls, and `HeapSecret` is built on it. It lands in its own PR,
 before any type moves onto it. It keeps one owner for every OS call of this
 kind and leaves `HeapSecret`'s contract unchanged; the cost is one crate and
 its PR, and `shekyl-heap-secret` takes one dependency.
+
+**Amended 2027-01-01 (Round 1):** the contract changes and
+`shekyl-heap-secret` is deleted; `HeapSecret<N>` is the arena's handle,
+exported from `shekyl-locked-pages` (`LS-Q11`, `LS-Q13`, §16.5, §16.7).
 
 ## 4. `LS-Q2` — one page per secret, or one locked arena
 
@@ -395,6 +404,13 @@ new slot; for a desk wallet, hold that one secret in ordinary memory and
 say so in the status read. The next change after the crate, the one that
 moves the secret types onto the arena, records each secret held in ordinary
 memory, so that the status read stays true.
+
+**Amended 2027-01-01 (Round 1):** the outcome stands, and the route
+changes. A service's refusal is at admission, when its unit's slots are
+reserved; a desk wallet reaches ordinary memory only through the
+`Unprotected` capability, which exists only in a process started
+`RunUnlocked`, and its record is held by each secret drawn that way
+(`LS-Q11`, §16.5).
 
 ## 6. `LS-Q4` — `memfd_secret` on Linux
 
@@ -632,6 +648,10 @@ seed between derivation and use) are not `LS-R2`'s. They are wiped on drop
 `MemorySwapMax=0` keeps a service's out of swap on Linux; a desk wallet's
 can reach swap for the length of one operation.
 
+**Amended 2027-01-01 (Round 1):** work on those secrets runs on a stack
+the crate owns, locked, dump-excluded and wiped after each job (`LS-Q14`,
+§16.8).
+
 ## 10. `LS-Q7` and `LS-Q8` — the inventory, and the gate that keeps it
 
 **`LS-Q7`: RULED (Rick, 2026-12-29).** §2.1's file is accepted as the list
@@ -777,7 +797,8 @@ back, and §4's counts at a 16 KiB page.
 
 The crate `LS-Q1` ruled, built to `LS-Q2`'s four conditions. Nothing links
 it yet; `shekyl-heap-secret` moves onto it next, then each inventory row
-(§2.1) moves onto that.
+(§2.1) moves onto that. **Replaced 2027-01-01** by Round 1's order
+(`LS-Q15`, §16.9).
 
 **One arena per process, sized at start.** `start(&Plan, OnRefusal)` makes
 the process's arena once; a second call is `AlreadyStarted`. A `Plan`
@@ -951,9 +972,13 @@ passed Miri while the guards were part of the body's allocation
 
 ## 16. Round 1: the arena as a first-class part (`LS-Q10`…`LS-Q15`, rule 126)
 
-**Status: POSED 2027-01-01, not ruled.** Rick's brief of 2027-01-01. No
-arena code lands before he rules (the brief: "No arena code before Rick
-rules").
+**Status: RULED 2027-01-01.** Posed the same day at Rick's brief of
+2027-01-01, and all six questions ruled by Rick that day: `LS-Q10` to
+`LS-Q13` as picked, with the conditions each section records; `LS-Q14`
+as picked, with four conditions; `LS-Q15` with its step 2 split in two.
+The measurements (§16.3) and the candidates stay as posed; each
+section's ruling follows its pick and, where the two differ, the ruling
+holds.
 
 **Read at:** dev `aafa6ecc19`, later than the brief's `c9f6a708db`. In
 this section every `path:N` is at that commit, relative to `rust/` unless
@@ -998,6 +1023,8 @@ dispositions after this brief:
   `LS-Q14`.
 - §15: nothing links the arena yet, and `HeapSecret` moves onto it next.
   Replaced by `LS-Q15`'s order.
+
+All four were changed as picked, by the 2027-01-01 rulings.
 
 ### 16.2 Where the brief and the tree differ
 
@@ -1327,6 +1354,15 @@ plan of their own. So does a fuzz target, in its harness's
 initialisation, since libFuzzer owns `main`. Miri runs the heap backing
 (`os/heap.rs`, §15) as today.
 
+**RULED (Rick, 2027-01-01): (b).** `shekyl_process::start(PROGRAM, plan
+step)` hardens the process, runs a counts-only plan step, starts the
+arena, and returns a token. No secret can be made without the token.
+- Tests call the production start. There is no test-only path.
+- One shared test plan, built from the units' `Need`s at a generous
+  count, started `RunUnlocked`. This replaces (i)'s plan per test binary.
+- Test processes are not dumpable. A debugger launches a test; it does
+  not attach to one.
+
 ### 16.5 `LS-Q11`: where the fallible step lives
 
 **Problem.** With `HeapSecret::zeroed` infallible (A1 as proposed), a
@@ -1398,6 +1434,21 @@ unchanged" (`LS-Q13`). Cost: every admission point gains a refusal path
 and its message (rule 82); 24 sites change their signatures; 4 sites
 change form.
 
+**RULED (Rick, 2027-01-01).**
+- Slots are reserved at admission.
+- The `Unprotected` capability exists only in a process started
+  `RunUnlocked`.
+- `Clone` is removed from the two secret types that have it.
+
+*Lane's note on the code, not part of the ruling:* of the types that
+hold a `HeapSecret`, only `SaltForKey` implements `Clone`
+(`shekyl-crypto-pq/src/account.rs:267`); the other is the onion
+keypair's `duplicate` (`shekyl-onion-key/src/lib.rs:264`), a clone by
+another name. They are the two sites above, each becoming
+`duplicate_in(&mut Reservation)`.
+- A reservation is given back when its unit never completes. This has a
+  test.
+
 ### 16.6 `LS-Q12`: who counts
 
 **Problem.** A plan counted by hand (§4's tables) drifts from the code
@@ -1429,6 +1480,17 @@ each counted unit times its cap. It is not a hand count.
 and 9 tests; and the plan step of each binary (`LS-Q10`) is written as
 sums of them.
 
+**RULED (Rick, 2027-01-01).**
+- Each crate declares one unit's `Need`.
+- A per-unit test draws every slot the `Need` states and shows none is
+  drawn past it.
+- The inventory gate carries the declarations.
+
+*Lane's note, not part of the ruling:* the ruling is read as the need of
+each unit declared in the crate that owns the unit's type, so
+`shekyl-crypto-pq` declares two (the custody and serving keys), as
+listed above.
+
 ### 16.7 `LS-Q13`: one type
 
 **Problem.** Two types for "a secret on the heap" (`HeapSecret`, a box;
@@ -1450,6 +1512,12 @@ its lock file, and its status words for the unprotected record
 
 **Pick: as the brief proposes, the crate deleted.** It reverses `LS-Q1`'s
 "contract unchanged".
+
+**RULED (Rick, 2027-01-01).**
+- `HeapSecret<N>` is the arena's handle.
+- The `shekyl-heap-secret` crate is deleted. The name is exported from
+  `shekyl-locked-pages`.
+- The other 51 long-lived rows move in step 5 (`LS-Q15`).
 
 ### 16.8 `LS-Q14`: a stack the crate owns, for work on secrets
 
@@ -1614,6 +1682,33 @@ If (f1) alone is preferred, it is the lighter change, and the swap half
 for a desk wallet's one-computation secrets stays open as `LS-Q6` left
 it.
 
+**RULED (Rick, 2027-01-01), with four conditions.** The crate owns a
+stack for work on secrets: mapped by the crate, locked, excluded from
+dumps, guarded. One standing thread per owner. After each job the whole
+stack below the thread's resting frame is wiped. The fixed-size wipe and
+the thread-per-job forms are refused.
+1. The whole-stack wipe is read back clean on Linux, FreeBSD, macOS and
+   Windows before the PR that adds it merges. Timing it is not proof.
+2. Parallel work gets an answer. Wallet scan throughput is measured at
+   the Pi 4 under this design, and the PR states whether one stack is
+   enough.
+3. A secret leaves a job only through an arena slot. A job fills slots it
+   was handed and returns handles or public values.
+4. The jobs not yet probed are measured: transaction signing and
+   proving, SLH-DSA key generation, FROST signing, the full handshakes.
+   Page counts are minimums until then.
+
+The design states what this does not cover: CPU registers, memory a
+library allocates for itself, hibernation images and VM snapshots (the
+list above).
+
+*Lane's note, not part of the ruling:* "mapped by the crate" is the
+Unix route. On Windows the probed route (§16.3) is a thread the crate
+starts with its stack committed at creation, its lowest page made a
+guard page and the rest locked; the crate does not map that stack
+itself. Whether the ruling admits that route is put to Rick; it does
+not change step 2a.
+
 ### 16.9 `LS-Q15`: the order
 
 Each PR has its own validation surface (rule 119). No PR leaves a shipped
@@ -1664,12 +1759,46 @@ already ruled (§12).
 The staking halves take their plans and stacks in their own slices
 (`STAKING_SERVICE.md` §8). They are not in the matrix yet.
 
+**RULED (Rick, 2027-01-01), with step 2 split.**
+- **1.** #2187 (merged).
+- **2a.** The crate: reservations, per-unit `Need`, the `Unprotected`
+  capability, the `HeapSecret` name. No callers.
+- **2b.** The crate: the owned stack on each platform. Carries `LS-Q14`'s
+  conditions 1, 2 and 4.
+- **3.** `shekyl_process::start` takes the plan step in every binary, the
+  test fixture, the tools and the fuzz harnesses. Plans are empty.
+- **4.** `HeapSecret` moves onto the arena: the 24 sites, unit
+  declarations and tests, reservations at admission, one-computation jobs
+  onto the owned stack. `shekyl-heap-secret` is deleted. Depends on 2b.
+- **5.** The other 51 rows, one binary per PR: the tunnel, `shekyld`,
+  wallet-rpc, then the desk wallet with the GUI's half.
+
+Across the steps:
+
+- The staking halves take theirs in their own slices.
+- No step lets a binary's status claim more than that step moved.
+- The FOLLOWUPS row stays open until the last binary lands.
+- Release notes for any cut made mid-sequence name the binaries that have
+  moved.
+- 2a and 2b are built by Crypto Audit and reviewed by the staking service
+  lane.
+
+**Who builds (Rick, 2027-01-01).** Crypto Audit builds the steps from 2a
+on. The staking service lane reviews its locked-storage PRs, and Crypto
+Audit reviews the staking service lane's. The staking service's slices 5
+and 6 (`STAKING_SERVICE.md` §8) use the crate and do not change it; what
+a slice needs that the crate lacks is asked of Crypto Audit, not added in
+the slice. Between the two lanes: 2a lands before slice 5 starts its
+arena plan, and 2b lands before slice 6 moves the halves' keys.
+
 ### 16.10 Attacker objectives (rule 126 A3)
 
 - **Read a key from swap** after a crash or a power cut:
   - the arena covers the long-lived secrets;
   - `LS-Q14` covers one computation's copies;
-  - what crosses the hop stays open, stated in §16.8.
+  - what crosses the hop: a secret leaves a job only through an arena
+    slot (`LS-Q14`'s condition 3); a secret going into a job is drawn
+    from the arena before the hop (§16.8).
 - **Read a key from a core dump or a crash report:**
   - `harden_process` at process scope;
   - dump exclusion on the arena and the owned stacks;

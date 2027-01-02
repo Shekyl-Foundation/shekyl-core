@@ -8278,3 +8278,56 @@ move to stop halfway, for a method with no caller (rule 15).
 
 **Reopen** if a wallet program offers moving a wallet: the move then takes
 every name in `COMPANIONS`, as its own design.
+
+## 2027-01-01 — Locked secret storage is mandatory: reserved at admission, one handle, an owned stack for work on secrets
+
+**Decision** (Rick, 2027-01-01; `SECRET_STORAGE.md` §16, `LS-Q10` to
+`LS-Q15`). Every process has its arena. `shekyl_process::start(PROGRAM,
+plan step)` hardens the process, runs a plan step that reads only
+counts, starts the arena, and returns a token; no secret can be made
+without it. Tests call the same start, with one shared plan built from
+the units' needs at a generous count and started `RunUnlocked`; a test
+process is not dumpable, and a debugger launches a test rather than
+attaching to one. A secret's slots are reserved when its unit is
+admitted, so a service has no path to ordinary memory; a desk wallet
+reaches it only through the `Unprotected` capability, which exists only
+in a process started `RunUnlocked`. A unit that never completes gives
+its reservation back. Each crate declares its unit's `Need`, a test per
+unit draws exactly that need, and the inventory gate carries the
+declarations. `HeapSecret<N>` is the arena's handle; `shekyl-heap-secret`
+is deleted and the name is exported from `shekyl-locked-pages`. Work on
+secrets runs on a stack the crate maps, locks, excludes from dumps and
+guards, one standing thread per owner, wiped whole below the thread's
+resting frame after each job. The build order is `LS-Q15`'s, with the
+crate in two steps (2a reservations, 2b the owned stack), and Crypto
+Audit builds it from step 2a.
+
+**Why.** Rick's direction was to build the arena as a first-class part
+rather than keep the old shape to spare callers (`SECRET_STORAGE.md`
+§16.1). The old shape let a process run without an arena, let a service
+fall back to ordinary memory with only an alarm afterwards, and let a
+library decode leave a whole FN-DSA key on a dead stack frame, which
+§16.3 measured on all five platforms. A thread per job adds 1.11 to
+1.36 ms to a receipt sign at the Pi 4 floor, and a fixed-size scrub
+depends on a depth that a dependency upgrade can move; the standing
+thread with a whole-stack wipe measured +0.184 ms.
+
+**Conditions.** The whole-stack wipe is read back clean on Linux,
+FreeBSD, macOS and Windows before the PR that adds it merges; timing is
+not proof. Wallet scan throughput is measured at the Pi 4 under this
+design, and that PR states whether one stack is enough. A secret leaves
+a job only through an arena slot. The jobs not yet probed (transaction
+signing and proving, SLH-DSA key generation, FROST signing, the full
+handshakes) are measured, and page counts are minimums until then. The
+design states what it does not cover: CPU registers, memory a library
+allocates for itself, hibernation images and VM snapshots. No step lets
+a binary's status claim more than that step moved, and release notes
+for a cut made mid-sequence name the binaries that have moved.
+
+**What moved.** `LS-Q1`'s unchanged `HeapSecret` contract, `LS-Q6`'s
+one-computation secrets on ordinary stacks, and §15's next step are
+replaced; `LS-Q3`'s outcome stands and is reached through the
+reservation and the `Unprotected` capability (`SECRET_STORAGE.md` §3,
+§5, §9, §15). Alternatives rejected: a separate arena start held in
+place by a gate, and a lazily started test arena (a path production
+never takes); a fixed-size scrub after each job, and a thread per job.
