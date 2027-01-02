@@ -18,7 +18,7 @@ use shekyl_timing_engine::{EngineService, MonotonicClock, Tick};
 use shekyl_tor_control_client::control::{ServiceId, SocksTimeout};
 use shekyl_tor_control_client::supervisor::{Inbound, Policy, Report};
 
-use super::inbox::inbox;
+use super::inbox::{inbox, Owner};
 use super::Drive;
 use crate::{
     Beside, DataDirs, InstanceHost, InstanceRoot, IsolationPair, OnionPorts, OnionSource,
@@ -146,9 +146,20 @@ pub(super) fn test_drive(
     pin: PinSource,
     onion: OnionSource,
 ) -> (TestDrive, Recorded, EngineService<MonotonicClock>) {
+    let (drive, _owner, recorded, engine) = owned_drive(dir, pin, onion);
+    (drive, recorded, engine)
+}
+
+/// [`test_drive`], with the inbox's owner kept for the test: the loop runs
+/// until the test stops it.
+pub(super) fn owned_drive(
+    dir: &Path,
+    pin: PinSource,
+    onion: OnionSource,
+) -> (TestDrive, Owner, Recorded, EngineService<MonotonicClock>) {
     let data_dir = dir.join("data");
     std::fs::create_dir_all(&data_dir).expect("the data directory");
-    let (_owner, instance) = inbox();
+    let (owner, instance) = inbox();
     let engine = EngineService::start(MonotonicClock::new());
     let recorded = Recorded::default();
     let drive = Drive::start(
@@ -178,7 +189,7 @@ pub(super) fn test_drive(
         instance,
     )
     .expect("the driver");
-    (drive, recorded, engine)
+    (drive, owner, recorded, engine)
 }
 
 /// The directory a driver test works in, by path. The directory itself is

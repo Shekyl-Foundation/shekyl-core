@@ -181,7 +181,7 @@ thread_local! {
     /// a supervisor that ends by itself then never drops the last one on
     /// its task. A network owns a runtime, which is not dropped on an async
     /// thread.
-    static HELD_NETWORKS: std::cell::RefCell<Vec<Network>> =
+    pub(super) static HELD_NETWORKS: std::cell::RefCell<Vec<Network>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 

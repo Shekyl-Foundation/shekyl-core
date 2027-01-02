@@ -52,19 +52,28 @@ pub(crate) fn scheduler(
     store: &Arc<shekyl_chain_store::store::ChainStore>,
     rules: shekyl_chain_ingest::ChainRules,
     network: Arc<std::sync::OnceLock<shekyl_p2p::Network>>,
+    descriptor_fetch: Option<shekyl_archival_fetch_sched::DescriptorFetch>,
 ) -> Option<Arc<Scheduler>> {
     use shekyl_archival_fetch_sched::PFetchClient;
     let tor = tor_of(config)?;
     let timeouts = shekyl_bundle_producer::read::CHALLENGE_TIMEOUTS;
     let client = match tor {
         FetchTor::Operator(endpoint) => PFetchClient::with_timeouts(endpoint, timeouts),
-        FetchTor::Managed => PFetchClient::with_route(
-            // The managed route is read at use: the network starts after
-            // the scheduler is built, and the route moves with the
-            // supervisor's incarnation.
-            Arc::new(move || network.get().and_then(shekyl_p2p::Network::managed_socks)),
-            timeouts,
-        ),
+        FetchTor::Managed => {
+            let client = PFetchClient::with_route(
+                // The managed route is read at use: the network starts after
+                // the scheduler is built, and the route moves with the
+                // supervisor's incarnation.
+                Arc::new(move || network.get().and_then(shekyl_p2p::Network::managed_socks)),
+                timeouts,
+            );
+            // A stall's redial fetches the holder's descriptor first, through
+            // the managed Tor only (`SF-D14`).
+            match descriptor_fetch {
+                Some(fetch) => client.with_descriptor_fetch(fetch),
+                None => client,
+            }
+        }
     };
     Some(Arc::new(FetchScheduler::new(
         Arc::new(StoreShardFacts::new(Arc::clone(store), rules)),

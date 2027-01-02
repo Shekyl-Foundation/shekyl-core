@@ -51,6 +51,8 @@ mod driver;
 #[cfg(test)]
 mod durable_live_tests;
 pub mod ephemeral;
+#[cfg(test)]
+mod fetch_live_tests;
 mod host;
 mod isolation;
 #[cfg(test)]
@@ -68,8 +70,8 @@ pub use data_dir::{
     space_needed, sweep_stale_data_dirs, DataDirs, KeptLog, DURABLE_DIR_NAME, TOR_WRITE_HEADROOM,
 };
 pub use driver::inbox::{
-    inbox as instance_inbox, DeadlinePost, Forward, HostInput, Inbox as InstanceInbox,
-    Owner as InstanceOwner, Poster as InstancePoster, Timer, Wanted,
+    inbox as instance_inbox, DeadlinePost, DescriptorFetched, Forward, HostInput,
+    Inbox as InstanceInbox, Owner as InstanceOwner, Poster as InstancePoster, Timer, Wanted,
 };
 pub use driver::{slept, Instance};
 pub(crate) use ephemeral::ProcessLaunch;
