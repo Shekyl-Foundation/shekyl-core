@@ -443,6 +443,7 @@ async fn a_staker_with_nothing_bonded_is_not_collapsed_to_not_staker() {
         "fixture: a reopened staker spawns the actor"
     );
     let arc = StdArc::new(TokioRwLock::new(opened));
+    let _scan = crate::engine::test_support::start_staking(&arc).await;
 
     let err = StakeFacade::unstake(arc.clone())
         .await

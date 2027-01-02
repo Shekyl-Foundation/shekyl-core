@@ -350,3 +350,35 @@ async fn only_a_round_that_read_the_chain_checks_the_claim_rows() {
     );
     assert_eq!(forfeited(&world), None);
 }
+
+/// A sleep while serving stands until the epoch the machine woke in has
+/// settled, and the owner's tick is what tells the alarm the epoch the
+/// chain is in: a tick in the wake's own epoch leaves it standing, and the
+/// first tick of the next clears it.
+///
+/// Red edit: drop the `epoch_reached` call in `ClaimAlarms::tick`, and the
+/// alarm stands for the session.
+#[tokio::test]
+async fn a_tick_past_the_wake_epoch_clears_the_slept_alarm() {
+    let woke = claim_window() + 10;
+    let world = TestWorld::new(true);
+    let stake = hosted_bonded(&world, woke, false).await;
+    shekyl_operator_alarm::serving_awake::slept(world.alarms());
+    shekyl_operator_alarm::serving_awake::woke_in(world.alarms(), woke);
+    let slept = || {
+        world
+            .alarms()
+            .board()
+            .condition(AlarmCondition::ServingAwake)
+            .live()
+            .is_some()
+    };
+
+    let same_epoch = claim_tick(tip_in(woke), &[7, 8]);
+    assert!(stake.owner_tick(Box::new(same_epoch)).await);
+    assert!(slept(), "the epoch it woke in is still open");
+
+    let next_epoch = claim_tick(tip_in(woke + 1), &[7, 8]);
+    assert!(stake.owner_tick(Box::new(next_epoch)).await);
+    assert!(!slept(), "the epoch it woke in has settled");
+}

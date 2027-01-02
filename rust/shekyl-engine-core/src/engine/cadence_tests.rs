@@ -668,13 +668,14 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     let mut handle = handle;
     handle.join.take().expect("join").await.expect("loop exit");
     let fired = log.lock().expect("log").clone();
+    // The epoch's claim and a stopped persona's release are not legs: the
+    // stake lifecycle's owner starts their rounds from the persona scan's
+    // tick (`STAKE_LIFECYCLE.md` `C8`, `C9`).
     for leg in [
         "sync",
         "submit-lifecycle",
         "serving-liveness",
         "pending-outcomes",
-        "epoch-claim",
-        "stopped-release",
         "exit-drain",
         "body-store",
     ] {
@@ -685,14 +686,12 @@ async fn production_legs_are_registered_and_invoked_each_tick() {
     }
     // Fire order is the §3 retire-before-assemble registration order.
     assert_eq!(
-        fired[..8],
+        fired[..6],
         [
             ("sync", 1),
             ("submit-lifecycle", 1),
             ("serving-liveness", 1),
             ("pending-outcomes", 1),
-            ("epoch-claim", 1),
-            ("stopped-release", 1),
             ("exit-drain", 1),
             ("body-store", 1)
         ],

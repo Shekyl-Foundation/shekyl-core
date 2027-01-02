@@ -284,7 +284,9 @@ pub(crate) enum NodeAnswer {
 /// `T1`: one persona-scan sweep, carrying the evidence in §5.4's order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Tick {
-    /// The daemon-claimed tip.
+    /// The daemon-claimed tip. The tick the scan's start loads the owner
+    /// with carries the count of blocks the wallet has verified itself
+    /// instead, and is never of an empty chain (`pscan/owner_feed.rs`).
     pub(crate) tip: ChainCount,
     /// The saved scan's evidence (`StakeScan::from_saved`): its frontier,
     /// every persona's unspent coin, the stakes it confirmed and the

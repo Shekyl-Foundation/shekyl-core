@@ -4,7 +4,8 @@
 // BSD-3-Clause
 
 //! What the stake lifecycle's owner keeps of its claim rounds for the
-//! operator's two claim alarms (`ENGINE_CADENCE_DRIVER.md` §4).
+//! operator's two claim alarms (`ENGINE_CADENCE_DRIVER.md` §4), and the
+//! epoch it tells the slept-while-serving alarm.
 //!
 //! **Claims behind.** A round that failed at a fault counts against its
 //! persona; at the threshold the alarm is raised, and a round that read the
@@ -28,6 +29,10 @@
 //!
 //! Both rows read checked once a round read the chain while no persona has
 //! a faulted round outstanding. A failed round checks nothing.
+//!
+//! **Slept while serving.** The serving task raises that alarm at a wake;
+//! it stands until the epoch the machine woke in has settled. Each tick
+//! tells the alarm the epoch the chain is in, which clears it then.
 //!
 //! This is the session's memory, as the alarms are: it is not saved.
 
@@ -75,7 +80,8 @@ impl ClaimAlarms {
         shekyl_archival_retention::connecting_epoch(self.tip).to_raw()
     }
 
-    /// A tick at `tip`: record what the personas that get no more claim
+    /// A tick at `tip`: tell the slept-while-serving alarm the epoch the
+    /// chain is in, and record what the personas that get no more claim
     /// rounds (`claims` answers `false`) held past the claim window.
     pub(super) fn tick(
         &mut self,
@@ -85,6 +91,7 @@ impl ClaimAlarms {
     ) {
         self.tip = tip;
         let settled = self.settled();
+        shekyl_operator_alarm::serving_awake::epoch_reached(alarms, settled);
         let departed: Vec<PSlot> = self
             .held
             .keys()

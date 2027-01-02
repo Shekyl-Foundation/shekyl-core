@@ -78,9 +78,11 @@ impl TickStage {
 }
 
 /// The height an ending is written at: the tip, `count − 1`, as the wire
-/// reports heights (`HEIGHT_SEMANTICS.md`). Every ending is of a persona the
-/// chain carries a funding or a bond for, so the empty count's `0` is
-/// unreachable where it is written.
+/// reports heights (`HEIGHT_SEMANTICS.md`). The owner is loaded only with a
+/// tick of a chain that holds a block (`pscan/owner_feed.rs`: a sweep's
+/// tip, or the wallet's own verified count at the scan's start, and a
+/// wallet that has verified none is not loaded), so the empty count's `0`
+/// is unreachable where an ending is written.
 fn ending_height(count: shekyl_types::ChainCount) -> BlockHeight {
     count.tip().unwrap_or(BlockHeight::ZERO)
 }

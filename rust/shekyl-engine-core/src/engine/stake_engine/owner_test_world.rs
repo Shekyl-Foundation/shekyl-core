@@ -72,6 +72,8 @@ pub(crate) struct TestWorld {
     /// When set, a round's reference is answered at once and each claim
     /// round waits for the next answer its test sends.
     claims: Option<tokio::sync::Mutex<mpsc::UnboundedReceiver<ClaimRound>>>,
+    /// When set, the services an open stake's gather and funding ask.
+    services: Option<Arc<dyn StakeServices>>,
     pub(crate) asked: Mutex<Asked>,
 }
 
@@ -83,6 +85,21 @@ impl TestWorld {
             gate: None,
             scan: None,
             claims: None,
+            services: None,
+            asked: Mutex::default(),
+        })
+    }
+
+    /// A world ([`Self::new`], its ledger answering `true`) whose open
+    /// stake gathers and funds through `services`.
+    pub(crate) fn gathering(services: Arc<dyn StakeServices>) -> Arc<Self> {
+        Arc::new(Self {
+            alarms: OperatorAlarms::new(),
+            ledger: true,
+            gate: None,
+            scan: None,
+            claims: None,
+            services: Some(services),
             asked: Mutex::default(),
         })
     }
@@ -98,6 +115,7 @@ impl TestWorld {
             gate: None,
             scan: None,
             claims: Some(tokio::sync::Mutex::new(rounds)),
+            services: None,
             asked: Mutex::default(),
         });
         (world, answers)
@@ -123,6 +141,7 @@ impl TestWorld {
             gate: Some(Arc::clone(&gate)),
             scan,
             claims: None,
+            services: None,
             asked: Mutex::default(),
         });
         (world, gate)
@@ -139,7 +158,10 @@ fn never<'a, T: 'a>() -> Boxed<'a, T> {
 
 impl OwnerWorld for TestWorld {
     fn services(&self) -> Arc<dyn StakeServices> {
-        unreachable!("the test world gathers and funds no stake")
+        match &self.services {
+            Some(services) => Arc::clone(services),
+            None => unreachable!("this test world gathers and funds no stake"),
+        }
     }
 
     fn send_funding<'a>(

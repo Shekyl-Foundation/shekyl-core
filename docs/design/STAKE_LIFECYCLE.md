@@ -832,6 +832,19 @@ its pending releases and its retired records, and puts those answers into
 A user ask is admitted only after that pass. Restart has no transition
 table of its own.
 
+The spawn runs when the wallet's staking starts, before any sweep
+(`pscan/owner_feed.rs`, `load_at_start`). It asks the node nothing: the
+snapshot is the saved scan's evidence and the ledger's own reading, and its
+tip is the count of blocks the wallet has verified itself, the later of
+the ledger's and the saved scan's. So a wallet whose node cannot be reached
+still answers its asks, and a plan is withdrawn with no dial (Rick,
+2026-12-10). A post still leaves only once its persona's onion is up, and
+every round reads the chain at its own reference, so nothing is sent on the
+saved tip alone. A wallet that has verified no block has no height to write
+an ending at: it is not loaded at the start, its asks are refused as not
+synced, and its first sweep loads it at that sweep's tip. An owner that
+closed, or whose load failed, is loaded again at the next sweep.
+
 
 ## 7. The cells that are not the code's (`SLO-C*`)
 

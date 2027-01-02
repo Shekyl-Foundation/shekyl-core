@@ -558,11 +558,14 @@ where
     /// at the call site and reaches the live `WalletFile` through the same arc for
     /// each seal.
     ///
-    /// # No I/O in this method
+    /// # No network I/O in this method
     ///
-    /// Only a brief read lock to clone the daemon + stake handle. The first network
-    /// call (the tip fetch) happens inside the spawned task, so an unreachable
-    /// daemon does not stall the caller's `start_pscan.await`.
+    /// No network I/O. The scan's saved state is read, and the stake
+    /// lifecycle's owner is loaded from the wallet's own files and hosted
+    /// (`owner_feed.rs`), so a staking ask made once this returns finds its
+    /// owner. The first network call (the tip fetch) happens inside the
+    /// spawned task, so an unreachable daemon does not stall the caller's
+    /// `start_pscan.await`.
     ///
     /// # Errors
     ///
@@ -719,9 +722,8 @@ where
         #[cfg(not(all(test, feature = "gf7-hooks")))]
         let _ = pending_gate;
 
-        // The stake lifecycle's owner is fed at the end of every sweep, and
-        // loaded at the end of the first (`owner_feed.rs`). Until then the
-        // staking read shows the pending file as this start reads it.
+        // The stake lifecycle's owner is loaded here, from the saved files,
+        // and fed at the end of every sweep (`owner_feed.rs`).
         let make_world = {
             let engine = Arc::downgrade(&self_arc);
             let g = self_arc.read().await;
@@ -745,7 +747,7 @@ where
             make
         };
         let reorg_depth = self_arc.read().await.file().effective_max_reorg_depth();
-        let feed = OwnerFeed::new(
+        let mut feed = OwnerFeed::new(
             stake.clone(),
             self_arc.read().await.ledger.clone(),
             serving_lane,
@@ -755,6 +757,7 @@ where
             cadence,
         );
         feed.publish_pending().await;
+        feed.load_at_start(initial.as_ref()).await;
 
         let join = tokio::spawn(run_pscan_task(
             block_source,

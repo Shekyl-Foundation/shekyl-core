@@ -479,17 +479,24 @@ fn the_release_moves_each_kind_from_in_flight_to_outcomes() {
 /// nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_acknowledgement_clears_every_personas_outcome_through_the_height_shown() {
-    use crate::engine::test_support::staker_engine;
+    use crate::engine::test_support::{ledger_verified_through, staker_engine, start_staking};
 
-    let (_tmp, engine) = staker_engine(3, 21).await;
-    let engine = Arc::new(RwLock::new(engine));
+    // A wallet whose pending file was never written: nothing to clear.
+    let (_unsealed_tmp, unsealed) = staker_engine(3, 22).await;
+    ledger_verified_through(&unsealed, END.to_raw());
+    let unsealed = Arc::new(RwLock::new(unsealed));
+    let _unsealed_scan = start_staking(&unsealed).await;
     assert_eq!(
-        StakeFacade::acknowledge_staking_outcome(engine.clone(), RecordKind::Claim, END)
+        StakeFacade::acknowledge_staking_outcome(unsealed.clone(), RecordKind::Claim, END)
             .await
             .expect("no seal yet"),
         0,
         "nothing sealed: nothing to clear, nothing written"
     );
+
+    let (_tmp, engine) = staker_engine(3, 21).await;
+    ledger_verified_through(&engine, END.to_raw());
+    let engine = Arc::new(RwLock::new(engine));
 
     // Two personas' ended claims and one ended drain, written by the
     // release itself at END, and a third claim ending after the height
@@ -518,7 +525,9 @@ async fn an_acknowledgement_clears_every_personas_outcome_through_the_height_sho
             .len(),
         1
     );
-    // Through the locked write path, the only writer of the seal.
+    // The file as an earlier session left it, written before the wallet's
+    // staking starts: the owner reads it at its load, and is its one
+    // writer after.
     engine
         .read()
         .await
@@ -529,6 +538,7 @@ async fn an_acknowledgement_clears_every_personas_outcome_through_the_height_sho
         })
         .await
         .expect("seal");
+    let _scan = start_staking(&engine).await;
 
     let ack = |kind| StakeFacade::acknowledge_staking_outcome(engine.clone(), kind, END);
     assert_eq!(ack(RecordKind::Claim).await.expect("ack"), 2);

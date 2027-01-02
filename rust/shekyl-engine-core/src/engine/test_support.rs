@@ -1486,6 +1486,32 @@ pub(crate) async fn staker_engine(slot: u32, seed_multiplier: u8) -> (TempDir, E
     (tmp, engine)
 }
 
+/// Record the wallet's ledger as having verified through `height`: the
+/// state a refresh leaves, written in memory.
+pub(crate) fn ledger_verified_through(engine: &Engine<SoloSigner>, height: u64) {
+    engine.ledger.with_state(move |state| {
+        state.ledger.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
+            shekyl_types::BlockHeight::from_raw(height),
+            BlockHash::from_bytes([0x5A; 32]),
+        ));
+    });
+}
+
+/// Start `engine`'s staking the way the wallet's binaries do once a wallet
+/// is open ([`Engine::start_pscan`]). The persona scan starts, and the
+/// stake lifecycle's owner is loaded from the wallet's files when the
+/// wallet has verified a block; a fixture writes those files before it
+/// calls this, because the owner is their one writer after. Over
+/// [`dummy_daemon`] the scan reaches no node and sweeps nothing. The scan
+/// runs until the handle is shut down or dropped.
+pub(crate) async fn start_staking(
+    engine: &Arc<tokio::sync::RwLock<Engine<SoloSigner>>>,
+) -> crate::PScanHandle {
+    Engine::<SoloSigner>::start_pscan(Arc::clone(engine))
+        .await
+        .expect("the wallet's staking starts")
+}
+
 /// Put `plan` on `block` the way a stake does: saved unfunded at its request,
 /// then funded. `false` when a stake of this persona, or another unfunded
 /// one, is already there.

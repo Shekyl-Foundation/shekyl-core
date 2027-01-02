@@ -12,18 +12,24 @@
 //! reading of each persona's onion and host) and the tick's dispersal
 //! draw, and gives the owner the tick.
 //!
-//! The first sweep after the scan starts loads the owner: it is the first
-//! point where the daemon's tip and the saved scan agree, so the load's
-//! one tick is a real sweep's and not a tip read against a scan the wallet
-//! has not caught up. The feed reads every load source here, in its own
-//! task, and the stake engine hosts the loaded owner in one message
-//! (`stake_engine/owner_host.rs`). An owner that is closed, or not hosted,
-//! is loaded again at the next sweep.
+//! The scan's start loads the owner, before any sweep and before a user's
+//! ask can reach it (§6.0 "Spawn"). Its one tick is the wallet as it was
+//! saved: the saved scan's evidence, at the count of blocks the wallet has
+//! verified itself, the later of the ledger's and the saved scan's. It asks
+//! the node nothing, so a wallet whose node cannot be reached still answers
+//! its asks: a plan is withdrawn with no dial. A wallet that has verified
+//! no block has no height to write an ending at, and is not loaded here:
+//! its asks are refused as not synced until its first sweep loads it, at
+//! that sweep's tip. The feed reads every load source here, and the stake
+//! engine hosts the loaded owner in one message
+//! (`stake_engine/owner_host.rs`). An owner that is closed, or whose load
+//! failed, is loaded again at the next sweep, with that sweep's tick.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::PendingPostBlock;
 use shekyl_standoff::draw::bounded_uniform;
 use shekyl_types::{BlockCount, ChainCount, PCanonicalId, PSlot};
@@ -37,6 +43,7 @@ use super::super::stake_engine::StakeEngineHandle;
 use super::super::stake_lifecycle::{spawn, LoadSources, SpawnError, Tick};
 use super::super::stake_timing::OsRngGapAdapter;
 use super::dispatch::{DispatchError, DispatchTick, TickEvidence, TickOutcome};
+use super::end_date::StakeScan;
 use super::pending_file::WalletFilePendingSealStore;
 use super::pending_store::PendingSealStore;
 use super::start::{load_pscan_state, SealedFiles};
@@ -104,12 +111,67 @@ impl OwnerFeed {
         }
     }
 
+    /// Load the owner at the scan's start from the saved scan `saved`
+    /// (module docs). A wallet that has verified no block is not loaded. A
+    /// load that fails is logged, and the first sweep loads again.
+    pub(crate) async fn load_at_start(&mut self, saved: Option<&PScanState>) {
+        let scan = StakeScan::from_saved(saved);
+        let retired: BTreeSet<PCanonicalId> = saved
+            .map(|state| {
+                state
+                    .retired_records()
+                    .iter()
+                    .map(|record| record.p_canonical_id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let loaded = match self.verified_count(saved).await {
+            Ok(None) => {
+                tracing::debug!(
+                    "staking: the wallet has verified no block; the first sweep loads the \
+                     stake lifecycle's owner"
+                );
+                return;
+            }
+            Ok(Some(tip)) => match self.tick(tip, &scan, &retired).await {
+                Ok(snapshot) => self.load(snapshot).await,
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        };
+        if let Err(error) = loaded {
+            tracing::warn!(
+                %error,
+                "staking: the stake lifecycle's owner did not load at the scan's start; the \
+                 first sweep loads it"
+            );
+        }
+    }
+
+    /// The count of blocks the wallet has verified itself: the later of
+    /// the ledger's and the saved scan's, whose saved frontier is
+    /// exclusive. `None` when neither has verified a block.
+    async fn verified_count(
+        &self,
+        saved: Option<&PScanState>,
+    ) -> Result<Option<ChainCount>, DispatchError> {
+        let ledger = self
+            .ledger
+            .snapshot()
+            .await?
+            .synced_height
+            .and_then(ChainCount::with_tip);
+        let scan = saved.map(|state| ChainCount::from_next_height(state.synced_height()));
+        Ok(ledger.max(scan).filter(|count| count.tip().is_some()))
+    }
+
     /// The tick at `tip`: the scan's evidence and the other owners'
     /// readings, one reading of each.
     async fn tick(
         &self,
         tip: ChainCount,
-        evidence: &TickEvidence<'_>,
+        scan: &StakeScan,
+        retired: &BTreeSet<PCanonicalId>,
     ) -> Result<Tick, DispatchError> {
         let ledger = self.ledger.snapshot().await?;
         let serving_ends: BTreeMap<PSlot, _> = self
@@ -136,8 +198,8 @@ impl OwnerFeed {
             .collect();
         Ok(Tick {
             tip,
-            scan: evidence.scan.clone(),
-            retired: evidence.retired.clone(),
+            scan: scan.clone(),
+            retired: retired.clone(),
             ledger,
             onion_up,
             serving_down,
@@ -210,7 +272,7 @@ impl DispatchTick for OwnerFeed {
         evidence: TickEvidence<'_>,
         _cancel: &CancellationToken,
     ) -> Result<TickOutcome, DispatchError> {
-        let tick = self.tick(tip, &evidence).await?;
+        let tick = self.tick(tip, evidence.scan, evidence.retired).await?;
         if !self.stake.owner_tick(Box::new(tick.clone())).await {
             self.load(tick).await?;
         }

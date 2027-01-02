@@ -9,41 +9,26 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc as StdArc;
 
-use crate::engine::test_support::{dummy_daemon, fixed_seed, plan_stake};
+use crate::engine::test_support::{
+    dummy_daemon, fixed_seed, ledger_verified_through, plan_stake, start_staking,
+};
 use crate::engine::unstake_facade::{UnstakeError, UnstakeOutcome};
 use crate::engine::{Credentials, DaemonClient, Engine, EngineCreateParams, SoloSigner};
 use crate::StakeFacade;
 use shekyl_engine_file::SafetyOverrides;
 use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlannedPosture};
-use shekyl_engine_state::BlockchainTip;
 use shekyl_rpc_client::{Rpc as _, RpcError};
 use shekyl_rpc_rendezvous::Instance;
 use shekyl_rpc_transport::local::{LocalRpc, LocalTarget, CALL_WITHIN};
 use shekyl_rpc_transport::DaemonTransport;
 use shekyl_types::{
-    BlockCount, BlockHash, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
+    BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
 };
 use tokio::sync::RwLock as TokioRwLock;
 
-/// **Withdrawing a planned stake goes ahead while a refusal is latched at
-/// "this computer", and dials nothing** (Rick, 2026-12-10, Q3). The stake
-/// is only a plan, so its withdrawal is the wallet's own write: the
-/// engine's daemon is a connection whose latch holds a failed peer check,
-/// with a node of this account now answering behind it, and the withdrawal
-/// is `Withdrawn` with no connection made to it. A withdrawal that asked
-/// the node anything would be refused by the latch, and fail. Red edit: in
-/// `unstake`'s withdraw arm, ask the node its height first.
-/// Record the wallet as having scanned through `height`.
-fn scanned_through(engine: &Engine<SoloSigner>, height: u64) {
-    engine.ledger.with_state(move |state| {
-        state.ledger.ledger.tip = Some(BlockchainTip::new(
-            BlockHeight::from_raw(height),
-            BlockHash::from_bytes([0x5A; 32]),
-        ));
-    });
-}
-
-/// Seal a market plan for `persona` at slot 4.
+/// Seal a market plan for `persona` at slot 4, as an earlier session's
+/// stake left it. Before the wallet's staking starts: the owner reads the
+/// file at its load and is its one writer after.
 async fn seal_plan(arc: &StdArc<TokioRwLock<Engine<SoloSigner>>>, persona: PCanonicalId) {
     arc.read()
         .await
@@ -75,14 +60,16 @@ async fn seal_plan(arc: &StdArc<TokioRwLock<Engine<SoloSigner>>>, persona: PCano
 }
 
 /// A rescan keeps the staking records and clears the tip, and a
-/// withdrawal records the height it was written at: with nothing scanned
-/// there is none, so the unstake is refused as not synced and writes
-/// nothing. Once the wallet has scanned a block the same unstake
-/// withdraws the plan, which the refusal left in place.
+/// withdrawal records the height it was written at: a wallet that has
+/// verified no block has none, so its staking starts with no owner loaded,
+/// and the unstake is refused as not synced and writes nothing. Once the
+/// wallet has verified a block, its staking's next start loads the owner
+/// and the same unstake withdraws the plan, which the refusal left in
+/// place.
 ///
-/// Red edit: withdraw at the genesis height when nothing is scanned
-/// (`unwrap_or(BlockHeight::ZERO)` for the `ok_or` in `withdraw_plan`)
-/// and the first unstake withdraws.
+/// Red edit: load the owner at the empty count (`ChainCount::default()`
+/// for the `return` in `OwnerFeed::load_at_start`), and the first unstake
+/// withdraws, at height zero.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_planned_stake_with_nothing_scanned_is_refused_until_the_wallet_syncs() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -115,18 +102,31 @@ async fn a_planned_stake_with_nothing_scanned_is_refused_until_the_wallet_syncs(
     let arc = StdArc::new(TokioRwLock::new(engine));
     seal_plan(&arc, PCanonicalId::from_bytes([0x61; 32])).await;
 
+    let scan = start_staking(&arc).await;
     let refused = StakeFacade::unstake(arc.clone())
         .await
         .expect_err("nothing scanned, so nothing to record the withdrawal at");
     assert!(matches!(refused, UnstakeError::NotSynced), "{refused:?}");
+    scan.shutdown().await;
 
-    scanned_through(&*arc.read().await, 1_000);
+    ledger_verified_through(&*arc.read().await, 1_000);
+    let _scan = start_staking(&arc).await;
     let outcome = StakeFacade::unstake(arc.clone())
         .await
         .expect("the plan the refusal left is withdrawn once the wallet has synced");
     assert_eq!(outcome, UnstakeOutcome::Withdrawn);
 }
 
+/// **Withdrawing a planned stake goes ahead while a refusal is latched at
+/// "this computer", and dials nothing** (Rick, 2026-12-10, Q3). The stake
+/// is only a plan, so its withdrawal is the wallet's own write: the
+/// engine's daemon is a connection whose latch holds a failed peer check,
+/// with a node of this account now answering behind it, and the withdrawal
+/// is `Withdrawn` with no connection made to it. The owner that withdraws
+/// it was loaded from the wallet's files at the start of staking, with no
+/// sweep. Red edit: load the owner only at the scan's first sweep (drop
+/// `load_at_start` from the scan's start), and the unstake is refused as
+/// not synced.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_planned_stake_is_withdrawn_behind_a_latched_refusal_without_a_dial() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -175,9 +175,13 @@ async fn a_planned_stake_is_withdrawn_behind_a_latched_refusal_without_a_dial() 
     )
     .expect("staker reopen")
     .into_wallet();
-    scanned_through(&opened, 1_000);
+    ledger_verified_through(&opened, 1_000);
     let arc = StdArc::new(TokioRwLock::new(opened));
     seal_plan(&arc, PCanonicalId::from_bytes([0x51; 32])).await;
+    // The start reaches the node no more than the withdrawal does: the
+    // owner loads from the wallet's files, and the scan's own reads are
+    // refused by the latch.
+    let _scan = start_staking(&arc).await;
 
     let outcome = StakeFacade::unstake(arc.clone())
         .await

@@ -503,15 +503,46 @@ impl ScanSchedule for OneSweep {
 /// A gather that found the staking scan behind looks again as soon as the
 /// scan finishes a sweep, not at its own next look. On two timers of their
 /// own a complete tree's gather can read the scan one block behind every
-/// time.
+/// time. The gather is the owner's round, hosted in the stake engine: the
+/// sweep's end pokes the owner, and the owner its round.
 ///
 /// Red edit: drop `stake.scan_swept()` from the scan loop, or the
-/// `notify_one` from [`ScanSwept`]'s handler.
+/// `notify_one` from `Owner::poke_gather`.
 #[tokio::test(start_paused = true)]
 async fn a_finished_scan_sweep_wakes_the_gather() {
+    use crate::engine::stake_engine::owner_test_world::{host, TestSources, TestWorld};
+    use crate::engine::stake_lifecycle::{Done, Reply, Tick, WorldEvent};
+
     let wallet = Wallet::with_passes([Pass::Fails(DueBlock::Wait(PlanWait::WalletBehind))]);
     let stake = spawn_over(&[0, 1], &[], None);
-    request(&stake, &wallet).await.expect("saved");
+    let sources = TestSources {
+        snapshot: Tick {
+            tip: ChainCount::from_raw(TIP),
+            ..Tick::default()
+        },
+        ..TestSources::default()
+    };
+    host(&stake, &sources, TestWorld::gathering(wallet.services())).await;
+    let unfunded = UnfundedStake {
+        p_slot: SLOT,
+        persona: stake.persona_canonical_id(SLOT).await.expect("held"),
+        posture: PlannedPosture::Market {
+            shard_ids: vec![3, 9],
+        },
+        amount: AtomicUnits::from_raw(AMOUNT),
+        admissible_from: None,
+    };
+    let saved = stake
+        .ask_owner(move |ask| WorldEvent::Stake {
+            ask,
+            stake: unfunded,
+        })
+        .await
+        .expect("the owner is hosted");
+    assert!(
+        matches!(saved, Reply::Done(Done::Saved { .. })),
+        "{saved:?}"
+    );
     until(&stake, "the scan is behind", |p| {
         p.is_some_and(|p| {
             p.phase
@@ -538,11 +569,31 @@ async fn a_finished_scan_sweep_wakes_the_gather() {
         cancel.clone(),
         PScanSlot::new().try_claim().expect("a fresh slot"),
     ));
-    until_closed(&stake).await;
-    assert_eq!(wallet.steps(), [&["gather"], &FUNDED[..]].concat());
+    // The second pass holds every shard: the round shows it at once.
+    until(&stake, "the gather looked again", |p| {
+        p.is_some_and(|p| {
+            !matches!(
+                p.phase,
+                OpenStakePhase::Gathering {
+                    wait: Some(GatherWait::Blocked(PlanWait::WalletBehind)),
+                }
+            )
+        })
+    })
+    .await;
+    assert_eq!(
+        wallet
+            .steps()
+            .iter()
+            .filter(|step| **step == "gather")
+            .count(),
+        2,
+        "one pass behind, one after the sweep: {:?}",
+        wallet.steps()
+    );
     assert!(
         behind.elapsed() < DEFAULT_PSCAN_CADENCE,
-        "funded {:?} after the sweep, on the gather's own timer",
+        "looked again {:?} after the sweep, on the gather's own timer",
         behind.elapsed()
     );
     cancel.cancel();
