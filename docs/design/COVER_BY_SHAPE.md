@@ -1,8 +1,8 @@
 # Round 0: cover by shape — 2026-11-19
 
-**Status: OPEN for the stem carrier only (`CBS-E5`) — Round 0 (Rick). The pace is CLOSED: removed on every connector on `BA-T58`'s reading (2027-01-01), with `CBS-E2`, `CBS-E3` and `CBS-E6`, which were about its spread (2027-01-02). The direction in §2 was ruled on 2026-11-19, and `CBS-E1` and `CBS-E4` on 2026-11-20; `CBS-E7` was closed on 2026-12-24. Last ruling recorded: 2027-01-02 (the carrier is kept and tested on nodes with Tor off; once it passes, every node runs it); before it, 2027-01-01 (the send pace is removed on every connector).** The pieces of §4 are built as the link layer's cells and turns ([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), `WSZ-7`, amended 2027-01-01); the pace was built and then removed. The carrier of the volume build is in the tree, off unless its testnet flag is set (`CBS-E5`). Read at two commits of this repository: `88864d06`, the head of PR #1431's branch on 2026-11-19, and `d86ef32f` on `dev`; the file and line citations in §3 are at those commits unless an item names another. This is a second approach to wire-observer cover, beside the volume build of #1431, which is held and then closed unmerged, its branch kept (`CBS-E4`).
+**Status: OPEN for the stem carrier only (`CBS-E5`, and `CBS-E6` for large transactions on it) — Round 0 (Rick). The pace is CLOSED: removed on every connector on `BA-T58`'s reading (2027-01-01), with `CBS-E2` and `CBS-E3`, which were about its spread (2027-01-02). `CBS-E6` is open for one question, large transactions on the carrier, which the carrier's test `BA-T69` answers (Rick, 2027-01-02). The direction in §2 was ruled on 2026-11-19, and `CBS-E1` and `CBS-E4` on 2026-11-20; `CBS-E7` was closed on 2026-12-24. Last ruling recorded: 2027-01-02 (the carrier is kept and tested on nodes with Tor off; once it passes, every node runs it; `CBS-E6` is reopened for large transactions on it); before it, 2027-01-01 (the send pace is removed on every connector).** The pieces of §4 are built as the link layer's cells and turns ([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), `WSZ-7`, amended 2027-01-01); the pace was built and then removed. The carrier of the volume build is in the tree, off unless its testnet flag is set (`CBS-E5`). Read at two commits of this repository: `88864d06`, the head of PR #1431's branch on 2026-11-19, and `d86ef32f` on `dev`; the file and line citations in §3 are at those commits unless an item names another. This is a second approach to wire-observer cover, beside the volume build of #1431, which is held and then closed unmerged, its branch kept (`CBS-E4`).
 
-**Identifier family:** `CBS-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `CBS-R1`–`CBS-R6` are the rulings of §2; `CBS-E1`–`CBS-E7` are the decisions of §6, of which `CBS-E1` and `CBS-E4` are ruled, `CBS-E2`, `CBS-E3`, `CBS-E6` and `CBS-E7` are closed, and `CBS-E5` is open for the carrier.
+**Identifier family:** `CBS-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `CBS-R1`–`CBS-R6` are the rulings of §2; `CBS-E1`–`CBS-E7` are the decisions of §6, of which `CBS-E1` and `CBS-E4` are ruled, `CBS-E2`, `CBS-E3` and `CBS-E7` are closed, and `CBS-E5` and `CBS-E6` are open for the carrier.
 
 ## 1. The idea (Rick)
 
@@ -53,7 +53,7 @@ Rick: "If a transaction (or part of one) is indistinguishable from the rest of t
 - Its cost was fixed and its benefit unmeasured.
 - It coupled cover rate to stem delay, and stem delay to the embargo.
 
-## 6. Decisions — `CBS-E1` and `CBS-E4` RULED 2026-11-20; `CBS-E7` CLOSED 2026-12-24; `CBS-E2`, `CBS-E3`, `CBS-E6` CLOSED 2027-01-02 with the pace; `CBS-E5` OPEN for the carrier
+## 6. Decisions — `CBS-E1` and `CBS-E4` RULED 2026-11-20; `CBS-E7` CLOSED 2026-12-24; `CBS-E2`, `CBS-E3` CLOSED 2027-01-02 with the pace; `CBS-E5` OPEN for the carrier; `CBS-E6` OPEN for large transactions on the carrier
 
 ### `CBS-E1` — measure the texture first — RULED 2026-11-20 (Rick): from outside the daemon
 
@@ -159,11 +159,10 @@ Ruled beside it with the send scheduler (Rick, 2026-12-24; `WSZ-7`, amended 2026
 - **Ruled 2027-01-02 (Rick): the stem carrier is not deleted.** `BA-T58` ran with the carrier off in both builds, so it did not judge it. When Tor is unavailable for any reason (off, blocked, or the network down), clearnet is the fallback, and it must have real protection. This replaces "if it passes without the carrier, the carrier goes". The carrier is tested on nodes with Tor off, with this section's pass mark; if it fails, a replacement is owed before mainnet, and it is never deleted without one. It gates mainnet, not alpha.14. DUMMY cells and the staging class stay.
 - **Ruled 2027-01-02 (Rick, addendum): every node runs the carrier**, not only nodes with Tor off. If only Tor-off nodes ran it, their stem peers could tell, and would know that a stem from such an address may be its own. Once the carrier passes its test, it is on by default on every node with clearnet connections, mainnet included, with no switch to turn it off. `CBS-R6` stands: it is best effort under the operator's upload limit. It stays off in alpha.14; nothing ships with it on until it has passed.
 
-### `CBS-E6` — large transactions — CLOSED 2027-01-02, with the pace
+### `CBS-E6` — large transactions — OPEN for one question (Rick, 2027-01-02): large transactions on the carrier
 
-- **Closed.** With no pace, a large transaction is more cells in milliseconds, not a longer spread (`CBS-E5`'s table: 26 ms for the largest block on an idle link). What `BA-T58`'s watcher still finds on clearnet is a transaction's size, not its spread.
-
-- A 97 KB transaction is about six times the modal one. Under this design it is simply more pieces over a longer spread. Whether that spread is itself a mark depends on `CBS-E1`'s numbers.
+- **Closed for the pace, 2027-01-02.** With no pace, a large transaction is more cells in milliseconds, not a longer spread (`CBS-E5`'s table: 26 ms for the largest block on an idle link). What `BA-T58`'s watcher still finds on clearnet is a transaction's size, not its spread.
+- **Open for the carrier.** The carrier sends a stem notice a window at a time, one window a cadence. A modal transaction's notice fits one window, one of 8 inputs three, one of 22 inputs eight, so a large transaction crosses a covered hop over several cadences. Whether a watcher can tell it, and how often its embargo fires early, is answered by the carrier's test `BA-T69`, which reads own sends of two or more windows apart from one-window sends.
 
 ### `CBS-E7` — one fragmented message at a time per session — CLOSED 2026-12-24, by cells and turns
 
