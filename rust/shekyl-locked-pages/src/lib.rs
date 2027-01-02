@@ -12,20 +12,31 @@
 //! each count the network drives, the cap on that count. [`start`] maps the
 //! whole arena as one run of pages with a guard page at each end, locks it,
 //! keeps it out of core dumps and wipes it in a forked child, and then never
-//! maps, locks or grows anything again. A request the plan did not count
-//! is answered [`Unavailable`]; it is never met from memory the process did
-//! not lock at start.
+//! maps, locks or grows anything again. An admission the plan did not count
+//! room for is refused ([`Full`]); it is never met from memory the process
+//! did not lock at start. What `start` returns, [`Started`], is the only way
+//! to the arena, so nothing reserves a slot without it.
 //!
 //! A service that cannot lock its arena refuses to start
 //! ([`OnRefusal::Refuse`]). A desk wallet runs without the lock
 //! ([`OnRefusal::RunUnlocked`]) and reports, for as long as it is true,
 //! that its secrets are not protected ([`Arena::protection`], `LS-Q3`).
 //!
-//! Slots are handed out as [`LockedBytes`] (a fixed run of bytes) and
-//! [`Locked`] (a value of a type whose bytes are all inline). A handle owns
-//! its slot: dropping it wipes the slot and gives it back. The arena keeps
-//! no bookkeeping inside a slot; which slots are free is recorded in
-//! ordinary memory outside the arena, and a free slot holds zeros.
+//! Slots are reached only through a [`Reservation`]: where a count enters
+//! the process, the admitting code reserves one unit's [`Need`] with
+//! [`Arena::reserve`], which can be refused ([`Full`]), and then draws the
+//! unit's handles from it, which cannot fail. Handles are [`HeapSecret`] (a
+//! fixed run of bytes) and [`Locked`] (a value of a type whose bytes are
+//! all inline). A handle owns its slot: dropping it wipes the slot and
+//! gives it back. The arena keeps no bookkeeping inside a slot; which slots
+//! are free is recorded in ordinary memory outside the arena, and a free
+//! slot holds zeros.
+//!
+//! A desk wallet started [`OnRefusal::RunUnlocked`] also holds the
+//! [`Unprotected`] capability, and with it alone can reserve a unit in
+//! ordinary memory when its arena is full ([`Reservation::unprotected`]).
+//! Every such secret is counted in [`ordinary_memory_record`] for as long as
+//! it lives (`LS-Q3`).
 //!
 //! **A forked child must exec or exit without touching any handle.** In a
 //! child the arena's body is zeros (Linux, FreeBSD) or unmapped (macOS), so
@@ -45,7 +56,9 @@
 
 #[cfg(any(windows, test))]
 mod dump_policy;
+mod need;
 mod os;
+mod reserve;
 mod slot;
 
 #[cfg(test)]
@@ -54,7 +67,9 @@ mod tests;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-pub use slot::{Locked, LockedBytes};
+pub use need::{Need, MAX_ENTRIES};
+pub use reserve::{ordinary_memory_record, Full, Held, Reservation, Unprotected};
+pub use slot::{HeapSecret, Locked};
 
 use os::{Mapping, OsFailure};
 
@@ -305,15 +320,6 @@ pub enum Protection {
     Unprotected(Refusal),
 }
 
-/// A request the arena cannot meet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unavailable {
-    /// The plan counted no slot of this length.
-    NotPlanned,
-    /// Every slot of this length the plan counted is held.
-    AllHeld,
-}
-
 /// Why [`start`] did not return an arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StartError {
@@ -344,15 +350,14 @@ impl Plan {
         Self::default()
     }
 
-    /// Count `count` more slots of `N` bytes, for [`Arena::bytes`].
+    /// Count `count` more slots of `N` bytes, for [`HeapSecret`].
     #[must_use]
     pub fn bytes<const N: usize>(self, count: usize) -> Self {
         const { assert!(N > 0, "a slot of no bytes holds nothing") };
         self.slots(N, count)
     }
 
-    /// Count `count` more slots that each hold one `T`, for
-    /// [`Arena::hold`].
+    /// Count `count` more slots that each hold one `T`, for [`Locked`].
     #[must_use]
     pub fn values<T>(self, count: usize) -> Self {
         const {
@@ -365,10 +370,25 @@ impl Plan {
         self.slots(size_of::<T>(), count)
     }
 
-    fn slots(mut self, len: usize, count: usize) -> Self {
+    /// Count `units` of `need`: each of its slots, times `units`. A fixed
+    /// unit is counted once; a unit the network drives is counted at its
+    /// cap (`LS-Q12`).
+    #[must_use]
+    pub fn need(mut self, need: &Need, units: usize) -> Self {
+        for entry in need.entries() {
+            self = self.counted(entry.stride, entry.count.saturating_mul(units));
+        }
+        self
+    }
+
+    fn slots(self, len: usize, count: usize) -> Self {
         // A length within `SLOT_ALIGN` of `usize::MAX` saturates to a slot
         // no plan can map; `start` refuses it.
         let stride = os::round_up(len, SLOT_ALIGN).unwrap_or(usize::MAX);
+        self.counted(stride, count)
+    }
+
+    fn counted(mut self, stride: usize, count: usize) -> Self {
         let held = self.counts.entry(stride).or_insert(0);
         *held = held.saturating_add(count);
         self
@@ -460,8 +480,9 @@ struct Layout {
 /// One length's slots in a live arena.
 struct Class {
     run: Run,
-    /// The indices of the free slots. It was allocated at start with room
-    /// for every slot, so giving one back never allocates.
+    /// The indices of the free slots: neither held by a handle nor set
+    /// aside by a reservation. It was allocated at start with room for
+    /// every slot, so giving one back never allocates.
     free: Mutex<Vec<SlotIndex>>,
 }
 
@@ -472,6 +493,10 @@ pub struct Arena {
     protection: Protection,
     /// The working-set minimum the arena's was added to (Windows).
     margin: Option<usize>,
+    /// Held while a reservation checks and takes its slots, so two
+    /// admissions at once cannot each take part of what both need and
+    /// both be refused.
+    reserving: Mutex<()>,
 }
 
 impl core::fmt::Debug for Arena {
@@ -487,6 +512,34 @@ impl core::fmt::Debug for Arena {
 /// The process's one arena, once [`start`] has made it.
 static ARENA: OnceLock<Arena> = OnceLock::new();
 
+/// The desk wallet's capability, once [`start`] has made it under
+/// [`OnRefusal::RunUnlocked`].
+static UNPROTECTED: OnceLock<Unprotected> = OnceLock::new();
+
+/// What [`start`] made: the process's arena and, in a process started
+/// [`OnRefusal::RunUnlocked`], the [`Unprotected`] capability.
+#[derive(Clone, Copy, Debug)]
+pub struct Started {
+    arena: &'static Arena,
+    unprotected: Option<&'static Unprotected>,
+}
+
+impl Started {
+    /// The process's arena.
+    #[must_use]
+    pub fn arena(&self) -> &'static Arena {
+        self.arena
+    }
+
+    /// The capability to hold a secret in ordinary memory: `Some` in a
+    /// process started [`OnRefusal::RunUnlocked`] (the desk wallet), whether
+    /// or not its arena locked, and `None` in every service.
+    #[must_use]
+    pub fn unprotected(&self) -> Option<&'static Unprotected> {
+        self.unprotected
+    }
+}
+
 /// Held across [`start`], so two calls cannot both make an arena.
 static STARTING: Mutex<()> = Mutex::new(());
 
@@ -495,26 +548,27 @@ static STARTING: Mutex<()> = Mutex::new(());
 /// own length to what the other set.
 static WORKING_SET: Mutex<()> = Mutex::new(());
 
-/// Make this process's arena from `plan`, once.
+/// Make this process's arena from `plan`, once, and under
+/// [`OnRefusal::RunUnlocked`] the [`Unprotected`] capability with it.
 ///
 /// # Errors
 ///
 /// [`StartError::AlreadyStarted`] on a second call, and
 /// [`StartError::Refused`] when the arena could not be set up (see
 /// [`OnRefusal`]).
-pub fn start(plan: &Plan, on_refusal: OnRefusal) -> Result<&'static Arena, StartError> {
+pub fn start(plan: &Plan, on_refusal: OnRefusal) -> Result<Started, StartError> {
     let _starting = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
     if ARENA.get().is_some() {
         return Err(StartError::AlreadyStarted);
     }
     let arena = Arena::new(plan, on_refusal).map_err(StartError::Refused)?;
     // `STARTING` is held and the cell was empty, so this sets it.
-    Ok(ARENA.get_or_init(|| arena))
-}
-
-/// This process's arena, once [`start`] has made it.
-pub fn arena() -> Option<&'static Arena> {
-    ARENA.get()
+    let arena = ARENA.get_or_init(|| arena);
+    let unprotected = match on_refusal {
+        OnRefusal::Refuse => None,
+        OnRefusal::RunUnlocked => Some(UNPROTECTED.get_or_init(Unprotected::new)),
+    };
+    Ok(Started { arena, unprotected })
 }
 
 /// The system's page length, in bytes: 4 KiB on most hosts, 16 KiB on
@@ -583,6 +637,7 @@ impl Arena {
             classes,
             protection,
             margin,
+            reserving: Mutex::new(()),
         })
     }
 
@@ -605,58 +660,53 @@ impl Arena {
         self.mapping.body_len()
     }
 
-    /// A free slot of `N` bytes, all zero.
+    /// Reserve every slot one unit of `need` holds, or none: the admission
+    /// step (`LS-Q11`). Handles are then drawn from the reservation, and
+    /// cannot fail; what it does not draw goes back when it is dropped.
     ///
     /// # Errors
     ///
-    /// [`Unavailable`] when the plan counted no slot of this length, or
-    /// every one is held.
-    pub fn bytes<const N: usize>(&'static self) -> Result<LockedBytes<N>, Unavailable> {
-        const { assert!(N > 0, "a slot of no bytes holds nothing") };
-        let (class, index) = self.take(N)?;
-        Ok(LockedBytes::new(self, class, index))
+    /// [`Full`] when some length the unit needs has fewer slots free than
+    /// it needs, or the plan counted none. The arena never meets a unit
+    /// from other memory; a desk wallet may then reserve it in ordinary
+    /// memory with its [`Unprotected`] capability.
+    pub fn reserve(&'static self, need: &Need) -> Result<Reservation, Full> {
+        Reservation::from_arena(self, need)
     }
 
-    /// A free slot holding `empty`, moved in.
-    ///
-    /// `empty` should hold no secret: the move copies it through the stack
-    /// on its way into the slot. Set the secret afterwards, through the
-    /// handle (as the receipt signer does with an `Option` that starts
-    /// `None`). A key whose constructor returns it by value can still leave
-    /// a copy in that constructor's stack frame on its way in, which no wipe
-    /// reaches (`SECRET_STORAGE.md` §9 shows the receipt signer's path).
-    ///
-    /// # Errors
-    ///
-    /// [`Unavailable`] when the plan counted no slot for `T`, or every one
-    /// is held. `empty` is dropped.
-    pub fn hold<T>(&'static self, empty: T) -> Result<Locked<T>, Unavailable> {
-        const {
-            assert!(size_of::<T>() > 0, "a slot of no bytes holds nothing");
-            assert!(
-                align_of::<T>() <= SLOT_ALIGN,
-                "a slot is aligned to SLOT_ALIGN bytes"
-            );
-        };
-        let (class, index) = self.take(size_of::<T>())?;
-        Ok(Locked::new(self, class, index, empty))
-    }
-
-    /// Take the lowest free slot of `len` bytes.
-    fn take(&self, len: usize) -> Result<(usize, SlotIndex), Unavailable> {
-        let stride = os::round_up(len, SLOT_ALIGN).ok_or(Unavailable::NotPlanned)?;
-        let class = self
-            .classes
+    /// The class of slots `stride` bytes long, if the plan counted any.
+    fn class_of(&self, stride: usize) -> Option<usize> {
+        self.classes
             .iter()
             .position(|class| class.run.stride == stride)
-            .ok_or(Unavailable::NotPlanned)?;
-        let index = self.classes[class]
+    }
+
+    /// How many slots of `class` are free.
+    fn free_count(&self, class: usize) -> usize {
+        self.classes[class]
             .free
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .pop()
-            .ok_or(Unavailable::AllHeld)?;
-        Ok((class, index))
+            .len()
+    }
+
+    /// How many slots of `class` the plan counted.
+    fn planned_count(&self, class: usize) -> usize {
+        self.classes[class].run.count.as_usize()
+    }
+
+    /// Take `count` free slots of `class`, lowest first. The caller holds
+    /// `reserving` and saw at least `count` free.
+    fn take_free(&self, class: usize, count: usize) -> Vec<SlotIndex> {
+        let mut free = self.classes[class]
+            .free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let from = free.len().saturating_sub(count);
+        // The list holds the lowest index last, so the tail is the lowest
+        // `count`; handed out from the end of the returned list, the lowest
+        // goes first.
+        free.split_off(from)
     }
 
     /// The address of a slot. `class` and `index` came from [`Arena::take`],
@@ -687,6 +737,16 @@ impl Arena {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(index);
+    }
+
+    /// Give back the slots a reservation did not draw. They were never
+    /// written, so they still hold zeros.
+    fn give_back_all(&self, class: usize, slots: Vec<SlotIndex>) {
+        self.classes[class]
+            .free
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(slots);
     }
 
     /// The protections the system reports for the arena, for the tests.

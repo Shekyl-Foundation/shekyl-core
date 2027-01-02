@@ -5,11 +5,15 @@
 
 //! The arena's tests. Each makes its own arena and keeps it for the rest of
 //! the test binary, as `start` keeps the process's: a handle borrows its
-//! arena for `'static`. Only `start_makes_one_arena_per_process` calls
-//! `start`.
+//! arena for `'static`. The production `start` runs once per process, so
+//! `start_makes_one_arena_per_process` calls it under `RunUnlocked` here,
+//! and `a_refusing_start_gives_no_unprotected_capability` calls it under
+//! `Refuse` in a child process.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
+
+use zeroize::Zeroize;
 
 use super::*;
 
@@ -29,8 +33,33 @@ fn kept(plan: &Plan, on_refusal: OnRefusal) -> &'static Arena {
     arena
 }
 
-fn address<const N: usize>(slot: &LockedBytes<N>) -> usize {
+fn address<const N: usize>(slot: &HeapSecret<N>) -> usize {
     slot.as_array().as_ptr().addr()
+}
+
+/// One `N`-byte slot, reserved and drawn as a one-slot unit.
+fn drawn<const N: usize>(arena: &'static Arena) -> HeapSecret<N> {
+    let mut reservation = arena
+        .reserve(&Need::new("a test slot").bytes::<N>(1))
+        .expect("the plan has room");
+    HeapSecret::zeroed_in(&mut reservation)
+}
+
+/// How many slots of `stride` bytes `arena` has free.
+fn free(arena: &Arena, stride: usize) -> usize {
+    arena
+        .class_of(stride)
+        .map_or(0, |class| arena.free_count(class))
+}
+
+/// This unit's live secrets in ordinary memory, from the process's record.
+/// Each test names its own unit, so tests running at once do not mix.
+fn recorded(unit: &str) -> Vec<(usize, usize)> {
+    ordinary_memory_record()
+        .into_iter()
+        .filter(|held| held.unit == unit)
+        .map(|held| (held.len, held.count))
+        .collect()
 }
 
 #[test]
@@ -68,31 +97,260 @@ fn a_plan_too_long_to_map_is_refused_not_wrapped() {
     assert_eq!(os::round_up(8, 0), None);
 }
 
+/// A value the size of no other test's: 40 bytes, a 48-byte slot.
+struct Forty([u8; 40]);
+
+const TOY_UNIT: Need = Need::new("a toy unit")
+    .bytes::<32>(2)
+    .bytes::<20>(1) // 20 rounds to 32, as `Plan` rounds it
+    .values::<Forty>(1);
+
+#[test]
+fn a_need_sums_each_length_once_and_a_plan_counts_it_per_unit() {
+    assert_eq!(TOY_UNIT.unit(), "a toy unit");
+    assert_eq!(TOY_UNIT.slots(), 4);
+    assert_eq!(TOY_UNIT.by_stride(), vec![(32, 3), (48, 1)]);
+    let names: Vec<&str> = TOY_UNIT.type_names().collect();
+    assert_eq!(
+        names,
+        vec![
+            core::any::type_name::<HeapSecret<32>>(),
+            core::any::type_name::<HeapSecret<20>>(),
+            core::any::type_name::<Forty>(),
+        ]
+    );
+
+    // Three units of it, beside a fixed slot the plan counts on its own.
+    let plan = Plan::new().bytes::<32>(1).need(&TOY_UNIT, 3);
+    assert_eq!(plan, Plan::new().bytes::<32>(10).values::<Forty>(3));
+
+    // A count past `usize` saturates, and the plan is then refused.
+    let plan = Plan::new().need(&TOY_UNIT, usize::MAX);
+    assert!(plan.layout(4096).is_none());
+}
+
 #[test]
 fn a_slot_starts_zero_and_is_wiped_when_dropped() {
     let arena = kept(&Plan::new().bytes::<32>(1), OnRefusal::RunUnlocked);
-    let mut slot = arena.bytes::<32>().expect("planned");
+    let mut slot = drawn::<32>(arena);
     assert_eq!(slot.as_array(), &[0u8; 32]);
     slot.as_array_mut().fill(0xa5);
     let at = address(&slot);
     drop(slot);
 
     // The one slot is handed out again: the same bytes, now zero.
-    let again = arena.bytes::<32>().expect("given back");
+    let again = drawn::<32>(arena);
     assert_eq!(address(&again), at);
     assert_eq!(again.as_array(), &[0u8; 32]);
 }
 
 #[test]
-fn a_full_length_is_all_held_and_an_unplanned_one_is_not_planned() {
+fn zeroize_wipes_the_slot_in_place() {
+    let arena = kept(&Plan::new().bytes::<32>(1), OnRefusal::RunUnlocked);
+    let mut reservation = arena
+        .reserve(&Need::new("a copied secret").bytes::<32>(1))
+        .expect("room");
+    let mut slot = HeapSecret::copied_from_in(&mut reservation, &[7u8; 32]);
+    assert_eq!(slot.as_array(), &[7u8; 32]);
+    let at = address(&slot);
+    slot.zeroize();
+    assert_eq!(address(&slot), at);
+    assert_eq!(slot.as_array(), &[0u8; 32]);
+}
+
+#[test]
+fn a_full_arena_and_an_unplanned_length_refuse_the_admission() {
     let arena = kept(&Plan::new().bytes::<64>(2), OnRefusal::RunUnlocked);
-    let first = arena.bytes::<64>().expect("first");
-    let second = arena.bytes::<64>().expect("second");
-    assert_eq!(arena.bytes::<64>().map(drop), Err(Unavailable::AllHeld));
-    assert_eq!(arena.bytes::<128>().map(drop), Err(Unavailable::NotPlanned));
+    let one = Need::new("one 64-byte secret").bytes::<64>(1);
+    let first = arena.reserve(&one).expect("first");
+    let second = arena.reserve(&one).expect("second");
+    assert_eq!(
+        arena.reserve(&one).map(drop),
+        Err(Full {
+            unit: "one 64-byte secret",
+            len: 64,
+            needed: 1,
+            free: 0,
+            planned: 2,
+        })
+    );
+    assert_eq!(
+        arena
+            .reserve(&Need::new("a 128-byte secret").bytes::<128>(1))
+            .map(drop),
+        Err(Full {
+            unit: "a 128-byte secret",
+            len: 128,
+            needed: 1,
+            free: 0,
+            planned: 0,
+        })
+    );
     drop(first);
-    let third = arena.bytes::<64>().expect("a slot was given back");
+    let third = arena.reserve(&one).expect("a reservation was given back");
     drop((second, third));
+}
+
+#[test]
+fn a_full_refusals_message_names_the_unit_and_the_counts() {
+    let full = Full {
+        unit: "an RPC session",
+        len: 64,
+        needed: 3,
+        free: 1,
+        planned: 20,
+    };
+    assert_eq!(
+        full.to_string(),
+        "the locked arena is full: an RPC session needs 3 slots of 64 bytes, and 1 of the 20 \
+         planned are free"
+    );
+    let unplanned = Full {
+        planned: 0,
+        free: 0,
+        ..full
+    };
+    assert_eq!(
+        unplanned.to_string(),
+        "the locked arena was planned with no 64-byte slot, and an RPC session needs 3"
+    );
+}
+
+#[test]
+fn a_reservation_takes_every_length_or_none() {
+    let arena = kept(
+        &Plan::new().bytes::<32>(4).values::<Forty>(1),
+        OnRefusal::RunUnlocked,
+    );
+    let holds_the_forty = arena
+        .reserve(&Need::new("the one 48-byte slot").values::<Forty>(1))
+        .expect("room");
+    // The toy unit's 32-byte slots are free, its 48-byte one is not: the
+    // admission is refused, and takes none of the 32-byte slots.
+    assert_eq!(
+        arena.reserve(&TOY_UNIT).map(drop),
+        Err(Full {
+            unit: "a toy unit",
+            len: 48,
+            needed: 1,
+            free: 0,
+            planned: 1,
+        })
+    );
+    assert_eq!(free(arena, 32), 4);
+    drop(holds_the_forty);
+    let toy = arena.reserve(&TOY_UNIT).expect("room now");
+    assert_eq!(free(arena, 32), 1);
+    assert_eq!(free(arena, 48), 0);
+    drop(toy);
+    assert_eq!((free(arena, 32), free(arena, 48)), (4, 1));
+}
+
+/// The unit gate (`LS-Q12`): a unit built against a reservation of exactly
+/// its need draws every slot, and none past it.
+#[test]
+fn a_unit_built_against_its_need_draws_every_slot() {
+    let arena = kept(&Plan::new().need(&TOY_UNIT, 1), OnRefusal::RunUnlocked);
+    let mut reservation = arena.reserve(&TOY_UNIT).expect("room");
+    assert_eq!(reservation.undrawn(), 4);
+    let a = HeapSecret::<32>::zeroed_in(&mut reservation);
+    let b = HeapSecret::<32>::copied_from_in(&mut reservation, &[1; 32]);
+    let c = HeapSecret::<20>::zeroed_in(&mut reservation);
+    let d = Locked::new_in(&mut reservation, Forty([0; 40]));
+    assert_eq!(reservation.undrawn(), 0);
+    drop((a, b, c, d, reservation));
+    assert_eq!((free(arena, 32), free(arena, 48)), (3, 1));
+}
+
+#[test]
+#[should_panic(
+    expected = "a toy unit drew a shekyl_locked_pages::slot::HeapSecret<32> (32-byte slot) past \
+                its declared need"
+)]
+fn a_draw_past_the_need_ends_the_process_naming_the_unit_and_type() {
+    let arena = kept(&Plan::new().need(&TOY_UNIT, 1), OnRefusal::RunUnlocked);
+    let mut reservation = arena.reserve(&TOY_UNIT).expect("room");
+    let _drawn: Vec<HeapSecret<32>> = (0..3)
+        .map(|_| HeapSecret::zeroed_in(&mut reservation))
+        .collect();
+    // A fourth 32-byte secret is one more than the need counts.
+    let _past = HeapSecret::<32>::zeroed_in(&mut reservation);
+}
+
+#[test]
+#[should_panic(
+    expected = "a toy unit drew a shekyl_locked_pages::slot::HeapSecret<64> (64-byte \
+                           slot) past its declared need"
+)]
+fn a_draw_of_a_length_the_need_never_counted_ends_the_process() {
+    let arena = kept(&Plan::new().need(&TOY_UNIT, 1), OnRefusal::RunUnlocked);
+    let mut reservation = arena.reserve(&TOY_UNIT).expect("room");
+    let _never = HeapSecret::<64>::zeroed_in(&mut reservation);
+}
+
+/// `LS-Q11`: a reservation is given back when its unit never completes.
+/// The unit draws part of its need and is abandoned: every slot, drawn or
+/// not, is free again and zero.
+#[test]
+fn a_unit_that_never_completes_gives_every_slot_back() {
+    let arena = kept(&Plan::new().need(&TOY_UNIT, 1), OnRefusal::RunUnlocked);
+    let mut reservation = arena.reserve(&TOY_UNIT).expect("room");
+    let mut part = HeapSecret::<32>::zeroed_in(&mut reservation);
+    part.as_array_mut().fill(0x33);
+    let mut held = Locked::new_in(&mut reservation, Forty([0; 40]));
+    held.0.fill(0x44);
+    assert_eq!(reservation.undrawn(), 2);
+    assert_eq!((free(arena, 32), free(arena, 48)), (0, 0));
+
+    // The admission fails before the unit is whole: the handles and the
+    // reservation are dropped, in either order.
+    drop(reservation);
+    assert_eq!((free(arena, 32), free(arena, 48)), (2, 0));
+    drop((part, held));
+    assert_eq!((free(arena, 32), free(arena, 48)), (3, 1));
+
+    // The whole unit reserves again, and every slot it draws is zero.
+    let mut again = arena.reserve(&TOY_UNIT).expect("every slot came back");
+    for _ in 0..3 {
+        assert_eq!(
+            HeapSecret::<32>::zeroed_in(&mut again).as_array(),
+            &[0u8; 32]
+        );
+    }
+    let forty = Locked::new_in(&mut again, Forty([9; 40]));
+    drop(forty);
+    assert_eq!(drawn::<48>(arena).as_array(), &[0u8; 48]);
+}
+
+/// Two admissions at once, for more than the arena holds: each is whole or
+/// refused, and none leaves part of a unit taken.
+#[test]
+fn admissions_at_once_are_each_whole_or_refused() {
+    // Room for five toy units of 32-byte slots, twelve admitters.
+    let need = Need::new("a racing unit").bytes::<32>(3).bytes::<64>(2);
+    let arena = kept(&Plan::new().need(&need, 5), OnRefusal::RunUnlocked);
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(12));
+    let threads: Vec<_> = (0..12)
+        .map(|_| {
+            let barrier = std::sync::Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                arena.reserve(&need)
+            })
+        })
+        .collect();
+    let results: Vec<Result<Reservation, Full>> = threads
+        .into_iter()
+        .map(|thread| thread.join().expect("the thread ran"))
+        .collect();
+    let granted = results.iter().filter(|result| result.is_ok()).count();
+    assert_eq!(granted, 5, "exactly the units the arena holds");
+    for reservation in results.iter().flatten() {
+        assert_eq!(reservation.undrawn(), 5, "each unit is whole");
+    }
+    assert_eq!((free(arena, 32), free(arena, 64)), (0, 0));
+    drop(results);
+    assert_eq!((free(arena, 32), free(arena, 64)), (15, 10));
 }
 
 #[test]
@@ -101,8 +359,15 @@ fn slots_are_aligned_apart_and_inside_the_body() {
         &Plan::new().bytes::<48>(100).bytes::<16>(300),
         OnRefusal::RunUnlocked,
     );
-    let wide: Vec<LockedBytes<48>> = (0..100).map(|_| arena.bytes().expect("planned")).collect();
-    let narrow: Vec<LockedBytes<16>> = (0..300).map(|_| arena.bytes().expect("planned")).collect();
+    let mut reservation = arena
+        .reserve(&Need::new("every slot").bytes::<48>(100).bytes::<16>(300))
+        .expect("room");
+    let wide: Vec<HeapSecret<48>> = (0..100)
+        .map(|_| HeapSecret::zeroed_in(&mut reservation))
+        .collect();
+    let narrow: Vec<HeapSecret<16>> = (0..300)
+        .map(|_| HeapSecret::zeroed_in(&mut reservation))
+        .collect();
     let body = arena.mapping().body().as_ptr().addr();
     let end = body + arena.locked_len();
 
@@ -139,7 +404,10 @@ impl Drop for Counted {
 fn a_held_value_is_written_in_place_dropped_once_and_wiped() {
     // `Counted` is 40 bytes; a 48-byte run holds it.
     let arena = kept(&Plan::new().values::<Counted>(1), OnRefusal::RunUnlocked);
-    let mut held = arena.hold(Counted { bytes: [0; 40] }).expect("planned");
+    let mut reservation = arena
+        .reserve(&Need::new("a counted value").values::<Counted>(1))
+        .expect("room");
+    let mut held = Locked::new_in(&mut reservation, Counted { bytes: [0; 40] });
     held.bytes.fill(0x5a);
     let at = (&raw const *held).addr();
     assert_eq!(at % SLOT_ALIGN, 0);
@@ -148,7 +416,7 @@ fn a_held_value_is_written_in_place_dropped_once_and_wiped() {
     assert_eq!(DROPPED.load(Ordering::SeqCst), before + 1);
 
     // The slot is the one 48-byte slot, and it is zero.
-    let again = arena.bytes::<48>().expect("the slot was given back");
+    let again = drawn::<48>(arena);
     assert_eq!(address(&again), at);
     assert_eq!(again.as_array(), &[0u8; 48]);
 }
@@ -159,7 +427,10 @@ fn the_receipt_signers_pattern_starts_empty_and_writes_in_place() {
         &Plan::new().values::<Option<[u8; 64]>>(1),
         OnRefusal::RunUnlocked,
     );
-    let mut held = arena.hold::<Option<[u8; 64]>>(None).expect("planned");
+    let mut reservation = arena
+        .reserve(&Need::new("a receipt signer").values::<Option<[u8; 64]>>(1))
+        .expect("room");
+    let mut held = Locked::<Option<[u8; 64]>>::new_in(&mut reservation, None);
     assert!(held.is_none());
     let key = held.insert([0u8; 64]);
     key[0] = 7;
@@ -173,7 +444,7 @@ fn handles_cross_threads_and_slots_are_taken_and_given_back_concurrently() {
         .map(|n| {
             std::thread::spawn(move || {
                 for _ in 0..50 {
-                    let mut slot = arena.bytes::<32>().expect("eight threads, eight slots");
+                    let mut slot = drawn::<32>(arena);
                     slot.as_array_mut().fill(n);
                     assert!(
                         slot.as_array().iter().all(|byte| *byte == n),
@@ -186,17 +457,93 @@ fn handles_cross_threads_and_slots_are_taken_and_given_back_concurrently() {
     for thread in threads {
         thread.join().expect("the thread ran");
     }
-    let all: Vec<LockedBytes<32>> = (0..8)
-        .map(|_| arena.bytes().expect("all given back"))
+    assert_eq!(free(arena, 32), 8, "all given back");
+    let mut reservation = arena
+        .reserve(&Need::new("all eight").bytes::<32>(8))
+        .expect("room");
+    let all: Vec<HeapSecret<32>> = (0..8)
+        .map(|_| HeapSecret::zeroed_in(&mut reservation))
         .collect();
     assert!(all.iter().all(|slot| slot.as_array() == &[0u8; 32]));
 }
 
+/// A reservation is made in one task and drawn in another, and a handle
+/// crosses an actor's mailbox, so each is `Send`.
+#[test]
+fn a_reservation_and_its_handles_cross_threads() {
+    fn sendable<T: Send>(value: T) -> T {
+        value
+    }
+    let arena = kept(&Plan::new().need(&TOY_UNIT, 1), OnRefusal::RunUnlocked);
+    let reservation = sendable(arena.reserve(&TOY_UNIT).expect("room"));
+    let (reservation, secret, held) = std::thread::spawn(move || {
+        let mut reservation = reservation;
+        let secret = HeapSecret::<32>::copied_from_in(&mut reservation, &[3; 32]);
+        let held = Locked::new_in(&mut reservation, Forty([4; 40]));
+        (sendable(reservation), sendable(secret), sendable(held))
+    })
+    .join()
+    .expect("the thread ran");
+    assert_eq!(reservation.undrawn(), 2);
+    assert_eq!(secret.as_array(), &[3; 32]);
+    assert_eq!(held.0, [4; 40]);
+}
+
+/// The desk wallet's unprotected path (`LS-Q11`): ordinary memory, drawn
+/// as an arena reservation is, and recorded per live handle, not per
+/// reservation.
+#[test]
+fn an_unprotected_reservation_is_recorded_for_as_long_as_its_handles_live() {
+    const UNIT: &str = "an unprotected toy unit";
+    let need = Need::new(UNIT).bytes::<32>(2).values::<Forty>(1);
+    let capability = Unprotected::new();
+    let mut reservation = Reservation::unprotected(&need, &capability);
+    assert_eq!(reservation.undrawn(), 3);
+    assert!(recorded(UNIT).is_empty(), "nothing drawn, nothing recorded");
+
+    let mut secret = HeapSecret::<32>::zeroed_in(&mut reservation);
+    assert_eq!(secret.as_array(), &[0u8; 32], "starts zero");
+    assert_eq!(address(&secret) % SLOT_ALIGN, 0, "aligned as a slot");
+    secret.as_array_mut().fill(0x77);
+    let held = Locked::new_in(&mut reservation, Forty([5; 40]));
+    assert_eq!(recorded(UNIT), vec![(32, 1), (48, 1)]);
+
+    // The reservation goes; what it drew is still in ordinary memory.
+    drop(reservation);
+    assert_eq!(recorded(UNIT), vec![(32, 1), (48, 1)]);
+    drop(held);
+    assert_eq!(recorded(UNIT), vec![(32, 1)]);
+    drop(secret);
+    assert!(recorded(UNIT).is_empty());
+}
+
+#[test]
+#[should_panic(
+    expected = "an unprotected unit drew a shekyl_locked_pages::slot::HeapSecret<32> \
+                           (32-byte slot) past its declared need"
+)]
+fn an_unprotected_reservation_refuses_a_draw_past_its_need() {
+    let need = Need::new("an unprotected unit").bytes::<32>(1);
+    let capability = Unprotected::new();
+    let mut reservation = Reservation::unprotected(&need, &capability);
+    let _first = HeapSecret::<32>::zeroed_in(&mut reservation);
+    let _past = HeapSecret::<32>::zeroed_in(&mut reservation);
+}
+
+/// The production `start`, under `RunUnlocked`: one arena per process, and
+/// the desk wallet's capability with it. `Refuse`, which gives no
+/// capability, is its own process's start
+/// (`a_refusing_start_gives_no_unprotected_capability`).
 #[test]
 fn start_makes_one_arena_per_process() {
-    let plan = Plan::new().bytes::<32>(1);
-    let arena = start(&plan, OnRefusal::RunUnlocked).expect("the first start");
-    assert!(core::ptr::eq(arena, crate::arena().expect("started")));
+    let plan = Plan::new().need(&TOY_UNIT, 1);
+    let started = start(&plan, OnRefusal::RunUnlocked).expect("the first start");
+    assert!(started.unprotected().is_some(), "RunUnlocked gives it");
+    let mut reservation = started.arena().reserve(&TOY_UNIT).expect("room");
+    assert_eq!(
+        HeapSecret::<32>::zeroed_in(&mut reservation).as_array(),
+        &[0u8; 32]
+    );
     assert_eq!(
         start(&plan, OnRefusal::RunUnlocked).map(drop),
         Err(StartError::AlreadyStarted)
@@ -209,12 +556,19 @@ fn debug_prints_no_byte_of_a_slot() {
         &Plan::new().bytes::<16>(1).values::<[u8; 16]>(1),
         OnRefusal::RunUnlocked,
     );
-    let mut slot = arena.bytes::<16>().expect("planned");
+    let mut reservation = arena
+        .reserve(&Need::new("two shown").bytes::<16>(1).values::<[u8; 16]>(1))
+        .expect("room");
+    let mut slot = HeapSecret::<16>::zeroed_in(&mut reservation);
     slot.as_array_mut().fill(0x41);
-    assert_eq!(format!("{slot:?}"), "LockedBytes<16>(..)");
-    drop(slot);
-    let held = arena.hold([0x41u8; 16]).expect("planned");
+    assert_eq!(format!("{slot:?}"), "HeapSecret<16>(..)");
+    let held = Locked::new_in(&mut reservation, [0x41u8; 16]);
     assert_eq!(format!("{held:?}"), "Locked<16 bytes>(..)");
+    assert_eq!(
+        format!("{reservation:?}"),
+        "Reservation { unit: \"two shown\", in: \"arena\", undrawn: 0 }"
+    );
+    assert_eq!(format!("{:?}", Unprotected::new()), "Unprotected");
 }
 
 /// Linux: the kernel's own account of the arena's pages. The body is
@@ -383,8 +737,8 @@ fn child_under_a_lock_limit_of_zero() {
         Protection::Unprotected(why) => assert_eq!(why.step, Step::Lock),
         Protection::Protected => panic!("an arena past the lock limit reported protected"),
     }
-    // It still hands out slots.
-    let slot = arena.bytes::<32>().expect("planned");
+    // It still admits units and hands out their slots.
+    let slot = drawn::<32>(arena);
     assert_eq!(slot.as_array(), &[0u8; 32]);
 }
 
@@ -699,4 +1053,60 @@ fn child_under_core_limits() {
     // Soft and hard at zero, as `harden_process` sets them.
     set(0, 0);
     assert_eq!(dump_step(), Ok(()));
+}
+
+/// The production `start` under `Refuse`, every service's choice, gives no
+/// `Unprotected` capability. A process starts once, so it runs in a child.
+#[cfg(all(not(miri), any(unix, windows)))]
+#[test]
+fn a_refusing_start_gives_no_unprotected_capability() {
+    run_marked_child(
+        "tests::child_started_refusing",
+        REFUSING_CHILD,
+        &["test tests::child_started_refusing ... ok"],
+    );
+}
+
+#[cfg(all(not(miri), any(unix, windows)))]
+const REFUSING_CHILD: &str = "SHEKYL_LOCKED_PAGES_REFUSING_CHILD";
+
+/// The child of `a_refusing_start_gives_no_unprotected_capability`.
+/// Without its parent's mark it does nothing: it is not a test of its own.
+#[cfg(all(not(miri), any(unix, windows)))]
+#[test]
+#[ignore = "the child process of the refusing-start test; run by its parent"]
+#[allow(unsafe_code)]
+fn child_started_refusing() {
+    if std::env::var_os(REFUSING_CHILD).is_none() {
+        return;
+    }
+    // A service is hardened before its arena starts: on macOS the dump step
+    // holds only under a hard core limit of zero, and on Windows only once
+    // the error mode reads back hardened.
+    #[cfg(unix)]
+    {
+        let zero = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: sets this child process's own core limit from a struct it
+        // reads.
+        let set = unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const zero) };
+        assert_eq!(set, 0, "the child lowered its core limit");
+    }
+    #[cfg(windows)]
+    shekyl_process::harden::harden_process().expect("the child hardens");
+    // A plan this small locks under any limit a test host sets; a host
+    // that refuses even this is reported as the refusal it is.
+    match start(&Plan::new().need(&TOY_UNIT, 1), OnRefusal::Refuse) {
+        Ok(started) => {
+            assert!(started.unprotected().is_none(), "Refuse gives none");
+            let mut reservation = started.arena().reserve(&TOY_UNIT).expect("room");
+            drop(HeapSecret::<32>::zeroed_in(&mut reservation));
+        }
+        Err(StartError::Refused(refusal)) => {
+            panic!("the host refused a one-page arena: {refusal}")
+        }
+        Err(StartError::AlreadyStarted) => panic!("the child started twice"),
+    }
 }

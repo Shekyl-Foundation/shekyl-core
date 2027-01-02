@@ -778,11 +778,31 @@ it yet; `shekyl-heap-secret` moves onto it next, then each inventory row
 the process's arena once; a second call is `AlreadyStarted`. A `Plan`
 counts every slot the process will hold, by length rounded up to 16 bytes.
 A count the network drives is counted at its cap (`LS-Q2`), so the plan is
-the process's whole demand. After `start` the arena maps, locks and grows
-nothing. A request the plan did not count is `Unavailable::NotPlanned`, and
-one past its count is `AllHeld`. Neither is met from memory the process did
-not lock. `Plan::locked_len` gives what a plan locks on this system, so
-the daemon's inbound bound (§4) can be computed before the arena exists.
+the process's whole demand: `Plan::need(&NEED, units)` counts a unit's
+`Need` once for a fixed unit and at its cap for a counted one. After `start`
+the arena maps, locks and grows nothing. `start` returns `Started`, the
+only way to the arena: there is no call that finds the arena without it.
+`Plan::locked_len` gives what a plan locks on this system, so the daemon's
+inbound bound (§4) can be computed before the arena exists.
+
+**Reservations (`LS-Q11`, `LS-Q12`).** A crate declares one unit's need as
+a constant beside the unit's type: `Need::new("unit").bytes::<N>(count)`
+for `HeapSecret<N>` slots and `.values::<T>(count)` for `Locked<T>` slots,
+each entry keeping its type's name. Where a count enters the process, the
+admitting code calls `Arena::reserve(&NEED)`. It takes every slot the unit
+needs from the free lists, or none: lengths are checked under one lock,
+then taken, so two admissions at once are each whole or refused. A refusal
+is `Full`, naming the unit, the length short, the slots it needs, the
+slots free and the slots the plan counted (0 for a length it never
+counted), for the operator's message (rule 82). Handles are then drawn
+from the reservation (`HeapSecret::zeroed_in`, `HeapSecret::copied_from_in`,
+`Locked::new_in`) and a draw cannot fail. A draw past the reservation, of a
+length it holds none of left, is a defect in the unit's `Need`: it panics
+with the unit and the type, which ends the process under `panic = "abort"`.
+A reservation dropped gives back what it did not draw, so a unit that
+never completes leaves no slot taken once its handles drop.
+`Reservation::undrawn` is the unit gate's read: a unit built against
+exactly its need leaves 0.
 
 **One mapping.** The arena is a guard page, the body and a guard page. The
 guards have no access, so a run off either end of the body faults. Each
@@ -820,15 +840,23 @@ as long as the process runs, and the wallet's status read shows it. Only a
 failed mapping ends `start` in both modes.
 
 **A full arena (`LS-Q3`, Rick, 2026-12-29).** The arena does not grow
-(§4). A request past the plan is `Unavailable::AllHeld`, or
-`Unavailable::NotPlanned` for a length the plan did not count, and the
-crate meets neither from other memory. A service refuses the new slot. A
-desk wallet holds that one secret in ordinary memory and says so in its
-status read. The next change, `shekyl-heap-secret` onto the arena, records
-each secret held in ordinary memory, so that the status read stays true.
+(§4). An admission past the plan is `Full`, and the arena meets none from
+other memory. A service refuses the new unit. A desk wallet holds it in
+ordinary memory and says so in its status read: `start` under
+`OnRefusal::RunUnlocked`, and only under it, returns the `Unprotected`
+capability with `Started`, whether or not the arena locked, and nothing
+outside the crate can make one. `Reservation::unprotected(&NEED,
+&capability)` reserves the unit in ordinary heap memory and cannot be
+refused. Each handle drawn from it adds itself to the crate's record when
+it is drawn and takes itself off when it is wiped and dropped, so
+`ordinary_memory_record()` lists, by unit and length, every secret held in
+ordinary memory for as long as it lives, whether or not its reservation
+still does (A3: a call on the crate, no wire field yet).
 
-**Handles.** `LockedBytes<N>` owns one slot of `N` bytes. It starts zero and
-has no `Deref` and no `Clone`. `Locked<T>` owns one slot holding a `T` whose
+**Handles.** `HeapSecret<N>` owns one slot of `N` bytes (`LS-Q13`: the name
+is the arena's; `shekyl-heap-secret`'s type of the same name is a plain
+box until step 4 deletes that crate). It starts zero, has no `Deref` and
+no `Clone`, and is `Zeroize` and `ZeroizeOnDrop`, wiping in place. `Locked<T>` owns one slot holding a `T` whose
 bytes are all inline (§9 records each foreign type). It is built from a
 value with no secret in it, and the owner then sets the secret through the
 handle, as the receipt signer does with an `Option` that starts `None`. A
@@ -840,7 +868,11 @@ its value in place, wipes the slot and gives it back. Which slots are free
 is a list in ordinary memory, allocated at start with room for every slot,
 so no bookkeeping sits in a slot, live or free. `Debug` prints no byte.
 Handles borrow the arena for `'static`. The process's arena is never
-dropped, so no handle outlives its pages. A forked child must exec or exit
+dropped, so no handle outlives its pages. A handle from an unprotected
+reservation owns an allocation of ordinary memory of its slot's length,
+aligned as a slot, and frees it after the wipe. A reservation and its
+handles are `Send`: a unit reserved in one task may be built in another,
+and a handle crosses an actor's mailbox. A forked child must exec or exit
 without touching a handle: its body is zeros or unmapped there, and
 all-zero bytes need not be a valid `T`. `scripts/ci/check_fork_sites.sh` holds
 every first-party child call to `docs/ci/fork-sites.tsv`, which says why
@@ -934,9 +966,25 @@ or on any minidump found holding a slot's page. If it reopens, `DumpType`
   case of §7's table, the program's subkey overriding the global values
   one by one; a refusal's message names the key and the fix.
 - **Every platform, and under Miri:** a slot starts zero and is wiped when
-  given back; a full length is refused and an unplanned one is not
-  planned; slots are aligned and do not overlap; a held value is dropped
-  once; handles cross threads.
+  given back; an admission past the plan, or of a length it never counted,
+  is `Full` with the counts; a reservation takes every length or none;
+  twelve admissions at once for five units' room grant exactly five, each
+  whole; a unit built against its need draws every slot, and a draw past
+  it, or of a length it never counted, panics naming the unit and the type;
+  a unit abandoned part-drawn gives every slot back, zero; an unprotected
+  reservation's handles are recorded while they live, past the
+  reservation's drop; slots are aligned and do not overlap; a held value is
+  dropped once; reservations and handles cross threads.
+- **Every platform but Miri:** the production `start` under `RunUnlocked`
+  gives the `Unprotected` capability, and under `Refuse`, in a child
+  process hardened as a service is, gives none.
+
+Each reservation test was shown to fail with what it checks removed: on a
+build VM at `e530a0ea75`, twelve edits each failed a test on its assertion
+(all or nothing; the free check; the give-back of undrawn slots; the
+record's give-back; the unprotected count; the over-draw; the capability
+under each mode; a plan's unit count; a need's stride sum; each handle's
+wipe).
 
 Each test was shown to fail with what it checks removed: on a build VM at
 `4d25d8d519`, eight edits each failed a test, and two edits each stopped
