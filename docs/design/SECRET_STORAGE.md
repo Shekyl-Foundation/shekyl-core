@@ -845,9 +845,12 @@ other memory. A service refuses the new unit. A desk wallet holds it in
 ordinary memory and says so in its status read: `start` under
 `OnRefusal::RunUnlocked`, and only under it, returns the `Unprotected`
 capability with `Started`, whether or not the arena locked, and nothing
-outside the crate can make one. `Reservation::unprotected(&NEED,
-&capability)` reserves the unit in ordinary heap memory and cannot be
-refused. Each handle drawn from it adds itself to the crate's record when
+outside the crate can make one. The wallet admits a unit with
+`Arena::reserve_or_unprotected(&NEED, &capability)`, which tries the arena
+and reserves the unit in ordinary heap memory only when the arena refuses
+it (Rick, 2027-01-01). It cannot be refused. With room free the slots come
+from the arena and nothing is recorded. Past the arena, each handle drawn
+adds itself to the crate's record when
 it is drawn and takes itself off when it is wiped and dropped, so
 `ordinary_memory_record()` lists, by unit and length, every secret held in
 ordinary memory for as long as it lives, whether or not its reservation
@@ -971,20 +974,22 @@ or on any minidump found holding a slot's page. If it reopens, `DumpType`
   twelve admissions at once for five units' room grant exactly five, each
   whole; a unit built against its need draws every slot, and a draw past
   it, or of a length it never counted, panics naming the unit and the type;
-  a unit abandoned part-drawn gives every slot back, zero; an unprotected
-  reservation's handles are recorded while they live, past the
-  reservation's drop; slots are aligned and do not overlap; a held value is
-  dropped once; reservations and handles cross threads.
+  a unit abandoned part-drawn gives every slot back, zero; a desk wallet's
+  admission with room free takes arena slots and records nothing, and past
+  the arena takes ordinary memory whose handles are recorded while they
+  live, past the reservation's drop; slots are aligned and do not overlap; a
+  held value is dropped once; reservations and handles cross threads.
 - **Every platform but Miri:** the production `start` under `RunUnlocked`
   gives the `Unprotected` capability, and under `Refuse`, in a child
   process hardened as a service is, gives none.
 
 Each reservation test was shown to fail with what it checks removed: on a
-build VM at `e530a0ea75`, twelve edits each failed a test on its assertion
+build VM at `e530a0ea75`, fourteen edits each failed a test on its assertion
 (all or nothing; the free check; the give-back of undrawn slots; the
 record's give-back; the unprotected count; the over-draw; the capability
 under each mode; a plan's unit count; a need's stride sum; each handle's
-wipe).
+wipe; the desk wallet's call going straight to ordinary memory, and never
+falling back).
 
 Each test was shown to fail with what it checks removed: on a build VM at
 `4d25d8d519`, eight edits each failed a test, and two edits each stopped

@@ -489,15 +489,48 @@ fn a_reservation_and_its_handles_cross_threads() {
     assert_eq!(held.0, [4; 40]);
 }
 
-/// The desk wallet's unprotected path (`LS-Q11`): ordinary memory, drawn
-/// as an arena reservation is, and recorded per live handle, not per
-/// reservation.
+/// The desk wallet's admission with room free: the slots come from the
+/// arena, and nothing is recorded in ordinary memory (Rick, 2027-01-01).
 #[test]
-fn an_unprotected_reservation_is_recorded_for_as_long_as_its_handles_live() {
-    const UNIT: &str = "an unprotected toy unit";
+fn a_desk_wallets_admission_with_room_free_takes_arena_slots() {
+    const UNIT: &str = "a desk unit with room";
     let need = Need::new(UNIT).bytes::<32>(2).values::<Forty>(1);
+    let arena = kept(&Plan::new().need(&need, 1), OnRefusal::RunUnlocked);
     let capability = Unprotected::new();
-    let mut reservation = Reservation::unprotected(&need, &capability);
+    let mut reservation = arena.reserve_or_unprotected(&need, &capability);
+    assert_eq!(
+        (free(arena, 32), free(arena, 48)),
+        (0, 0),
+        "taken from the arena"
+    );
+    let body = arena.mapping().body().as_ptr().addr()..;
+    let secret = HeapSecret::<32>::zeroed_in(&mut reservation);
+    let held = Locked::new_in(&mut reservation, Forty([1; 40]));
+    assert!(body.contains(&address(&secret)), "the slot is in the arena");
+    assert!(
+        body.contains(&(&raw const *held).addr()),
+        "the slot is in the arena"
+    );
+    assert!(recorded(UNIT).is_empty(), "nothing in ordinary memory");
+    assert_eq!(
+        format!("{reservation:?}"),
+        format!("Reservation {{ unit: {UNIT:?}, in: \"arena\", undrawn: 1 }}")
+    );
+}
+
+/// The desk wallet's admission past the arena: the whole unit goes to
+/// ordinary memory, drawn as an arena reservation is, and recorded per live
+/// handle, not per reservation (`LS-Q3`, `LS-Q11`).
+#[test]
+fn a_desk_wallets_admission_past_the_arena_is_recorded_while_its_handles_live() {
+    const UNIT: &str = "a desk unit past the arena";
+    let need = Need::new(UNIT).bytes::<32>(2).values::<Forty>(1);
+    // Room for the 32-byte slots but not the 48-byte one: the arena refuses
+    // the unit, and none of it is taken from the arena.
+    let arena = kept(&Plan::new().bytes::<32>(2), OnRefusal::RunUnlocked);
+    let capability = Unprotected::new();
+    let mut reservation = arena.reserve_or_unprotected(&need, &capability);
+    assert_eq!(free(arena, 32), 2, "the arena gave nothing");
     assert_eq!(reservation.undrawn(), 3);
     assert!(recorded(UNIT).is_empty(), "nothing drawn, nothing recorded");
 
@@ -520,12 +553,13 @@ fn an_unprotected_reservation_is_recorded_for_as_long_as_its_handles_live() {
 #[test]
 #[should_panic(
     expected = "an unprotected unit drew a shekyl_locked_pages::slot::HeapSecret<32> \
-                           (32-byte slot) past its declared need"
+                (32-byte slot) past its declared need"
 )]
-fn an_unprotected_reservation_refuses_a_draw_past_its_need() {
+fn a_desk_wallets_reservation_in_ordinary_memory_refuses_a_draw_past_its_need() {
     let need = Need::new("an unprotected unit").bytes::<32>(1);
+    let arena = kept(&Plan::new(), OnRefusal::RunUnlocked);
     let capability = Unprotected::new();
-    let mut reservation = Reservation::unprotected(&need, &capability);
+    let mut reservation = arena.reserve_or_unprotected(&need, &capability);
     let _first = HeapSecret::<32>::zeroed_in(&mut reservation);
     let _past = HeapSecret::<32>::zeroed_in(&mut reservation);
 }

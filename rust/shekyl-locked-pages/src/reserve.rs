@@ -13,12 +13,14 @@
 //! reservation dropped gives back what it did not draw.
 //!
 //! A desk wallet, started [`crate::OnRefusal::RunUnlocked`], holds the
-//! [`Unprotected`] capability. With it, and only with it, a reservation can
-//! be made in ordinary heap memory ([`Reservation::unprotected`]). Each
-//! handle drawn from one is counted in [`ordinary_memory_record`] until it
-//! is wiped and dropped, so the wallet's status read says so for as long as
-//! it is true (`LS-Q3`). A service never holds the capability, so it has no
-//! call that yields ordinary memory.
+//! [`Unprotected`] capability. With it, and only with it, the wallet calls
+//! [`crate::Arena::reserve_or_unprotected`], which tries the arena and
+//! reserves the unit in ordinary heap memory only when the arena refuses it
+//! (Rick, 2027-01-01). Each handle drawn from such a reservation is counted
+//! in [`ordinary_memory_record`] until it is wiped and dropped, so the
+//! wallet's status read says so for as long as it is true (`LS-Q3`). A
+//! service never holds the capability, so it has no call that yields
+//! ordinary memory.
 
 use core::ptr::NonNull;
 use std::alloc::{alloc_zeroed, dealloc, handle_alloc_error, Layout};
@@ -107,11 +109,12 @@ enum From {
 }
 
 impl Reservation {
-    /// One unit's need in ordinary heap memory, for a desk wallet whose
-    /// arena is full (`LS-Q3`). It cannot be refused. Each handle drawn from
-    /// it is counted in [`ordinary_memory_record`] until it is dropped.
-    #[must_use]
-    pub fn unprotected(need: &Need, _capability: &Unprotected) -> Self {
+    /// One unit's need in ordinary heap memory. Only
+    /// [`crate::Arena::reserve_or_unprotected`] makes one, after the arena
+    /// refused the unit, and only with the [`Unprotected`] capability. Each
+    /// handle drawn from it is counted in [`ordinary_memory_record`] until
+    /// it is dropped.
+    pub(crate) fn ordinary(need: &Need) -> Self {
         Self {
             unit: need.unit(),
             from: From::Ordinary {
@@ -356,7 +359,7 @@ pub struct Held {
 }
 
 /// Every secret this process holds in ordinary memory now: live handles
-/// drawn from an [`Reservation::unprotected`] reservation, by unit and slot
+/// drawn from a reservation in ordinary memory, by unit and slot
 /// length. Empty in a service, which cannot make one. A desk wallet's
 /// status read shows it for as long as it is not empty (`LS-Q3`, A3: a
 /// call on the crate, with no wire field yet).

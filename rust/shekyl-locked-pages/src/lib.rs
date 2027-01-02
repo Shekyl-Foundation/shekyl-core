@@ -33,8 +33,9 @@
 //! slot holds zeros.
 //!
 //! A desk wallet started [`OnRefusal::RunUnlocked`] also holds the
-//! [`Unprotected`] capability, and with it alone can reserve a unit in
-//! ordinary memory when its arena is full ([`Reservation::unprotected`]).
+//! [`Unprotected`] capability, and with it alone can call
+//! [`Arena::reserve_or_unprotected`], which reserves a unit in ordinary
+//! memory only when the arena refuses it.
 //! Every such secret is counted in [`ordinary_memory_record`] for as long as
 //! it lives (`LS-Q3`).
 //!
@@ -672,6 +673,24 @@ impl Arena {
     /// memory with its [`Unprotected`] capability.
     pub fn reserve(&'static self, need: &Need) -> Result<Reservation, Full> {
         Reservation::from_arena(self, need)
+    }
+
+    /// Reserve one unit of `need` in the arena, or, only when the arena
+    /// refuses it, in ordinary heap memory: the desk wallet's admission
+    /// (`LS-Q3`, Rick, 2027-01-01). It takes the [`Unprotected`] capability,
+    /// which only a process started [`OnRefusal::RunUnlocked`] holds, so a
+    /// service has no call that reaches ordinary memory. It cannot be
+    /// refused. With room free the slots come from the arena and nothing is
+    /// recorded; past the arena, each handle drawn is in
+    /// [`ordinary_memory_record`] for as long as it lives.
+    #[must_use]
+    pub fn reserve_or_unprotected(
+        &'static self,
+        need: &Need,
+        _capability: &Unprotected,
+    ) -> Reservation {
+        self.reserve(need)
+            .unwrap_or_else(|_| Reservation::ordinary(need))
     }
 
     /// The class of slots `stride` bytes long, if the plan counted any.
