@@ -140,28 +140,17 @@ impl Message<OwnerEvent> for StakeEngine {
 
 /// `E1`: the serving lane is down, its last host proven gone. The gap a
 /// plan that waited for the drop begins after is drawn here, from the OS
-/// (`SINGLE_STAKE_ENTRY.md` SV-Q7); the owner gives it only to a plan whose
-/// entry gap awaits the drop. A failed draw delivers nothing, and the next
-/// tick that sees the lane down draws again.
-///
-/// The lane is down at open too, before the persona serving at open has
-/// begun its host, so a lane down is a drop only while no persona serves:
-/// the check and the draw are one turn of this actor, as
-/// `DrawStopGap`'s were. A persona still serving takes nothing, and its
-/// stop (`EndServing`) clears the serving slot before the next tick.
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q7), and the owner decides who takes it:
+/// only a plan whose entry gap awaits the drop, and none while a persona
+/// serves by the owner's state (the lane is down at open too, before the
+/// persona serving at open has begun its host). A failed draw delivers
+/// nothing, and the next tick that sees the lane down draws again.
 pub(crate) struct ServingLaneDown;
 
 impl Message<ServingLaneDown> for StakeEngine {
     type Reply = ();
 
     async fn handle(&mut self, _msg: ServingLaneDown, ctx: &mut Context<Self, Self::Reply>) {
-        if let Some(serving) = self.active {
-            tracing::debug!(
-                ?serving,
-                "staking: the serving lane is down while a persona serves; no gap is drawn"
-            );
-            return;
-        }
         let Some(mut owner) = self.owner.take() else {
             return;
         };

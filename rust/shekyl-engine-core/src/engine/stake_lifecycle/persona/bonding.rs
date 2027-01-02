@@ -250,6 +250,13 @@ pub(super) fn planned(
             if plan.entry_gap != Some(EntryGap::AwaitingDrop) {
                 return Step::none();
             }
+            // The lane is down at open too, before the persona serving at
+            // open has begun its host. A lane down is the drop this plan
+            // waits for only once no persona serves: a gap given before
+            // then would be spent before the real drop (SV-Q7).
+            if state.wallet.active.is_some() {
+                return Step::none();
+            }
             plan.entry_gap = Some(EntryGap::Until(tip.saturating_add(*gap)));
             set_stage(state, slot, Stage::Planned(plan));
             Change::new(slot, persona).save()

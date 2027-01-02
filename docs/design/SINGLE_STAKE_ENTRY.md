@@ -1,7 +1,7 @@
 # Single stake entry: one verb funds, plans and serves a persona
 
 **Status:** RULED 2026-12-09 (Rick) — **SV-Q1…SV-Q6 ruled; SV-Q7
-PROPOSED, not ruled**, built against a named constant
+RULED 2027-01-01 (Rick)**
 ([`126-sub-pr-design-discipline`](../../.cursor/rules/126-sub-pr-design-discipline.mdc)).
 §3 poses two questions the rulings left open: SV-Q5's verb surface,
 ruled 2026-12-25 (§3.3), and the GF-7 residual's disposition; the build
@@ -195,17 +195,19 @@ Persona B may be staked while A is in cooldown. The invariant is the
 onion (SV-Q4), not the funding. An owed drain still blocks a new stake
 (`-29545`).
 
-### SV-Q7 — the gap after A's onion drops — PROPOSED, not ruled
+### SV-Q7 — the gap after A's onion drops — RULED 2027-01-01 (Rick)
 
-When B's due arrives while A's onion is up, B waits for the drop, then
-for a fresh draw `U[0, W]` from it, where `W` is the bond-post window's
-constant (BD-Q4; `DEFAULT_ENTRY_GAP_WINDOW`,
-`shekyl-standoff/src/draw.rs:80`). If A's onion was already down at B's
-due, nothing is added. It is a second, independent anchor: B goes at the
-later of its due and the gap's end.
+When B's due arrives while A's onion is up, B waits for that onion to be
+proven down, then for a fresh draw `U[0, W]` from the drop, where `W` is
+`DEFAULT_ENTRY_GAP_WINDOW` (600 blocks; the bond-post window's constant,
+BD-Q4, `shekyl-standoff/src/draw.rs:80`). If A's onion was already down
+at B's due, nothing is added. It is a second, independent anchor: B goes
+at the later of its due and the gap's end.
 
-Built against a named constant. A ruling changes the constant or removes
-the anchor; nothing else.
+The lane is also down at open, before the persona serving at open has
+begun its host. That is not a drop: the stake lifecycle owner gives a
+drawn gap to no plan while a persona serves by its own state
+(`STAKE_LIFECYCLE.md`, `E1`).
 
 ## 3. Findings at the ground, and the two open questions
 

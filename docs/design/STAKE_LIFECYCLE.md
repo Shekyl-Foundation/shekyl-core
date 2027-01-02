@@ -583,7 +583,10 @@ the ledger's record of it.
 
 `K1`'s result is a closed set: signed, wait, unbondable. The entry gap
 after a predecessor's stop comes in `E1`, drawn when the lane is down, not
-from a round. `F3`'s
+from a round. The lane is down at open too, before the persona serving at
+open has begun its host, so `step` gives `E1`'s gap to no plan while a
+persona serves by the owner's state (`SINGLE_STAKE_ENTRY.md` SV-Q7; Rick,
+2027-01-01). `F3`'s
 result is a closed set: sent, in flight, not sent, not followed. The arms
 in §6 match those variants. Neither id is one event with a prose tag.
 

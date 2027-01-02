@@ -60,11 +60,12 @@ async fn settle() {
 }
 
 /// Host an owner whose plan at [`SLOT`] is due while [`PREDECESSOR`]
-/// serves, in a stake engine whose serving persona is `serving`. The load's
-/// tick finds the plan due with another persona serving, and the plan
-/// waits for the drop.
-async fn awaiting_the_drop(serving: Option<u32>) -> StakeEngineHandle {
-    let stake = spawn_over(&[2, 3], &[2], serving);
+/// serves, as the wallet is at open: the predecessor is bonded and serves
+/// by the owner's state, and the lane holds no host yet. The load's tick
+/// finds the plan due with another persona serving, and the plan waits for
+/// the drop.
+async fn awaiting_the_drop() -> StakeEngineHandle {
+    let stake = spawn_over(&[2, 3], &[2], Some(2));
     let sources = TestSources {
         pending: Some(planned_block()),
         bonded: vec![PREDECESSOR],
@@ -84,17 +85,19 @@ async fn awaiting_the_drop(serving: Option<u32>) -> StakeEngineHandle {
 }
 
 /// The serving lane is down at open, before the persona serving at open
-/// has begun its host, so the lane being down is a drop only while no
-/// persona serves. While one serves, the plan waiting for the drop is given
-/// no gap: a gap drawn then would be spent before the real drop, and the
-/// successor would begin with none (`SINGLE_STAKE_ENTRY.md` SV-Q7). Once
-/// none serves, the drop gives the plan its gap from the tip.
+/// has begun its host. With a persona serving by the owner's state, the
+/// lane being down starts no gap: a gap given then would be spent before
+/// the real drop, and the successor would begin with none
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q7; Rick, 2027-01-01). Once the predecessor
+/// is stopped, so that none serves, the drop gives the plan its gap from
+/// the tip.
 ///
-/// Red edit: drop the serving check from `ServingLaneDown`'s handler, and
-/// the plan takes a gap while the predecessor serves.
+/// Red edit: remove the serving check from the plan's `ServingDown` step
+/// (`persona/bonding.rs`), and the plan takes a gap while the predecessor
+/// serves.
 #[tokio::test]
-async fn the_lane_down_gives_a_gap_only_once_no_persona_serves() {
-    let stake = awaiting_the_drop(Some(2)).await;
+async fn the_lane_down_at_open_starts_no_gap_while_a_persona_serves() {
+    let stake = awaiting_the_drop().await;
     stake.serving_lane_down();
     settle().await;
     assert_eq!(
@@ -103,7 +106,17 @@ async fn the_lane_down_gives_a_gap_only_once_no_persona_serves() {
         "a persona still serves"
     );
 
-    let stake = awaiting_the_drop(None).await;
+    let stopped = stake
+        .ask_owner(|ask| WorldEvent::Unstake {
+            ask,
+            slot: PREDECESSOR,
+        })
+        .await
+        .expect("the owner answers the stop");
+    assert!(
+        matches!(stopped, Reply::Done(_)),
+        "the predecessor is stopped: {stopped:?}"
+    );
     stake.serving_lane_down();
     settle().await;
     let Some(EntryGap::Until(end)) = written_gap(&stake) else {
