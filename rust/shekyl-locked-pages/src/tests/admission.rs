@@ -49,6 +49,17 @@ fn a_plan_too_long_to_map_is_refused_not_wrapped() {
     // not fit a layout is not a stride.
     assert_eq!(os::round_up(8, 0), None);
     assert!(Stride::of(usize::MAX).is_none());
+    // Rounding does not overflow for these, so each is refused by what a
+    // slot must be: not empty, and no longer than `isize::MAX`, as
+    // `Layout` requires. The largest multiple of 16 that fits is a stride.
+    let isize_max = usize::MAX >> 1;
+    assert!(Stride::of(0).is_none());
+    assert!(Stride::of(isize_max + 1).is_none());
+    assert!(Stride::of(isize_max).is_none());
+    assert_eq!(
+        Stride::of(isize_max - 15).map(Stride::get),
+        Some(isize_max - 15)
+    );
 }
 
 #[test]
