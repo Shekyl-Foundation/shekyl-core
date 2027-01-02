@@ -6211,9 +6211,14 @@ pub(super) async fn exit_sent_by_the_owner(
             .all(|r| r.persona != persona),
         "no exit is sent before the persona's last passes are recorded"
     );
-    daemon
-        .generate_blocks(ready_from.to_raw() - stopped_at.to_raw())
-        .await;
+    // A schedule with no response window records no pass, so there is
+    // nothing to wait for and the exit is ready at the stop
+    // (`LatePassReach::NoWindow`; an 8-block epoch is one). The miner
+    // refuses a count of zero.
+    let wait = ready_from.to_raw() - stopped_at.to_raw();
+    if wait > 0 {
+        daemon.generate_blocks(wait).await;
+    }
     refresh(arc).await;
     let sent = sent_by_the_owner(daemon, arc, "the stopped persona's exit", 3, 24, |block| {
         block
