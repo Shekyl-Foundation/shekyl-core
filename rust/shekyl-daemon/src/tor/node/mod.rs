@@ -389,31 +389,45 @@ impl TorSource {
 }
 
 /// The fixes the node's status offers for the managed Tor (`TOR_SUPERVISOR.md`
-/// §5): advice about this node's own settings, so the node layer gives it,
-/// never the instance (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 8). `source`
-/// chooses the remedy (Rick, 2026-12-24).
+/// §5). Advice about this node's own settings, so the node layer gives it
+/// and never applies it (`TSR-Q11`; `TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item
+/// 8). [`shekyl_tor_status::TorCause::fix_list`] chooses the list. `source`
+/// chooses the remedy for where this Tor comes from (Rick, 2026-12-24), and
+/// `clearnet_on` drops clearnet-on when clearnet is already on.
 ///
-/// An install cause (the Tor missing, refused by its check, or none for this
-/// platform) carries [`TorSource::install_fix`], then a Tor of the operator's,
-/// clearnet on (only while it is off), clearnet only. The version flag
-/// (IG-Q70), with no install cause, carries [`TorSource::version_fix`] alone.
+/// The install list is the source's remedy, then a Tor of the operator's,
+/// clearnet on only while it is off, then clearnet only. A Tor that did not
+/// start has no version to flag, so the flag's remedy does not stand beside
+/// that list. The network list is a Tor of the operator's, where a bridge
+/// goes, then clearnet only, after the flag's remedy when the flag stands:
+/// once the connections Tor has open are gone, an own transaction is held
+/// until Tor reaches its network, and these are the two ways to send before
+/// then (Rick, 2027-01-02). A cause with no list carries the flag's remedy
+/// alone, when the flag stands (IG-Q70).
 fn fixes(tor: &ManagedTor, source: TorSource, clearnet_on: bool) -> Vec<wire::Fix> {
-    let install = matches!(
-        tor.cause,
-        Some(wire::TorCause::Missing | wire::TorCause::InstallDefect | wire::TorCause::Unavailable)
-    );
-    if !install {
-        return tor
-            .flagged
-            .then(|| source.version_fix())
-            .into_iter()
-            .collect();
+    use wire::FixList;
+
+    let list = tor.cause.as_ref().and_then(wire::TorCause::fix_list);
+    let mut offered = Vec::new();
+    // An install list stands in the flag's place: that Tor never started, so
+    // it has no version to flag.
+    if tor.flagged && list != Some(FixList::Install) {
+        offered.push(source.version_fix());
     }
-    let mut offered = vec![source.install_fix(), wire::Fix::Operator];
-    if !clearnet_on {
-        offered.push(wire::Fix::ClearnetOn);
+    match list {
+        Some(FixList::Install) => {
+            offered.push(source.install_fix());
+            offered.push(wire::Fix::Operator);
+            if !clearnet_on {
+                offered.push(wire::Fix::ClearnetOn);
+            }
+            offered.push(wire::Fix::ClearnetOnly);
+        }
+        Some(FixList::Network) => {
+            offered.extend([wire::Fix::Operator, wire::Fix::ClearnetOnly]);
+        }
+        None => {}
     }
-    offered.push(wire::Fix::ClearnetOnly);
     offered
 }
 
