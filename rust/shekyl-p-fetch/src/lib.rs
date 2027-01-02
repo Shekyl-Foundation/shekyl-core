@@ -90,9 +90,12 @@ pub mod header;
 pub mod target;
 pub mod times;
 
-pub use client::{Fetched, PFetchClient, ProxyRoute, Timeouts, MAX_INFLIGHT};
+pub use client::{
+    DescriptorAsk, DescriptorFetch, DescriptorFetched, Fetched, PFetchClient, ProxyRoute, Timeouts,
+    DESCRIPTOR_FETCH_LIMIT, MAX_INFLIGHT,
+};
 pub use error::{FetchError, Malformed, NextMove, Stall};
-pub use header::RequestHeader;
+pub use header::{Dial, RequestHeader};
 /// The content and grammar verdicts a fetch carries, re-exported so a
 /// scheduler can match on them without naming the codec crate.
 pub use shekyl_wire::shard_frame::{ContentMismatch, FrameError};

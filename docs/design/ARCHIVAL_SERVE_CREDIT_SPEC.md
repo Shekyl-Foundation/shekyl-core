@@ -439,8 +439,9 @@ bound `K`.
   daemon's own randomness when `h` connects, and each read waits a start
   delay drawn from it uniformly below one block interval
   (`READ_START_SPREAD`). The read's ceiling, that delay included, is
-  `read::READ_CEILING_BLOCKS` (19 blocks at the production timeouts, of
-  `M = 30`), checked at build time. A started read holds one of the
+  `read::READ_CEILING_BLOCKS` (20 blocks at the production timeouts, of
+  `M = 30`, with `SF-D14`'s descriptor fetch before the stall redial),
+  checked at build time. A started read holds one of the
   client's slots and the producer starts no more reads than it has, so
   a started read never queues; a read that finds no slot has not started.
 

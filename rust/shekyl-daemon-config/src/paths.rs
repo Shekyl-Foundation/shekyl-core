@@ -546,8 +546,16 @@ mod tests {
         std::fs::remove_file(&network).unwrap();
         std::fs::create_dir(&network).unwrap();
         // The home's account owns it, as the home was given above when the
-        // tests run as root, so the mode is what this case judges.
-        std::os::unix::fs::chown(&network, Some(me), None).unwrap();
+        // tests run as root, so the mode is what this case judges. It takes
+        // this process's group too: a new directory takes its parent's group
+        // on FreeBSD (the temporary directory's is `wheel`), and an account
+        // outside that group may not set the set-group-id bit below.
+        std::os::unix::fs::chown(
+            &network,
+            Some(me),
+            Some(rustix::process::getegid().as_raw()),
+        )
+        .unwrap();
         std::fs::set_permissions(&network, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(found(check(me)).contains("other accounts can enter"));
         for mode in [0o700, 0o2700, 0o1700] {
