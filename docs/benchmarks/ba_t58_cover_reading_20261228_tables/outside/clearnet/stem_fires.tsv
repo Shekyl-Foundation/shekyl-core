@@ -1,0 +1,13 @@
+build	origin	connector	stems_sent	first_fires	first_fires_per_stem	first_fires_left_out_broadcast	restems_sent
+paced	own	tor	463	31	0.0669546	0	31
+paced	own	clearnet	0	0		0	0
+paced	own	unjoined	0	0		0	0
+paced	relayed	tor	1398	207	0.148069	0	207
+paced	relayed	clearnet	0	0		0	0
+paced	relayed	unjoined	22	7	0.318182	0	7
+unpaced	own	tor	473	28	0.0591966	0	28
+unpaced	own	clearnet	0	0		0	0
+unpaced	own	unjoined	0	0		0	0
+unpaced	relayed	tor	743	160	0.215343	0	160
+unpaced	relayed	clearnet	0	0		0	0
+unpaced	relayed	unjoined	9	1	0.111111	0	1
