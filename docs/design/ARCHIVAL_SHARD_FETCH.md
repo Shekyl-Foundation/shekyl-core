@@ -1719,6 +1719,13 @@ redials with the read's username and a new password. No circuit is closed.
   (`NeedBudget::ceiling`) and in the challenge read's: `READ_CEILING` is
   2,340 s, `READ_CEILING_BLOCKS` 20, against the filing margin's 30, and
   the build still fails if it no longer fits.
+- **Not built: taking any `RECEIVED` as the answer** (Rick, 2027-01-02).
+  A fetch whose `REQUESTED` or end the full event queue dropped stays
+  open until the host's limit passes (`TOR_SUPERVISOR.md` §4.13). Ending
+  such a fetch on any `HS_DESC RECEIVED` for the onion after the ask, from
+  whichever directory, would cut that wait short. It is not needed for a
+  correct answer, and it is not built. *Reopen* if dropped events are seen
+  on the alpha.14 testnet.
 - **The cost to a slow holder is accepted.** A redial after a stall in the
   body builds a new circuit and a new introduction, and under a flood
   solves one more proof of work. A redial re-serves the whole response
