@@ -62,6 +62,8 @@ mod reopen_tests;
 #[cfg(test)]
 mod retirement_tests;
 #[cfg(test)]
+mod returning_tests;
+#[cfg(test)]
 mod save_tests;
 #[cfg(test)]
 mod serving_end_tests;
