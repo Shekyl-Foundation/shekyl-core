@@ -443,7 +443,7 @@ taken over many reads (Rick, 2026-12-25).
 | Constant | What the session reads |
 | --- | --- |
 | `link_send_cell_len` | what a watcher's window holds at one cell length, and what a cell of that length costs to send and read |
-| `link_floor_rate` | sustained per-session throughput on onion sessions, from the cell walker's record on the receiving node, sender with a backlog; the figure is set from that one reading or confirmed at 8 KiB/s |
+| `link_floor_rate` | sustained per-session throughput on onion sessions, from the cell walker's record on the receiving node, sender with a backlog; the figure is set from that one reading or confirmed at 8 KiB/s; confirmed at 8 KiB/s (Rick, 2027-01-02) |
 
 ## 18. The daemon's memory with a full pool (`BA-T57`)
 

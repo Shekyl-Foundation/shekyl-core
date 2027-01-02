@@ -1086,16 +1086,37 @@ Whole-tx weights (FCMP++/Bp+/KEM dominate) are closer to ~2.4× solo for
 > **Status: Experimental.** There are known metadata leak vectors. See
 > [ANONYMITY_NETWORKS.md](ANONYMITY_NETWORKS.md) for the full threat matrix.
 
-> **Tor hides your IP address from peers, not when you send.** Someone
-> watching your connection to the Tor network can tell when your node sends
-> its own transaction. Running a Tor relay does not change that
-> ([TOR_RELAY.md](TOR_RELAY.md)). Cover traffic is being redesigned
-> ([design/TOR_COVER_POSTURE.md](design/TOR_COVER_POSTURE.md)).
-
 Shekyl can broadcast transactions over Tor so that peers do not learn
 your IP address from your transactions. I2P is not a network this
 daemon dials. Regular block sync and peer communication still uses IPv4
 to resist Sybil attacks.
+
+### What someone watching your connection can see
+
+What they cannot see: the contents of anything your node sends, how much
+you paid, or who you paid.
+
+What they can see: that you run Shekyl, which connections your node has,
+and how busy each one is. On connections that don't use Tor, they can
+usually tell from its size that a transaction went by. Your node passes
+along everyone's transactions, so that does not show which are yours.
+
+What they may be able to guess: when you sent a transaction. Your node
+sends it over Tor first, so its peers do not learn your address from it,
+but the burst can show on your Tor connection. In our two-day test, a
+simple watcher usually picked out fewer than 10 sends in 100. The worst
+case was 30 in 100, with about 64 false alarms an hour. A better watcher
+could do better. Keeping your node running helps, because it also passes
+along other people's transactions.
+
+With Tor off, assume they can tell when you send. Your peers can also see
+your address. Protection for this case is being built and is not in this
+release.
+
+If your wallet uses a node somewhere else, someone watching that link can
+see when you send, but not what.
+
+Running a Tor relay does not change any of this ([TOR_RELAY.md](TOR_RELAY.md)).
 
 ### Daemon: Tor
 

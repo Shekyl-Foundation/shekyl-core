@@ -14,8 +14,9 @@ A measurement of a node using its own relay's Tor found no cover:
 
 No Tor configuration hides when a node sends today. That was measured
 with a relay; without one, a client's guard connections carry only its own
-traffic, so the same holds. The protocol's cover traffic is being
-redesigned. Run a relay
+traffic, so the same holds. What a watcher can tell, with Tor on and
+off, is in [`USER_GUIDE.md`](USER_GUIDE.md), "What someone watching your
+connection can see". Run a relay
 to contribute to the Tor network (see Reciprocity), not to protect the
 node.
 

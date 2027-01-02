@@ -5,10 +5,16 @@
 > when the node sends its own transaction. That was measured on a node
 > using its own relay's Tor; without a relay, a client's guard connections
 > carry only its own traffic, so the same holds. A relay is Tor payback, not cover
-> ([`TOR_RELAY.md`](TOR_RELAY.md)). Cover traffic is being redesigned
-> ([`design/TOR_COVER_POSTURE.md`](design/TOR_COVER_POSTURE.md)). This
-> file's remaining body is the Tor P2P usage matrix. I2P is not a network
-> this daemon dials.
+> ([`TOR_RELAY.md`](TOR_RELAY.md)). In `BA-T58`'s two-day run (2027-01-01)
+> a simple watcher of the guard connections usually picked out fewer than
+> 10 own sends in 100, and at worst 30 in 100 with about 64 false alarms an
+> hour; the send pace was removed on that reading. With Tor off, a node's
+> own sends leave on clearnet with no cover in this release: the stem
+> carrier is to cover them, and gates mainnet
+> ([`design/COVER_BY_SHAPE.md`](design/COVER_BY_SHAPE.md), `CBS-E5`). What a
+> user is told is in [`USER_GUIDE.md`](USER_GUIDE.md), "What someone
+> watching your connection can see". This file's remaining body is the Tor
+> P2P usage matrix. I2P is not a network this daemon dials.
 
 Tor is the anonymity network this daemon dials. I2P is not. The usage of
 Tor is still considered experimental - there are a few pessimistic
@@ -56,8 +62,11 @@ Practical consequences for anonymity relay:
   ([TRC-1](benchmarks/trc1_guard_connection_20261112.md), Amendment 1,
   item 4). In TRC-1's guard-connection reading (#1388) every send was
   13,619 bytes, at least 28 cells.
-- Nothing pads or hides that burst on mainnet today. The cover carrier runs
-  only under a testnet development flag and is being redesigned.
+- Nothing pads or hides that burst on Tor. The stem carrier, which covers
+  a node's own stems on clearnet, runs only under a testnet development
+  flag. Once it passes its test on nodes with Tor off, it is on by default
+  on every node with clearnet connections, mainnet included, with no switch
+  to turn it off (`COVER_BY_SHAPE.md`, `CBS-E5`).
 
 ### Known Leak Vectors vs Mitigations Matrix
 
@@ -67,7 +76,7 @@ Practical consequences for anonymity relay:
 | ISP link timing (intermittent sync) | Medium | Keep `shekyld` running continuously | Users who sync-send-quit are linkable |
 | Active bandwidth shaping | High | No second anonymity network is integrated | Tor circuits remain vulnerable |
 | Stream reuse (2+ tx same circuit) | Medium | Outgoing-only selection, 5-min rotation, 20-min change lock time | Small fixed outgoing pool → non-trivial reuse probability |
-| v3 tx size burst (new) | High | None on mainnet: the cover carrier is a testnet development flag, being redesigned | A guard-connection observer picks out the node's own sends (`TOR_COVER_POSTURE.md` banner) |
+| v3 tx size burst (new) | High | None on Tor. On clearnet, the stem carrier, a testnet development flag until it passes its test with Tor off, then on by default on every node before mainnet | A guard-connection observer picks out the node's own sends (`TOR_COVER_POSTURE.md` banner) |
 | Levin 8-byte signature (DPI) | Low | Noise (`Noise_NNhfs_25519+MLKEM768_ChaChaPoly_BLAKE2s`) on every clearnet connection | Each connection still opens with a fixed eight-byte prefix per network, so clearnet traffic stays identifiable |
 
 ### Recommended Pre-Mainnet Testing
