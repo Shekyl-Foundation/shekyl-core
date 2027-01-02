@@ -813,6 +813,7 @@ pins	S/coupled/fees/tests.rs::reference	0 0
 pins	S/coupled/fees/tests.rs::steady	key:2 size:1 cover:1 holdings.shard_ids.vec!:1 offline_draws.vec!:0.5 operating.vec!:0. earned:0 earned.work.shard_entries.vec!:1 earned.work.shard_entries.vec!:1_000_000
 thin	S/coupled/fees/traffic.rs::Demand::project	spread.vec!:0 spread.vec!:0 copies.+:1 0 +=:1 +=:1 busiest_claim_close.+:1
 thin	S/coupled/fees/traffic.rs::Demand::record	+=:1 +=:1
+lag	S/coupled/serving.rs::BEST_CASE_DELAY	413
 lag	S/coupled/serving.rs::HALF_WINDOW	/:2
 draws	S/coupled/serving.rs::Load	3
 draws	S/coupled/serving.rs::Load::new	serial:1 serial:10 serial:60
@@ -825,6 +826,7 @@ draws	S/coupled/serving.rs::Service::non_observation	==:0
 draws	S/coupled/serving.rs::Service::quote	1
 draws	S/coupled/serving.rs::Service::report	==:0 capacity:1 capacity:10 capacity:32
 draws	S/coupled/serving.rs::Service::settle_with	seats:0 ==:0 0. unavailable:0 completed:0. unpaid:0 issued:0. charges.vec!:0. +=:1
+lag	S/coupled/serving.rs::WORST_CASE_DELAY	493
 lag	S/coupled/serving.rs::delay_sweep	1
 draws	S/coupled/serving.rs::market_load	==:0 sizes:0 0u64 0u64
 draws	S/coupled/serving.rs::served	passes:0 >:0

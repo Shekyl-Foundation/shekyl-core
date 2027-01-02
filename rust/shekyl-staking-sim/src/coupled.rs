@@ -915,7 +915,9 @@ pub fn bundle_delay_sweep(args: &[String]) -> Result<String, String> {
             DrawablePairs::new(pairs).map_err(|past| format!("{DELAY_SWEEP_USAGE}: {past}"))?;
         populations.push(serde_json::json!({
             "pairs": pairs.get(),
+            "default_delay": serving::BEST_CASE_DELAY,
             "control_delay": serving::HALF_WINDOW,
+            "worst_case_delay": serving::WORST_CASE_DELAY,
             "rows": serving::delay_sweep(pairs),
         }));
     }
@@ -1106,7 +1108,9 @@ mod tests {
             shekyl_archival_retention::CHALLENGE_RESPONSE_BLOCKS
         );
         assert_eq!(rows[0]["delay"], 1);
+        assert_eq!(report["populations"][0]["default_delay"], 413);
         assert_eq!(report["populations"][0]["control_delay"], 250);
+        assert_eq!(report["populations"][0]["worst_case_delay"], 493);
     }
     use crate::model::Shard;
     use crate::reward::{evaluate, RewardParams};
