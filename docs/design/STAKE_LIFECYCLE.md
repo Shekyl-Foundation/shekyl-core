@@ -755,8 +755,11 @@ surprising. All ruled by Rick on 2026-12-27.
 - **SLO-C12. The service split. RULED: the split confirmed. Four cells
   stay OPEN for the staking service lane**, which poses them in
   `STAKING_SERVICE.md` and `INPUT_GRAMMAR.md` Part O. OPEN: the handoff's
-  and the stop's wire messages and their refusals (`IG-Q130`, `IG-Q135`);
-  a handoff or stop left half done; a slot the service holds that the
+  and the stop's wire messages and their refusals (`IG-Q135`; the grants
+  are ruled, `IG-Q130`, and the messages are Part C rows brought with
+  slice 5's channels); a stop left half done (a handoff left in part is
+  ruled: an alarm, and the same handoff sent again completes it, Rick,
+  2027-01-02, `STAKING_SERVICE.md` §3); a slot the service holds that the
   wallet does not know, outside a restore; and, the wallet's own open
   cell, what a bond-watch sighting does to the wallet's records (the hash
   check itself is ruled, `STS-F26`). None of these is an event of `step`

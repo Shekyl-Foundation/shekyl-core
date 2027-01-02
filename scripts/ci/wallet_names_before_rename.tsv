@@ -192,7 +192,6 @@ wallet-rpc	wallet	new_password
 wallet-rpc	wallet	old_password
 wallet-rpc	wallet	reorg_fork_height
 wallet-rpc	wallet	restore_height_hint
-wallet-rpc	wallet	staking
 wallet-rpc	wallet	synced_height
 wallet-rpc	wallet	transfers_detected
 wallet-rpc	wallet	wallet_height
