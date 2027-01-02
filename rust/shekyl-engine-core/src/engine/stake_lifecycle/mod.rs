@@ -130,6 +130,17 @@ impl Step {
 }
 
 /// The lifecycle the stake engine owns.
+///
+/// Its state is the owner's alone (`STAKE_LIFECYCLE.md` §1, `SLO-Q2`). This
+/// module is private to the engine, so another crate cannot name the state:
+///
+/// ```compile_fail,E0603
+/// type Named = shekyl_engine_core::engine::stake_lifecycle::state::State;
+/// ```
+///
+/// Inside this crate the state is visible to this module only, which
+/// `scripts/ci/check_pending_post_write_path.sh` pins (its invariant 5): a
+/// doctest is another crate and cannot show that.
 #[derive(Debug)]
 pub(crate) struct Lifecycle {
     state: State,

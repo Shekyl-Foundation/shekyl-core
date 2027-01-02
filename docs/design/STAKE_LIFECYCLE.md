@@ -264,11 +264,21 @@ Rust's privacy, not a script:
   are private to `shekyl-engine-core`'s `stake_lifecycle` module. The owner
   decodes the record into that state once, at spawn, and encodes it when it
   seals. The owned answers it sends out are the module's only public types.
-- One gate (`scripts/ci/`): only the owner decodes or encodes the pending
-  file. Any other caller of the decode or the encode, in any crate, fails
-  it.
-- A `compile_fail` test shows a module outside `stake_lifecycle` cannot
-  name the private state.
+- One gate (`scripts/ci/check_pending_post_write_path.sh`): only the owner
+  decodes or encodes the pending file. Any other caller of the decode or
+  the encode, in any crate, fails it. The gate pins every caller of the
+  file's open, of the decode and of the store by file and count.
+  - Proposed and not yet ruled: six reads decode the file before the owner
+    is hosted, and the gate lists them by file and count instead of failing
+    on them. They are the open's three (another version's stakes refused, an
+    unfunded stake's intent, a phantom bonded slot), the ownership round's
+    seal of the personas at load, the staking read before the owner loads,
+    and the persona scan's publish at its start. The other way is to load
+    the owner inside the open, which removes all six.
+- A `compile_fail` test (on `Lifecycle`) shows another crate cannot name
+  the private state. A doctest is another crate, so for a module inside
+  `shekyl-engine-core` the same gate pins the state's visibility: `State`
+  is declared visible to `stake_lifecycle` only, in a private submodule.
 - Deleted: `PendingPostGate`, `PendingPostStore`,
   `NoClaimOwed`, `NoExitOwed`, `Covered`, `ReadSeal`, `LoadedSeal`,
   `SealAdmission`, `SealBasis`, `generation`, `raise_generation`,
