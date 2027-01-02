@@ -93,9 +93,10 @@ Four independent items also gate the cut:
   - On regtest at the shipped schedule, a wallet holding one 120 SKL output posts, unstakes, releases, collects and drains. It passes when each transaction confirms.
   - On Chain L, whose epoch is 300 blocks, the persona’s Tor is killed while challenge reads run (`SF-D14`; Rick, 2027-01-01). This leg tests how a shard read recovers, not the schedule. It starts from a Chain L snapshot because a challenge is drawn only on a closed shard the persona held when the epoch opened, and a regtest chain of its own would need about 200 transactions and 8,500 more blocks to have one.
     - The mining daemon runs its managed Tor on the public Tor network. The persona is bonded, an epoch has opened, and its reads are passing before the kill.
-    - The outage stays inside one epoch. A read follows a mined block, so mining slows to about a block a minute from the kill until a read has passed; it does not stop.
-    - A Tor killed once is back in about a second, and the wallet raises no alarm for that by design. So each replacement is killed as it starts, until the wallet raises `transport-liveness`; then Tor is left to come back.
-    - It passes on three checks: the onion comes back at the same address; a challenge read of the persona started after the kill passes; and `transport-liveness` was raised during the outage and cleared after it.
+    - Each outage stays inside one epoch. A read follows a mined block, so mining slows to about a block a minute from the kill until a read has passed; it does not stop.
+    - First, one kill, after the requester has read that persona and its Tor holds the old descriptor. It tests `SF-D14`’s own path: the next read’s first attempt fails, the log shows the descriptor fetched again as `Received`, and the second attempt is served. If the first attempt is served, the path did not run; that is recorded, it does not count as a pass, and the kill is repeated.
+    - Then a long outage. A Tor killed once is back in about a second, and the wallet raises no alarm for that by design. So each replacement is killed as it starts, until the wallet raises `transport-liveness`; then Tor is left to come back. This outage can outlast the old descriptor, so it does not test the path above.
+    - After each, the onion must come back at the same address and a challenge read of the persona started after the kill must pass. After the long outage, `transport-liveness` must also have been raised during it and cleared after it.
     - The record gives the time of each kill, when the onion came back, and for each later draw whether it was read and how long after its read started.
 
   The first two legs check every fee against the wallet’s quote.
