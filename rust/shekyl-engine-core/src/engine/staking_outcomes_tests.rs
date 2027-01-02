@@ -334,11 +334,11 @@ fn a_record_reads_confirming_from_a_ledger_at_its_end_date_until_the_scan_covers
 fn a_recorded_verdict_reads_refused_then_expired_with_its_reason() {
     let mut block = PendingPostBlock::empty();
     seal(&mut block, Record::Post(post(3, &[3])));
-    assert!(block.record_terminal(
+    block.put_refusal(
         RecordKind::Post,
         &persona(3),
-        TerminalCause::JoinMarketUnsupported
-    ));
+        TerminalCause::JoinMarketUnsupported,
+    );
     let cause = TerminalCause::JoinMarketUnsupported;
     let before = in_flight(&block, at(END.to_raw() - 1), &unscanned())[0].state;
     assert_eq!(
@@ -380,11 +380,28 @@ fn a_recorded_verdict_reads_refused_then_expired_with_its_reason() {
     );
 }
 
-/// Every kind is reported, and the release moves a record from
-/// `in_flight` to `outcomes` in one step: at a frontier equal to
-/// `funds_return_at` it is still held; one block further it has ended.
+/// Every kind is reported, and the stake lifecycle's owner moves a record
+/// from `in_flight` to `outcomes` in one step: while the saved scan is one
+/// block short of covering `funds_return_at` the record is still held; once
+/// it covers it, the owner removes the record and writes its ending.
+///
+/// The rows are the ones the fixtures write for an ended record
+/// (`PendingFixtureBlock::put_ending`): the kind, the end-date judge's
+/// outcome, the tip's height, and whether the bytes had left. A post that
+/// ends leaves its ended plan too, which owes the drain.
+///
+/// Both halves are a wallet opened with the records in its file, which is
+/// the one way a post never sent reaches its end date: a wallet that stays
+/// open signs it again first.
+/// Red edit: write no ending at an end date (drop `state.wallet.end` from
+/// `records::end_date` and `post_end_date`).
 #[test]
-fn the_release_moves_each_kind_from_in_flight_to_outcomes() {
+fn the_owner_moves_each_kind_from_in_flight_to_outcomes() {
+    use crate::engine::stake_lifecycle::{
+        Effect, Lifecycle, LoadFacts, SaveOutcome, Tick, WorldEvent,
+    };
+    use shekyl_engine_state::PlanEnding;
+
     let mut block = PendingPostBlock::empty();
     seal(&mut block, Record::Post(post(4, &[4])));
     seal(&mut block, Record::Claim(claim(5, &[])));
@@ -417,21 +434,54 @@ fn the_release_moves_each_kind_from_in_flight_to_outcomes() {
     );
     assert!(outcomes(&block).is_empty());
 
+    // The post's persona is known by its post. The claim's is bonded, and
+    // the drain's and the release's are bonded and stopped.
+    let slot = |b: u8| PSlot::from_raw(u32::from(b));
+    let facts = LoadFacts {
+        bonded: [5, 6, 7]
+            .into_iter()
+            .map(|b| (slot(b), persona(b)))
+            .collect(),
+        stopped: [slot(6), slot(7)].into(),
+        ..LoadFacts::default()
+    };
     let live: BTreeSet<_> = gindexes(&[4, 6, 7]).into_iter().collect();
     let none = BTreeSet::new();
-    assert!(block
-        .release_ended(&scan_of(END.to_raw() - 1, &live, &none), END)
-        .is_empty());
+    let opened_at = |through: u64, tip: u64| {
+        let snapshot = Tick {
+            tip: ChainCount::from_raw(tip),
+            scan: scan_of(through, &live, &none),
+            ..Tick::default()
+        };
+        let (mut owner, mut effects) =
+            Lifecycle::load(block.clone(), &facts, snapshot).expect("the file loads");
+        // Every save the load starts, each confirmed: the last record the
+        // owner wrote, or none.
+        let mut written = None;
+        while let Some((seq, record)) = effects.iter().find_map(|e| match e {
+            Effect::Save { seq, record } => Some((*seq, PendingPostBlock::clone(record))),
+            _ => None,
+        }) {
+            written = Some(record);
+            effects = owner.handle(WorldEvent::Saved {
+                seq,
+                outcome: SaveOutcome::Confirmed,
+            });
+        }
+        written
+    };
+
+    let held = opened_at(END.to_raw() - 1, 5_101).unwrap_or_else(|| block.clone());
     assert_eq!(
-        in_flight(&block, END, &unscanned()).len(),
+        in_flight(&held, END, &unscanned()).len(),
         4,
         "still held at the end date"
     );
+    assert!(outcomes(&held).is_empty(), "no ending before the end date");
 
-    let ended = block.release_ended(&scan_of(END.to_raw(), &live, &none), at(5_900));
-    assert_eq!(ended.released.len(), 4);
-    assert!(in_flight(&block, at(5_900), &unscanned()).is_empty());
-    let mut reported = outcomes(&block);
+    let ended = opened_at(END.to_raw(), 5_901).expect("the owner saves the endings");
+    assert!(in_flight(&ended, at(5_900), &unscanned()).is_empty());
+    let mut reported = outcomes(&ended);
     reported.sort_by_key(|o| o.kind);
     assert_eq!(
         reported,
@@ -461,6 +511,16 @@ fn the_release_moves_each_kind_from_in_flight_to_outcomes() {
                 sent: true,
             },
         ]
+    );
+    let plans: Vec<_> = ended
+        .ended_plans()
+        .iter()
+        .map(|plan| (plan.persona, plan.ending))
+        .collect();
+    assert_eq!(
+        plans,
+        vec![(persona(4), PlanEnding::NeverLanded)],
+        "the post's ended plan owes the drain"
     );
 }
 
@@ -875,7 +935,7 @@ fn an_expired_record_says_what_happens_next_for_its_kind() {
         ]
     );
 
-    assert!(block.record_terminal(RecordKind::Drain, &persona(0xa3), TerminalCause::FeeTooLow));
+    block.put_refusal(RecordKind::Drain, &persona(0xa3), TerminalCause::FeeTooLow);
     let refused = in_flight(&block, END, &covered)
         .into_iter()
         .find(|r| r.kind == RecordKind::Drain)

@@ -1621,6 +1621,42 @@ pub(crate) trait PendingFixtureBlock {
         self.parts(|parts| parts.slashed_exits.push(exit));
     }
 
+    /// The node's final refusal of `persona`'s record of `kind`, as the
+    /// owner writes it on the record. The record stays.
+    fn put_refusal(
+        &mut self,
+        kind: shekyl_engine_state::pending_post_block::RecordKind,
+        persona: &shekyl_types::PCanonicalId,
+        cause: shekyl_engine_state::pending_post_block::TerminalCause,
+    ) {
+        use shekyl_engine_state::pending_post_block::RecordKind;
+        self.parts(|parts| {
+            let terminal = match kind {
+                RecordKind::Post => parts
+                    .posts
+                    .iter_mut()
+                    .find(|record| &record.persona == persona)
+                    .map(|record| &mut record.terminal),
+                RecordKind::Claim => parts
+                    .claims
+                    .iter_mut()
+                    .find(|record| &record.persona == persona)
+                    .map(|record| &mut record.terminal),
+                RecordKind::Drain => parts
+                    .drains
+                    .iter_mut()
+                    .find(|record| &record.persona == persona)
+                    .map(|record| &mut record.terminal),
+                RecordKind::Release => parts
+                    .releases
+                    .iter_mut()
+                    .find(|record| &record.persona == persona)
+                    .map(|record| &mut record.terminal),
+            };
+            *terminal.expect("the fixture's record is in the block") = Some(cause);
+        });
+    }
+
     /// How a record ended, as the owner wrote it.
     fn put_ending(&mut self, ending: shekyl_engine_state::pending_post_block::StakingOutcome) {
         self.parts(|parts| parts.outcomes.push(ending));
