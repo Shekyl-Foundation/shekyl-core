@@ -1849,6 +1849,15 @@ builds the fetch into the client only on a managed Tor: a unit test
 does, with a stub fetch the managed client calls and the operator's
 client never does. The `.onion` strip has its own unit test.
 
+The test is `a_challenge_read_recovers_after_the_holders_tor_is_replaced`
+(`shekyl-daemon`, `tor/fetch_live_tests.rs`, ignored: it needs a Tor and
+the network). It passed on 2027-01-02, Tor 0.4.9.11: the first dial timed
+out at 60,000 ms, the fetch answered `Received`, and the redial was served
+in 2.0 s (dial 1,570 ms); the read took 62.7 s. Its two red edits fail it,
+and each shows the fetch is what recovers the read: with the hostname
+parsed unstripped the fetch reads `NotAsked`, with the fetch deleted it
+reads `None`, and in both the redial also times out at 60 s.
+
 **The full path** (a shipped node's challenge read through its managed
 Tor) is a step in the stake rehearsal's regtest leg: the persona's Tor
 is killed while challenge reads run, and later draws on that persona
