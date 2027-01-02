@@ -1,7 +1,10 @@
 # `BA-T58` cover reading: what a watcher of a default node's line learns, with today's pace and with none. Registration, 2026-12-28
 
 **State of this record: REGISTERED 2026-12-28; RUN 2026-12-30 to
-2027-01-01; RESULTS 2027-01-01, not yet accepted by Rick.**
+2027-01-01; RESULTS 2027-01-01, not yet accepted by Rick; RULED
+2027-01-01: the send pace is removed on every connector (the ruling is
+at the end). The carrier, the record's acceptance and the raw data are
+not yet ruled.**
 Everything under "Registered before the run" is fixed from the moment this
 record is pushed. A change after that is a dated amendment that says what
 had been read by then. Results are added below, in this record.
@@ -2089,11 +2092,20 @@ some of the transactions that share a burst with other traffic.
   Part 1's "The high step, first half" read the same half on Tor, and
   Rick withdrew the host explanation there.
 - **Catch, a transaction sharing a burst (`mixed`)** (registered beside
-  every catch). On the sent side, a transaction in a `mixed` burst is
-  caught less with the pace in every step and both halves:
-  - at `high`, 24.9 against 98.7 in 100 in the first half and 86.4
-    against 97.8 in the second; the floor device 72 against 92;
-  - in the other steps, by 0.1 to 56.
+  every catch). On the sent side, in the three-host means, a transaction
+  in a `mixed` burst is caught less with the pace in every step and both
+  halves: at `high`, 24.9 against 98.7 in 100 in the first half and 86.4
+  against 97.8 in the second; in the other steps by 0.1 to 56.
+  **Corrected 2027-01-01, at Rick's ruling of that day:** that holds for
+  the three-host means only. Each host against itself:
+  - at `high` the pace lowers the catch on all four hosts: `outside`
+    24.9 against 97.8, `inside-1` 90.5 against 100.0, `inside-2` 82.3
+    against 97.4, the floor device 72.3 against 92.4;
+  - at `typical` the gain is mainly on `outside` (44.4 against 100.0);
+    on the others it is 0.1 to 2.3;
+  - at `low`, `inside-1`, `inside-2` and the floor device are caught
+    *more* when paced (91.1 against 80.6, 91.7 against 89.5, 95.4
+    against 62.9); only `outside` is caught less (85.0 against 100.0).
 
   On a host these bursts are 2 to 64 % of its sent transaction bursts
   a row. On the
@@ -2213,6 +2225,33 @@ are the `mixed` bursts holding a transaction, the mean of hosts:
 | typical | 2 | 99.0 | 3,646 | 96.5 | 1,129 | 2.4; mean of halves -16.2 | unpaced: 100.0 (1,836) | 599.50 | 1011.00 | 583.00 |
 | high | 1 | 45.5 | 2,038 | 90.2 | 3,489 | -44.7 | paced: 74.8 (1,024) | 1418.00 | 1467.50 | 1801.00 |
 | high | 2 | 99.3 | 5,125 | 61.7 | 973 | 37.6; mean of halves -3.5 | unpaced: 99.5 (2,500) | 833.50 | 1465.00 | 803.00 |
+
+**Added 2027-01-01, at Rick's ruling of that day; not registered.** Each
+host against itself over every sent transaction burst, alone or `mixed`:
+(alone caught + `mixed` caught) / (alone + `mixed`), in 100, from each
+host's `type_catch.tsv`, size score, at the best gap. n is the bursts.
+The held-cycle ranges belong to the alone catch and are not given here.
+The paced and unpaced figures of a host come from different halves:
+
+| host | step | paced (half) | n | unpaced (half) | n | paced less unpaced |
+|---|---|---|---:|---|---:|---:|
+| `outside` | low | 94.1 (1) | 1,386 | 99.5 (2) | 1,522 | -5.4 |
+| `outside` | typical | 59.2 (1) | 1,849 | 99.8 (2) | 2,480 | -40.6 |
+| `outside` | high | 41.7 (1) | 3,298 | 99.5 (2) | 3,520 | -57.8 |
+| `inside-1` | low | 99.2 (2) | 1,659 | 96.5 (1) | 1,462 | 2.6 |
+| `inside-1` | typical | 99.8 (2) | 2,569 | 100.0 (1) | 2,271 | -0.2 |
+| `inside-1` | high | 93.5 (2) | 2,681 | 99.9 (1) | 4,583 | -6.4 |
+| `inside-2` | low | 99.5 (2) | 1,642 | 97.6 (1) | 1,757 | 1.9 |
+| `inside-2` | typical | 99.2 (2) | 2,411 | 100.0 (1) | 2,280 | -0.8 |
+| `inside-2` | high | 97.8 (2) | 3,735 | 99.7 (1) | 4,922 | -2.0 |
+| floor device | low | 98.4 (1) | 1,730 | 94.2 (2) | 1,665 | 4.2 |
+| floor device | typical | 99.9 (1) | 2,202 | 99.7 (2) | 2,566 | 0.2 |
+| floor device | high | 85.0 (1) | 4,071 | 98.1 (2) | 3,831 | -13.0 |
+
+On this count the pace lowers the catch at `high` on every host (by 2.0
+to 57.8), at `typical` by more than 1 only on `outside`, and at `low`
+only on `outside`; the other three hosts are caught a little more paced
+at `low`.
 
 **(b) Relay.** The best over gap, W and the three pickers, chosen on the
 other cycles by hits above chance, with each row's hit rate and chance.
@@ -2549,8 +2588,11 @@ here).
 1. **Is the pace worth what it costs?**
    - **Not at 16 KiB/s.** The one gain the reading shows is on the sent
      side: a transaction that shares a burst with other traffic is
-     caught less with the pace, in every step and both halves (at
-     `high`, 24.9 against 98.7 and 86.4 against 97.8 in 100).
+     caught less with the pace in the three-host means (at `high`, 24.9
+     against 98.7 and 86.4 against 97.8 in 100). Host by host the gain
+     is at `high` on all four, at `typical` mainly on `outside`, and at
+     `low` three hosts are caught more paced (corrected 2027-01-01,
+     above).
    - But a transaction with a burst to itself is caught at 98 to 100 in
      100 on the inside hosts in both builds. So the watcher still learns
      when the node sends one. The first-half drops (47 in 100 at worst)
@@ -2632,3 +2674,19 @@ test names its red edits in its docstring, and each was run red:
 - `test_an_upper_row_keeps_its_key_but_not_its_setting`: the key left at
   the gap.
 - `test_a_key_met_twice_is_an_error`: the duplicate check removed.
+
+**What was not measured** (stated 2027-01-01, at Rick's ruling of that
+day):
+
+- own sends on clearnet with Tor off: every measuring node had Tor on,
+  so its own sends left on Tor; this is the reading the carrier's pass
+  mark names;
+- a network where no node paces: the load hosts, every measuring node's
+  peers, ran the paced build throughout, so the unpaced build was read
+  only among paced peers.
+
+**Ruled 2027-01-01 (Rick), on this reading:** the send pace is removed
+on every connector. Same-size cells and turns stay. No faster pace is
+run, so the open question under the clearnet answer (2) is closed
+without a run. The carrier, the acceptance of this record and the raw
+data are not yet ruled; no raw data is deleted on any host.
