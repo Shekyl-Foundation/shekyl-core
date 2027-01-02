@@ -404,7 +404,7 @@ once: the K a peer may start and the R replies this node may await
 (`LINK_LAYER_LAYOUT.md` §5, "Clocks"). The total and second-cell deadlines
 are derived from the rate, the allowance and N, so the session checks them
 and does not set them. The rate, `link_floor_rate`, is not this session's:
-the "after" run sets it (section 17).
+`BA-T58` confirmed it at 8 KiB/s (section 17).
 
 **Preconditions.** The session sends cells (`WSZ-8` step 3).
 
@@ -443,7 +443,6 @@ taken over many reads (Rick, 2026-12-25).
 | Constant | What the session reads |
 | --- | --- |
 | `link_send_cell_len` | what a watcher's window holds at one cell length, and what a cell of that length costs to send and read |
-| `link_floor_rate` | sustained per-session throughput on onion sessions, from the cell walker's record on the receiving node, sender with a backlog; the figure is set from that one reading or confirmed at 8 KiB/s; confirmed at 8 KiB/s (Rick, 2027-01-02) |
 
 ## 18. The daemon's memory with a full pool (`BA-T57`)
 
