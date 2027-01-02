@@ -1144,6 +1144,54 @@ operator sees what it asks for — true of your own node too; see
   nothing hides it, a relay included (see the note at the top of this
   section).
 
+### If Tor is blocked or down
+
+When your node cannot reach the Tor network, because your network blocks
+Tor or Tor itself is down, it says so: "This node cannot reach the Tor
+network." Connections Tor already has open may still carry your
+transactions for a while, and the node says when they do; once none is
+left, it holds your own transactions and says that instead. A transaction
+already handed to a Tor peer goes on as "Key behaviours" above describes.
+The node never changes its own settings to send another way: whoever could
+block your Tor would then choose how you send. First check the date and
+time on the computer it runs on, then its firewall or network. Then there
+are three choices:
+
+- **Wait.** The node keeps trying to reach Tor. A transaction it holds
+  waits until Tor is back.
+- **Run your own Tor with a bridge**, and point the node at it with
+  `tor = operator` (see "Daemon: Tor" above). A bridge is a Tor relay that
+  is not listed publicly, so a network that blocks Tor may not block it.
+  The Tor Project's guide,
+  [using bridges with Tor](https://support.torproject.org/little-t-tor/circumvention/using-bridges/),
+  says where to get bridges and how to set them in your Tor's
+  configuration. Shekyl has no bridge settings and ships no bridges: the
+  bridge is set in your Tor, not in the node. Changing the setting
+  restarts the node, which empties its pool; your wallet, while it stays
+  open, offers a payment it was holding again, and it goes out over your
+  Tor.
+- **Turn Tor off**, with clearnet on, and send over the open network. Before
+  you do, know what happens to a payment the node is holding: restarting
+  the node with `tor = off` empties its pool, and your wallet, while it
+  stays open, offers that payment again, and it goes out over the open
+  network without asking you again. To decide one by one, close the wallet
+  before the restart: a wallet opened afterwards asks before it sends an
+  earlier payment again. Then set `tor = off` (with `clearnet = on`, the
+  default). The link is encrypted, but the peers your node connects to will
+  see your address, and someone watching your network line may tell when
+  you send.
+
+An open wallet offers a held payment again by itself only when that
+session sent it, the wallet still has its signed copy, and the node was
+not already holding it past its time. Otherwise the wallet lists it among
+its held sends and asks you first, and your resend goes the way the node
+is then set. A stake's own transactions (its bond, claims, exit and drain)
+are not covered by this: one the node had accepted before the restart is
+not offered again while the wallet stays open.
+
+The node's status offers the last two choices as its fixes, in the same
+words; it applies neither.
+
 ---
 
 ## Network Selection
