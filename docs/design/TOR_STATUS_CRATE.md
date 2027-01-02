@@ -106,6 +106,11 @@ log always passes it (Rick, 2026-11-12), so the supervisor's
 `install_sentence` and `held_at_start_sentence` are public beside it: the
 daemon's pin warning speaks them, from the same table.
 
+`TorCause::fix_list` is which causes share a fix list (`FixList::Install`,
+`FixList::Network`, or none). The node composes the offered fixes from that
+answer. The renderer speaks an install or network cause only when the answer
+says so, so a new cause chooses its list in that one match.
+
 Two cases the log never had to say, because no supervisor ran there:
 
 - **An operator's Tor** (`tor` null, Tor on): the first sentence comes from
