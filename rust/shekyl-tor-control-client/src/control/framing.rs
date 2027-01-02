@@ -95,7 +95,8 @@ const COMPACT_THRESHOLD: usize = 8 * 1024;
 /// grab-and-log. Same shape as `SocksUsername` in `shekyl-p-transport`.
 ///
 /// Equality is the payload's: two replies with the same status and lines are
-/// equal wherever each was read ([`Self::events_before`] aside).
+/// equal wherever each was read ([`Self::events_before`] and
+/// [`Self::drops_before`] aside).
 pub struct ControlReply {
     /// The 3-digit status code shared by every framing line of the reply.
     status: u16,
@@ -107,6 +108,10 @@ pub struct ControlReply {
     ///
     /// [`EventSink`]: super::EventSink
     events_before: u64,
+    /// How many events that sink had dropped before this reply was read.
+    /// A fetch's window lost an event when the fence's count is past the
+    /// `HSFETCH` reply's (`TOR_SUPERVISOR.md` §4.13, `TSR-F2`).
+    drops_before: u64,
 }
 
 impl PartialEq for ControlReply {
@@ -136,10 +141,19 @@ impl ControlReply {
         self.events_before
     }
 
-    /// Stamp this reply's place among the events (see
-    /// [`Self::events_before`]). The read loop and the sink call it.
-    pub(crate) fn stamp(&mut self, events_before: u64) {
+    /// How many events this connection's sink had dropped before this reply
+    /// was read. See [`Self::events_before`] for who stamps it.
+    #[must_use]
+    pub fn drops_before(&self) -> u64 {
+        self.drops_before
+    }
+
+    /// Stamp this reply's place among the events, and how many the sink had
+    /// already dropped (see [`Self::events_before`]). The read loop and the
+    /// sink call it.
+    pub(crate) fn stamp(&mut self, events_before: u64, drops_before: u64) {
         self.events_before = events_before;
+        self.drops_before = drops_before;
     }
 
     /// The reply's payload lines (status + separator stripped, `+` data blocks
@@ -530,6 +544,7 @@ impl ReplyFramer {
             status,
             lines,
             events_before: 0,
+            drops_before: 0,
         }
     }
 
@@ -613,6 +628,7 @@ mod tests {
             status,
             lines: lines.iter().map(|s| (*s).to_owned()).collect(),
             events_before: 0,
+            drops_before: 0,
         }
     }
 

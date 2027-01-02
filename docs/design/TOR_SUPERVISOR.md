@@ -1822,8 +1822,10 @@ second ask for an onion whose fetch is open waits on that fetch.
 The driver keeps no clock for a fetch. The host bounds its own wait, and
 the redial does not depend on the answer. An ask whose host stopped
 waiting is dropped at the next ask. A `REQUESTED` or an end dropped by the
-full event queue (`TSR-F2`) leaves the fetch open until the host gives up
-or the incarnation ends. The other onion's events are not said in this
+full event queue (`TSR-F2`), or held past the fetch's own event cap, leaves
+the fetch open until the host gives up or the incarnation ends.
+`NotLaunched` is a window whose every event was delivered and whose hold
+did not fill, with no `REQUESTED`. The other onion's events are not said in this
 node's log: the holder's address stays out of it.
 
 ## 5. Rule-82 states

@@ -41,17 +41,21 @@
 //! Tor may launch none. It picks no directory when every one it would ask
 //! was asked for this onion in the last 15 minutes, or when it holds no
 //! consensus, and then says nothing at all (`hs_client.c:486-490`): a
-//! window with no `REQUESTED` is a fetch not launched.
+//! window with no `REQUESTED`, whose every event was delivered and whose
+//! hold did not fill, is a fetch not launched. A window that lost an
+//! event stays open. The lost event may be its `REQUESTED`, and reading
+//! the gap as "not launched" would redial on the old descriptor.
 //!
 //! The driver keeps no clock for a fetch. The host bounds its own wait; a
 //! host that stops waiting closes its end, and the next ask drops it. An
-//! event the full event queue dropped (`TSR-F2`) can leave a fetch open
-//! until the host gives up or the incarnation ends.
+//! event the full event queue dropped (`TSR-F2`), or one the hold did not
+//! keep, leaves the fetch open until the host gives up or the incarnation
+//! ends.
 //!
 //! [`ControlReply::events_before`]: shekyl_tor_control_client::control::ControlReply::events_before
 
 use shekyl_tor_control_client::control::{
-    Command, HsDescAction, HsDescEvent, RelayFingerprint, ServiceId,
+    Command, ControlReply, HsDescAction, HsDescEvent, RelayFingerprint, ServiceId,
 };
 use tokio::sync::oneshot;
 
@@ -67,14 +71,36 @@ pub(super) const FENCE_KEY: &str = "version";
 /// later events are not held, and the fetch waits on the host's bound.
 const HELD_EVENTS: usize = 32;
 
-/// Where an `HSFETCH` and its fence fell in the stream: the events routed
-/// before each reply.
+/// One reply's place in the stream: the events routed before it, and how
+/// many of them the sink had dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Place {
+    events: u64,
+    drops: u64,
+}
+
+impl Place {
+    fn read(reply: &ControlReply) -> Self {
+        Self {
+            events: reply.events_before(),
+            drops: reply.drops_before(),
+        }
+    }
+}
+
+/// Where an `HSFETCH` and its fence fell in the stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Window {
-    /// Before the `HSFETCH` reply.
-    pub(super) asked: u64,
-    /// Before the fence's reply.
-    pub(super) fenced: u64,
+    asked: Place,
+    fenced: Place,
+}
+
+impl Window {
+    /// Every event between the two replies was delivered. A drop in that
+    /// span may be this fetch's `REQUESTED` (`TSR-F2`).
+    fn observed(&self) -> bool {
+        self.asked.drops == self.fenced.drops
+    }
 }
 
 /// An `HS_DESC` event for an open onion, and where it fell.
@@ -105,6 +131,9 @@ struct Open {
     window: Option<Window>,
     /// The onion's `HS_DESC` events since the ask, in stream order.
     heard: Vec<Heard>,
+    /// An event past [`HELD_EVENTS`] was not kept. The hold is then not a
+    /// complete record, so a missing `REQUESTED` is not "Tor launched none".
+    truncated: bool,
     /// Every host waiting on it. A second ask for the same onion while one
     /// is open waits on that one.
     waiting: Vec<oneshot::Sender<DescriptorFetched>>,
@@ -120,15 +149,17 @@ impl Open {
 
     /// How the fetch ended, once its window is known and the events held
     /// say: the end from its `REQUESTED`'s directory after it, or no
-    /// `REQUESTED` in the window.
+    /// `REQUESTED` in a window that was fully delivered and fully held.
+    /// A gap stays open. The host's bound is what ends that wait.
     fn ended(&self) -> Option<DescriptorFetched> {
         let window = self.window?;
         let Some(requested) = self.heard.iter().find(|heard| {
             heard.action == HsDescAction::Requested
-                && heard.at >= window.asked
-                && heard.at < window.fenced
+                && heard.at >= window.asked.events
+                && heard.at < window.fenced.events
         }) else {
-            return Some(DescriptorFetched::NotLaunched);
+            return (window.observed() && !self.truncated)
+                .then_some(DescriptorFetched::NotLaunched);
         };
         self.heard
             .iter()
@@ -173,6 +204,7 @@ impl Fetches {
             generation,
             window: None,
             heard: Vec::new(),
+            truncated: false,
             waiting: vec![done],
         });
         Some(id)
@@ -194,6 +226,8 @@ impl Fetches {
                 action: event.action,
                 hsdir: event.hsdir,
             });
+        } else {
+            open.truncated = true;
         }
         self.settle(index);
     }
@@ -214,7 +248,7 @@ impl Fetches {
         };
         let open = &mut self.open[index];
         open.window = Some(window);
-        open.heard.retain(|heard| heard.at >= window.asked);
+        open.heard.retain(|heard| heard.at >= window.asked.events);
         self.settle(index);
     }
 
@@ -273,12 +307,103 @@ impl Fetches {
                     .await
                     .ok()
                     .map(|fenced| Window {
-                        asked: asked.events_before(),
-                        fenced: fenced.events_before(),
+                        asked: Place::read(&asked),
+                        fenced: Place::read(&fenced),
                     }),
                 Ok(_) | Err(_) => None,
             };
             poster.post(Arrival::Fenced { id, window });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::sync::oneshot::error::TryRecvError;
+
+    use super::*;
+
+    fn onion() -> ServiceId {
+        ServiceId::parse(&"a".repeat(56)).expect("a service id")
+    }
+
+    fn hs(action: HsDescAction) -> HsDescEvent {
+        HsDescEvent {
+            action,
+            address: Some(onion()),
+            hsdir: None,
+            descriptor_id: None,
+            reason: None,
+        }
+    }
+
+    /// A window whose events sit at 10 until 20.
+    fn window(drops_asked: u64, drops_fenced: u64) -> Window {
+        Window {
+            asked: Place {
+                events: 10,
+                drops: drops_asked,
+            },
+            fenced: Place {
+                events: 20,
+                drops: drops_fenced,
+            },
+        }
+    }
+
+    fn open() -> (Fetches, u64, oneshot::Receiver<DescriptorFetched>) {
+        let mut fetches = Fetches::default();
+        let (done, fetched) = oneshot::channel();
+        let id = fetches.ask(onion(), done, 1).expect("the first ask");
+        (fetches, id, fetched)
+    }
+
+    /// **No `REQUESTED` in a window that lost nothing is a fetch Tor did
+    /// not launch.**
+    #[test]
+    fn a_fully_observed_window_with_no_requested_is_not_launched() {
+        let (mut fetches, id, mut fetched) = open();
+        fetches.fenced(id, Some(window(0, 0)));
+        assert_eq!(fetched.try_recv(), Ok(DescriptorFetched::NotLaunched));
+    }
+
+    /// **A drop between the `HSFETCH` reply and the fence is not "Tor
+    /// launched none".** The lost event may be the `REQUESTED`. The fetch
+    /// stays open for the host's bound (`TSR-F2`).
+    ///
+    /// Red edit: end `NotLaunched` when the two drop counts differ.
+    #[test]
+    fn a_window_that_lost_an_event_stays_open() {
+        let (mut fetches, id, mut fetched) = open();
+        fetches.fenced(id, Some(window(0, 1)));
+        assert_eq!(fetched.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    /// **Filling the hold and then losing the `REQUESTED` is not "Tor
+    /// launched none" either.** The events before the window fill
+    /// [`HELD_EVENTS`]; the `REQUESTED` inside it is the one not kept.
+    ///
+    /// Red edit: end `NotLaunched` once the hold has filled.
+    #[test]
+    fn a_hold_that_filled_does_not_read_as_not_launched() {
+        let (mut fetches, id, mut fetched) = open();
+        for _ in 0..HELD_EVENTS {
+            fetches.heard(&hs(HsDescAction::Upload), 0);
+        }
+        fetches.heard(&hs(HsDescAction::Requested), 12);
+        fetches.fenced(id, Some(window(0, 0)));
+        assert_eq!(fetched.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    /// **An end the hold did keep is the answer**, including when some
+    /// other event in the window was dropped. The gap matters only when
+    /// the `REQUESTED` itself is missing.
+    #[test]
+    fn a_held_end_is_the_answer_when_another_event_was_lost() {
+        let (mut fetches, id, mut fetched) = open();
+        fetches.heard(&hs(HsDescAction::Requested), 12);
+        fetches.heard(&hs(HsDescAction::Received), 14);
+        fetches.fenced(id, Some(window(0, 1)));
+        assert_eq!(fetched.try_recv(), Ok(DescriptorFetched::Received));
     }
 }

@@ -377,7 +377,10 @@ impl EventSink {
     pub fn route(&self, mut reply: ControlReply) {
         // Counted before the feed, whatever it does with the event: a
         // command reply read after it is stamped past it.
-        reply.stamp(self.routed.fetch_add(1, Ordering::AcqRel));
+        reply.stamp(
+            self.routed.fetch_add(1, Ordering::AcqRel),
+            self.dropped.load(Ordering::Acquire),
+        );
         match (self.feed)(reply) {
             Fed::Held | Fed::Gone => {}
             Fed::Full => {
@@ -1837,8 +1840,9 @@ impl Message<StreamMessage<Result<Framed, ControlError>, (), ()>> for TorControl
             // queued command (if any) on the wire.
             StreamMessage::Next(Ok(Framed::CommandReply(mut reply))) => match self.pending.take() {
                 Some((tx, in_flight)) => {
-                    // Its place among the events this loop routed before it.
-                    reply.stamp(self.events.routed());
+                    // Its place among the events this loop routed before it,
+                    // and how many of those the sink had dropped.
+                    reply.stamp(self.events.routed(), self.events.dropped());
                     // The wire is free again: withdraw any bulk allowance now, and
                     // let the next command re-arm it if it earns one.
                     self.budget.restore_ordinary();
