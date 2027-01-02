@@ -2410,6 +2410,11 @@ fn require_fresh_accept(receipt: super::submit::SubmitReceipt, what: &str) -> Tx
 /// when a transaction is *dropped*, so this distinguishes nothing on its
 /// own.
 async fn assert_tx_confirmed(daemon: &RegtestDaemon, txid: TxHash) -> u64 {
+    assert_eq!(
+        daemon.holds_tx(txid).await,
+        Some(true),
+        "the accepted spend {txid} is in the node's pool before its block"
+    );
     let before = daemon.height().await;
     let mined = daemon.generate_blocks(1).await;
     let after = daemon.height().await;
@@ -2439,6 +2444,11 @@ async fn assert_tx_confirmed(daemon: &RegtestDaemon, txid: TxHash) -> u64 {
     daemon
         .pool_reaches(0, "the mined spend must leave the pool")
         .await;
+    assert_eq!(
+        daemon.holds_tx(txid).await,
+        Some(false),
+        "the mined spend {txid} is in a block and no longer pooled"
+    );
 
     eprintln!("spend confirmed in the block that connected at height {after}");
     after
