@@ -1018,15 +1018,24 @@ or on any minidump found holding a slot's page. If it reopens, `DumpType`
   gives the `Unprotected` capability, and under `Refuse`, in a child
   process hardened as a service is, gives none. On Windows the host's own
   `LocalDumps` policy may refuse that start at the dump step; a refused
-  start gives no capability either, and the test allows it.
+  start gives no capability either, and the test allows it, naming each
+  cause a host's policy gives, so a new cause must be placed there.
 
 Each reservation test was shown to fail with what it checks removed: on a
-build VM at `e530a0ea75`, fourteen edits each failed a test on its assertion
-(all or nothing; the free check; the give-back of undrawn slots; the
-record's give-back; the unprotected count; the over-draw; the capability
-under each mode; a plan's unit count; a need's stride sum; each handle's
-wipe; the desk wallet's call going straight to ordinary memory, and never
-falling back).
+development machine at `a2d7b01e28`, twenty-one edits each failed a test.
+They removed: all or nothing; the free check, against a full arena and
+against admissions at once; the give-back of undrawn slots, at the
+reservation's drop and on the free lists; the give-back of a dropped
+handle's slot; the record's count at a draw and its give-back; a plan's
+unit count; a need's stride sum; a stride's rounding, its zero check and
+its `isize::MAX` check; an ordinary draw's count; the arena's over-draw;
+the capability under each mode; each handle's wipe; the desk wallet's call
+going straight to ordinary memory, and never falling back. Each failed on
+the test's assertion, with two exceptions. Without the free check, the
+take's own check ends the admission first (a short take is a defect); with
+that also removed, both tests fail on their assertions. Without the
+draw's count, the test fails on its assertion, and the record, which fails
+closed, then ends the process in the handle's drop.
 
 Each test was shown to fail with what it checks removed: on a build VM at
 `4d25d8d519`, eight edits each failed a test, and two edits each stopped
