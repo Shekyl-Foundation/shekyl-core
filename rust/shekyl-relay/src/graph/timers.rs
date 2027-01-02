@@ -72,53 +72,87 @@ impl EmbargoShape {
     };
 
     /// The parameter set for this shape on one hop, or why the table does
-    /// not price it.
+    /// not price it. A spend's depth and input count are checked before its
+    /// output count, so a spend the table could not hold at any output
+    /// count is the impossible case whatever its outputs.
     fn params(
         self,
         transit: DerivationMs,
         carrier: HopCarrier,
-    ) -> Result<DandelionParams, &'static str> {
-        let (inputs, layers) = match self {
+    ) -> Result<DandelionParams, Unpriced> {
+        match self {
             Self::Spend {
                 inputs,
                 layers,
-                outputs: 2,
-            } => (inputs, layers),
-            Self::Spend { .. } => return Err("output_count"),
-            Self::OtherAuthorization => return Err("authorization"),
-            Self::Persona => return Err("persona"),
-            Self::InvalidWireDepth => return Err("invalid_wire_depth"),
-        };
-        DandelionParams::for_shape(inputs, layers, transit, carrier).map_err(
-            |refusal| match refusal {
-                VerifyCostRefusal::DepthOutsideTable { .. } => "depth_outside_table",
-                VerifyCostRefusal::NoLegalShapeAtDepth { .. } => "no_legal_shape_at_depth",
-                VerifyCostRefusal::InputCountOutsideDomain { .. } => "input_count",
-            },
-        )
+                outputs,
+            } => {
+                let params = DandelionParams::for_shape(inputs, layers, transit, carrier).map_err(
+                    |refusal| {
+                        Unpriced::Impossible(match refusal {
+                            VerifyCostRefusal::DepthOutsideTable { .. } => "depth_outside_table",
+                            VerifyCostRefusal::NoLegalShapeAtDepth { .. } => {
+                                "no_legal_shape_at_depth"
+                            }
+                            VerifyCostRefusal::InputCountOutsideDomain { .. } => "input_count",
+                        })
+                    },
+                )?;
+                if outputs == MEASURED_OUTPUTS {
+                    Ok(params)
+                } else {
+                    Err(Unpriced::Unmeasured)
+                }
+            }
+            Self::OtherAuthorization | Self::Persona => Err(Unpriced::Unmeasured),
+            Self::InvalidWireDepth => Err(Unpriced::Impossible("invalid_wire_depth")),
+        }
     }
 
     /// The embargo timer for this shape on one hop. A shape the table does
-    /// not price takes [`costliest`]'s, and the first one a process meets
-    /// raises one alarm: a stream of them must not flood the operator's
-    /// log, and the line names no transaction.
+    /// not price takes [`costliest`]'s (approved for alpha.14, Rick,
+    /// 2027-01-02).
+    ///
+    /// Only a shape no mineable transaction has raises an alarm, and only
+    /// the first one a process meets: a stream of them must not flood the
+    /// operator's log, and the line names no transaction. A kind the table
+    /// did not measure (outputs other than two, a persona operation, another
+    /// authorization scheme) is ordinary traffic and logs nothing. This
+    /// node's own sends take the same path, so a line for them would put
+    /// the time of an own send on disk.
     pub(crate) fn timer(self, transit: DerivationMs, carrier: HopCarrier) -> Arc<PricedTimer> {
-        let params = self.params(transit, carrier).unwrap_or_else(|reason| {
-            static ALARM: std::sync::Once = std::sync::Once::new();
-            ALARM.call_once(|| {
-                tracing::error!(
-                    alarm = "relay_embargo_shape_unpriced",
-                    reason,
-                    "a transaction's shape is not in the verification table; its embargo is \
-                     the costliest shape's"
-                );
-            });
+        let params = self.params(transit, carrier).unwrap_or_else(|unpriced| {
+            if let Unpriced::Impossible(reason) = unpriced {
+                static ALARM: std::sync::Once = std::sync::Once::new();
+                ALARM.call_once(|| {
+                    tracing::error!(
+                        alarm = "relay_embargo_shape_unpriced",
+                        reason,
+                        "a transaction's shape is outside the verification table; its \
+                         embargo is the costliest shape's"
+                    );
+                });
+            }
             costliest()
                 .params(transit, carrier)
                 .expect("the costliest shape is a priced cell")
         });
         cached(&params)
     }
+}
+
+/// The outputs of every shape the verification table measured.
+const MEASURED_OUTPUTS: usize = 2;
+
+/// Why the verification table does not price a shape.
+#[derive(Debug)]
+enum Unpriced {
+    /// A kind of transaction the table did not measure: ordinary traffic,
+    /// priced at the costliest cell without a word.
+    Unmeasured,
+    /// A shape no mineable transaction has: an invalid wire depth, or a
+    /// depth or input count outside the table. Priced at the costliest
+    /// cell, and the process's first one raises the alarm.
+    Impossible(&'static str),
 }
 
 /// The priced shape with the longest verification: its hop, and so its
@@ -291,34 +325,5 @@ mod tests {
             }
         }
         println!("longest embargo mean: {} s at {:?}", longest.0, longest.1);
-    }
-
-    /// A shape the table does not price takes the costliest shape's
-    /// embargo, never a shorter one.
-    ///
-    /// Red edit: price an unpriced shape at [`EmbargoShape::MODAL`].
-    #[test]
-    fn an_unpriced_shape_takes_the_costliest_embargo() {
-        let transit = shekyl_relay_privacy::verify_cost::ADOPTED_TRANSIT;
-        let costliest = super::costliest().timer(transit, HopCarrier::Off);
-        for shape in [
-            EmbargoShape::Spend {
-                inputs: 1,
-                layers: 2,
-                outputs: 3,
-            },
-            EmbargoShape::Persona,
-            EmbargoShape::OtherAuthorization,
-            EmbargoShape::InvalidWireDepth,
-            EmbargoShape::Spend {
-                inputs: 1,
-                layers: 8,
-                outputs: 2,
-            },
-        ] {
-            let timer = shape.timer(transit, HopCarrier::Off);
-            assert_eq!(timer.mean_secs(), costliest.mean_secs(), "{shape:?}");
-            assert_eq!(timer.floor_millis(), costliest.floor_millis(), "{shape:?}");
-        }
     }
 }

@@ -654,17 +654,18 @@ impl HopCarrier {
     }
 }
 
-/// The wait a stem on the carrier spends for a window, per hop.
+/// The wait a stem on the carrier spends for a window, per hop: the mean
+/// wait of a stem arriving at a random moment for the next window
+/// ([`crate::params::carrier::MEAN_STEM_WINDOW_WAIT_MS`], 2,593 ms),
+/// derived from the carrier's cadence (Rick, 2027-01-02).
 ///
-/// **Awaiting the carrier's test** (Rick, 2027-01-02): the figure is
-/// decided with that test, not here. Until it lands this is the mean
-/// interval between the carrier's windows the carrier module defines
-/// ([`crate::params::carrier::MEAN_CADENCE_MS`]), so the structure is in
-/// place and the switch moves every figure read from the hop. One window
-/// a hop: a notice longer than one window waits for more. The cadence is
-/// derived from the bandwidth ruling, so this is an assumption.
+/// An **assumption** awaiting the carrier's test (`BA-T69`), which reads
+/// the wait a stem actually spends; the cadence it is derived from rests
+/// on the bandwidth ruling. Not zero: at zero the carrier could be
+/// switched on with the timer of a node that runs none, and nothing would
+/// show it.
 pub const CARRIER_WINDOW_WAIT: DerivationMs =
-    DerivationMs::assumption(crate::params::carrier::MEAN_CADENCE_MS);
+    DerivationMs::assumption(crate::params::carrier::MEAN_STEM_WINDOW_WAIT_MS);
 
 /// The adopted `hop` for a transaction shape on the modal clearnet path:
 /// [`adopted_hop_ms_for`] at [`ADOPTED_TRANSIT`], no carrier.

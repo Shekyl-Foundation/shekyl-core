@@ -847,8 +847,9 @@ fn a_long_stem_whose_timer_comes_round_mid_send_reaches_one_successor_only() {
     /// Stems ahead of the long one: enough that the lane takes the long
     /// one about four windows before its timer, and sends its last window
     /// about three after. A slow host only makes a read later, so the
-    /// wider margin is the later one.
-    const FILLERS: u8 = 8;
+    /// wider margin is the later one. The timer is a modal stem's with the
+    /// carrier's window in its hop, which this zone runs.
+    const FILLERS: u8 = 52;
     /// One look at a wire between clock steps. A notice written late is
     /// read at a later step.
     const GLANCE: Duration = Duration::from_millis(10);
@@ -860,7 +861,17 @@ fn a_long_stem_whose_timer_comes_round_mid_send_reaches_one_successor_only() {
     let mut second = rig.outbound(2);
     let sender = rig.inbound(1);
     let transit = transit_ms(ConnectorId::Clearnet).expect("clearnet is a stem path");
-    let timer = EmbargoTimer::adopted(&DandelionParams::adopted_for_transit_ms(transit));
+    // The zone runs the carrier, so a stem's hop carries its window: the
+    // timer the relay draws from, not the carrier-off one.
+    let timer = EmbargoTimer::adopted(
+        &DandelionParams::for_shape(
+            1,
+            shekyl_relay_privacy::verify_cost::GENESIS_TREE_DEPTH,
+            transit,
+            shekyl_relay::HopCarrier::On,
+        )
+        .expect("the modal cell is priced"),
+    );
     let embargo = Duration::from_millis(timer.deadline(0, &mut FixedDraw(FIXED_WORD)));
 
     // Fillers to hold the lane until the timer is near, and the long

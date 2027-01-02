@@ -776,6 +776,18 @@ mod r1_tests {
         );
     }
 
+    /// A stem arriving at a random moment waits the residual of the gap
+    /// between windows, 2,593 ms at today's cadence (Rick, 2027-01-02): more
+    /// than half the mean gap, because a stem lands in a long gap more often
+    /// than a short one, and less than the whole of it. Red edit:
+    /// `MEAN_STEM_WINDOW_WAIT_MS` as half the mean gap, 2,500 ms.
+    #[test]
+    fn a_stem_waits_the_residual_of_the_carrier_gap() {
+        assert_eq!(carrier::MEAN_STEM_WINDOW_WAIT_MS, 2_593);
+        const { assert!(carrier::MEAN_STEM_WINDOW_WAIT_MS > carrier::MEAN_CADENCE_MS / 2) };
+        const { assert!(carrier::MEAN_STEM_WINDOW_WAIT_MS < carrier::MEAN_CADENCE_MS) };
+    }
+
     /// The shipped epoch still carries a full-size message, with named slack
     /// rather than a tautology on integer division.
     ///
