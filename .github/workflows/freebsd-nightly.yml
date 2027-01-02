@@ -22,6 +22,30 @@
 #   Once the test user's home is found, the VM step succeeds whatever the
 #   phases do, so the action copies the results back; the verdict step
 #   reads the statuses they record.
+# - The tests run in two shards, one VM and runner each: nextest's
+#   `--partition hash:N/2` over the same list. Each shard builds the
+#   workspace; the `shards` job holds that the two ran, between them,
+#   every test the unpartitioned list selects. The access-list tests and
+#   the doctests run in shard 1. One job had grown to 197 of its 210
+#   minutes (2026-12-31), and the hosted runner's own disk filled in
+#   #2181's runs on 2027-01-01, and in a run of dev's own file. The VM
+#   runs under QEMU's -snapshot, whose overlay is a deleted file no du
+#   sees. The overlay held what the guest held, within 2.3 GB, through the
+#   build: about 72 GB, of the runner's 81 to 85 GB free once the VM is
+#   up. Then each cargo call after the build rebuilt shekyl-chain-ingest,
+#   shekyl-wss-q1b-bench and every crate above them: their build scripts
+#   watched `.git/packed-refs`, which a depth-1 checkout has no copy of,
+#   and cargo reruns a script whose watched file is missing. Each rebuild
+#   wrote 13 to 17 GB and grew the overlay by 5 to 7 GB, while the guest
+#   held 2 GB more. Two runners fell under 3 GB free 3 min into the tests,
+#   the third at the list's rebuild after them (2027-01-01). The scripts
+#   now watch only the files that exist, and the verdict fails a run whose
+#   test phase compiled anything. The build keeps line tables only
+#   (CARGO_PROFILE_DEV_DEBUG): with full debug info the 72 GB target left
+#   the runner 4.6 to 8.7 GB above the floor. A watcher on the runner
+#   records the free disk, what QEMU wrote and its open files each minute,
+#   and the VM records where its root grows; under 3 GB free the tests
+#   stop, the logs come back and the run is red.
 # - Memory headroom is held to at least 1 GB: free + inactive + laundry
 #   pages (on UFS the page cache is in the inactive queue and reclaimable),
 #   sampled every 30 s. A run that dips under it is red even if every test
@@ -39,7 +63,8 @@
 #   <job>` and closes it when the job is next green.
 #
 # Cost, measured on the scratch runs of this job at dev 46f266ac08
-# (2026-11-22): about 115 runner-minutes a night, one leg. As the
+# (2026-11-22), before the split into shards: about 115 runner-minutes a
+# night, one leg. As the
 # unprivileged user: VM boot and packages about 1.5 min, toolchain under 1
 # min, cold build 16.7 min, tests 93 min, doctests 0.5 min; 9564 tests
 # passed (one flaky, routed to its owner), the least memory available 5.8
@@ -67,9 +92,17 @@ permissions:
 
 jobs:
   freebsd:
-    name: FreeBSD 14.4, workspace tests
+    name: FreeBSD 14.4, workspace tests, shard ${{ matrix.shard }} of 2
     runs-on: ubuntu-latest
-    timeout-minutes: 210  # green scratch runs 91 and 111 min (cold build, 4 vCPU), plus nextest's install; about 1.8 times the slower
+    # Green scratch runs of the whole set, one job, took 91 and 111 min (cold
+    # build, 4 vCPU), plus nextest's install: 210 was about 1.8 times the
+    # slower. The whole set grew to 197 min by 2026-12-31; each shard runs
+    # half its tests.
+    timeout-minutes: 210
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -86,6 +119,67 @@ jobs:
           python3 scripts/ci/fetch_test_chain.py shard-fill
           python3 scripts/ci/fetch_test_chain.py chain-l
 
+      - name: the runner's free disk, before the VM, then watched
+        # The VM's disk is a file on this runner, and the VM runs under
+        # QEMU's -snapshot: every block the guest writes for the first time
+        # goes to a temporary overlay QEMU deletes as it opens it, so no du
+        # on the runner sees it. A run that fills the runner ends with no
+        # log from inside the VM. So the headroom is read here, and a
+        # watcher records, each minute, the free disk on /, the bytes QEMU
+        # has written since it started (its /proc io: every write the guest
+        # made to its disks passes through it), and the size of every file
+        # QEMU holds open, the deleted overlay included, beside the guest's
+        # own free space in memory.log. Under 3 GB free it marks the floor
+        # in the VM and stops the tests there, each reported apart, so the
+        # VM step ends and its logs come back; under 1 GB it ends the VM.
+        # Its record is outside $HOME/work, which the action copies into the
+        # VM.
+        run: |
+          df -h
+          echo "::notice::the runner's free disk before the VM: $(df -h --output=avail / | tail -n 1 | tr -d ' ') on /"
+          mkdir -p "$HOME/disk-watch"
+          cat > "$HOME/disk-watch/watch.sh" <<'WATCH'
+          set -u
+          log=$HOME/disk-watch/disk.tsv
+          floor_kb=$((3 * 1024 * 1024))
+          last_kb=$((1024 * 1024))
+          stopped=
+          printf 'time\tavail_kb\tqemu written (pid=wchar:write_bytes)\tqemu open files (path=bytes:512-byte blocks)\n' > "$log"
+          while :; do
+            avail=$(df -k --output=avail / | tail -n 1 | tr -d ' ')
+            written=
+            files=
+            for q in $(pgrep -f '^[^ ]*qemu-system-x86_64 '); do
+              w=$(sudo awk '$1 == "wchar:" { c = $2 } $1 == "write_bytes:" { b = $2 } END { print c ":" b }' "/proc/$q/io" 2>/dev/null) || w=unread
+              written="$written $q=$w"
+              for f in /proc/$q/fd/*; do
+                t=$(sudo readlink "$f") || continue
+                case "$t" in /*) ;; *) continue ;; esac
+                case "$t" in /dev/*) continue ;; esac
+                size=$(sudo stat -L -c '%s:%b' "$f" 2>/dev/null) || continue
+                files="$files [$t]=$size"
+              done
+            done
+            printf '%s\t%s\t%s\t%s\n' "$(date -u +%H:%M:%S)" "$avail" "$written" "$files" >> "$log"
+            if [ -z "$stopped" ] && [ "$avail" -lt "$floor_kb" ]; then
+              stopped=tests
+              echo "$(date -u +%H:%M:%S) under 3 GB free: the tests in the VM are stopped" >> "$log"
+              # The marker and the stop are asked apart: pkill exits 1
+              # when nothing matched, which is not a failed stop.
+              ssh -o ConnectTimeout=20 -o BatchMode=yes freebsd 'touch /var/tmp/runner-disk-floor' >> "$log" 2>&1 && echo "the VM took the floor marker" >> "$log" || echo "the VM did not take the floor marker" >> "$log"
+              ssh -o ConnectTimeout=20 -o BatchMode=yes freebsd 'pkill -f "^[^ ]*cargo-nextest "; case $? in 0) echo "stopped: nextest" ;; 1) echo "none running: nextest" ;; *) echo "the stop failed: nextest" ;; esac; pkill -x rustdoc; case $? in 0) echo "stopped: rustdoc" ;; 1) echo "none running: rustdoc" ;; *) echo "the stop failed: rustdoc" ;; esac' >> "$log" 2>&1 || echo "the VM did not take the nextest stop" >> "$log"
+            elif [ "$stopped" = tests ] && [ "$avail" -lt "$last_kb" ]; then
+              stopped=vm
+              echo "$(date -u +%H:%M:%S) under 1 GB free: the VM is ended" >> "$log"
+              sudo pkill -f '^[^ ]*qemu-system-x86_64 ' || true
+            fi
+            sleep 60
+          done
+          WATCH
+          setsid nohup bash "$HOME/disk-watch/watch.sh" > "$HOME/disk-watch/watch.out" 2>&1 < /dev/null &
+          echo "$!" > "$HOME/disk-watch/watch.pid"
+          echo "the disk watcher runs as $!"
+
       - name: FreeBSD VM
         # v1.6.0, pinned by commit (MIT; boots the image under KVM).
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b
@@ -101,6 +195,29 @@ jobs:
             # the base image. bash: rust_scoped_tests.sh.
             pkg install -y bash ca_root_nss curl git python3 rsync
             pw useradd -n shekyltest -m -s /bin/sh -c 'unprivileged test user'
+            # The image's root is UFS without access lists. The system tor's
+            # check refuses a non-trivial list (TB-14), and two of its tests
+            # set one with setfacl, so those two run with their scratch
+            # directory on a file system that keeps NFSv4 lists, as
+            # FreeBSD's ZFS does: a small file-backed UFS with them on, its
+            # tmp made as /tmp is (root:wheel, 1777). Every other test keeps
+            # the root's /tmp, where the same check meets a file system with
+            # no lists. The 1 GB bounds what the scratch can take of the
+            # runner's disk, whatever the tests write.
+            truncate -s 1g /var/acl-scratch.img
+            md=$(mdconfig -a -t vnode -f /var/acl-scratch.img)
+            newfs -U "/dev/$md" > /dev/null
+            tunefs -N enable "/dev/$md"
+            mkdir -p /acl-scratch
+            mount "/dev/$md" /acl-scratch
+            mkdir /acl-scratch/tmp
+            chown root:wheel /acl-scratch/tmp
+            chmod 1777 /acl-scratch/tmp
+            options=$(mount -p | awk '$2 == "/acl-scratch" { print $4 }')
+            case ",$options," in
+              *,nfsv4acls,*) ;;
+              *) echo "the scratch file system keeps no NFSv4 lists: options '$options'"; mount -p; exit 1 ;;
+            esac
           run: |
             # The action runs this under `sh -e`: each phase's status is
             # captured with `|| rc=$?` and recorded, never fatal here.
@@ -123,7 +240,7 @@ jobs:
               while :; do
                 set -- $(sysctl -n vm.stats.vm.v_free_count vm.stats.vm.v_inactive_count vm.stats.vm.v_laundry_count)
                 sw=$(swapinfo -k | awk 'NR>1 { u += $3 } END { print u + 0 }')
-                echo "$(date +%s) free_mb=$(( $1 * ps / 1048576 )) inact_mb=$(( $2 * ps / 1048576 )) laundry_mb=$(( $3 * ps / 1048576 )) avail_mb=$(( ($1 + $2 + $3) * ps / 1048576 )) swap_used_kb=$sw"
+                echo "$(date +%s) free_mb=$(( $1 * ps / 1048576 )) inact_mb=$(( $2 * ps / 1048576 )) laundry_mb=$(( $3 * ps / 1048576 )) avail_mb=$(( ($1 + $2 + $3) * ps / 1048576 )) swap_used_kb=$sw root_avail_kb=$(df -k / | awk 'NR == 2 { print $4 }')"
                 sleep 30
               done
             ) > "$R/memory.log" 2>&1 &
@@ -133,6 +250,29 @@ jobs:
             # under /root, mode 0700), in the home `pw useradd -m` made.
             T=$(getent passwd shekyltest | cut -d: -f6)
             [ -n "$T" ] && [ -d "$T" ] || { echo "no home for shekyltest: '$T'"; exit 1; }
+            # What on the VM's root grows, every ten minutes: the runner's
+            # watcher sees the overlay grow, this names where in the guest.
+            (
+              while :; do
+                echo "$(date -u +%H:%M:%S)"
+                # du exits 1 for a path not made yet; the step runs under
+                # sh -e, which would end the sampler.
+                du -sk /tmp /var/tmp /root "$T/target" "$T/ws" "$T/.cargo" 2>/dev/null || true
+                sleep 600
+              done
+            ) > "$R/vm-disk.log" 2>&1 &
+            du_sampler=$!
+            # The guest's own count of what it wrote to each disk since it
+            # booted (kw/i, KB), each minute, beside the runner's count of
+            # what QEMU wrote.
+            (
+              while :; do
+                echo "$(date -u +%H:%M:%S)"
+                iostat -x -I
+                sleep 60
+              done
+            ) > "$R/vm-io.log" 2>&1 &
+            io_sampler=$!
             rsync -a "$W/" "$T/ws/" --exclude fbsd-results
             mkdir -p "$T/results"
             chown -R shekyltest "$T/ws" "$T/results"
@@ -140,7 +280,24 @@ jobs:
             set -u
             R=$HOME/results
             stamp() { echo "$1 $(date -u +%Y-%m-%dT%H:%M:%SZ) $(date +%s)" >> "$R/timings.txt"; }
+            # The runner's disk watcher marks its floor here; no phase starts
+            # after it.
+            floor() {
+              if [ -e /var/tmp/runner-disk-floor ]; then
+                echo "stopped at the runner's disk floor" >> "$R/timings.txt"
+                exit 0
+              fi
+            }
             export CARGO_TARGET_DIR="$HOME/target"
+            # Line tables only: with full debug info the target was about
+            # 72 GB, leaving the runner 4.6 to 8.7 GB above its 3 GB floor.
+            # Backtraces keep their files and lines. Exported once here, so
+            # every cargo call below sees the same profile and none rebuilds.
+            export CARGO_PROFILE_DEV_DEBUG=line-tables-only
+            # The tests that set an access list with setfacl, run apart with
+            # their scratch directories on the file system that keeps lists.
+            shard=${{ matrix.shard }}
+            lists='(package(shekyl-os-account) & test(=tests::an_access_list_entry_beyond_the_mode_is_read)) | (package(shekyl-tor-control-client) & test(=binary::system::tests::on_disk::a_component_with_an_extra_write_entry_is_refused_and_named))'
             export CARGO_HOME="$HOME/.cargo" RUSTUP_HOME="$HOME/.rustup"
             export PATH="$CARGO_HOME/bin:$PATH"
             cd "$HOME/ws/rust"
@@ -166,22 +323,54 @@ jobs:
             echo "build rc=$build_rc" >> "$R/timings.txt"
             if [ "$build_rc" -ne 0 ]; then grep -E '^error' "$R/build.log"; tail -n 40 "$R/build.log"; exit 0; fi
 
+            floor
             stamp test-start
             test_rc=0
-            cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential > "$R/test.log" 2>&1 || test_rc=$?
+            cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential --partition "hash:$shard/2" -E "not ($lists)" > "$R/test.log" 2>&1 || test_rc=$?
+            # The `ci` profile's one report (rust/.config/nextest.toml), the
+            # file the Linux Rust job uploads, kept before another run
+            # writes its own.
+            cp "$CARGO_TARGET_DIR/nextest/ci/junit.xml" "$R/junit.xml" || echo "no nextest junit.xml written"
+            # How many tests this shard ran, and how many the unpartitioned
+            # list selects: the `shards` job holds the two shards' runs to
+            # the list. A count nextest did not print is left out, never 0.
+            floor
+            ran=$(sed -n 's/^ *Summary \[[^]]*\] \([0-9][0-9]*\) tests\{0,1\} run:.*/\1/p' "$R/test.log")
+            if [ -n "$ran" ]; then echo "tests run $ran" >> "$R/timings.txt"; fi
+            list_rc=0
+            cargo nextest list --locked --profile ci --workspace --exclude shekyl-randomx-differential -E "not ($lists)" --message-format json > "$R/list.json" 2> "$R/list.log" || list_rc=$?
+            if [ "$list_rc" -eq 0 ]; then
+              listed=$(python3 -c 'import json, sys; print(sum(1 for suite in json.load(open(sys.argv[1]))["rust-suites"].values() for case in suite["testcases"].values() if case["filter-match"]["status"] == "matches"))' "$R/list.json") || listed=
+              if [ -n "$listed" ]; then echo "tests listed $listed" >> "$R/timings.txt"; fi
+            else
+              tail -n 20 "$R/list.log"
+            fi
             stamp test-end
             # nextest's final status lines, into the job log, where
             # report-dev-red's failed_tests.py names the failing tests.
             sed -n '/^ *Summary \[/,$p' "$R/test.log"
-            # The `ci` profile's one report (rust/.config/nextest.toml), the
-            # file the Linux Rust job uploads.
-            cp "$CARGO_TARGET_DIR/nextest/ci/junit.xml" "$R/junit.xml" || echo "no nextest junit.xml written"
+            echo "test rc=$test_rc" >> "$R/timings.txt"
+            if [ "$shard" -ne 1 ]; then exit 0; fi
+
+            # Shard 1 alone: the access-list tests, then the doctests.
+            floor
+            lists_rc=0
+            TMPDIR=/acl-scratch/tmp cargo nextest run --locked --profile ci --workspace --exclude shekyl-randomx-differential --no-tests=fail -E "$lists" > "$R/test-lists.log" 2>&1 || lists_rc=$?
+            cp "$CARGO_TARGET_DIR/nextest/ci/junit.xml" "$R/junit-lists.xml" || echo "no nextest junit.xml written for the access-list tests"
+            # Both tests ran: a filter that matched one would pass on it alone.
+            if [ "$lists_rc" -eq 0 ] && ! grep -Eq '^ *Summary \[.*\] 2 tests run:' "$R/test-lists.log"; then
+              echo "the access-list run did not run both tests"
+              lists_rc=1
+            fi
+            sed -n '/^ *Summary \[/,$p' "$R/test-lists.log"
+            echo "access-list tests rc=$lists_rc" >> "$R/timings.txt"
+            floor
             stamp doctest-start
             doc_rc=0
             RUST_TESTS=all bash ../scripts/ci/rust_scoped_tests.sh doctests > "$R/doctest.log" 2>&1 || doc_rc=$?
             stamp doctest-end
             grep -E '^test .* \.\.\. FAILED$' "$R/doctest.log"
-            echo "test rc=$test_rc doctest rc=$doc_rc" >> "$R/timings.txt"
+            echo "doctest rc=$doc_rc" >> "$R/timings.txt"
             PHASES
             stamp user-phases-start
             su -l shekyltest -c "sh $T/phases.sh" || echo "phases rc=$?" >> "$R/timings.txt"
@@ -190,22 +379,85 @@ jobs:
               rm "$T/results/timings.txt"
             fi
             stamp user-phases-end
-            kill "$sampler" || true
+            kill "$sampler" "$du_sampler" "$io_sampler" || true
             cp -R "$T/results/." "$R/"
             awk '{ split($5, a, "="); if (min == "" || a[2] + 0 < min) min = a[2] + 0 } END { print "least available MB " min }' "$R/memory.log" >> "$R/timings.txt"
             awk '{ split($6, a, "="); if (a[2] + 0 > max) max = a[2] + 0 } END { print "most swap used KB " max + 0 }' "$R/memory.log" >> "$R/timings.txt"
             cat "$R/timings.txt"
 
+      - name: the runner's free disk, after the VM
+        # The VM's root and its scratch are files on this runner, so the
+        # margin left is read here, as a number, on every run the runner
+        # survives; with the watcher's record, the least it fell to, and
+        # the record itself in the results.
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f "$HOME/disk-watch/watch.pid" ]; then
+            kill "$(cat "$HOME/disk-watch/watch.pid")" || true
+          fi
+          df -h
+          echo "::notice::the runner's free disk after the VM: $(df -h --output=avail / | tail -n 1 | tr -d ' ') on /"
+          w="$HOME/disk-watch/disk.tsv"
+          if [ -f "$w" ]; then
+            mkdir -p fbsd-results
+            cp "$w" fbsd-results/runner-disk.tsv
+            least=$(awk -F '\t' 'NR > 1 && $2 ~ /^[0-9]+$/ { if (m == "" || $2 + 0 < m) m = $2 + 0 } END { print m }' "$w")
+            echo "::notice::the runner's least free disk while the VM ran: ${least:-unread} KB on /"
+            grep -E 'under [0-9] GB|floor marker|stopped:|none running:|stop failed|did not take' "$w" || true
+            tail -n 3 "$w"
+          else
+            echo "::warning::the disk watcher left no record"
+          fi
+
       - name: verdict
-        # Each phase passed, and the VM kept at least 1 GB available.
+        # Each phase passed, the VM kept at least 1 GB available, the
+        # runner's watcher recorded and never stopped the run, and no run
+        # after the build compiled anything. Shard 1 also ran the
+        # access-list tests and the doctests.
         run: |
           set -u
           t=fbsd-results/timings.txt
           cat "$t"
           rc=0
-          for want in 'toolchain rc=0' 'build rc=0' 'test rc=0 doctest rc=0'; do
+          wants='toolchain rc=0|build rc=0|test rc=0'
+          if [ "${{ matrix.shard }}" = 1 ]; then
+            wants="$wants|access-list tests rc=0|doctest rc=0"
+          fi
+          IFS='|'
+          for want in $wants; do
             if ! grep -qx "$want" "$t"; then
               echo "::error::FreeBSD: '$want' not recorded"
+              rc=1
+            fi
+          done
+          unset IFS
+          if grep -qx "stopped at the runner's disk floor" "$t"; then
+            echo "::error::FreeBSD: the runner's disk fell under 3 GB free; the tests were stopped (runner-disk.tsv in the results)"
+            rc=1
+          fi
+          # The runner's own record: a stop after the last phase began
+          # leaves no mark in the VM, and is red all the same.
+          w=fbsd-results/runner-disk.tsv
+          if [ ! -f "$w" ]; then
+            echo "::error::FreeBSD: no runner-disk.tsv: the runner's disk was not watched"
+            rc=1
+          elif [ "$(awk -F '\t' 'NR > 1 && $2 ~ /^[0-9]+$/ { n++ } END { print n + 0 }' "$w")" -eq 0 ]; then
+            echo "::error::FreeBSD: runner-disk.tsv holds no sample"
+            rc=1
+          elif grep -E 'under [0-9] GB free' "$w"; then
+            echo "::error::FreeBSD: the runner's disk watcher stopped the run (runner-disk.tsv in the results)"
+            rc=1
+          fi
+          # The build phase built every test. A later cargo call that
+          # compiles anything rewrites the target, and the -snapshot
+          # overlay keeps the blocks the old copies freed.
+          for log in test.log list.log test-lists.log; do
+            f="fbsd-results/$log"
+            [ -f "$f" ] || continue
+            compiled=$(grep -c '^ *Compiling ' "$f") || true
+            if [ "$compiled" -gt 0 ]; then
+              echo "::error::FreeBSD: $log compiled $compiled crates the build phase had built"
+              grep '^ *Compiling ' "$f"
               rc=1
             fi
           done
@@ -223,12 +475,65 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
-          name: freebsd-nightly
+          name: freebsd-nightly-shard-${{ matrix.shard }}
           path: fbsd-results/
           retention-days: 14
 
-  report-dev-red:
+  shards:
+    # The two shards ran, between them, every test the unpartitioned list
+    # selects: each ran some, both read the same list, and their counts add
+    # up to it. A shard that ran nothing, or a partition that lost a test,
+    # is red here even when both shards are green.
+    name: FreeBSD 14.4, the shards cover the list
     needs: [freebsd]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: freebsd-nightly-shard-1
+          path: shard-1
+      - uses: actions/download-artifact@v7
+        with:
+          name: freebsd-nightly-shard-2
+          path: shard-2
+      - name: the two shards' counts against the list
+        run: |
+          set -u
+          rc=0
+          total=0
+          list=
+          for n in 1 2; do
+            t="shard-$n/timings.txt"
+            ran=$(sed -n 's/^tests run \([0-9][0-9]*\)$/\1/p' "$t")
+            listed=$(sed -n 's/^tests listed \([0-9][0-9]*\)$/\1/p' "$t")
+            echo "shard $n: ran '$ran', listed '$listed'"
+            if [ -z "$ran" ] || [ "$ran" -eq 0 ]; then
+              echo "::error::FreeBSD: shard $n recorded no tests run"
+              rc=1
+              continue
+            fi
+            total=$((total + ran))
+            if [ -z "$listed" ]; then
+              echo "::error::FreeBSD: shard $n recorded no list count"
+              rc=1
+            elif [ -z "$list" ]; then
+              list=$listed
+            elif [ "$listed" -ne "$list" ]; then
+              echo "::error::FreeBSD: the shards read different lists, $list and $listed tests"
+              rc=1
+            fi
+          done
+          if [ "$rc" -eq 0 ] && [ "$total" -ne "$list" ]; then
+            echo "::error::FreeBSD: the shards ran $total tests; the list selects $list"
+            rc=1
+          fi
+          echo "the shards ran $total of the $list tests the list selects"
+          exit "$rc"
+
+  report-dev-red:
+    needs: [freebsd, shards]
     if: ${{ !cancelled() && github.event_name == 'schedule' }}
     permissions:
       actions: read
