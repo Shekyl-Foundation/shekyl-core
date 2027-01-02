@@ -478,6 +478,21 @@ by zone, RAIL, BOOK, excluding test-runner timings. For the
 * Fifteen-line staking handoff
   `f9e08490d5f54384846a361b850d590aea9f6423436871e2d7dd4691d753fdc3`
 
+The staking books were rerun on 2027-01-02 at `b3ba6a3440`, with the
+projected service profile at its 413-block default, the best case in
+which every read succeeds the first time ([rebase §5.55](ECONOMICS_SIM_PRODUCTION_REBASE.md#555-how-long-a-bundle-waits)).
+The first five paths reproduce the handoff above at that head, so the
+archived paths stand. Only `section_B` in the
+[ceilings](data/volume/ceilings.tsv) moves with the delay. Its `ten`,
+`large` and `ten_net` columns also differ from the 2026-12-21 file,
+because #2097 added 32 bytes to the market post: a build just before
+its merge (`7d0553b1de`) reproduces all four tables byte for byte. The
+tagged records now hash to
+`5f0c558d72d39f20976e122972e2f4ae45f055899df135a0a615f9bed9480ac6`.
+They also moved with `82e3c03820`, which renamed `goal` and
+`below_goal` and added three book fields; with those undone, the
+build before #2097 reproduces every 2026-12-21 record.
+
 The archive retains the individual seeds. The four published files
 contain 5,580 annual flow rows, 810 signal rows, 360 miner rows
 and 27 cost comparisons. Run `python3 scripts/bench/test_volume_table.py`

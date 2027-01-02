@@ -1,7 +1,15 @@
 # Zone and fee decisions before the bond sweep
 
 **Status:** Measured, awaiting Rick’s decisions. Read against
-`dev` at `90fc4d45b4` on 2026-12-21. No production changes.
+`dev` at `90fc4d45b4` on 2026-12-21. The staking readings were rerun
+at `b3ba6a3440` on 2027-01-02 with the projected service profile at
+its 413-block default, the best case in which every read succeeds the
+first time ([rebase §5.55](ECONOMICS_SIM_PRODUCTION_REBASE.md#555-how-long-a-bundle-waits)).
+The delay moves the section, draw and combined columns. The post fee,
+ceilings, ten-seat nets and persona bytes also differ from the
+2026-12-21 readings, because #2097 added 32 bytes to the market post:
+a build just before its merge (`7d0553b1de`) reproduces the 2026-12-21
+`staking.tsv` byte for byte. No production changes.
 
 **Follow-up to #1956.** The [volume table](VOLUME_SIGNAL_DECISION_TABLE.md)
 adds N = 30 and 45 at comparable payment prices, compares cost ceilings
@@ -229,22 +237,22 @@ book's mean and peak. Persona demand is offered weight inside the block.
 
 | Zone | Year | Large | Ceiling small / large | Ten net | Section kB mean / peak | Persona kB small / large | Combined GB/day |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Inherited | 1 | 555 | 16.437 / 16.16 | -999.4 | 35.5 / 50.8 | 4.38 / 0.12 | 0.253 |
-| Inherited | 10 | 496 | 0.30904 / 0.36085 | -29.68 | 349.5 / 509.0 | 48.03 / 1.42 | 0.486 |
-| Inherited | 30 | 492 | 0.0020807 / 0.0042313 | -0.8226 | 1601.4 / 2337.9 | 223.89 / 6.66 | 1.709 |
-| Ratio | 1 | 4096 | 8.341 / 8.4794 | -458.9 | 77.8 / 112.2 | 10.28 / 0.12 | 0.575 |
-| Ratio | 10 | 4096 | 0.17951 / 0.14665 | -2.827 | 794.2 / 1158.7 | 109.51 / 1.33 | 1.101 |
-| Ratio | 30 | 4096 | 0.0010256 / 0.0017932 | -0.3437 | 2463.0 / 3596.7 | 344.35 / 4.14 | 2.328 |
-| 90 | 1 | 4096 | 8.3428 / 8.479 | -458.3 | 77.8 / 112.2 | 10.28 / 0.12 | 0.575 |
-| 90 | 10 | 4096 | 0.18073 / 0.1462 | -2.357 | 794.2 / 1158.7 | 109.51 / 1.33 | 1.101 |
-| 90 | 30 | 4096 | 0.0015481 / 0.001685 | -0.1704 | 2463.0 / 3596.7 | 344.35 / 4.14 | 2.328 |
-| 150¹ | 1 | 4096 | 8.3438 / 8.4787 | -458 | 77.8 / 112.2 | 10.28 / 0.12 | 0.575 |
-| 150¹ | 10 | 4096 | 0.18145 / 0.14594 | -2.079 | 794.2 / 1158.7 | 109.51 / 1.33 | 1.101 |
-| 150¹ | 30 | 4096 | 0.0018569 / 0.0016211 | -0.06809 | 2463.0 / 3596.7 | 344.35 / 4.14 | 2.328 |
+| Inherited | 1 | 555 | 16.437 / 16.16 | -999.4 | 36.0 / 50.8 | 4.38 / 0.12 | 0.253 |
+| Inherited | 10 | 496 | 0.30904 / 0.36085 | -29.68 | 354.1 / 509.0 | 48.04 / 1.42 | 0.489 |
+| Inherited | 30 | 492 | 0.0020802 / 0.0042313 | -0.8227 | 1622.6 / 2337.9 | 223.93 / 6.66 | 1.725 |
+| Ratio | 1 | 4096 | 8.341 / 8.4794 | -458.9 | 78.8 / 112.2 | 10.28 / 0.12 | 0.576 |
+| Ratio | 10 | 4096 | 0.17951 / 0.14665 | -2.827 | 804.7 / 1158.7 | 109.53 / 1.33 | 1.109 |
+| Ratio | 30 | 4096 | 0.0010254 / 0.0017932 | -0.3438 | 2495.6 / 3596.7 | 344.41 / 4.14 | 2.351 |
+| 90 | 1 | 4096 | 8.3428 / 8.479 | -458.3 | 78.8 / 112.2 | 10.28 / 0.12 | 0.576 |
+| 90 | 10 | 4096 | 0.18073 / 0.1462 | -2.357 | 804.7 / 1158.7 | 109.53 / 1.33 | 1.109 |
+| 90 | 30 | 4096 | 0.001548 / 0.001685 | -0.1705 | 2495.6 / 3596.7 | 344.41 / 4.14 | 2.351 |
+| 150¹ | 1 | 4096 | 8.3438 / 8.4787 | -458 | 78.8 / 112.2 | 10.28 / 0.12 | 0.576 |
+| 150¹ | 10 | 4096 | 0.18145 / 0.14594 | -2.079 | 804.7 / 1158.7 | 109.53 / 1.33 | 1.109 |
+| 150¹ | 30 | 4096 | 0.0018568 / 0.0016211 | -0.0681 | 2495.6 / 3596.7 | 344.41 / 4.14 | 2.351 |
 
 For comparison, holding the transaction limit at 148,614 in year 10 at
 90 gives 493 large seats and −10.19 SKL ten-seat net on this seed.
-The ten-seat Inherited book reproduces §13's 349,456 B of sections
+The ten-seat Inherited book reproduces §13's 354,042 B of sections
 and 48.0–59.7 kB of transactions across seeds. Every `reserved_12`
 and `actual_12` is a holding count. `reserved_15` and `actual_15`
 use the legal batch maximum. The two shard-epoch columns multiply by
@@ -271,22 +279,23 @@ from 62.4 to 22.7 in year 30.
 writes at design load. Use one payload write per byte as the estimate,
 including temporary bodies. At 90 the design offer alone leaves room
 for about 2.08× amplification at 1 GB/day. At the year-10 large-book
-load, adding 0.794 MB of sections and 0.0013 MB of persona demand to
-the design block gives about 1.053 GB/day even at 1×. This overlays
+load, adding 0.805 MB of sections and 0.0013 MB of persona demand to
+the design block gives about 1.061 GB/day even at 1×. This overlays
 a frozen honest book on the design offer. The ledger supplies no
 matching end-to-end write factor here. Weight includes reserve, and
 storage also pays for indexes, journalling, churn and pruning.
 Only observed `write_bytes` at design load can settle PB-R2.
 
-Market sections use `serving::market_load` with the actual goal pairs.
+Market sections use `serving::market_load` with the actual goal pairs,
+at the profile's 413-block default.
 One reference per height takes 80 B plus the bitmap. The body takes
 3,193 B plus 1,397 per successful draw (all pass here). At 90, year
-10, the large book adds about 566 receipts per block. Store
+10, the large book adds about 574 receipts per block. Store
 `connect.rs` folds miner and transaction archival lengths, records
 references and holds bodies separately. `bundle_holders.rs` releases
 unheld bodies after the undo horizon. [SCS-P44](ARCHIVAL_SERVE_CREDIT_SPEC.md)
 records the discrepancy with SCS-P22/P38, which place bodies in shards.
-Those rules would add about 0.572 GB/day here **before** additional
+Those rules would add about 0.579 GB/day here **before** additional
 shards create further draws. The archive series follows the build.
 
 ### Floor device
@@ -323,9 +332,9 @@ circuit, 125,000 B/s of useful throughput. The table counts one peer
 before RTT and protocol overhead. At 1% missing transaction bytes,
 compact relay needs approximately 1% of those transmission times
 plus identifiers, coinbase and any missing section. At 90, year 10,
-a cold mean section alone adds 6.35 s and about 0.572 GB/day. A cold
-full-zone transfer with it takes 21.6 s, compact about 6.51 s plus
-overheads. At year 30 the mean section adds 19.7 s. Fanout shares
+a cold mean section alone adds 6.44 s and about 0.579 GB/day. A cold
+full-zone transfer with it takes 21.7 s, compact about 6.59 s plus
+overheads. At year 30 the mean section adds 20.0 s. Fanout shares
 the uplink. At the 4 MB maximum cold catch-up takes 32 s plus sections
 per block on this path. Propagation cost can outweigh a small fee even
 before the link runs out of bandwidth.

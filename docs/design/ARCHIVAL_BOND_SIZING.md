@@ -312,7 +312,7 @@ zero, one and two issues. Freeze the selection probabilities for each
 block using the production acceptance mask and attempt limit. Apply the
 binomial probabilities of zero, one and two hits when its draws become
 visible. Subtract in-flight draws before calling the count rule. Assume
-all bundles land after half the response window, draining the tail.
+all bundles land 413 blocks after their draws, draining the tail.
 This fixed-delay estimate omits packing contention, expiries, retries and
 transfer failures. Use the [packed replay, §5.41](ECONOMICS_SIM_PRODUCTION_REBASE.md)
 for section bytes and actual issuance on a given seed.
@@ -331,7 +331,7 @@ each actor's realized charge. The report gives pair-weighted means over
 the last 24 epochs and the sampled unpaid fraction at each close. An empty
 roster has no rate.
 
-**Two-epoch fetch correction, 2026-12-19.** While fetching its shard,
+**Two-epoch fetch correction, 2026-12-19; figures rerun at the 413-block default on 2027-01-02 at `b3ba6a3440`.** While fetching its shard,
 a seat remains bonded and drawable. It incurs storage and capital carry,
 completes no challenge or organic responses, and earns no pay. Count it
 once among unpaid seats even if it also draws short. Report unavailable
@@ -343,19 +343,21 @@ allowance for every bond.
 The predicted increase in unpaid pairs and drop in egress cost held
 against `e92aa527ca`. In the six two-epoch fetch comparisons at the
 year-10 reference below (1/16, zero organic fetches, rolling entry),
-unpaid pairs rose from 0.455–0.511% to 1.383–1.643%. Operating costs
-fell from 0.09403–0.09406 to 0.09295–0.09319 SKL per pair-epoch.
+unpaid pairs rose from 0.991–1.062% to 1.909–2.157%. Operating costs
+fell from 0.09523–0.09527 to 0.09416–0.09439 SKL per pair-epoch.
 The population stayed the same. The counted control retained its costs
 and returns. Both arms reproduced every shared field across the 36
 immediate-service readings apiece.
 
-**Results, 2026-12-18.** From the Rust workspace build the release staking
+**Results, 2026-12-18; rerun at the 413-block default on 2027-01-02 at `b3ba6a3440`.** From the Rust workspace build the release staking
 sim. Run `shekyl-staking-sim --coupled A-honest inherited as-built 10 32 0.0625`
 with each `--organic=0|1|3|10`, then repeat with
-`--entry=shortfall-first --timing=staggered`. Run both again with
-`--serving=counted` and zero organic reads for the earlier control.
+`--entry=shortfall-first --timing=staggered`. At `b3ba6a3440` add
+`--capital-carry=baseline --reservation=baseline` to each of these runs.
+Run both again with `--serving=counted` and zero organic reads for the
+earlier control.
 Purse 287,428.354980 SKL per epoch, sample 300.102692 SKL, digest
-`f4d77928ba59e93d63f4518d872f9ac554745059e910d540f3883814e3c98301`.
+`0951903fc1668055ba614038b00075e7bd3293704e7e1b70a1f2b3d50ead437f`.
 
 All figures below use the **1/16 grid point**. Its 0.078152 SKL per
 shard-epoch prices storage plus three reads at the inherited 1:80 split.
@@ -370,25 +372,26 @@ capital of an actor in this sample.
 
 | Organic per shard-epoch | Payload MB per pair | Operating SKL per pair | Service seconds at 60 s, 4,096 shards | Settled reads of 12 |
 | ---: | ---: | ---: | ---: | ---: |
-| 0 | 10.85 | 0.09403–0.09406 | 888,963–889,179 | 12 |
-| 1 | 13.85 | 0.11976–0.11979 | 1,134,723–1,134,939 | 12 |
-| 3 | 19.85 | 0.17121–0.17125 | 1,626,206–1,626,459 | 12 |
-| 10 | 40.85–40.86 | 0.35131–0.35137 | 3,346,487–3,346,986 | 7 |
+| 0 | 10.99–11.00 | 0.09523–0.09527 | 900,494–900,764 | 12 |
+| 1 | 13.99–14.00 | 0.12096–0.12100 | 1,146,254–1,146,524 | 12 |
+| 3 | 19.99–20.00 | 0.17242–0.17246 | 1,637,774–1,638,044 | 12 |
+| 10 | 40.99–41.00 | 0.35250–0.35259 | 3,357,900–3,358,665 | 9 |
 
-The predictions held. At zero organic fetches, sampled issue rates were
-3.6172–3.6181 and unpaid shares 0.455–0.511%. The projection was slightly
-high against the three packed populations, 3.618 versus 3.609–3.611
-reads and 0.448% versus 0.417–0.440% unpaid. Operating cost rose
-20.32–20.35%. Both counted controls matched every shared field on
-`36a2a9d56b`. All loads fit at 1 and 10 seconds. At 60 seconds, three
-organic fetches leave capacity for 3,022 shards, ten for 1,468.
+The predictions held except the unpaid share. At zero organic fetches,
+sampled issue rates were 3.6641–3.6652 and unpaid shares 0.991–1.062%,
+above the predicted 0.3–0.6%. The projection was high against the three
+packed populations, 3.666 versus 3.609–3.611 reads and 0.955% versus
+0.417–0.440% unpaid. Operating cost rose 21.86–21.90%. Both counted
+controls matched every shared field on `36a2a9d56b`. All loads fit at 1
+and 10 seconds. At 60 seconds, three organic fetches leave capacity for
+3,000–3,001 shards, ten for 1,463.
 
 At zero and one organic fetch, staggered shortfall-first left 0% of
 deep market shards under target on empty starts and 21.67–25.83% on
 full starts. At three the corresponding ranges were 0% and 0–16.67%.
-The full cohorts made 5–17 further posts compared with none at zero.
-At ten, 87.67–90.03% were under target with shortfall-first and 100%
-with rolling value ranking. Five of those twelve readings did not settle.
+The full cohorts made 6–15 further posts compared with none at zero.
+At ten, 86.91–91.15% were under target with shortfall-first and 100%
+with rolling value ranking. Three of those twelve readings did not settle.
 The capacity flag alone caused no exits. These pre-fee results cannot
 choose a bond or establish an organic traffic rate.
 
@@ -525,6 +528,7 @@ outages. It is conditional on the frozen snapshot and sampled lifetime.
 
 ### Results and prediction grades, 2026-12-19
 
+Rerun at the 413-block default on 2027-01-02 at `b3ba6a3440`.
 Ten floors, year 10, two years, W = 26, online. Each pair gives mean
 net SKL and median elapsed epochs to recover. All operating columns use
 1/16. Claim fees below are a percentage of earned reward, including
@@ -532,28 +536,28 @@ amounts still pending. These are ratios of totals.
 
 | Claim rule | Inherited native | Inherited operating | Claim % | N = 90 native | N = 90 operating | Claim % |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Covered | 32.19 / 8 | −16.72 / never | 68.1 | 51.61 / 3 | 28.25 / 3 | 8.6 |
-| Share 10% | 101.41 / 13 | 52.49 / 13 | 8.8 | 52.06 / 3 | 28.71 / 3 | 7.8 |
-| Share 25% | 90.88 / 7 | 41.97 / 11 | 21.8 | 51.61 / 3 | 28.25 / 3 | 8.6 |
-| Window, last | 61.74 / 27 | 12.82 / 27 | 4.1 | 29.92 / 27 | 6.57 / 27 | 0.3 |
-| Window, two early | 61.74 / 25 | 12.82 / 25 | 4.1 | 29.92 / 25 | 6.57 / 25 | 0.3 |
-| Scheduled 12 | 99.38 / 12 | 50.47 / 14 | 8.7 | 50.24 / 9 | 26.88 / 9 | 0.7 |
+| Covered | 32.94 / 9 | −16.62 / never | 67.5 | 51.64 / 3 | 27.98 / 3 | 8.5 |
+| Share 10% | 100.88 / 13 | 51.33 / 13 | 8.7 | 52.10 / 3 | 28.43 / 3 | 7.7 |
+| Share 25% | 90.94 / 7 | 41.38 / 11 | 21.7 | 51.64 / 3 | 27.98 / 3 | 8.5 |
+| Window, last | 61.78 / 27 | 12.22 / 27 | 4.1 | 29.94 / 27 | 6.28 / 27 | 0.3 |
+| Window, two early | 61.78 / 25 | 12.22 / 25 | 4.1 | 29.94 / 25 | 6.28 / 25 | 0.3 |
+| Scheduled 12 | 99.46 / 12 | 49.91 / 14 | 8.7 | 50.28 / 9 | 26.62 / 9 | 0.7 |
 
 **The timing prediction missed.** Share 10% led Scheduled in both zones.
-In the inherited zone the two paid 11.87 and 11.80 SKL in claims but
-left 11.37 and 13.47 pending. At five years Scheduled led, 152.38 vs
-151.32 SKL in the inherited zone and 77.02 vs 72.97 at N = 90. The net
+In the inherited zone the two paid 11.83 and 11.76 SKL in claims but
+left 11.99 and 13.48 pending. At five years Scheduled led, 150.92 vs
+149.92 SKL in the inherited zone and 76.32 vs 72.36 at N = 90. The net
 ranking within a size holds across the grid because the same seats serve.
 Profitability changes. At two years Covered in the inherited zone stayed
 positive through 1/32, Share 10% and Scheduled through 1/8. At N = 90
 all three stayed positive through 1/8.
 
 **The rate prediction missed.** At half, actual and double the inherited
-year-10 rate, the two-year operating nets were 6.83, −16.72 and −37.98
-for Covered, 59.04, 52.49 and −62.31 for Share 10%, and 58.46, 50.47
-and 34.56 for Scheduled. At double, 79 of 80 Share 10% personas hit the
-batch cap and never submitted. All 80 could cover a fee. Of 135.51 SKL
-earned on average, 69.10 expired and 64.28 remained pending.
+year-10 rate, the two-year operating nets were 6.24, −16.62 and −38.47
+for Covered, 58.08, 51.33 and −62.95 for Share 10%, and 57.86, 49.91
+and 33.96 for Scheduled. At double, all 80 Share 10% personas hit the
+batch cap and 79 never submitted. All 80 could cover a fee. Of 135.57 SKL
+earned on average, 69.29 expired and 64.13 remained pending.
 
 **Zone alone did not decide recovery.** Year-1 Covered reached three
 epochs at ten floors in both zones. Policy moved that to 27 for Window
@@ -566,16 +570,16 @@ that the persona never claimed or could not leave.
 
 | Zone | Year | Fees / earned (%) | Mean net SKL at 1/16 | No affordable batch out of 80 |
 | --- | ---: | ---: | ---: | ---: |
-| Inherited | 1 | 35.5 / 3.5 / 1.1 | −203.51 / 3247.69 / 11302.43 | 0 / 0 / 0 |
-| Inherited | 10 | 97.5 / 71.4 / 33.7 | −8.44 / −16.72 / 113.24 | 13 / 0 / 0 |
-| Inherited | 30 | 151.9 / 102.3 / 81.7 | −1.22 / −7.14 / −20.71 | 80 / 0 / 0 |
-| N = 90 | 1 | 2.4 / 0.2 / 0.1 | 167.42 / 1943.98 / 6109.53 | 0 / 0 / 0 |
-| N = 90 | 10 | 73.5 / 8.8 / 2.7 | −1.58 / 28.25 / 109.41 | 0 / 0 / 0 |
-| N = 90 | 30 | 87.4 / 92.5 / 83.2 | −0.99 / −6.64 / −20.22 | 78 / 0 / 0 |
+| Inherited | 1 | 35.3 / 3.5 / 1.1 | −206.01 / 3223.44 / 11216.76 | 0 / 0 / 0 |
+| Inherited | 10 | 96.9 / 70.8 / 33.7 | −8.50 / −16.62 / 111.14 | 11 / 0 / 0 |
+| Inherited | 30 | 152.1 / 102.4 / 81.7 | −1.22 / −7.14 / −20.73 | 80 / 0 / 0 |
+| N = 90 | 1 | 2.4 / 0.2 / 0.1 | 165.54 / 1931.02 / 6063.80 | 0 / 0 / 0 |
+| N = 90 | 10 | 73.2 / 8.8 / 2.7 | −1.60 / 27.98 / 108.41 | 0 / 0 / 0 |
+| N = 90 | 30 | 87.4 / 92.4 / 83.1 | −0.99 / −6.64 / −20.24 | 78 / 0 / 0 |
 
 One floor in the inherited zone cannot pay the year-1 release of
 0.885672 SKL, even with accumulated rewards. At year 10 the release
-fits, but 76 of 80 cannot pay the drain. After a full slash 73 of 80
+fits, but 76 of 80 cannot pay the drain. After a full slash 74 of 80
 cannot pay the smaller drain. These are wallet funding and exit questions.
 At year 30 every sampled persona read `never` across all rules, lifetimes,
 windows and outage rates, even before operations. The operating prediction
@@ -583,11 +587,11 @@ held and the native recovery prediction missed. This is an economy finding
 conditional on carry, including for larger operators.
 
 **Outages and retention.** At year 10 inherited, ten floors and five years,
-the last-opportunity rule lost 0 / 0.477 / 2.481 SKL per persona to expiry
+the last-opportunity rule lost 0 / 0.470 / 2.476 SKL per persona to expiry
 at 0 / 2 / 10% offline. Two epochs early lost zero in this sample, as
-predicted. Scheduled lost 0 / 0.473 / 5.229. Doubling W removed those
-Scheduled expiries, but left 28.47 pending at 10% offline against 23.51.
-Window two early left 106.87 pending instead of 28.66. With the store's
+predicted. Scheduled lost 0 / 0.476 / 5.230. Doubling W removed those
+Scheduled expiries, but left 28.47 pending at 10% offline against 23.50.
+Window two early left 106.91 pending instead of 28.67. With the store's
 boundary slack, 52 needs 53 retained epochs instead of 27, and the
 [claimed-epoch decode bound](../../rust/shekyl-types/src/archival/mod.rs)
 with six spare entries would rise from 32 to 58. The batch limit stays 15.
@@ -604,11 +608,11 @@ block offsets for projected personas. Peaks are claim weight divided by
 
 | Policy | Claims/epoch | All persona tx/epoch | Added tx/block | Weight/epoch (MB) | Mean zone % | Peak at close / keyed |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Covered | 43,904 | 47,858 | 4.786 | 2,032.91 | 67.8 | 8,146 / 2.51 |
-| Share 10% | 8,712 | 12,641 | 1.264 | 480.38 | 16.0 | 4,643 / 1.80 |
-| Share 25% | 18,486 | 22,415 | 2.242 | 911.43 | 30.4 | 6,865 / 2.08 |
-| Either Window | 2,787 | 6,907 | 0.691 | 222.81 | 7.4 | 11,048 / 2.90 |
-| Scheduled 12 | 5,507 | 9,615 | 0.961 | 344.80 | 11.5 | 1,322 / 0.92 |
+| Covered | 43,738 | 47,692 | 4.769 | 2,025.62 | 67.5 | 8,005 / 2.36 |
+| Share 10% | 8,718 | 12,647 | 1.265 | 480.64 | 16.0 | 4,643 / 1.95 |
+| Share 25% | 18,443 | 22,372 | 2.237 | 909.55 | 30.3 | 6,534 / 2.08 |
+| Either Window | 2,793 | 6,919 | 0.692 | 223.32 | 7.4 | 11,046 / 2.90 |
+| Scheduled 12 | 5,495 | 9,621 | 0.962 | 344.92 | 11.5 | 1,322 / 0.92 |
 
 The keyed peak fell in both zones as predicted. At N = 90, Covered
 and Scheduled reached 0.81 and 0.21 zones after spreading. The keyed
@@ -620,11 +624,11 @@ and then `target/release/shekyl-staking-sim --persona-fees --capital-carry=basel
 Append `--zero` for the control. Each JSON line identifies the [purse and
 digest](ECONOMICS_SIM_PRODUCTION_REBASE.md#64-eup-3-purse-table-2026-12-07),
 rate, depth, clock, seeds, arm and lifetime. The 864 priced and 648 zero
-rows include every size and grid point. The SHA-256 digests cover each
-complete newline-delimited output in command order.
+rows include every size and grid point. The SHA-256 digests at
+`b3ba6a3440` cover each complete newline-delimited output in command order.
 
-- Priced `5d140a6506efec7a80742a08334cfda1f5b6610efa65d9b04faf8a60df87a05b`
-- Zero `91b555e6d5dd44322dc80ddb4200afb6a9bcec9cc60fa515c818baeb865962a8`
+- Priced `a75da7a96a3478de993806e277ac13594dd8a6e499b16ee53f2e3352e4c7546b`
+- Zero `015c689f6ffb52299710e1ece09d7fc752ab415e74c5c82eed477a57422584bd`
 
 Every zero-fee Covered online run claimed every positive reward. The
 uncharged population reproduced all shared fields except the deliberate
@@ -700,6 +704,9 @@ experiment prices them separately.
 
 ### Results, 2026-12-19
 
+Rerun at the 413-block default on 2027-01-02 at `b3ba6a3440`, with
+`--reservation=baseline` added to each population run.
+
 **Year 30.** The universal `never` in §11 depended on the capital charge.
 For Scheduled 12, online for five years, W = 26, each cell below gives
 mean lifetime net SKL / median elapsed epochs to break even. The final
@@ -708,18 +715,18 @@ snapshot Standard rate, issued draws and zero organic fetches.
 
 | Zone | Floors | Native | Operating 1/16 | Never / 80 |
 | --- | ---: | ---: | ---: | ---: |
-| Inherited | 1 | −0.260 / never | −0.413 / never | 80 |
-| Inherited | 10 | 2.040 / 24 | 0.506 / 51 | 10 |
-| Inherited | 32 | 11.077 / 12 | 6.169 / 15 | 0 |
-| N = 90 | 1 | −0.062 / never | −0.132 / never | 80 |
-| N = 90 | 10 | 1.325 / 14 | 0.623 / 23 | 0 |
-| N = 90 | 32 | 5.547 / 11 | 3.300 / 12 | 0 |
+| Inherited | 1 | −0.260 / never | −0.415 / never | 80 |
+| Inherited | 10 | 2.042 / 24 | 0.488 / 51 | 13 |
+| Inherited | 32 | 11.079 / 12 | 6.107 / 15 | 0 |
+| N = 90 | 1 | −0.062 / never | −0.133 / never | 80 |
+| N = 90 | 10 | 1.325 / 14 | 0.614 / 23 | 0 |
+| N = 90 | 32 | 5.547 / 11 | 3.271 / 12 | 0 |
 
 The one- and 32-floor predictions held. At one floor at most one of
 80 ever recovered in any year-30 priced cell. I underestimated the
 ten-floor result in the inherited zone. The median recovered even at
-1/16. At 1/8 both zones read `never` (74 and 49 of 80 did not recover).
-At two years and 1/16 the inherited mean was −0.017 even though 43 of
+1/16. At 1/8 both zones read `never` (74 and 51 of 80 did not recover).
+At two years and 1/16 the inherited mean was −0.023 even though 43 of
 80 had reached break-even at least once. The first profitable exit and
 cash at a fixed exit date answer different questions.
 
@@ -729,12 +736,12 @@ mean net SKL / median recovery epochs.
 
 | Claim policy | Inherited 30 | N = 90 at 30 | Inherited 10 | N = 90 at 10 |
 | --- | ---: | ---: | ---: | ---: |
-| Covered | −0.732 / never | −0.233 / never | −10.317 / never | 34.658 / 3 |
-| Share 10% | −0.869 / never | −0.342 / never | 58.899 / 13 | 35.115 / 3 |
-| Share 25% | −0.785 / never | 0.175 / 24 | 48.378 / 7 | 34.658 / 3 |
-| Window, last | −0.233 / never | 0.012 / 42 | 19.230 / 27 | 12.975 / 27 |
-| Window, two early | −0.233 / never | 0.012 / 40 | 19.230 / 25 | 12.975 / 25 |
-| Scheduled 12 | −0.017 / 51 | 0.173 / 23 | 56.875 / 14 | 33.289 / 9 |
+| Covered | −0.738 / never | −0.236 / never | −10.214 / never | 34.382 / 3 |
+| Share 10% | −0.877 / never | −0.346 / never | 57.732 / 13 | 34.841 / 3 |
+| Share 25% | −0.794 / never | 0.173 / 24 | 47.790 / 7 | 34.382 / 3 |
+| Window, last | −0.242 / never | 0.009 / 42 | 18.626 / 27 | 12.682 / 27 |
+| Window, two early | −0.242 / never | 0.009 / 40 | 18.626 / 25 | 12.682 / 25 |
+| Scheduled 12 | −0.023 / 51 | 0.169 / 23 | 56.311 / 14 | 33.022 / 9 |
 
 The year-10 Covered prediction held. So did the entry-year prediction.
 The year-1 inherited release still costs 0.885672 SKL against a single
@@ -760,16 +767,16 @@ imputed charge, before persona fees. Each pair goes from 1.5% to zero.
 
 | Zone and entry | Bonded actors | Annual return | Deep market undercoverage |
 | --- | ---: | ---: | ---: |
-| Inherited rolling | 9.38–11.92 → 12.83–15.46 | 0.127–0.133 → 0.382–0.412 | 100% → 100% |
-| N = 90 rolling | 6.00–6.17 → 12.00 | −0.235 to −0.152 → 0.192–0.235 | 100% → 100% |
-| Inherited wallet | 12.00 → 14.04–16.71 | 0.072–0.155 → 0.379–0.418 | 99.97–100% → 99.90–100% |
+| Inherited rolling | 9.38–11.88 → 12.92–15.58 | 0.124–0.131 → 0.384–0.419 | 100% → 100% |
+| N = 90 rolling | 6.00–6.17 → 12.00 | −0.235 to −0.171 → 0.192–0.235 | 100% → 100% |
+| Inherited wallet | 12.00 → 14.33–16.42 | 0.072–0.154 → 0.396–0.420 | 99.97–100% → 99.93–100% |
 | N = 90 wallet | 12.00 → 12.00 | −0.181 to −0.143 → 0.213–0.251 | 100% → 100% |
 
 The rolling population and return predictions held. The historical
 sign change was at N = 90 only. With three counted reads the year-30
 rolling return at N = 90 moved from −0.231 to −0.183 with carry to
 0.195–0.238 without it. The coverage prediction missed. All rolling
-reads still admitted six actors per epoch, with 5.92–6.08 exits in the
+reads still admitted six actors per epoch, with 5.92–6.12 exits in the
 inherited zone and six at N = 90 without carry. Even a positive average
 annual return can fall short of the actor's 2% per-epoch threshold
 (0.5256 annually without compounding). These runs hold that behavioral
@@ -778,8 +785,8 @@ assumption fixed. They do not establish what return operators require.
 The sensitivity reproduced both §11 digests. SHA-256 for the default
 outputs in §11 command order follows.
 
-- Priced `968c50670ae88ce31afc3fd9e9d1916dd55514fa5eb3dc822967e9caa02c2e72`
-- Zero `559eff1de70af39adb102877e61d9e4d0a0a8a5ad431c30c5246a8b2cb9480ea`
+- Priced `adefb9b495502d869e59def39c96a875a6f6e55b183f1be31b2cceb8e7abcc89`
+- Zero `e1708847b70db89ca492021b9658d48ab0ea0736f075de85e2b5ecf8ac909455`
 
 ## 13. Free entry and the next comparison, 2026-12-19
 
@@ -999,7 +1006,7 @@ native and operating views and per-SKL annual returns by size.
 - Compare ordinary exit against claiming all still-covered batches
   before release. Report fees, pending and expired amounts and whether
   the exit completes. The inherited two-year scheduled trace left
-  13.47 SKL pending in §11. Pass the result to the wallet lane.
+  13.48 SKL pending in §11. Pass the result to the wallet lane.
 - Compare waiting a full period after a missed slot with retrying at
   the next close. Keep offline draws matched. Account for expiries
   before retry and avoid claiming the same batch twice.
@@ -1156,7 +1163,7 @@ its storage and egress prices with no organic requests. The grid
 fraction multiplies the purse per closed shard before repricing
 reads. The reported short fraction would receive no credit if
 realised. It is a limitation of the full-credit assumption. Pack
-one market bundle per nonempty source block at half-window delay,
+one market bundle per nonempty source block at a 413-block delay,
 including reference, witness, pass bitmap and records. Report mean
 and peak bytes outside weight and bytes per pair per epoch. Exclude
 support traffic. These are requested loads. There is no capacity
@@ -1165,9 +1172,9 @@ feedback, transaction displacement or endogenous purse update here.
 ### SCS-P44 capacity check at year 10
 
 **Inherited zone, ten-floor market at three, SL-D13.** The
-keyed schedule offers **349 kB of sections outside weight** and
+keyed schedule offers **354 kB of sections outside weight** and
 **48 to 60 kB of persona transaction weight per block** over a
-one-year life. Covered offers the same 349 kB and **327 kB** of
+one-year life. Covered offers the same 354 kB and **327 kB** of
 transaction weight. Only the transactions compete inside the
 300 kB zone. The section load alone exceeds that size in either
 case. Both capacity predictions held.
@@ -1175,7 +1182,7 @@ case. Both capacity predictions held.
 The earlier 1/16 Covered reading at `cdc1d4ffae` had 684,840
 pairs, six short of three per shard. At the floor, 68,485 whole
 personas put 684,850 pairs on 228,282 pruned shards. Four shards
-get a fourth holder. The mean section size is 349,456 bytes per
+get a fourth holder. The mean section size is 354,042 bytes per
 block at this population. The table shows mean transaction demand
 per block across the three seeds. Repeated submissions leave this
 small market's scheduled loads unchanged.
@@ -1183,7 +1190,7 @@ small market's scheduled loads unchanged.
 | Life | Scheduled transactions | Scheduled weight, kB | Covered transactions | Covered weight, kB |
 | --- | ---: | ---: | ---: | ---: |
 | 1 year | 1.58 to 1.84 | 48.0 to 59.7 | 7.90 | 326.5 |
-| 2 years | 1.05 to 1.19 | 35.9 to 41.7 | 7.38 | 314.3 |
+| 2 years | 1.05 to 1.19 | 35.9 to 41.7 | 7.38 | 314.4 |
 | 5 years | 0.73 to 0.78 | 28.3 to 30.7 | 7.06 | 307.0 |
 
 ### Scheduled reference, predictions dated 2026-12-20 before the rerun
@@ -1281,23 +1288,23 @@ market holders count. SL-D13 is the default transaction shape across claim polic
 
 | Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
 | --- | ---: | --- | --- | --- | --- |
-| Inherited | 1 | 16.44 to 17.8 / 16.45 to 17.13 / 16.33 to 16.6 | 1.227 to 1.841 / 1.227 to 1.534 / 1.218 to 1.339 | 2854 to 2988 / 5745 to 5879 / 14420 to 14550 | 12350 to 13460 / 24700 to 25810 / 61730 to 62830 |
-| Inherited | 10 | 0.309 to 0.3279 / 0.3201 to 0.3295 / 0.3242 to 0.3279 | 0.02566 to 0.03852 / 0.02569 to 0.03212 / 0.02551 to 0.02806 | 54.53 to 57.67 / 117.7 to 120.9 / 307.3 to 310.4 | 118.7 to 270 / 239.6 to 545.8 / 1372 to 1395 |
-| Inherited | 30 | 0.002081 to 0.002463 / 0.002723 to 0.002914 / 0.003085 to 0.003161 | 0.0003733 to 0.0005617 / 0.0003751 to 0.0004693 / 0.0003733 to 0.0004107 | 0.1702 to 0.209 / 0.6838 to 0.7225 / 2.224 to 2.263 | 2.787 to 2.943 / 5.908 to 6.064 / 15.26 to 15.42 |
-| N = 90 | 1 | 8.343 to 9.038 / 8.343 to 8.691 / 8.28 to 8.418 | 0.7066 to 1.06 / 0.7066 to 0.8832 / 0.7012 to 0.7713 | 1543 to 1616 / 3106 to 3179 / 7794 to 7867 | 2954 to 3245 / 5907 to 6198 / 14750 to 15040 |
-| N = 90 | 10 | 0.1807 to 0.1955 / 0.1812 to 0.1886 / 0.18 to 0.183 | 0.01218 to 0.01827 / 0.01218 to 0.01523 / 0.01209 to 0.0133 | 32.3 to 33.81 / 65.01 to 66.52 / 163.1 to 164.6 | 132.3 to 144.2 / 264.8 to 276.8 / 662 to 673.9 |
-| N = 90 | 30 | 0.001548 to 0.001638 / 0.001705 to 0.00175 / 0.001785 to 0.001803 | 0.0001388 to 0.0002086 / 0.0001392 to 0.0001741 / 0.0001384 to 0.0001523 | 0.2312 to 0.249 / 0.5439 to 0.5617 / 1.482 to 1.5 | 0.589 to 1.416 / 1.227 to 2.913 / 7.4 to 7.504 |
+| Inherited | 1 | 16.44 to 17.8 / 16.45 to 17.13 / 16.33 to 16.6 | 1.227 to 1.841 / 1.227 to 1.534 / 1.218 to 1.339 | 2854 to 2988 / 5745 to 5879 / 14420 to 14550 | 12330 to 13440 / 24670 to 25780 / 61660 to 62770 |
+| Inherited | 10 | 0.309 to 0.3279 / 0.3201 to 0.3295 / 0.3242 to 0.3279 | 0.02566 to 0.03852 / 0.02569 to 0.03212 / 0.02551 to 0.02806 | 54.53 to 57.67 / 117.7 to 120.9 / 307.3 to 310.4 | 118.4 to 269.7 / 238.9 to 545.2 / 1371 to 1393 |
+| Inherited | 30 | 0.00208 to 0.002463 / 0.002723 to 0.002914 / 0.003085 to 0.003161 | 0.0003733 to 0.0005617 / 0.0003751 to 0.0004693 / 0.0003733 to 0.0004107 | 0.1701 to 0.2089 / 0.6837 to 0.7224 / 2.224 to 2.263 | 2.783 to 2.939 / 5.9 to 6.056 / 15.24 to 15.4 |
+| N = 90 | 1 | 8.343 to 9.038 / 8.343 to 8.691 / 8.28 to 8.418 | 0.7066 to 1.06 / 0.7066 to 0.8832 / 0.7012 to 0.7713 | 1543 to 1616 / 3106 to 3179 / 7794 to 7867 | 2947 to 3238 / 5893 to 6184 / 14710 to 15000 |
+| N = 90 | 10 | 0.1807 to 0.1955 / 0.1812 to 0.1886 / 0.18 to 0.183 | 0.01218 to 0.01827 / 0.01218 to 0.01523 / 0.01209 to 0.0133 | 32.3 to 33.81 / 65.01 to 66.52 / 163.1 to 164.6 | 132.2 to 144.1 / 264.5 to 276.5 / 661.2 to 673.1 |
+| N = 90 | 30 | 0.001548 to 0.001638 / 0.001705 to 0.00175 / 0.001785 to 0.001803 | 0.0001388 to 0.0002086 / 0.0001392 to 0.0001741 / 0.0001384 to 0.0001523 | 0.2312 to 0.2489 / 0.5439 to 0.5616 / 1.482 to 1.5 | 0.5871 to 1.414 / 1.223 to 2.909 / 7.39 to 7.494 |
 
 **Keyed schedule with repeated submissions, SL-D13.**
 
 | Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
 | --- | ---: | --- | --- | --- | --- |
-| Inherited | 1 | 16.44 to 17.8 / 16.45 to 17.13 / 16.33 to 16.6 | 14.72 to 15.95 / 14.72 to 15.34 / 14.61 to 14.86 | −680.6 to −626 / −1299 to −1245 / −3155 to −3100 | −22.21 to 15.46 / −36.92 to 41.99 / −119.4 to −40.49 |
-| Inherited | 10 | 0.309 to 0.3279 / 0.3201 to 0.3295 / 0.3242 to 0.3279 | 0.3086 to 0.3343 / 0.3086 to 0.3215 / 0.3063 to 0.3114 | −19.23 to −16.09 / −29.61 to −26.46 / −60.73 to −57.59 | −12.55 to −10.63 / −19.37 to −17.45 / −39.82 to −31.1 |
-| Inherited | 30 | 0.002081 to 0.002463 / 0.002723 to 0.002914 / 0.003085 to 0.003161 | 0.004519 to 0.004896 / 0.004521 to 0.004709 / 0.004487 to 0.004562 | −0.9178 to −0.8974 / −1.482 to −1.462 / −3.175 to −3.154 | −0.6323 to −0.6195 / −0.9124 to −0.8607 / −1.792 to −1.764 |
-| N = 90 | 1 | 8.343 to 9.038 / 8.343 to 8.691 / 8.28 to 8.418 | 8.479 to 9.186 / 8.479 to 8.832 / 8.414 to 8.554 | −496.6 to −458.3 / −954.6 to −916.4 / −2329 to −2291 | −2.455 to 19.81 / −4.643 to 40.01 / −31.95 to 12.71 |
-| N = 90 | 10 | 0.1807 to 0.1955 / 0.1812 to 0.1886 / 0.18 to 0.183 | 0.1462 to 0.1584 / 0.1462 to 0.1523 / 0.1451 to 0.1475 | −2.614 to −2.35 / −4.746 to −4.481 / −11.14 to −10.87 | −1.046 to −0.6491 / −1.795 to −0.9745 / −4.249 to 0.009293 |
-| N = 90 | 30 | 0.001548 to 0.001638 / 0.001705 to 0.00175 / 0.001785 to 0.001803 | 0.001675 to 0.001814 / 0.001675 to 0.001745 / 0.001663 to 0.00169 | −0.1685 to −0.1678 / −0.2552 to −0.2544 / −0.5152 to −0.5144 | −0.1573 to −0.1513 / −0.2331 to −0.2213 / −0.466 to −0.4543 |
+| Inherited | 1 | 16.44 to 17.8 / 16.45 to 17.13 / 16.33 to 16.6 | 14.72 to 15.95 / 14.72 to 15.34 / 14.61 to 14.86 | −680.6 to −626 / −1299 to −1245 / −3155 to −3100 | −35.29 to 2.378 / −63.07 to 15.83 / −147.6 to 225.6 |
+| Inherited | 10 | 0.309 to 0.3279 / 0.3201 to 0.3295 / 0.3242 to 0.3279 | 0.3086 to 0.3343 / 0.3086 to 0.3215 / 0.3063 to 0.3114 | −19.23 to −16.09 / −29.61 to −26.47 / −60.73 to −57.59 | −11.91 to −10.94 / −19.05 to −16.15 / −32.72 to −30.63 |
+| Inherited | 30 | 0.00208 to 0.002463 / 0.002723 to 0.002914 / 0.003085 to 0.003161 | 0.004519 to 0.004896 / 0.004521 to 0.004709 / 0.004487 to 0.004562 | −0.9179 to −0.8975 / −1.482 to −1.462 / −3.175 to −3.155 | −0.6273 to −0.6134 / −0.9205 to −0.8927 / −1.812 to −1.784 |
+| N = 90 | 1 | 8.343 to 9.038 / 8.343 to 8.691 / 8.28 to 8.418 | 8.479 to 9.186 / 8.479 to 8.832 / 8.414 to 8.554 | −496.6 to −458.3 / −954.6 to −916.4 / −2329 to −2291 | 12.74 to 35.13 / 3.481 to 70.44 / −22.92 to 179.6 |
+| N = 90 | 10 | 0.1807 to 0.1955 / 0.1812 to 0.1886 / 0.18 to 0.183 | 0.1462 to 0.1584 / 0.1462 to 0.1523 / 0.1451 to 0.1475 | −2.614 to −2.35 / −4.746 to −4.481 / −11.14 to −10.87 | −0.8022 to −0.2368 / −1.743 to −0.2544 / −0.762 to 0.1352 |
+| N = 90 | 30 | 0.001548 to 0.001638 / 0.001705 to 0.00175 / 0.001785 to 0.001803 | 0.001675 to 0.001814 / 0.001675 to 0.001745 / 0.001663 to 0.00169 | −0.1686 to −0.1678 / −0.2552 to −0.2545 / −0.5152 to −0.5144 | −0.1592 to −0.1532 / −0.2368 to −0.225 / −0.4753 to −0.4635 |
 
 **Keyed schedule, separate-backing comparison.**
 
@@ -1305,21 +1312,21 @@ market holders count. SL-D13 is the default transaction shape across claim polic
 | --- | ---: | --- | --- | --- | --- |
 | Inherited | 1 | — / — / — | — / — / — | — / — / — | — / — / — |
 | Inherited | 10 | — / — / — | — / — / — | — / — / — | — / — / — |
-| Inherited | 30 | 0.0002828 to 0.000474† / 0.0001414 to 0.000237† / 0.00005612 to 0.00009409† | 0.0001846† / 0.0000923† / 0.00003664† | −0.1062† / −0.1062† / −0.1062† | 2.848† / 6.28† / 16.48† |
-| N = 90 | 1 | 0.3461 to 4.171† / 0.1731 to 2.085† / 0.06869 to 0.8278† | 0.3533† / 0.1766† / 0.07012† | 781.1† / 781.1† / 781.1† | 6408† / 12820† / 38970† |
-| N = 90 | 10 | 0.006288 to 0.08988 / 0.003144 to 0.04494 / 0.001248 to 0.01784 | 0.006088† / 0.003044† / 0.001208† | 16.12† / 16.12† / 16.12† | 129.1† / 262.9† / 705† |
-| N = 90 | 30 | 0.0005895 to 0.0006795† / 0.0002948 to 0.0003398† / 0.000117 to 0.0001349† | 0.00006889 / 0.00003444 / 0.00001367 | −0.1098 to 0.08571 / −0.1098 to 0.08571 / −0.1098 to 0.08571 | −0.1271 to 1.41 / −0.1266 to 2.948 / −0.1236 to 7.642 |
+| Inherited | 30 | 0.0002823 to 0.0004736† / 0.0001412 to 0.0002368† / 0.00005603 to 0.000094† | 0.0001846† / 0.0000923† / 0.00003664† | −0.1063† / −0.1063† / −0.1063† | 2.901† / 6.387† / 17.2† |
+| N = 90 | 1 | 0.3461 to 4.171† / 0.1731 to 2.085† / 0.06869 to 0.8278† | 0.3533† / 0.1766† / 0.07012† | 781.1† / 781.1† / 781.1† | 6401† / 12800† / 38940† |
+| N = 90 | 10 | 0.006288 to 0.08988 / 0.003144 to 0.04494 / 0.001248 to 0.01784 | 0.006088† / 0.003044† / 0.001208† | 16.12† / 16.12† / 16.12† | 131.1† / 262.6† / 704.2† |
+| N = 90 | 30 | 0.0005894 to 0.0006794† / 0.0002947 to 0.0003397† / 0.000117 to 0.0001348† | 0.00006889 / 0.00003444 / 0.00001367 | −0.1098 to 0.08569 / −0.1098 to 0.08569 / −0.1098 to 0.08569 | −0.1268 to 1.433 / −0.1246 to 3.012 / −0.1147 to 7.85 |
 
 **Covered control, SL-D13.**
 
 | Zone | Year | Small ceiling | Large ceiling | Ten-floor net at large ceiling | Ten-floor net at large boundary, 1/16 |
 | --- | ---: | --- | --- | --- | --- |
-| Inherited | 1 | 17.48 / 17.5 / 17.5 | 15.95 / 15.95 / 15.95 | −762.7 / −1518 / −3813 | −102.2 / −196.8 / −484.5 |
-| Inherited | 10 | 0.08627 / 0.09729 / 0.1039 | 0.3343 / 0.3343 / 0.3343 | −82.05 / −158.4 / −390.3 | −28.94 / −51.99 / −122.2 |
-| Inherited | 30 | — / 0.0003487 / 0.0007134 | 0.004896 / 0.004897 / 0.004898 | −1.434 / −2.536 / −5.854 | −0.6261 / −0.9181 / −1.806 |
-| N = 90 | 1 | 9.026 / 9.027 / 9.027 | 9.186 / 9.186 / 9.186 | −499.5 / −998.8 / −2516 | −2.362 / −4.457 / −10.82 |
-| N = 90 | 10 | 0.1863 / 0.1867 / 0.187 | 0.1584 / 0.1584 / 0.1584 | −5.017 / −9.816 / −24.4 | −3.449 / −6.679 / −16.49 |
-| N = 90 | 30 | 0.00008662 / 0.0002431 / 0.0003344 | 0.001814 / 0.001815 / 0.001815 | −0.4369 / −0.7781 / −1.834 | −0.207 / −0.3326 / −0.7102 |
+| Inherited | 1 | 17.48 / 17.5 / 17.5 | 15.95 / 15.95 / 15.95 | −762.7 / −1518 / −3813 | −115.2 / −223 / −550.3 |
+| Inherited | 10 | 0.08627 / 0.09729 / 0.1039 | 0.3343 / 0.3343 / 0.3343 | −82.05 / −158.4 / −390.3 | −29.26 / −52.63 / −123.9 |
+| Inherited | 30 | — / 0.0003485 / 0.0007133 | 0.004896 / 0.004897 / 0.004898 | −1.435 / −2.536 / −5.854 | −0.6302 / −0.9262 / −1.826 |
+| N = 90 | 1 | 9.026 / 9.027 / 9.027 | 9.186 / 9.186 / 9.186 | −499.5 / −998.8 / −2516 | 32.21 / 64.68 / 163.3 |
+| N = 90 | 10 | 0.1863 / 0.1867 / 0.187 | 0.1584 / 0.1584 / 0.1584 | −5.017 / −9.816 / −24.4 | −2.743 / −5.266 / −12.93 |
+| N = 90 | 30 | 0.00008651 / 0.000243 / 0.0003344 | 0.001814 / 0.001815 / 0.001815 | −0.4369 / −0.7781 / −1.834 | −0.2088 / −0.3363 / −0.7194 |
 
 **Covered control, separate-backing comparison.**
 
@@ -1327,10 +1334,10 @@ market holders count. SL-D13 is the default transaction shape across claim polic
 | --- | ---: | --- | --- | --- | --- |
 | Inherited | 1 | — / — / — | — / — / — | — / — / — | — / — / — |
 | Inherited | 10 | — / — / — | — / — / — | — / — / — | — / — / — |
-| Inherited | 30 | — / — / — | 0.0001846† / 0.0000923† / 0.00003664† | −0.4162† / −0.4162† / −0.4162† | −0.5214† / −0.5145† / −0.5126† |
-| N = 90 | 1 | 0.3461† / 0.1731† / 0.06869† | 0.3533† / 0.1766† / 0.07012† | −19.49† / −19.49† / −19.49† | 39.27† / 78.95† / 756.5† |
-| N = 90 | 10 | 0.006288 / 0.003144 / 0.001248 | 0.006088† / 0.003044† / 0.001208† | −0.4204† / −0.4204† / −0.4204† | −0.26† / 0.1885† / 4.514† |
-| N = 90 | 30 | — / — / — | 0.00006889 / 0.00003444 / 0.00001367 | −0.1098 / −0.1098 / −0.1098 | −0.1271 / −0.1266 / −0.1236 |
+| Inherited | 30 | — / — / — | 0.0001846† / 0.0000923† / 0.00003664† | −0.4163† / −0.4163† / −0.4163† | −0.5207† / −0.5129† / −0.471† |
+| N = 90 | 1 | 0.3461† / 0.1731† / 0.06869† | 0.3533† / 0.1766† / 0.07012† | −19.49† / −19.49† / −19.49† | 32.2† / 64.81† / 720.8† |
+| N = 90 | 10 | 0.006288 / 0.003144 / 0.001248 | 0.006088† / 0.003044† / 0.001208† | −0.4204† / −0.4204† / −0.4204† | −0.2295† / −0.1178† / 3.743† |
+| N = 90 | 30 | — / — / — | 0.00006889 / 0.00003444 / 0.00001367 | −0.1098 / −0.1098 / −0.1098 | −0.1268 / −0.1246 / −0.1147 |
 
 **Prediction check.** At the three-holder floor on SL-D13 the
 large ceiling fell with one submission per slot in all 54 paired
@@ -1363,8 +1370,9 @@ on which rewards fit the first successful claim.
 
 **Checks and reproduction.** None of the reported 1/16 large
 boundaries hit the supply cap or showed a sampled reversal.
-Across the full grid 93 large and 27 small readings hit the cap.
-There were 102 sampled small reversals, including four at 1/16.
+Across the full grid in years 1, 10 and 30, 93 large and 27 small
+readings hit the cap. There were 101 sampled small reversals,
+including four at 1/16.
 Those four small boundaries remain unresolved (year 30, N = 90
 scheduled with separate backing for one year at seed 0x11111111 and inherited
 Covered on SL-D13 for five years at all seeds). The direct floor
@@ -1374,10 +1382,11 @@ Use `--free-entry --shape=SHAPE --years=LIFE` with each of
 `sl-d13` and `separate-backing`, each life 1, 2 and 5, and each mode
 `schedule` (no extra flag) and `covered` (`--covered`). Add
 `split` (`--split`) for `sl-d13` only. Save stdout as
-`MODE-SHAPE-LIFE.jsonl`. Each file has 198 rows with the purse
-digest starting `0951903fc166`. SHA-256 of the 15 files concatenated
-in bytewise filename order, including their final newlines, is
-`e289ddd9b99cb84cbcead274ace57cfd016701eb227401fe9ce3e4211da92764`.
+`MODE-SHAPE-LIFE.jsonl`. Each file has 594 rows, 198 of them in years
+1, 10 and 30, with the purse digest starting `0951903fc166`. SHA-256
+of the 15 files at `b3ba6a3440` concatenated in bytewise filename
+order, including their final newlines, is
+`b7b90aea98a6baa4024e6198d2a12a430e6c5aa131fe1a3691530b7c6a3efacf`.
 **Default change prediction held.** The no-argument output matches
 the one-year scheduled SL-D13 run. Restoring the shape label
 `mint_fee1908` for `sl_d13` and the file names from `676dd2d3fb`
@@ -1420,7 +1429,9 @@ The simulated schedule keeps the maximal reserve.
 
 ### Historical Covered control at `cdc1d4ffae`, one-year life
 
-**Covered control, operating grid 1/16.** Three seeds.
+**Covered control, operating grid 1/16.** Three seeds. The 1/16
+figures in this section were rerun at the 413-block default on
+2027-01-02 at `b3ba6a3440`.
 All counts in this section cover market holders only. Small and large
 refer to ten and 4,096 holdings respectively as the entrant.
 The placement is deliberately favorable to coverage. Rates, market
@@ -1432,12 +1443,13 @@ They follow the cost grid. The original table is reproducible at
 table below.
 
 The mint-fee prediction held for year 10. The ten-floor persona
-at large prices never recovered its outlay in the six one-year control
-cells. At small prices it recovered in 3, 12 and 26 epochs in
-the inherited zone and 1, 5 and 14 at N = 90. At year 10 the one-year net
-was +7.80 and +1.01 SKL respectively. Annual returns per bonded
-SKL for small and large at their own boundaries were 1.051 and
-0.051 inherited, 0.137 and 0.011 at N = 90. The corresponding
+at large prices recovered its outlay in one of the six one-year
+control cells, N = 90 in year 1, at the first opportunity. At small
+prices it recovered in 4, 12 and 26 epochs in
+the inherited zone and 1, 6 and 14 at N = 90. At year 10 the one-year net
+was +7.48 and +0.86 SKL respectively. Annual returns per bonded
+SKL for small and large at their own boundaries were 1.008 and
+0.008 inherited, 0.116 and 0.024 at N = 90. The corresponding
 claim fees per paid shard-epoch were 0.27360 and 0.001278 SKL,
 0.01047 and 0.0000491. The first positive size can jump when
 portfolio rounding changes which seats are more crowded. It is
@@ -1446,7 +1458,7 @@ a price-taking measurement at that population, not a wallet minimum.
 **One-year Covered control, floor and load with #1908.** The predicted decline from year 10
 to 30 held for both sizes at 1/16. The inherited small mean in
 year 10 leaves **six** shards at two holders. In year 30 it leaves
-160,386 at zero and 893,410 at one. At N = 90 in year 30, 1,620,759
+161,146 at zero and 892,650 at one. At N = 90 in year 30, 1,620,759
 have two and four have three. All remaining small cells and all
 large cells have zero shards at zero, one or two. A dash under
 cost means the entry condition already failed at zero operating
@@ -1454,12 +1466,12 @@ expense at the three-holder population.
 
 | Zone | Year | Cost ceiling at three, SKL per seat-epoch, small / large | Bytes per pair per epoch | Mean section kB per block | Peak section kB per block |
 | --- | ---: | --- | --- | --- | --- |
-| Inherited | 1 | 17.481 / 15.952 | 5,183 / 5,172 | 132 / 144 | 192 / 210 |
-| Inherited | 10 | 0.08627 / 0.3343 | 5,103 / 5,066 | 349 / 1,502 | 509 / 2,194 |
-| Inherited | 30 | — / 0.004896 | 5,092 / 5,058 | 455 / 6,395 | 664 / 9,340 |
-| N = 90 | 1 | 9.026 / 9.186 | 5,106 / 5,106 | 324 / 326 | 473 / 476 |
-| N = 90 | 10 | 0.1863 / 0.1584 | 5,061 / 5,060 | 2,634 / 3,424 | 3,847 / 5,001 |
-| N = 90 | 30 | 0.0000866 / 0.001814 | 5,065 / 5,056 | 1,642 / 9,836 | 2,398 / 14,369 |
+| Inherited | 1 | 17.481 / 15.952 | 5,250 / 5,239 | 134 / 146 | 192 / 210 |
+| Inherited | 10 | 0.08627 / 0.3343 | 5,170 / 5,133 | 354 / 1,522 | 509 / 2,194 |
+| Inherited | 30 | — / 0.004896 | 5,158 / 5,124 | 460 / 6,479 | 663 / 9,340 |
+| N = 90 | 1 | 9.026 / 9.186 | 5,173 / 5,173 | 329 / 328 | 473 / 473 |
+| N = 90 | 10 | 0.1863 / 0.1584 | 5,128 / 5,127 | 2,669 / 3,467 | 3,847 / 4,998 |
+| N = 90 | 30 | 0.0000866 / 0.001814 | 5,132 / 5,124 | 1,664 / 9,966 | 2,398 / 14,369 |
 
 Only the cost column is evaluated at three. The other columns use
 1/16. The implied transaction demand matters separately for SCS-P44.
@@ -1473,21 +1485,21 @@ that blocks can carry the projected population.
 **One-year Covered control, separate backing and first seed (0x5EED1234).**
 These are the nonempty rows. Every minimum is zero. The uncovered
 count is the pruned prefix less the pairs, every occupied shard has
-one and none has two. For example N = 90 at year 10 leaves 260,073
-uncovered with small entry, 254,173 with large. At the latter
+one and none has two. For example N = 90 at year 10 leaves 263,343
+uncovered with small entry, 258,269 with large. At the latter
 boundary a small persona recovers its costs on the first claim,
-then loses 0.260 SKL by year end as costs continue without another
+then loses 0.229 SKL by year end as costs continue without another
 claim. A first break-even does not imply a sustainable business.
 
 | Zone | Year | Pairs, small / large | First profitable size | Fixed SKL | Offered weight per block | Mean / peak section kB, small then large |
 | --- | ---: | --- | --- | --- | --- | --- |
-| Inherited | 30 | 198,670 / 536,576 | 10 / 3,146 | 0.382 / 0.425 | 11,175 / 101 | 104 / 150 and 275 / 400 |
-| N = 90 | 1 | 26,260 / 24,576 | 10 / 1 | 0.304 / 0.336 | 1,452 / 4.5 | 17 / 23 and 16 / 21 |
-| N = 90 | 10 | 260,340 / 266,240 | 10 / 47 | 0.250 / 0.279 | 14,400 / 49.6 | 135 / 196 and 138 / 200 |
-| N = 90 | 30 | 433,500 / 827,392 | 10 / 3,497 | 0.093 / 0.104 | 24,383 / 156 | 222 / 325 and 422 / 615 |
+| Inherited | 30 | 197,690 / 528,384 | 10 / 2,160 | 0.382 / 0.425 | 11,122 / 99.4 | 105 / 150 and 274 / 394 |
+| N = 90 | 1 | 25,920 / 24,576 | 10 / 1 | 0.305 / 0.336 | 1,434 / 4.5 | 17 / 23 and 16 / 21 |
+| N = 90 | 10 | 257,070 / 262,144 | 10 / 34 | 0.250 / 0.279 | 14,222 / 48.8 | 135 / 193 and 138 / 197 |
+| N = 90 | 30 | 430,500 / 815,104 | 10 / 1,975 | 0.093 / 0.104 | 24,220 / 154 | 224 / 322 and 421 / 605 |
 
 Across the two shapes, projected short issuance at nonempty reference
-points was about 0.448% of pairs. Three holders is now the floor. Balanced support, nominal closing counts and section demand
+points was about 0.955% of pairs. Three holders is now the floor. Balanced support, nominal closing counts and section demand
 are insufficient to infer service reliability.
 
 **One-year Covered exit checks.** Compare the same hypothetical person at the
@@ -1523,8 +1535,8 @@ claims in a year. Large entry then supported 0.987–1.005 inherited
 and about 1.000 at N = 90. Small entry supported 8 and 11–12. Giving
 the large persona time to split the backlog made 24–26 claims.
 At the first seed and 1/16, the ten-floor net at large prices over
-one year moved from +270.05 to −12.55 SKL in the inherited zone
-and from +132.31 to −1.01 SKL at N = 90. Count pending balances separately.
+one year moved from +269.73 to −10.94 SKL in the inherited zone
+and from +132.15 to −0.24 SKL at N = 90. Count pending balances separately.
 They were not earned cash for the departing holder.
 
 Thus the zone strongly affected Covered, but the prediction that
@@ -1535,9 +1547,11 @@ schedule. Only the flat bond ran here. The other shapes still wait
 for the sweep plan.
 
 **Reproduction.** At `cdc1d4ffae` each full policy file contains 1,188 rows across
-11 costs, three seeds, six policies, three years and two zones.
-Sampled reversals occurred in 17 small rows with separate backing, 24 on SL-D13
-and 24 with split. None occurred in the large rows. The supply cap
+11 costs, three seeds, six policies, three years and two zones. At
+`b3ba6a3440` it also carries years 2, 5, 20, 60, 100 and 135, 3,564 rows.
+In years 1, 10 and 30 at `b3ba6a3440`,
+sampled reversals occurred in 17 small rows with separate backing, 21 on SL-D13
+and 21 with split. None occurred in the large rows. The supply cap
 censored 7 small and 10 large rows with separate backing, 12 small and 42 large
 on each #1908 run. Treat those counts as diagnostics. No Covered
 1/16 reference was censored or showed a reversal. Compare all
@@ -1546,14 +1560,14 @@ agreed apart from the scan selector and the first profitable size.
 
 **Historical flags only.** At `cdc1d4ffae` the implicit shape was
 separate backing and `--shape=mint-fee-1908` selected SL-D13.
-The table gives SHA-256 of stdout at `cdc1d4ffae` with the listed flags appended
-to `--free-entry` and the purse whose digest begins `0951903fc166`.
+The table gives SHA-256 of stdout at `b3ba6a3440` with the flags there
+appended to `--free-entry` and the purse whose digest begins `0951903fc166`.
 The thin-market control reproduced the §12 Priced digest.
 
-| Flags | SHA-256 |
-| --- | --- |
-| `--all-policies` | `ed8bf41f21962a48f438841dba6cd91e7105adedc75b9f004d7f20bd04a3e479` |
-| `--shape=mint-fee-1908 --all-policies` | `9ba309454dda91352d7cabcedb51935341f35fc7bc83dae0363b5ace264ed744` |
-| `--shape=mint-fee-1908 --split --all-policies` | `2d606d1f14afaa0656ec62aca0b4c85af14db6245d5d3f2837c413041aebd972` |
-| `--exact-minimum` | `9b1502377dc99d384b3cbc209282d711315f7783b3d0514f7239912e85aa6032` |
-| `--shape=mint-fee-1908 --exact-minimum` | `ac6154ec2f92979379724b33f6275a78a0d3ffcbebf57beae5b1251f9b22ed65` |
+| Flags at `cdc1d4ffae` | Flags at `b3ba6a3440` | SHA-256 |
+| --- | --- | --- |
+| `--all-policies` | `--shape=separate-backing --all-policies` | `ac95b186d88b8a55ca86544bc503472663639cde3fdeda78711036c4d4c43bae` |
+| `--shape=mint-fee-1908 --all-policies` | `--all-policies` | `c0d35db862f5b7db7b903dec1ec75d2da1a84dd2e6783e206afa3d1c94b80e6b` |
+| `--shape=mint-fee-1908 --split --all-policies` | `--split --all-policies` | `cf74fa1592ff662f0620a6f0c99606fe1cf09cb9d1c02bb265427b115ab1deab` |
+| `--exact-minimum` | `--shape=separate-backing --exact-minimum --covered` | `bb7ea1c3006b627d244883cd550a95bdb25fa1dde2f2af1cbb1c904226aa5ec5` |
+| `--shape=mint-fee-1908 --exact-minimum` | `--exact-minimum --covered` | `c40ca9388a3cbc08db653f3654f97bff7d50a2ed5f66a2efba82212e96fe4563` |
