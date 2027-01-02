@@ -1121,7 +1121,10 @@ mod tests {
                         }
                     }
                     _ => {
-                        unmoved.push(format!("{name} (the fold panicked)"));
+                        unmoved.push(format!(
+                            "{name} (a fold panicked at {})",
+                            scenarios(*mode)[n]
+                        ));
                         panicked[i] = true;
                     }
                 }
@@ -1144,7 +1147,7 @@ mod tests {
                     unmoved.push(name.clone())
                 }
                 (Some(_), Some(_)) => moved[i] = Some("the full report".into()),
-                _ => unmoved.push(format!("{name} (the fold panicked)")),
+                _ => unmoved.push(format!("{name} (a fold panicked in the full report)")),
             }
         }
         for (i, (name, ..)) in fields.iter().enumerate() {

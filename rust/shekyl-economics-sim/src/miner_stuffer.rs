@@ -987,10 +987,13 @@ pub(crate) fn print_envelope(
     let skl = |atomic: u128| atomic as f64 / crate::burden::COIN as f64;
     let mut shard_rows = Vec::new();
     for (name, year, era) in ROWS {
-        let scenario = folded
-            .iter()
-            .find(|s| s.name == name)
-            .expect("the scenario exists");
+        // Every row names a `--stage2` scenario
+        // (`every_envelope_row_names_a_stage2_scenario`), so the full
+        // narration prints every row. One scenario's stage of the reader
+        // test prints that scenario's rows alone.
+        let Some(scenario) = folded.iter().find(|s| s.name == name) else {
+            continue;
+        };
         let Some(agg) = scenario.aggs.iter().find(|a| a.year == year) else {
             continue;
         };
@@ -1076,6 +1079,19 @@ pub(crate) fn envelope_at(last: &LastBlock, params: &SimParams) -> Envelope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The envelope's rows name scenarios the full `--stage2` narration
+    /// folds, so none is skipped there.
+    #[test]
+    fn every_envelope_row_names_a_stage2_scenario() {
+        let names: Vec<String> = crate::scenarios::all_scenarios(&SimParams::default())
+            .into_iter()
+            .map(|config| config.name)
+            .collect();
+        for (name, _, _) in ROWS {
+            assert!(names.iter().any(|n| n == name), "{name}");
+        }
+    }
     use shekyl_block_template::Fill;
     use shekyl_chain_rules::medians_from;
     use shekyl_economics::{
