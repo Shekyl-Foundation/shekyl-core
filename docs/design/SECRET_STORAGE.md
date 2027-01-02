@@ -828,7 +828,8 @@ with the unit and the type, which ends the process under `panic = "abort"`.
 A reservation dropped gives back what it did not draw, so a unit that
 never completes leaves no slot taken once its handles drop.
 `Reservation::undrawn` is the unit gate's read: a unit built against
-exactly its need leaves 0.
+exactly its need leaves 0. It saturates at `usize::MAX`, as the need's own
+count does, since an ordinary-memory reservation holds counts, not slots.
 
 **One mapping.** The arena is a guard page, the body and a guard page. The
 guards have no access, so a run off either end of the body faults. Each
@@ -1003,11 +1004,15 @@ or on any minidump found holding a slot's page. If it reopens, `DumpType`
   a unit abandoned part-drawn gives every slot back, zero; a desk wallet's
   admission with room free takes arena slots and records nothing, and past
   the arena takes ordinary memory whose handles are recorded while they
-  live, past the reservation's drop; slots are aligned and do not overlap; a
-  held value is dropped once; reservations and handles cross threads.
+  live, past the reservation's drop; an ordinary-memory reservation whose
+  counts sum past `usize` reads back saturated; slots are aligned and do
+  not overlap; a held value is dropped once; reservations and handles
+  cross threads.
 - **Every platform but Miri:** the production `start` under `RunUnlocked`
   gives the `Unprotected` capability, and under `Refuse`, in a child
-  process hardened as a service is, gives none.
+  process hardened as a service is, gives none. On Windows the host's own
+  `LocalDumps` policy may refuse that start at the dump step; a refused
+  start gives no capability either, and the test allows it.
 
 Each reservation test was shown to fail with what it checks removed: on a
 build VM at `e530a0ea75`, fourteen edits each failed a test on its assertion
@@ -1501,6 +1506,14 @@ another name. They are the two sites above, each becoming
 `duplicate_in(&mut Reservation)`.
 - A reservation is given back when its unit never completes. This has a
   test.
+
+**Amended (Rick, 2027-01-01, on #2195).** The public
+`Reservation::unprotected(&Need, &Unprotected)` above is replaced by one
+call on the arena, `Arena::reserve_or_unprotected(&Need, &Unprotected)`.
+It tries the arena and reserves in ordinary memory only when the arena
+refuses the unit as `Full`, so with room free the slots come from the
+arena and the record stays empty. The ordinary-memory reservation is
+private to the crate, and this call is its only caller (§15).
 
 ### 16.6 `LS-Q12`: who counts
 
