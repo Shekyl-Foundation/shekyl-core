@@ -13,10 +13,13 @@
 //! and, once, that the node reported something this version does not know.
 
 use crate::{
-    Bootstrap, Carriage, Clearnet, Connector, Fix, ManagedTor, OnionCause, OnionDirectory,
+    Bootstrap, Carriage, Clearnet, Connector, Fix, FixList, ManagedTor, OnionCause, OnionDirectory,
     OnionState, Origination, OwnTxFate, Pace, Skew, TorCause, TorQuiet, TorSetting, TorStatus,
     Unusable,
 };
+
+/// What [`FixList::Network`] says. One sentence for both causes in that list.
+const CANNOT_REACH: &str = "This node cannot reach the Tor network. Check the date and time on the computer it runs on, then its firewall or network.";
 
 /// Said once when the reply carries a keyword this build does not know
 /// (rule 82): the rest is read as usual.
@@ -232,6 +235,7 @@ fn named_cause(tor: &ManagedTor, data_dir: Option<&str>, unknown: &mut bool) -> 
     Some(match cause {
         TorCause::ClockSkew(_) => return None,
         TorCause::Missing | TorCause::InstallDefect | TorCause::Unavailable => {
+            debug_assert_eq!(cause.fix_list(), Some(FixList::Install));
             install_sentence(cause)?.to_owned()
         }
         TorCause::LaunchFailed => "Tor did not start.".to_owned(),
@@ -241,7 +245,8 @@ fn named_cause(tor: &ManagedTor, data_dir: Option<&str>, unknown: &mut bool) -> 
         // nothing more specific than the handshake, and the date takes the
         // operator ten seconds to check.
         TorCause::OutboundBlocked | TorCause::DirectoryUnreachable => {
-            "This node cannot reach the Tor network. Check the date and time on the computer it runs on, then its firewall or network.".to_owned()
+            debug_assert_eq!(cause.fix_list(), Some(FixList::Network));
+            CANNOT_REACH.to_owned()
         }
         TorCause::DescriptorLimit(open) => {
             format!("Tor reached the open-file limit ({open} open). Raise the limit.")

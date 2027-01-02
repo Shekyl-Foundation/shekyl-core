@@ -1035,23 +1035,13 @@ fn the_node_offers_the_install_fixes_the_core_offered() {
 
 /// A usable Tor that then says `said`, a network cause, under clearnet on
 /// and off: the status names `cause` and offers a Tor of the person's own,
-/// then clearnet only, and the line the log and both clients render from it
-/// says them after the clock and firewall advice. The clearnet-only words
-/// name both settings, since with clearnet off turning Tor off leaves the
-/// node offline, and say that peers see the person's address and that
-/// someone watching the line may tell when they send (Rick, 2027-01-02).
-/// Red edits, run 2027-01-02: the clearnet-only words without the watching
-/// line, or without "with clearnet on" (both tests fail, each time).
+/// then clearnet only. The line the log and both clients render places
+/// those two sentences after the clock and firewall advice. The words of
+/// clearnet-only are pinned beside `fix_sentence`.
 fn offers_the_two_ways_out(said: &Input, cause: &shekyl_tor_status::TorCause) {
     use shekyl_tor_status::{fix_sentence, Fix};
     let operator = fix_sentence(&Fix::Operator).expect("known");
     let clearnet_only = fix_sentence(&Fix::ClearnetOnly).expect("known");
-    assert!(
-        clearnet_only.contains("turn Tor off, with clearnet on, and send")
-            && clearnet_only.contains("peers this node connects to will see your address")
-            && clearnet_only.contains("someone watching your network line may tell when you send"),
-        "{clearnet_only}"
-    );
     for clearnet_on in [true, false] {
         let mut coupled = usable(clearnet_on);
         coupled.on_tor(said.clone(), secs(10));
@@ -1174,4 +1164,40 @@ fn the_version_flag_carries_the_remedy_for_where_the_tor_comes_from() {
         };
         assert_eq!(fixes(&tor, source, true), [remedy], "{name}: flagged");
     }
+}
+
+/// **A flagged network cause offers the version remedy, then the two ways
+/// out** (Rick, 2027-01-02). Both network causes, both sources, clearnet on
+/// and off: the remedy first, then operator, then clearnet-only, and never
+/// clearnet-on. An install cause still stands in the flag's place. Red
+/// edit: offer the two ways ahead of the remedy, or prepend the remedy to
+/// an install list.
+#[test]
+fn a_flagged_network_cause_offers_the_remedy_then_the_two_ways_out() {
+    use shekyl_tor_status::{Fix, FixList, TorCause};
+    let mut tor = usable_tor(1);
+    tor.flagged = true;
+    for cause in [TorCause::OutboundBlocked, TorCause::DirectoryUnreachable] {
+        assert_eq!(cause.fix_list(), Some(FixList::Network));
+        tor.cause = Some(cause);
+        for clearnet_on in [true, false] {
+            for (source, name) in SOURCES {
+                let remedy = match source {
+                    TorSource::SystemPackage => Fix::SystemPackage,
+                    TorSource::Bundled => Fix::UpgradeShekyl,
+                };
+                assert_eq!(
+                    fixes(&tor, source, clearnet_on),
+                    [remedy, Fix::Operator, Fix::ClearnetOnly],
+                    "{name}, clearnet on: {clearnet_on}"
+                );
+            }
+        }
+    }
+    tor.cause = Some(TorCause::Missing);
+    assert_eq!(
+        fixes(&tor, TorSource::Bundled, true),
+        [Fix::RestoreManaged, Fix::Operator, Fix::ClearnetOnly],
+        "an install list stands in the flag's place"
+    );
 }

@@ -329,9 +329,22 @@ keywords! {
         Operator = "operator",
         /// Turn clearnet on and keep Tor managed.
         ClearnetOn = "clearnet-on",
-        /// Turn Tor off and send over clearnet.
+        /// Turn Tor off, with clearnet on, and send over the open network.
         ClearnetOnly = "clearnet-only",
     }
+}
+
+/// Which list of [`Fix`] values a cause offers, before the node's settings
+/// narrow it. [`TorCause::fix_list`] is the one match. `None` offers no list
+/// of its own; a flagged version still carries its remedy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FixList {
+    /// The Tor is missing, failed its check, or this release has none for
+    /// this platform.
+    Install,
+    /// Tor says it cannot reach its network. A blocked way out and no
+    /// directory answering are one outage, so they offer one list.
+    Network,
 }
 
 keywords! {
@@ -602,13 +615,27 @@ pub enum TorCause {
 }
 
 impl TorCause {
-    /// Whether the fixes offered for it are the install list.
+    /// The list of fixes this cause offers.
+    ///
+    /// Exhaustive on purpose: a new cause chooses [`FixList::Install`],
+    /// [`FixList::Network`], or `None` here. The node composes the offered
+    /// fixes from the answer, and the renderer speaks an install or network
+    /// cause only when the answer says so.
     #[must_use]
-    pub fn is_install(&self) -> bool {
-        matches!(
-            self,
-            Self::InstallDefect | Self::Missing | Self::Unavailable
-        )
+    pub fn fix_list(&self) -> Option<FixList> {
+        match self {
+            Self::Missing | Self::InstallDefect | Self::Unavailable => Some(FixList::Install),
+            Self::OutboundBlocked | Self::DirectoryUnreachable => Some(FixList::Network),
+            Self::ClockSkew(_)
+            | Self::DescriptorLimit(_)
+            | Self::Exited(_)
+            | Self::Unanswered
+            | Self::LaunchFailed
+            | Self::Unusable(_)
+            | Self::OnionRefused
+            | Self::Stranded
+            | Self::Unknown { .. } => None,
+        }
     }
 }
 
