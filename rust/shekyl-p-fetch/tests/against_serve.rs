@@ -39,6 +39,22 @@ fn ephemeral_timeouts() -> Timeouts {
     }
 }
 
+/// The client's bound on a gap in the body is the server's pause limit
+/// (`SERVE_TARGET_SOCKET.md` §5.5, Rick, 2026-12-28: "one test ties the
+/// client's body_stall to the holder's P"), so neither end gives up on a
+/// pause the other allows.
+///
+/// A comparison of the two figures, not a served fetch: the pause is in the
+/// network between the two ends, and a fetch that waits one out takes the
+/// pause limit itself, two minutes, on real sockets a paused clock does not
+/// drive.
+///
+/// Red edit: change either figure alone.
+#[test]
+fn the_clients_body_stall_is_the_servers_pause_limit() {
+    assert_eq!(Timeouts::DEFAULT.body_stall, shekyl_p_serve::PAUSE_LIMIT);
+}
+
 /// A real endpoint holding [`FIXTURE_SHARD_ID`] behind `signer`, and a
 /// client aimed at it through the shim.
 async fn stacks(signer: Arc<dyn PassSigner>) -> (TestEndpoint, PFetchClient) {

@@ -18,10 +18,10 @@ use shekyl_operator_alarm::tor_posture::spawn_tor_posture_translator;
 use shekyl_operator_alarm::OperatorAlarms;
 use shekyl_p_host::{ServeCounters, TorPosture, TransportFault};
 
-use super::wallet_alarm_result;
+use super::{wallet_alarm, wallet_alarm_acknowledge, WalletAlarmAcknowledgeParams};
 
 fn wire(alarms: &OperatorAlarms) -> Value {
-    serde_json::to_value(wallet_alarm_result(&alarms.board())).expect("serialize")
+    serde_json::to_value(wallet_alarm(alarms)).expect("serialize")
 }
 
 /// Wait, bounded, until the board says what `done` asks.
@@ -337,4 +337,55 @@ fn each_serve_socket_cause_is_its_own_key() {
             "{cause:?}"
         );
     }
+}
+
+/// Acknowledging names the incident the reply showed. A live fault is not
+/// in the queue, another incident changes nothing, the named one clears,
+/// and repeating it is harmless. Red edit: have `wallet_alarm_acknowledge`
+/// drop the incident, or acknowledge a fault that is still live.
+#[test]
+fn acknowledging_names_the_queued_incident() {
+    let alarms = OperatorAlarms::new();
+    apply_pending_outcomes(&alarms, 1, 0);
+    let incident = row(&wire(&alarms), "pending-funds-integrity")["fault"]["incident"]
+        .as_u64()
+        .expect("a live fault names its incident");
+
+    let live = wallet_alarm_acknowledge(&alarms, WalletAlarmAcknowledgeParams { incident });
+    assert!(!live.acknowledged);
+    assert!(row(&wire(&alarms), "pending-funds-integrity")["fault"].is_object());
+
+    apply_pending_outcomes(&alarms, 0, 0);
+    let cleared = wire(&alarms);
+    assert_eq!(
+        row(&cleared, "pending-funds-integrity")["fault"],
+        Value::Null
+    );
+    assert_eq!(
+        cleared["unacknowledged"],
+        json!([{
+            "incident": incident,
+            "condition": "pending-funds-integrity",
+            "problem": {"reservation-spent-elsewhere": {"record_count": 1, "held_count": 0}},
+        }]),
+    );
+
+    let other = wallet_alarm_acknowledge(
+        &alarms,
+        WalletAlarmAcknowledgeParams {
+            incident: incident + 1,
+        },
+    );
+    assert!(!other.acknowledged);
+    assert_eq!(
+        wire(&alarms)["unacknowledged"].as_array().map(Vec::len),
+        Some(1),
+    );
+
+    let acknowledged = wallet_alarm_acknowledge(&alarms, WalletAlarmAcknowledgeParams { incident });
+    assert!(acknowledged.acknowledged);
+    assert_eq!(wire(&alarms)["unacknowledged"], json!([]));
+
+    let repeated = wallet_alarm_acknowledge(&alarms, WalletAlarmAcknowledgeParams { incident });
+    assert!(!repeated.acknowledged);
 }

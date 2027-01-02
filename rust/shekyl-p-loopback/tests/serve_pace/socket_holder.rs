@@ -39,9 +39,10 @@
 //! The endpoint cannot bind a Unix socket until the cutover, so this holder
 //! accepts the socket and runs the endpoint's own connection handler
 //! ([`serve_accepted`]) on it. That handler is [`handle_connection`]: the
-//! head read, the response, the stall rule and the drain. A wrapper records
-//! each `write` the handler attempts, including one the stall bound or the
-//! whole-response bound drops before it finishes. The bytes and the write
+//! head read, the response, the pause limit and pace line, and the drain. A
+//! wrapper records each `write` the handler attempts, including one the
+//! pause limit, the pace line or the whole-response bound drops before it
+//! finishes. The bytes and the write
 //! boundaries are the endpoint's, not a second composition of them.
 //!
 //! The send buffer is set on each accepted socket before its first write
@@ -53,13 +54,10 @@
 //! check is one connection accepted from the listener about to serve,
 //! dropped before the run.
 //!
-//! `SERVE_PACE_STALL_BOUND=off` serves every connection with the
-//! endpoint's stall rule off ([`StallBound::Off`]), so a write waits for
-//! room as long as the circuit takes, bounded only by the whole-response
-//! rule. That is the pause measurement (`SERVE_TARGET_SOCKET.md` §5.5,
-//! `BA-T65`): the longest pause of each fetch that finishes, which the
-//! ruled 30 s bound would cut short. Without it, or with `ruled`, the
-//! rule is the endpoint's.
+//! Every connection is served under the endpoint's own rules: the pause
+//! limit and the pace line (`SERVE_TARGET_SOCKET.md` §5.5, `SH-15`) and
+//! the whole-response bound. `BA-T65`'s pause measurement ran with the old
+//! 30 s stall rule switched off; that switch went with the rule.
 //!
 //! The holder's Tor is the pinned binary, checked and run as its own child,
 //! because the managed launch's owning control connection cannot name a
@@ -76,8 +74,8 @@
 //! where a reader waits for it:
 //!
 //! - `holder-info.txt`, as [`crate::holder`] writes it, so the requester
-//!   and its driver are unchanged, with the target, the send buffer
-//!   read back and the stall bound added;
+//!   and its driver are unchanged, with the target and the send buffer
+//!   read back added;
 //! - `conns.tsv`, one line per connection when it ends:
 //!   `CONN id accept_utc_ms end_utc_ms outcome bytes_written
 //!   longest_wait_ms waits_ge_15s waits_ge_20s waits_ge_25s sndbuf`;
@@ -111,7 +109,7 @@ use crate::shard::{full_shard_body, FULL_SHARD_ID};
 use shekyl_curve_tree::BlockHeight;
 use shekyl_p_serve::serve::{
     serve_accepted, CompletedResponse, ConnectionDone, EffectiveSendBuffer, InstalledSendBuffer,
-    StallBound, ACCEPT_ERROR_BACKOFF,
+    ACCEPT_ERROR_BACKOFF,
 };
 use shekyl_p_serve::{
     HeldShardSource, PassSigner, ServeCounterReader, ShardProvider, StoreShardProvider,
@@ -158,28 +156,6 @@ fn effective_send_buffer_from_env() -> EffectiveSendBuffer {
     }
 }
 
-/// `SERVE_PACE_STALL_BOUND`: `ruled`, the endpoint's own stall rule, or
-/// `off`, for the pause measurement (`BA-T65`); without it, `ruled`.
-fn stall_bound_from_env() -> StallBound {
-    match std::env::var("SERVE_PACE_STALL_BOUND") {
-        Err(std::env::VarError::NotPresent) => StallBound::Ruled,
-        Ok(text) => match text.as_str() {
-            "ruled" => StallBound::Ruled,
-            "off" => StallBound::Off,
-            other => panic!("SERVE_PACE_STALL_BOUND is ruled or off, not {other:?}"),
-        },
-        Err(err) => panic!("SERVE_PACE_STALL_BOUND: {err}"),
-    }
-}
-
-/// The word `holder-info.txt` records for `stall`.
-fn stall_bound_word(stall: StallBound) -> &'static str {
-    match stall {
-        StallBound::Ruled => "ruled",
-        StallBound::Off => "off",
-    }
-}
-
 /// [`EffectiveSendBuffer::apply`] on `socket`. The holder stops if the
 /// socket does not report the effective size.
 fn install_send_buffer(socket: &Accepted, effective: EffectiveSendBuffer) -> InstalledSendBuffer {
@@ -218,7 +194,8 @@ impl Target {
 /// How one connection ended, in the words `conns.tsv` already uses.
 enum Outcome {
     Whole,
-    StallCut,
+    PauseCut,
+    SlowCut,
     WholeResponseCut,
     NoHead(&'static str),
     PeerGone(std::io::ErrorKind),
@@ -229,7 +206,8 @@ impl Outcome {
     fn of(done: &ConnectionDone) -> Self {
         match done {
             ConnectionDone::Completed(CompletedResponse::Served) => Self::Whole,
-            ConnectionDone::StallCut => Self::StallCut,
+            ConnectionDone::PauseCut => Self::PauseCut,
+            ConnectionDone::SlowCut => Self::SlowCut,
             ConnectionDone::WholeResponseCut => Self::WholeResponseCut,
             ConnectionDone::NoHead(miss) => Self::NoHead(miss.word()),
             ConnectionDone::WriteFailed(kind) => Self::PeerGone(*kind),
@@ -248,7 +226,8 @@ impl Outcome {
     fn text(&self) -> String {
         match self {
             Self::Whole => "whole".to_owned(),
-            Self::StallCut => "stall-cut".to_owned(),
+            Self::PauseCut => "pause-cut".to_owned(),
+            Self::SlowCut => "slow-cut".to_owned(),
             Self::WholeResponseCut => "whole-response-cut".to_owned(),
             Self::NoHead(why) => format!("no-head:{why}"),
             Self::PeerGone(kind) => format!("peer-gone:{kind:?}"),
@@ -262,7 +241,8 @@ impl Outcome {
 struct Totals {
     conns: u64,
     served: u64,
-    stall_cuts: u64,
+    pause_cuts: u64,
+    slow_cuts: u64,
     whole_response_cuts: u64,
     peer_gone: u64,
     no_head: u64,
@@ -273,13 +253,14 @@ struct Totals {
 impl Totals {
     fn text(&self, label: &str) -> String {
         format!(
-            "label {label}\nutc_ms {}\nconns {}\nserved {}\nstall_cuts {}\n\
-             whole_response_cuts {}\npeer_gone {}\nno_head {}\nrefused {}\n\
+            "label {label}\nutc_ms {}\nconns {}\nserved {}\npause_cuts {}\n\
+             slow_cuts {}\nwhole_response_cuts {}\npeer_gone {}\nno_head {}\nrefused {}\n\
              longest_wait_ms {}\n",
             now_ms(),
             self.conns,
             self.served,
-            self.stall_cuts,
+            self.pause_cuts,
+            self.slow_cuts,
             self.whole_response_cuts,
             self.peer_gone,
             self.no_head,
@@ -293,7 +274,8 @@ impl Totals {
         self.longest_wait_ms = self.longest_wait_ms.max(longest_wait_ms);
         match outcome {
             Outcome::Whole => self.served += 1,
-            Outcome::StallCut => self.stall_cuts += 1,
+            Outcome::PauseCut => self.pause_cuts += 1,
+            Outcome::SlowCut => self.slow_cuts += 1,
             Outcome::WholeResponseCut => self.whole_response_cuts += 1,
             Outcome::PeerGone(_) => self.peer_gone += 1,
             Outcome::NoHead(_) => self.no_head += 1,
@@ -306,7 +288,6 @@ impl Totals {
 struct Shared {
     dir: PathBuf,
     send_buffer: EffectiveSendBuffer,
-    stall: StallBound,
     provider: Arc<dyn ShardProvider>,
     signer: Arc<dyn PassSigner>,
     counters: ServeCounterReader,
@@ -428,8 +409,9 @@ impl AsSocket for Accepted {
 /// Records each `write` the endpoint's handler attempts.
 ///
 /// A write that returns is recorded then. A write the handler drops — the
-/// stall bound, then the drain's shutdown, or the whole-response bound,
-/// which drops the handler — is recorded with nothing accepted. The clock
+/// pause limit or the pace line, then the drain's shutdown, or the
+/// whole-response bound, which drops the handler — is recorded with
+/// nothing accepted. The clock
 /// starts at the write's first poll, which is when [`write_bounded`] starts
 /// waiting.
 struct Recording<S> {
@@ -498,7 +480,7 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Recording<S> {
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         let this = self.get_mut();
         // The drain shuts the write half down after a returned write, a
-        // stall included. The unfinished write is that stall.
+        // pause or slow cut included. The unfinished write is that cut.
         this.finish_abandoned();
         Pin::new(&mut this.inner).poll_shutdown(cx)
     }
@@ -634,7 +616,6 @@ async fn serve_connection(mut stream: Accepted, id: u64, shared: Arc<Shared>) {
         Arc::clone(&shared.provider),
         Arc::clone(&shared.signer),
         &shared.counters,
-        shared.stall,
     )
     .await;
     let waits = recording.into_waits();
@@ -845,7 +826,6 @@ fn serve_pace_socket_holder() {
     let dir = env_path("SERVE_PACE_DIR");
     let target = Target::from_env();
     let send_buffer = effective_send_buffer_from_env();
-    let stall = stall_bound_from_env();
     assert!(
         tor_path.is_file(),
         "SERVE_PACE_TOR names no file: {}",
@@ -858,7 +838,7 @@ fn serve_pace_socket_holder() {
         .enable_all()
         .build()
         .expect("the probe's runtime");
-    runtime.block_on(hold(tor, dir, target, send_buffer, stall));
+    runtime.block_on(hold(tor, dir, target, send_buffer));
 }
 
 async fn hold(
@@ -866,7 +846,6 @@ async fn hold(
     dir: PathBuf,
     target: Target,
     send_buffer: EffectiveSendBuffer,
-    stall: StallBound,
 ) {
     let body = full_shard_body();
     let bodies = BodyStore::open_ephemeral(StoreKey::from_bytes([0x22; 32])).expect("body store");
@@ -913,7 +892,6 @@ async fn hold(
     let shared = Arc::new(Shared {
         dir: dir.clone(),
         send_buffer,
-        stall,
         provider: Arc::new(provider) as Arc<dyn ShardProvider>,
         signer,
         counters: ServeCounterReader::bench(),
@@ -941,8 +919,7 @@ async fn hold(
         &dir.join("holder-info.txt"),
         &format!(
             "onion {onion}\nendpoint {}\nreceipt_key {}\ntip {TIP}\nshard {FULL_SHARD_ID}\n\
-             body_len {}\nconfirmed_utc_ms {}\ntarget {}\nsndbuf_asked {}\nsndbuf {}\n\
-             stall_bound {}\n",
+             body_len {}\nconfirmed_utc_ms {}\ntarget {}\nsndbuf_asked {}\nsndbuf {}\n",
             hex(&endpoint),
             hex(&receipt_key),
             body.len(),
@@ -950,7 +927,6 @@ async fn hold(
             target.name(),
             probe_buffer.asked_bytes(),
             probe_buffer.reported_bytes(),
-            stall_bound_word(stall),
         ),
     );
     say("ready: onion uploaded, holder-info.txt written");

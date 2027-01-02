@@ -174,10 +174,10 @@ fn request_head(shard_id: u64, nonce: [u8; 32]) -> Vec<u8> {
 /// retry, because a retry would change the offered load.
 ///
 /// Returns [`Fetch::Cut`] for a response the endpoint cut mid-way: the
-/// read fails with a reset. That is the endpoint's write-stall timeout
-/// (`WRITE_STALL_TIMEOUT`, 30 s per write) dropping a connection that made
-/// no progress for that long, which session 3 met at 64 in flight with the
-/// serving threads at nice 19 beside a syncing daemon. The endpoint does
+/// read fails with a reset. Session 3 met it at 64 in flight with the
+/// serving threads at nice 19 beside a syncing daemon, under the 30 s
+/// write-stall rule of the time; the endpoint's pause limit and pace line
+/// (`PAUSE_LIMIT`, `SH-15`) now make that cut. The endpoint does
 /// not count a cut response as served; the block counts it on its row and
 /// goes on, for the same reason it does not retry a refusal.
 async fn fetch(target: ServeTarget, shard_id: u64, nonce: [u8; 32]) -> Fetch {
@@ -205,7 +205,8 @@ enum Fetch {
     Served(usize),
     /// Closed without a byte: over the in-flight cap.
     Refused,
-    /// Reset mid-response: the endpoint's write-stall timeout.
+    /// Reset mid-response: the endpoint's write rule (the 30 s stall
+    /// timeout when session 3 ran; the pause limit and pace line now).
     Cut,
 }
 

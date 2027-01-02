@@ -106,11 +106,11 @@
 //!   residual
 //!   ([`serve`], "the residual") is a body cut short by a stalled peer or a
 //!   store fault, and is named rather than assumed away;
-//! - no request logging at any level: the only observables are nine
+//! - no request logging at any level: the only observables are ten
 //!   aggregate monotone counters — served, refused, not held, lookup
-//!   failures, sign failures, late sign failures, accept failures, stall
-//!   cuts and whole-response cuts — none of which carries per-request
-//!   structure.
+//!   failures, sign failures, late sign failures, accept failures, pause
+//!   cuts, slow cuts and whole-response cuts — none of which carries
+//!   per-request structure.
 //!
 //! **Timing.** Byte identity is the invariant for complete-head misses.
 //! Micro-timing differences between a wrong path (no store read) and a
@@ -154,8 +154,8 @@ pub use serve::{
 };
 pub use serve::{
     EffectiveSendBuffer, EffectiveSendBufferError, InstalledSendBuffer, InstalledSendBufferError,
-    PServeEndpoint, ServePlace, CONTENT_TYPE, MAX_INFLIGHT, MAX_REQUEST_BYTES, REQUEST_HEADER_NAME,
-    RESPONSE_HEADER_NAMES, ROUTE_PREFIX,
+    PServeEndpoint, ServePlace, CONTENT_TYPE, MAX_INFLIGHT, MAX_REQUEST_BYTES, PAUSE_LIMIT,
+    REQUEST_HEADER_NAME, RESPONSE_HEADER_NAMES, ROUTE_PREFIX,
 };
 pub use serve_counters::ServeCounterReader;
 pub use shekyl_archival_retention::pass_anchor::{

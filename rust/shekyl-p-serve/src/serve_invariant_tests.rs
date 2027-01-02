@@ -62,8 +62,8 @@ use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use super::send_buffer::SEND_BUFFER_BYTES;
 use super::{
     fetch, filler, good_get_shard_0, head_of, render_ok, request_head, resolve, write_response,
-    Resolved, ServeTarget, StallBound, OWN_HEIGHT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
-    WRITE_STALL_TIMEOUT, WRITE_TIMEOUT,
+    Resolved, ServeTarget, OWN_HEIGHT, PAUSE_LIMIT, RECEIPT_ENVELOPE_LEN, WRITE_CHUNK_BYTES,
+    WRITE_TIMEOUT,
 };
 use crate::countersign::{PassKey, PassSigner, SignRefused, TestReceiptKeySigner};
 use crate::provider::{ProviderError, ShardBody, ShardProvider};
@@ -267,7 +267,6 @@ async fn serve_to_a_requester_that_accepts(
         resolved,
         Arc::clone(&signer) as Arc<dyn PassSigner>,
         &writer,
-        StallBound::Ruled,
     )
     .await;
     assert!(outcome.is_err(), "the refused write ends the response");
@@ -476,7 +475,7 @@ async fn serve_a_shard_to_a_requester_that_reads(
 
     // The response is over when the serve loop drops the body it was
     // streaming: a definite event. Bounded well under the endpoint's own
-    // stall timeout, so a serve that hangs fails here and says so.
+    // pause limit, so a serve that hangs fails here and says so.
     tokio::time::timeout(Duration::from_secs(10), async {
         while provider.bodies_open() > 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -542,25 +541,31 @@ async fn a_requester_that_reads_half_and_closes_costs_about_half_and_no_signatur
     assert_eq!(ep.late_sign_failure_count(), 0);
 }
 
-/// A requester that reads at the slowest pace the endpoint serves is seen to
-/// be reading inside one stall bound, so the stall clock never runs out on
-/// it. No clock here: what is checked is that the persona's next write goes
-/// through once the requester has taken what that pace takes in the bound.
-/// The requester's receive buffer stays at a fixed size. Left to grow,
-/// as a reader that takes a great deal at once makes it, that buffer opens
+/// A requester on a real socket that takes, as fast as the socket gives
+/// them, one pause-limit of the slowest pace at a time — [`PAUSE_LIMIT`]
+/// at a whole shard per [`WRITE_TIMEOUT`], 600,000 bytes — is served the
+/// whole response, and the endpoint's next store read is visible within a
+/// few seconds of each take.
+///
+/// The requester's receive buffer stays at a fixed size. Left to grow, as
+/// a reader that takes a great deal at once makes it, that buffer opens
 /// its window only after a share of its own size has been read, which this
 /// end neither sees nor sets.
 ///
-/// Red edit: make the listener's `install_send_buffer` return `Ok(())`
-/// without applying, which leaves the send buffer to the kernel. Linux then
-/// accepts most of the shard at once and reports no room until a large share
-/// of that has drained (`SERVE_TARGET_SOCKET.md` §5.2). The edit is red on
-/// Linux only: Windows gives a socket 64 KiB to begin with, and reports room
-/// as soon as any of it drains.
+/// Red edit: stop the response after the head, or drop the connection
+/// while the requester is still reading. The length check fails, or the
+/// read returns short.
+///
+/// The send buffer's size is not this test's. Under the 30 s stall bound,
+/// skipping the install left the kernel's buffer, and a take of one stall
+/// bound did not reopen it. A take of one pause limit does (run
+/// 2027-01-01). The size is the assertion beside [`SEND_BUFFER_BYTES`] and
+/// `an_accepted_unix_connection_reports_the_ruled_send_buffer` in
+/// `listen.rs`.
 #[tokio::test]
-async fn a_requester_at_the_slowest_pace_is_seen_to_read_inside_the_stall_bound() {
+async fn a_requester_that_reads_one_pause_limit_at_a_time_is_served_whole() {
     let pace = SHARD_LENGTH.to_raw() / WRITE_TIMEOUT.as_secs();
-    let in_one_bound = pace * WRITE_STALL_TIMEOUT.as_secs();
+    let in_one_bound = pace * PAUSE_LIMIT.as_secs();
     let provider = CountingProvider::new(filler(full_body_bytes(), 0x66));
     let ep = crate::test_support::bind(
         Arc::clone(&provider) as Arc<dyn ShardProvider>,
