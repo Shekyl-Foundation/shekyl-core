@@ -382,7 +382,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
             tracing::info!(
                 holder = %holder,
                 descriptor = ?fetched,
-                "shard view: the descriptor asked for after a failed dial was fetched"
+                "shard view: the descriptor ask ended"
             );
         });
         AskSent::Sent
@@ -637,7 +637,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                         shard = expected.shard_id().to_raw(),
                         holder = %holder.id,
                         descriptor = ?fetched,
-                        "shard fetch: fetched the holder's descriptor before a redial"
+                        "shard fetch: a stall: descriptor ask before the redial"
                     );
                 }
                 Retry::FreshAnchor => {
@@ -656,7 +656,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                             shard = expected.shard_id().to_raw(),
                             holder = %holder.id,
                             ask = ?sent,
-                            "shard view: asked for the holder's descriptor after a failed dial, without waiting"
+                            "shard view: a failed dial: descriptor ask"
                         );
                     }
                     return Ok(HolderOutcome::Spent(errors));

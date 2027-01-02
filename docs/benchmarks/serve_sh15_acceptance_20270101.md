@@ -174,14 +174,16 @@ its connection open.
   when a response has been written whole, can count a shard whose
   requester read only part of it. This lead is far larger than the
   315,153 to 347,025 bytes BA-T66 measured at 5,000 bytes a second.
+  Where the unread bytes sat, in which Tor or which buffer, was not
+  measured (`SERVE_TARGET_SOCKET.md` §5.5, "The lead").
 - Each cut's two times are the holder's own clock: its last write call
   against the last one that accepted more than 0 bytes.
 - Every client ended by its own 120 s gap limit, 123 to 147 s after its
   start.
 - The Linux relays drained every accepted byte. The Windows relays were
   still reading, at about 42 KB/s, when their 60 s drain ran out,
-  178,256 to 196,176 bytes short; those bytes sat in Windows's loopback
-  buffering, a limit of the probe, not of the holder.
+  178,256 to 196,176 bytes short. The drain's 60 s is the probe's limit;
+  it says nothing about where those bytes were.
 
 ### The 7,000 slow cut
 
