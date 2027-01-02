@@ -105,7 +105,11 @@ fn offer_and_watch(
 ) -> Reading {
     let rig = &scene.rig;
     let successor_id = scene.successor.id;
-    assert!(rig.relay.relay_local(id_of(ours), ours.to_vec()));
+    assert!(rig.relay.relay_local(
+        id_of(ours),
+        ours.to_vec(),
+        shekyl_relay::EmbargoShape::MODAL
+    ));
     let mut reading = Reading::default();
     let mut after = Duration::ZERO;
     let mut second = 0u64;
@@ -246,7 +250,11 @@ fn case_3(tor: bool) {
     scene.successor.stall(true);
     let handed = [sized(0x31, 4_000), sized(0x32, 4_000)];
     for tx in &handed {
-        assert!(scene.rig.relay.relay_local(id_of(tx), tx.clone()));
+        assert!(scene.rig.relay.relay_local(
+            id_of(tx),
+            tx.clone(),
+            shekyl_relay::EmbargoShape::MODAL
+        ));
         thread::sleep(Duration::from_millis(50));
     }
     let ours = sized(0x33, 4_000);

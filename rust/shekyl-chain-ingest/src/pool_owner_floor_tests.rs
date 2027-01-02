@@ -510,6 +510,33 @@ async fn budget_burst(
     }
 }
 
+/// The relay's lane-wait term (`shekyl_relay_privacy::verify_cost::
+/// ADOPTED_LANE_WAIT`) was read by [`the_relayed_lane_under_the_budget`]'s
+/// spaced arm, at [`DESIGN_SPENDS`] a block through an owner at the
+/// harness's worker count, which is the production [`PROOF_WORKERS`]. The
+/// term names both; a change to either here, or to the production count,
+/// is a re-derivation of the term, and this fails until its figures are
+/// read again and its names moved with them (Rick, 2027-01-02).
+///
+/// Red edit: `DESIGN_SPENDS` at 30, `shekyl_tx_weight::DESIGN_LOAD_SPENDS`.
+///
+/// [`PROOF_WORKERS`]: shekyl_mempool::owner::PROOF_WORKERS
+#[test]
+fn the_lane_wait_names_the_load_and_workers_it_was_read_at() {
+    use shekyl_relay_privacy::verify_cost::{
+        LANE_WAIT_READ_AT_PROOF_WORKERS, LANE_WAIT_READ_AT_SPENDS_PER_BLOCK,
+    };
+    assert_eq!(DESIGN_SPENDS, LANE_WAIT_READ_AT_SPENDS_PER_BLOCK);
+    assert_eq!(
+        crate::pool_owner_support::Under::harness().workers,
+        LANE_WAIT_READ_AT_PROOF_WORKERS
+    );
+    assert_eq!(
+        shekyl_mempool::owner::PROOF_WORKERS,
+        LANE_WAIT_READ_AT_PROOF_WORKERS
+    );
+}
+
 /// The design rate: the design load is one block's spends, and a block is
 /// due every 120 s, so one offer every 4,285 ms.
 const DESIGN_GAP: Duration = Duration::from_millis(120_000 / DESIGN_SPENDS);

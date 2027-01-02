@@ -595,18 +595,18 @@ impl PoolFacts for PoolBridge {
         let rows = read_pool(&self.pool, OperatorDoor::read_held);
         Box::pin(async move {
             let rows = rows.await?;
-            let mut held: std::collections::BTreeMap<TxHash, Vec<u8>> = {
+            let mut held: std::collections::BTreeMap<TxHash, &shekyl_wire::Transaction> = {
                 let asked: std::collections::BTreeSet<TxHash> = ids.iter().copied().collect();
                 rows.iter()
                     .filter(|row| asked.contains(&row.id))
-                    .map(|row| (row.id, row.tx.serialize()))
+                    .map(|row| (row.id, &*row.tx))
                     .collect()
             };
             // In the order asked, each id once.
-            let held: Vec<(TxHash, Vec<u8>)> =
+            let held: Vec<(TxHash, &shekyl_wire::Transaction)> =
                 ids.iter().filter_map(|id| held.remove_entry(id)).collect();
-            for (id, blob) in &held {
-                (self.stem)(id, blob);
+            for (id, tx) in &held {
+                (self.stem)(id, &tx.serialize(), tx);
             }
             Ok(held.into_iter().map(|(id, _)| id).collect())
         })

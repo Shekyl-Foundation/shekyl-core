@@ -36,9 +36,14 @@ use support::{
     Rig, SETTLE, STEP,
 };
 
-/// Long enough for any one embargo drawn in these tests to have fired.
+/// Long enough for any one embargo drawn in these tests to have fired: a
+/// modal stem in a zone that runs the carrier, whose window is a term of
+/// an open link's hop.
 fn one_embargo() -> Duration {
-    Duration::from_secs(u64::from(embargo_fire_wait_secs()))
+    Duration::from_secs(u64::from(embargo_fire_wait_secs(
+        shekyl_relay::EmbargoShape::MODAL,
+        shekyl_relay::HopCarrier::On,
+    )))
 }
 
 /// Every relayed notice the wires read, in wire order.
@@ -367,7 +372,9 @@ fn with_no_stem_left(own: bool) -> Told {
     let sender = rig.inbound(1);
     let mut bystander = rig.inbound(2);
     if own {
-        assert!(rig.relay.relay_local(id_of(&blob(6)), blob(6)));
+        assert!(rig
+            .relay
+            .relay_local(id_of(&blob(6)), blob(6), shekyl_relay::EmbargoShape::MODAL));
     } else {
         sender.inject_blocking(new_transactions(vec![blob(6)], false));
         support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
@@ -449,11 +456,14 @@ fn a_transaction_that_already_waits_is_not_queued_twice() {
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
     let tx = id_of(&blob(5));
-    assert!(rig.relay.relay_local(tx, blob(5)));
+    assert!(rig
+        .relay
+        .relay_local(tx, blob(5), shekyl_relay::EmbargoShape::MODAL));
     assert_they_wait_for_a_lane(&rig, &mut [&mut first, &mut second], 1);
 
     assert!(
-        rig.relay.relay_local(tx, blob(5)),
+        rig.relay
+            .relay_local(tx, blob(5), shekyl_relay::EmbargoShape::MODAL),
         "the owner took the re-offer"
     );
     assert_they_wait_for_a_lane(&rig, &mut [&mut first, &mut second], 1);

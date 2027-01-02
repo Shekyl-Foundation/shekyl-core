@@ -23,9 +23,11 @@
 //! let _ = AdmissibleBasis::CppPath;
 //! ```
 //!
-//! The shipped hop's scheduling term is a C++-path claim of 0. It stays an
-//! omission in [`crate::verify_cost::adopted_hop_ms`], not an input: this
-//! type has no way to carry it, and the register says so.
+//! The shipped hop's scheduling terms are inputs with a basis: the pool
+//! owner's lane wait, a Rust-path measurement
+//! ([`crate::verify_cost::ADOPTED_LANE_WAIT`]), and the carrier's window,
+//! an assumption ([`crate::verify_cost::CARRIER_WINDOW_WAIT`]). The C++-path
+//! claim of 0 they replace had no basis this type could carry.
 //!
 //! Outside this crate a value is built only by [`DerivationMs::assumption`],
 //! [`DerivationMs::model`], or [`DerivationMs::rust_path`].

@@ -758,21 +758,34 @@ impl ShownPool {
 
 /// How long the embargo walks wait for one embargo fire before calling it
 /// late. The relay owns the derivation
-/// ([`shekyl_relay::embargo_fire_wait_secs`]): the shared timer's 1-in-1000
-/// quantile, so a walk calls a fire that does come late at most once in a
-/// thousand. The fire is the timer's floor plus a memoryless draw, the same
-/// for this node's own transaction as for a relayed one. The submit
-/// watchdog does not read it: overdue is the daemon's judgment.
+/// ([`shekyl_relay::embargo_fire_wait_secs`]): the 1-in-1000 quantile of the
+/// timer a stem of that shape takes, so a walk calls a fire that does come
+/// late at most once in a thousand. The fire is the timer's floor plus a
+/// memoryless draw, the same for this node's own transaction as for a
+/// relayed one. The submit watchdog does not read it: overdue is the
+/// daemon's judgment.
+///
+/// The daemon prices each stem by its own transaction's shape, which a walk
+/// does not read; the walks wait on the costliest shape
+/// ([`shekyl_relay::costliest`]), whose quantile bounds every shape's. The
+/// daemon runs no carrier (a shipped node never sets the relay's `noise`).
 fn embargo_fire_wait() -> Duration {
-    Duration::from_secs(u64::from(shekyl_relay::embargo_fire_wait_secs()))
+    Duration::from_secs(u64::from(shekyl_relay::embargo_fire_wait_secs(
+        shekyl_relay::costliest(),
+        shekyl_relay::HopCarrier::Off,
+    )))
 }
 
 /// How long an embargo walk watches for a fire that must not come
-/// ([`shekyl_relay::embargo_quiet_wait_secs`]): the shared timer's 1-in-10
-/// quantile, always paid in full. A fire wrongly left armed shows inside it
-/// at least 9 times in 10.
+/// ([`shekyl_relay::embargo_quiet_wait_secs`]): the 1-in-10 quantile of the
+/// costliest shape's timer, as [`embargo_fire_wait`] reads it, always paid
+/// in full. A fire wrongly left armed shows inside it at least 9 times in
+/// 10, whatever the walk's transaction's shape.
 fn embargo_quiet_wait() -> Duration {
-    Duration::from_secs(u64::from(shekyl_relay::embargo_quiet_wait_secs()))
+    Duration::from_secs(u64::from(shekyl_relay::embargo_quiet_wait_secs(
+        shekyl_relay::costliest(),
+        shekyl_relay::HopCarrier::Off,
+    )))
 }
 
 /// One connected block, kept whole for a chain-vector capture: the block

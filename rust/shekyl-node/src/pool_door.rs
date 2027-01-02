@@ -47,7 +47,7 @@ use shekyl_relay::owner::{
     Admit, Answered, Arrival, Charged, ComplementAnswer, Intake, PoolDoor, RelayHandle,
     SessionDoor, SessionIntake, ShownAnswer,
 };
-use shekyl_relay::TxId;
+use shekyl_relay::{EmbargoShape, TxId};
 use shekyl_transport_layer::SocketId;
 use shekyl_types::TxHash;
 use shekyl_wire::Transaction;
@@ -217,6 +217,48 @@ impl SessionIntake for NodeIntake {
     }
 }
 
+/// The shape the relay prices a transaction's embargo by: its verification
+/// cost at every hop. A spend whose every input is a key input, proven by an
+/// FCMP++ proof under solo hybrid authorization, is priced from its input
+/// count, proof layers and output count; anything else is a shape the
+/// verification table did not measure, and the relay prices it at its
+/// costliest cell. The proof's depth counts layers above the leaves; the
+/// table counts the leaf layer too, so the depth is read through
+/// [`TreeDepth::fcmp_layers`](shekyl_chain_store::codec::TreeDepth::fcmp_layers).
+pub(crate) fn embargo_shape(tx: &Transaction) -> EmbargoShape {
+    use shekyl_wire::transaction::{Ct, Input};
+    let Ct::Fcmp {
+        pqc_auths,
+        prunable: Some(proof),
+        ..
+    } = &tx.ct
+    else {
+        return EmbargoShape::Persona;
+    };
+    if !tx
+        .prefix
+        .inputs
+        .iter()
+        .all(|input| matches!(input, Input::ToKey { .. }))
+    {
+        return EmbargoShape::Persona;
+    }
+    if pqc_auths.iter().any(|auth| {
+        auth.scheme_id != shekyl_crypto_pq::signature::HYBRID_SCHEME_ID_ED25519_ML_DSA_65
+    }) {
+        return EmbargoShape::OtherAuthorization;
+    }
+    let Ok(depth) = u8::try_from(proof.tree_depth) else {
+        return EmbargoShape::InvalidWireDepth;
+    };
+    let layers = shekyl_chain_store::codec::TreeDepth::from_raw(depth).fcmp_layers();
+    EmbargoShape::Spend {
+        inputs: tx.prefix.inputs.len(),
+        layers: u32::from(layers),
+        outputs: tx.prefix.outputs.len(),
+    }
+}
+
 /// A received transaction, charged and parsed on its session's task.
 struct NodeCharged {
     id: TxId,
@@ -242,20 +284,30 @@ impl Charged for NodeCharged {
             Arrival::Fluff => Carriage::Broadcast,
             Arrival::Refill => Carriage::Refill,
         };
-        door.offer_charged(charged, carriage, Box::new(RelayReply { id, answered }));
+        let shape = embargo_shape(charged.tx());
+        door.offer_charged(
+            charged,
+            carriage,
+            Box::new(RelayReply {
+                id,
+                shape,
+                answered,
+            }),
+        );
     }
 }
 
 /// The owner's answer, as the relay's verdict.
 struct RelayReply {
     id: TxId,
+    shape: EmbargoShape,
     answered: Answered,
 }
 
 impl OfferReply for RelayReply {
     fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
         let admit = match answer {
-            Answer::Settled(Admission::Admitted { .. }) => Admit::Admitted(self.id),
+            Answer::Settled(Admission::Admitted { .. }) => Admit::Admitted(self.id, self.shape),
             // A transaction the pool holds, unshown or not: the relay
             // treats both alike, so a peer learns nothing from which.
             Answer::Settled(Admission::Duplicate(_) | Admission::Concealed(_)) => {

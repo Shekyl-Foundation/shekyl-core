@@ -47,11 +47,11 @@ const SEEDS: [u64; 6] = [
 const NODES: usize = 512;
 const MEAN_QUARTER_SECS: u32 = 20;
 
-/// The shipped embargo draw's solved mean, in ticks: 193 s at the 250 ms
+/// The shipped embargo draw's solved mean, in ticks: 195 s at the 250 ms
 /// tick. A shipped deadline is that draw plus the timer's floor
 /// (`EmbargoTimer::floor_millis`), which only raises full travel, so every
 /// alpha in this file is the draw's alone and a lower bound on what ships.
-const SHIPPED_EMBARGO_SECS: u32 = 193;
+const SHIPPED_EMBARGO_SECS: u32 = 195;
 fn shipped_mean_ticks() -> u32 {
     // The literal is the shipped clearnet draw's mean, read back from the
     // production derivation so it cannot drift from it: a stale literal here
@@ -68,7 +68,7 @@ fn shipped_mean_ticks() -> u32 {
         "the shipped clearnet embargo moved; re-pin it from the derivation"
     );
     let embargo_ms = u64::from(SHIPPED_EMBARGO_SECS) * 1000;
-    // Exact divisibility asserted, not assumed: 193 000 ms / 250 ms = 772
+    // Exact divisibility asserted, not assumed: 195 000 ms / 250 ms = 780
     // today, but a tick that stops dividing the embargo would make `/`
     // truncate SILENTLY, shifting the embargo every alpha in the table is
     // measured against by an amount nothing else would flag. This value is

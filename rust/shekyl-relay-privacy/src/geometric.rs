@@ -60,12 +60,21 @@ const TAIL_CUTOFF: f64 = 1.0 / 1_099_511_627_776.0; // 2^-40
 
 /// Hard bound on table length so construction terminates for any input.
 ///
-/// At `2^-40` the table runs to roughly `27.7 * mean` entries, so this
-/// supports means up to about 4,700 ticks — 1,175 s at the quarter-second tick
-/// [`crate::schedule::EmbargoTimer`] uses, well past anything the parameter
-/// sweep reaches. Worst-case allocation is 1 MiB, which is fine for a table
-/// built once per timer.
-const MAX_SUPPORT: usize = 131_072;
+/// At `2^-40` the table runs to roughly `27.73 * mean` entries, so this
+/// supports means up to [`SUPPORTED_MEAN_TICKS`] — 2,363 s at the
+/// quarter-second tick [`crate::schedule::EmbargoTimer`] uses. That clears
+/// the 30-minute limit on an embargo's mean
+/// ([`crate::params::EMBARGO_MEAN_LIMIT_SECS`]), floor included, so no
+/// embargo the limit admits clips its tail; `schedule.rs` asserts it.
+/// Worst-case allocation is 2 MiB.
+const MAX_SUPPORT: usize = 262_144;
+
+/// The largest mean, in ticks, whose table ends at the tail cutoff rather
+/// than at [`MAX_SUPPORT`]: `MAX_SUPPORT / 27.73`, rounded down, where
+/// `27.73 = 40 ln 2` is the length of the table per tick of mean.
+// CLIPPY: exact — 262 144 * 100 / 2 773 is 9 453, far inside u32.
+#[allow(clippy::cast_possible_truncation)]
+pub const SUPPORTED_MEAN_TICKS: u32 = (MAX_SUPPORT as u64 * 100 / 2_773) as u32;
 
 /// A geometric distribution as a frozen integer inverse-CDF, counting
 /// failures before the first success.
@@ -222,6 +231,16 @@ impl GeometricTable {
 mod tests {
     use super::*;
     use shekyl_draw_rng::SplitMix64;
+
+    /// The supported mean is the largest whose table ends at the tail
+    /// cutoff, as its doc says: that mean does not clip, and a mean past
+    /// the support does. Red edit: [`SUPPORTED_MEAN_TICKS`] computed with
+    /// a smaller length per tick of mean than `40 ln 2`.
+    #[test]
+    fn the_supported_mean_is_the_last_that_does_not_clip() {
+        assert!(!GeometricTable::new(SUPPORTED_MEAN_TICKS).is_truncated());
+        assert!(GeometricTable::new(SUPPORTED_MEAN_TICKS + 20).is_truncated());
+    }
 
     #[test]
     fn thresholds_are_monotonic_and_total() {

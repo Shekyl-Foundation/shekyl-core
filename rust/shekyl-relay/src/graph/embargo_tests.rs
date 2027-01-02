@@ -24,10 +24,12 @@ pub(super) fn id(byte: u8) -> ConnectionId {
     ConnectionId::from_bytes(b)
 }
 
-pub(super) fn tx(byte: u8) -> (TxId, TxBlob) {
+/// A transaction of the modal shape.
+pub(super) fn tx(byte: u8) -> (TxId, TxBlob, EmbargoShape) {
     (
         TxId::from_bytes([byte; 32]),
         TxBlob::from(&[byte, 0xAB, 0xCD][..]),
+        EmbargoShape::MODAL,
     )
 }
 
@@ -63,7 +65,7 @@ pub(super) fn stem_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
 /// after a successful send. Returns the successor.
 pub(super) fn originate(
     z: &mut Relay,
-    sent: &(TxId, TxBlob),
+    sent: &(TxId, TxBlob, EmbargoShape),
     rng: &mut SplitMix64,
 ) -> ConnectionId {
     z.set_node_sync(SyncPosition::Synced, 0);
@@ -74,18 +76,24 @@ pub(super) fn originate(
     successor
 }
 
-/// The overdue budget is status only: two fires of the shared timer, each
-/// at the 1-in-10 confidence, over the longest transit. Nothing is sent on
-/// it. The waits a test gives a fire are the same timer's quantiles: 1 in
-/// 1000 for a fire that must come, 1 in 10 for one that must not.
-/// Red edit: derive any of them from a timer of its own. The reshape
-/// budget's mean and its 1-in-100 deadline are a different clock.
+/// The overdue budget is status only: two fires of the transaction's
+/// timer, each at the 1-in-10 confidence, over the longest hop its shape
+/// takes. Nothing is sent on it. The waits a test gives a fire are the
+/// same timer's quantiles: 1 in 1000 for a fire that must come, 1 in 10
+/// for one that must not. Red edit: derive any of them from a timer of its
+/// own. The reshape budget's mean and its 1-in-100 deadline are a
+/// different clock.
 #[test]
 fn the_overdue_budget_is_two_fires_of_the_shared_timer() {
-    /// The longest-transit timer's 1-in-10 quantile at the shipped terms
-    /// (`DAEMON_RELAY_PRIVACY.md` §92.5c item 3).
-    const PER_FIRE_SECS: u32 = 1_232;
-    let params = DandelionParams::adopted_for_transit_ms(longest_transit());
+    /// The modal shape's longest-hop timer's 1-in-10 quantile at the
+    /// shipped terms, carrier off: Tor's (`DAEMON_RELAY_PRIVACY.md` §92.5c
+    /// item 3).
+    const PER_FIRE_SECS: u32 = 1_235;
+    let shape = EmbargoShape::MODAL;
+    let zone = HopCarrier::Off;
+    let params = DandelionParams::adopted_for_transit_ms(
+        shekyl_relay_privacy::verify_cost::ANON_ZONE_TRANSIT,
+    );
     let timer = EmbargoTimer::adopted(&params);
     let fires = u32::try_from(params.graph.stem_count()).expect("stem count fits u32");
     let retry_cap = fires.checked_sub(1).expect("at least one fire");
@@ -94,16 +102,16 @@ fn the_overdue_budget_is_two_fires_of_the_shared_timer() {
     let per_fire = timer.judge_failed_after_secs(origin_retry_one_in());
     assert_eq!(per_fire, PER_FIRE_SECS);
     let budget_ms = u64::from(per_fire) * 1_000 * u64::from(recovery.cycles);
-    assert_eq!(origin_publication_budget_ms(), budget_ms);
+    assert_eq!(origin_publication_budget_ms(shape, zone), budget_ms);
     assert_ne!(u64::from(recovery.mean_secs) * 1_000, budget_ms);
     assert_ne!(u64::from(recovery.failed_secs) * 1_000, budget_ms);
     assert_eq!(
-        embargo_fire_wait_secs(),
+        embargo_fire_wait_secs(shape, zone),
         timer.judge_failed_after_secs(super::embargo::FIRE_WAIT_MISS_ONE_IN)
     );
-    assert_eq!(embargo_quiet_wait_secs(), per_fire);
+    assert_eq!(embargo_quiet_wait_secs(shape, zone), per_fire);
     assert!(
-        embargo_fire_wait_secs() > embargo_quiet_wait_secs(),
+        embargo_fire_wait_secs(shape, zone) > embargo_quiet_wait_secs(shape, zone),
         "a fire that must come is waited for longer than one that must not"
     );
 }
@@ -217,9 +225,13 @@ fn no_embargo_fires_before_a_stem_could_return() {
     /// Seeds walked: enough that the shortest draw among them is a small
     /// part of the floor.
     const SEEDS: u64 = 1_024;
-    let floor = embargo_timer(&declaration(ConnectorId::Clearnet.column()))
-        .expect("the clearnet transit is assessed")
-        .floor_millis();
+    let floor = embargo_timer(
+        &declaration(ConnectorId::Clearnet.column()),
+        EmbargoShape::MODAL,
+        HopCarrier::Off,
+    )
+    .expect("the clearnet transit is assessed")
+    .floor_millis();
     assert!(floor > 0, "the shipped timer has a floor");
     let run = |seed: u64, own: bool| {
         let mut rng = SplitMix64::new(0xF1 + seed);
@@ -281,18 +293,18 @@ fn no_embargo_fires_before_a_stem_could_return() {
 /// function on the map.
 #[test]
 fn an_origin_is_judged_when_it_is_read() {
-    let budget = origin_publication_budget_ms();
+    let budget = origin_publication_budget_ms(EmbargoShape::MODAL, HopCarrier::Off);
     assert_eq!(
-        OriginPublication::judge(0, budget - 1),
+        OriginPublication::judge(0, budget - 1, budget),
         OriginPublication::Held
     );
     assert_eq!(
-        OriginPublication::judge(0, budget),
+        OriginPublication::judge(0, budget, budget),
         OriginPublication::HeldOverdue
     );
     let armed_at = 40_000;
     assert_eq!(
-        OriginPublication::judge(armed_at, armed_at + budget - 1),
+        OriginPublication::judge(armed_at, armed_at + budget - 1, budget),
         OriginPublication::Held
     );
 
@@ -304,7 +316,7 @@ fn an_origin_is_judged_when_it_is_read() {
     for now in [at, at + budget - 1, at + budget] {
         assert_eq!(
             z.origin_publication(&sent.0, now),
-            Some(OriginPublication::judge(at, now)),
+            Some(OriginPublication::judge(at, now, budget)),
             "now {now}"
         );
     }
@@ -325,7 +337,7 @@ fn the_daemon_judges_an_origin_hold_against_its_own_budget() {
     let mut z = stem_zone(&[1, 2], &mut rng);
     let sent = tx(7);
     let successor = originate(&mut z, &sent, &mut rng);
-    let budget = origin_publication_budget_ms();
+    let budget = origin_publication_budget_ms(EmbargoShape::MODAL, HopCarrier::Off);
 
     assert_eq!(
         z.origin_publication(&sent.0, budget - 1),
@@ -416,6 +428,7 @@ fn an_own_transaction_re_stems_once_to_its_alternate_then_is_broadcast() {
             peer: alternate,
             tx: sent.0,
             blob: TxBlob::clone(&sent.1),
+            shape: EmbargoShape::MODAL,
             source: None,
         }],
         "the first fire re-stems to the alternate"
@@ -540,6 +553,7 @@ fn a_relay_position_re_stems_to_its_own_alternate() {
             peer: alternate,
             tx: sent.0,
             blob: TxBlob::clone(&sent.1),
+            shape: EmbargoShape::MODAL,
             source: Some(id(9)),
         }]
     );
@@ -706,7 +720,7 @@ fn an_unsynchronised_origin_is_held_and_sent_once_synchronised() {
     assert!(again.stems.is_empty(), "a handed stem is not planned twice");
     let stem = &sent_now.stems[0];
     z.record_stem(
-        &[(stem.tx, TxBlob::clone(&stem.blob))],
+        &[(stem.tx, TxBlob::clone(&stem.blob), stem.shape)],
         stem.peer,
         stem.source,
         now,
@@ -837,6 +851,7 @@ fn the_wire_carries_only_the_transaction() {
             peer: alternate,
             tx: sent.0,
             blob: TxBlob::clone(&sent.1),
+            shape: EmbargoShape::MODAL,
             source: Some(id(9)),
         }]
     );
@@ -1063,7 +1078,7 @@ pub(super) fn sessions(z: &mut Relay, peers: impl IntoIterator<Item = u8>, rng: 
 }
 
 pub(super) fn stem_of(
-    sent: &(TxId, TxBlob),
+    sent: &(TxId, TxBlob, EmbargoShape),
     peer: ConnectionId,
     source: Option<ConnectionId>,
 ) -> StemWork {
@@ -1071,6 +1086,7 @@ pub(super) fn stem_of(
         peer,
         tx: sent.0,
         blob: TxBlob::clone(&sent.1),
+        shape: sent.2,
         source,
     }
 }
@@ -1087,11 +1103,12 @@ pub(super) fn stem_of(
 fn a_plain_stem_is_in_flight_until_its_verdict() {
     let mut rng = SplitMix64::new(7);
     let mut z = stem_zone(&[1, 2], &mut rng);
-    let (tx, blob) = tx(9);
+    let (tx, blob, _) = tx(9);
     let stem = StemWork {
         peer: id(1),
         tx,
         blob,
+        shape: EmbargoShape::MODAL,
         source: None,
     };
     z.stem_out(&stem, 0);
@@ -1216,3 +1233,125 @@ fn an_own_transaction_reads_held_while_its_stem_is_out() {
     );
     assert_eq!(z.armed_at(&sent.0), Some(100));
 }
+
+/// The floor of the adopted timer for `n_in` inputs at the genesis depth
+/// on clearnet, the carrier on or off: the least any of its deadlines
+/// waits.
+fn clearnet_floor(n_in: usize, layers: u32, carrier: HopCarrier) -> Millis {
+    EmbargoTimer::adopted(
+        &DandelionParams::for_shape(
+            n_in,
+            layers,
+            shekyl_relay_privacy::verify_cost::ADOPTED_TRANSIT,
+            carrier,
+        )
+        .expect("a priced cell"),
+    )
+    .floor_millis()
+}
+
+/// Stem `count` transactions of `shape` from this node and fire every
+/// embargo due at `now`: how many fired.
+fn fired_by(
+    z: &mut Relay,
+    shape: EmbargoShape,
+    count: u8,
+    now: Millis,
+    rng: &mut SplitMix64,
+) -> usize {
+    for n in 0..count {
+        let (id, blob, _) = tx(0x40 + n);
+        originate(z, &(id, blob, shape), rng);
+    }
+    let work = z.fire_embargoes(now, rng);
+    work.stems.len() + work.published.len()
+}
+
+/// **The carrier's window is a term of every hop it takes** (Rick,
+/// 2027-01-02). A clearnet zone that runs the carrier gives a stem of the
+/// same shape a longer embargo than the same zone without it: its floor,
+/// and the overdue status of this node's own transaction, read the one hop
+/// that carries the window. Just before the carrier's floor, stems in the
+/// zone without it have fired and none in the zone with it has. An own
+/// transaction past the budget without the carrier is overdue there and
+/// still held in the carrier's zone.
+///
+/// Red edit: `Relay::hop_carrier` answers `HopCarrier::Off` for a covered
+/// peer (the fire assertion), or `Relay::zone_carrier` answers
+/// `HopCarrier::Off` (the status assertion). Keying the timer cache on the
+/// transit alone reds the fire assertion too.
+#[test]
+fn the_carrier_lengthens_the_embargo_of_the_stems_it_takes() {
+    const STEMS: u8 = 64;
+    let floor_off = clearnet_floor(1, GENESIS_LAYERS, HopCarrier::Off);
+    let floor_on = clearnet_floor(1, GENESIS_LAYERS, HopCarrier::On);
+    assert!(floor_off < floor_on, "{floor_off} ms against {floor_on} ms");
+
+    let mut rng = SplitMix64::new(0xCA);
+    let mut off = stem_zone(&[1, 2], &mut rng);
+    let mut on = lane_zone(&[1, 2], &mut rng);
+    assert!(on.noise_enabled() && !off.noise_enabled());
+
+    let own = tx(0x30);
+    originate(&mut off, &own, &mut rng);
+    originate(&mut on, &own, &mut rng);
+    let budget_off = origin_publication_budget_ms(EmbargoShape::MODAL, HopCarrier::Off);
+    assert!(budget_off < origin_publication_budget_ms(EmbargoShape::MODAL, HopCarrier::On));
+    assert_eq!(
+        off.origin_publication(&own.0, budget_off),
+        Some(OriginPublication::HeldOverdue)
+    );
+    assert_eq!(
+        on.origin_publication(&own.0, budget_off),
+        Some(OriginPublication::Held),
+        "the carrier's zone prices the overdue budget with the carrier's window"
+    );
+
+    let mut off = stem_zone(&[1, 2], &mut rng);
+    let mut on = lane_zone(&[1, 2], &mut rng);
+    let before = floor_on - 1;
+    assert!(
+        fired_by(&mut off, EmbargoShape::MODAL, STEMS, before, &mut rng) > 0,
+        "without the carrier, some of {STEMS} modal stems fire before {before} ms"
+    );
+    assert_eq!(
+        fired_by(&mut on, EmbargoShape::MODAL, STEMS, before, &mut rng),
+        0,
+        "with the carrier, no modal stem fires before its floor of {floor_on} ms"
+    );
+}
+
+/// **A stem's embargo is priced by its own shape** (RV-Q1). In one clearnet
+/// zone, just before the costliest shape's floor, modal stems have fired and
+/// no stem of the costliest shape has: its verification is in every hop of
+/// its floor.
+///
+/// Red edit: `Relay::record_stem` draws for `EmbargoShape::MODAL` whatever
+/// the stem's shape.
+#[test]
+fn a_stem_is_priced_by_its_own_shape() {
+    const STEMS: u8 = 64;
+    let EmbargoShape::Spend { inputs, layers, .. } = costliest() else {
+        panic!("the costliest shape is a spend");
+    };
+    let floor_modal = clearnet_floor(1, GENESIS_LAYERS, HopCarrier::Off);
+    let floor_costliest = clearnet_floor(inputs, layers, HopCarrier::Off);
+    assert!(floor_modal < floor_costliest);
+
+    let mut rng = SplitMix64::new(0x5A);
+    let before = floor_costliest - 1;
+    let mut modal = stem_zone(&[1, 2], &mut rng);
+    assert!(
+        fired_by(&mut modal, EmbargoShape::MODAL, STEMS, before, &mut rng) > 0,
+        "some of {STEMS} modal stems fire before {before} ms"
+    );
+    let mut costly = stem_zone(&[1, 2], &mut rng);
+    assert_eq!(
+        fired_by(&mut costly, costliest(), STEMS, before, &mut rng),
+        0,
+        "no stem of the costliest shape fires before its floor of {floor_costliest} ms"
+    );
+}
+
+/// The genesis tree's layer count, the table's shallowest depth.
+const GENESIS_LAYERS: u32 = shekyl_relay_privacy::verify_cost::GENESIS_TREE_DEPTH;

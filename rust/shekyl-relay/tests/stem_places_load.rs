@@ -166,7 +166,11 @@ fn an_hour(tor: bool, pieces: usize) -> Load {
         if second % 180 == 0 {
             let tx = numbered(n, drawn_size(&mut rng));
             n += 1;
-            assert!(scene.rig.relay.relay_local(id_of(&tx), tx.clone()));
+            assert!(scene.rig.relay.relay_local(
+                id_of(&tx),
+                tx.clone(),
+                shekyl_relay::EmbargoShape::MODAL
+            ));
             own.push((tx, second));
             load.own_sent += 1;
         }

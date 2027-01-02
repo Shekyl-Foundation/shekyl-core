@@ -125,15 +125,17 @@
 //! (`Relay::release`, `DRS_X_STORE_FLIP.md` §2).
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::MAX_POOL_TXS;
-use shekyl_relay_privacy::params::{carrier, origin_retry_one_in, DandelionParams};
-use shekyl_relay_privacy::schedule::{EmbargoTimer, Millis};
+use shekyl_relay_privacy::params::carrier;
+use shekyl_relay_privacy::schedule::Millis;
 use shekyl_relay_privacy::stem_map::ConnectionId;
+use shekyl_relay_privacy::verify_cost::HopCarrier;
+use shekyl_transport_layer::Assessment;
 
 use super::lane::{Admit, LaneQueue, Source};
+use super::timers::{costliest, longest_timer, EmbargoShape};
 use super::{embargo_timer, Relay, RelayCarrier, RelayPlan, StanceTurn, SyncPosition, TxBlob};
 use crate::stem_watch::TxId;
 
@@ -146,40 +148,41 @@ use crate::stem_watch::TxId;
 /// under its embargo (§12.12).
 pub const NEVER_SENT_RETRY_MS: Millis = 300_000;
 
-/// The embargo timer over the longest declared transit: the one the
-/// overdue budget and the tests' waits are read from. A stem's own deadline
-/// is drawn from its connector's timer, which this one bounds.
-fn longest_transit_timer() -> EmbargoTimer {
-    EmbargoTimer::adopted(&DandelionParams::adopted_for_transit_ms(
-        super::longest_transit(),
-    ))
-}
-
-/// How long the daemon lets this node's own transaction stay unpublished
-/// before it reports it overdue, in milliseconds. **Status only**: nothing
-/// is sent, re-stemmed or broadcast on this figure (Rick, 2026-11-18).
+/// How long the daemon lets this node's own transaction of `shape` stay
+/// unpublished, in a zone whose carrier is `zone`, before it reports it
+/// overdue, in milliseconds. **Status only**: nothing is sent, re-stemmed
+/// or broadcast on this figure (Rick, 2026-11-18).
 ///
-/// The shared embargo timer's fires, each at the confidence a relay asks
-/// whether a stem completed (`origin_retry_one_in`, 1 in 10): the fire count
-/// is the cycle count `RecoveryBudget::for_cap` prices (the stem count), and
-/// each fire is the timer's survival quantile over the longest declared
-/// transit. The sum of the fires' quantiles is at or above the quantile of
-/// their sum, so the figure errs toward not calling a transaction overdue
-/// early. A transaction still unpublished at this age is
+/// The embargo timer's fires, each at the confidence a relay asks whether
+/// a stem completed (`origin_retry_one_in`, 1 in 10): the fire count is the
+/// cycle count `RecoveryBudget::for_cap` prices (the stem count), and each
+/// fire is the survival quantile of the timer with the longest hop this
+/// shape can take ([`longest_timer`]): the pool stores no connector. The
+/// sum of the fires' quantiles is at or above the quantile of their sum,
+/// so the figure errs toward not calling a transaction overdue early. It
+/// is priced from the transaction's own shape, as its embargo is, and its
+/// hop is the one the draw and the floor read, so the carrier moves it
+/// with them. A transaction still unpublished at this age is
 /// [`OriginPublication::HeldOverdue`]: its fires are late, or it was never
 /// sent.
+///
+/// # Panics
+///
+/// Panics if the budget overflows `u64` milliseconds, which a timer whose
+/// mean is inside the 30-minute limit cannot reach.
 #[must_use]
-pub fn origin_publication_budget_ms() -> Millis {
-    static BUDGET: OnceLock<Millis> = OnceLock::new();
-    *BUDGET.get_or_init(|| {
-        let params = DandelionParams::adopted_for_transit_ms(super::longest_transit());
-        let secs = EmbargoTimer::adopted(&params).judge_failed_after_secs(origin_retry_one_in());
-        let fires = u32::try_from(params.graph.stem_count()).expect("stem count fits u32");
-        u64::from(secs)
-            .checked_mul(1_000)
-            .and_then(|ms| ms.checked_mul(u64::from(fires)))
-            .expect("origin publication budget overflowed")
-    })
+pub fn origin_publication_budget_ms(shape: EmbargoShape, zone: HopCarrier) -> Millis {
+    let secs = longest_timer(shape, zone).retry_secs();
+    let fires = u64::try_from(
+        shekyl_relay_privacy::params::DandelionParams::adopted()
+            .graph
+            .stem_count(),
+    )
+    .expect("stem count fits u64");
+    u64::from(secs)
+        .checked_mul(1_000)
+        .and_then(|ms| ms.checked_mul(fires))
+        .expect("origin publication budget overflowed")
 }
 
 /// How often a test that waits [`embargo_fire_wait_secs`] for a fire that
@@ -188,25 +191,27 @@ pub fn origin_publication_budget_ms() -> Millis {
 /// costs time only when the fire never comes.
 pub const FIRE_WAIT_MISS_ONE_IN: u64 = 1_000;
 
-/// How long a test may wait for one embargo fire over the longest declared
-/// transit before calling it late, in seconds: the shared timer's survival
-/// quantile at [`FIRE_WAIT_MISS_ONE_IN`]. A fire's earliest time is the
-/// timer's floor (`EmbargoTimer::floor_millis`); past it the draw is
-/// memoryless, and this is its late bound.
+/// How long a test may wait for one embargo fire on a stem of `shape`, in
+/// a zone whose carrier is `zone`, before calling it late, in seconds: the
+/// survival quantile at [`FIRE_WAIT_MISS_ONE_IN`] of the timer with the
+/// longest hop that shape can take ([`longest_timer`]). A fire's earliest
+/// time is the timer's floor (`EmbargoTimer::floor_millis`); past it the
+/// draw is memoryless, and this is its late bound.
 #[must_use]
-pub fn embargo_fire_wait_secs() -> u32 {
-    longest_transit_timer().judge_failed_after_secs(FIRE_WAIT_MISS_ONE_IN)
+pub fn embargo_fire_wait_secs(shape: EmbargoShape, zone: HopCarrier) -> u32 {
+    longest_timer(shape, zone).judge_failed_after_secs(FIRE_WAIT_MISS_ONE_IN)
 }
 
-/// How long a test watches for an embargo fire that must **not** come, in
-/// seconds: the shared timer's survival quantile at the confidence a relay
-/// asks whether a stem completed (`origin_retry_one_in`, 1 in 10). A fire
-/// that was wrongly left armed shows inside this wait 9 times in 10; the
-/// wait is always paid in full, which is why it is not the longer
-/// [`embargo_fire_wait_secs`].
+/// How long a test watches for an embargo fire on a stem of `shape`, in a
+/// zone whose carrier is `zone`, that must **not** come, in seconds: the
+/// survival quantile of the timer with the longest hop that shape can take
+/// ([`longest_timer`]) at the confidence a relay asks whether a stem
+/// completed (`origin_retry_one_in`, 1 in 10). A fire that was wrongly left
+/// armed shows inside this wait 9 times in 10; the wait is always paid in
+/// full, which is why it is not the longer [`embargo_fire_wait_secs`].
 #[must_use]
-pub fn embargo_quiet_wait_secs() -> u32 {
-    longest_transit_timer().judge_failed_after_secs(origin_retry_one_in())
+pub fn embargo_quiet_wait_secs(shape: EmbargoShape, zone: HopCarrier) -> u32 {
+    longest_timer(shape, zone).retry_secs()
 }
 
 /// The stems one source may have waiting for a lane whose successor's
@@ -221,7 +226,7 @@ pub fn lane_bound_for_wait_secs(wait_secs: u32) -> usize {
 }
 
 /// Whether this node's own transaction is still unpublished, judged on
-/// the daemon's clock against [`origin_publication_budget_ms`].
+/// the daemon's clock against its [`origin_publication_budget_ms`].
 ///
 /// A relay position is not this node's origin and is absent. A transaction
 /// that has fluffed is absent too: publication is the pool's shown bit.
@@ -237,14 +242,15 @@ pub enum OriginPublication {
 }
 
 impl OriginPublication {
-    /// Judge one arm time against `now`.
+    /// Judge one arm time against `now`, for a transaction whose budget is
+    /// `budget` ([`origin_publication_budget_ms`]).
     ///
     /// One millisecond inside the budget is [`Self::Held`]. The budget
     /// itself, with the hold still recorded, is [`Self::HeldOverdue`].
     /// The comparison does not know whether the timer has woken.
     #[must_use]
-    pub fn judge(armed_at: Millis, now: Millis) -> Self {
-        if now.saturating_sub(armed_at) >= origin_publication_budget_ms() {
+    pub fn judge(armed_at: Millis, now: Millis, budget: Millis) -> Self {
+        if now.saturating_sub(armed_at) >= budget {
             Self::HeldOverdue
         } else {
             Self::Held
@@ -252,10 +258,10 @@ impl OriginPublication {
     }
 }
 
-/// An origin's arm time. A relay position (`source` is some peer) is not
-/// this node's hold.
-fn held_arm(held: &Held) -> Option<Millis> {
-    held.source.is_none().then_some(held.armed_at)
+/// An origin's arm time and shape. A relay position (`source` is some
+/// peer) is not this node's hold.
+fn held_arm(held: &Held) -> Option<(Millis, EmbargoShape)> {
+    held.source.is_none().then_some((held.armed_at, held.shape))
 }
 
 /// A stem this node holds and has not seen circulate: sent, or waiting to
@@ -264,6 +270,9 @@ fn held_arm(held: &Held) -> Option<Millis> {
 pub(super) struct Held {
     /// The bytes, to re-stem or fluff on fire. A shared handle.
     pub(super) blob: TxBlob,
+    /// Its shape, which prices every embargo drawn for it and its overdue
+    /// budget.
+    pub(super) shape: EmbargoShape,
     /// Where it came from: `None` for this node's own transaction.
     pub(super) source: Option<ConnectionId>,
     /// The peer the first stem went to. A re-stem names it to the stem
@@ -293,6 +302,8 @@ pub(super) struct Held {
 #[derive(Debug)]
 pub(super) struct Unsent {
     pub(super) blob: TxBlob,
+    /// Its shape, which its first stem takes.
+    pub(super) shape: EmbargoShape,
     /// When the zone plans it again.
     pub(super) due: Millis,
     /// When this node first held the transaction. Stemming later copies
@@ -350,52 +361,75 @@ pub struct StemWork {
     pub tx: TxId,
     /// Its bytes.
     pub blob: TxBlob,
+    /// Its shape, which prices its embargo.
+    pub shape: EmbargoShape,
     /// The session it arrived on; `None` for this node's own.
     pub source: Option<ConnectionId>,
 }
 
 impl Relay {
-    /// The successor's connector and one embargo deadline drawn from it.
+    /// The successor's connector and one embargo deadline drawn for a
+    /// stem of `shape` to it: its transit, and the carrier's window when
+    /// the carrier takes the hop ([`Self::hop_carrier`]).
     ///
     /// `None` when the session is gone or its connector has no assessed
     /// transit: that session is not a stem path the embargo can be judged on.
     fn embargo_draw<R: RelayRng + ?Sized>(
         &self,
         successor: ConnectionId,
+        shape: EmbargoShape,
         now: Millis,
         rng: &mut R,
     ) -> Option<(super::ConnectorId, Millis)> {
         let peer = self.contexts.get(&successor)?;
-        let timer = embargo_timer(&peer.declaration)?;
+        let timer = embargo_timer(&peer.declaration, shape, self.hop_carrier(successor))?;
         Some((peer.connector, timer.deadline(now, rng)))
+    }
+
+    /// A deadline for a stem of `shape` whose successor's connector cannot
+    /// be read: the longest hop that shape can take in this zone.
+    fn longest_draw<R: RelayRng + ?Sized>(
+        &self,
+        shape: EmbargoShape,
+        now: Millis,
+        rng: &mut R,
+    ) -> Millis {
+        longest_timer(shape, self.zone_carrier()).deadline(now, rng)
+    }
+
+    /// The overdue budget of this node's own transaction of `shape` in
+    /// this zone ([`origin_publication_budget_ms`]).
+    #[must_use]
+    pub fn origin_budget_ms(&self, shape: EmbargoShape) -> Millis {
+        origin_publication_budget_ms(shape, self.zone_carrier())
     }
 
     /// Record that `txs` were stemmed to `successor`, keyed under `source`
     /// (`None` = this node's own), and arm each one's embargo.
     ///
-    /// The deadline is drawn from the successor's connector, the same floor
-    /// and the same draw whether the transaction is this node's own or
-    /// relayed, and a connector
+    /// Each deadline is drawn from the successor's connector and the
+    /// transaction's own shape, the same floor and the same draw whether
+    /// the transaction is this node's own or relayed, and a connector
     /// with no assessed transit records nothing. The first
     /// stem of a transaction captures its reshape alternate; a later record
     /// of the same transaction keeps what it has.
     pub fn record_stem<R: RelayRng + ?Sized>(
         &mut self,
-        txs: &[(TxId, TxBlob)],
+        txs: &[(TxId, TxBlob, EmbargoShape)],
         successor: ConnectionId,
         source: Option<ConnectionId>,
         now: Millis,
         rng: &mut R,
     ) {
-        let Some((connector, deadline)) = self.embargo_draw(successor, now, rng) else {
-            return;
-        };
-        for (tx, blob) in txs {
+        for (tx, blob, shape) in txs {
+            let Some((connector, deadline)) = self.embargo_draw(successor, *shape, now, rng) else {
+                return;
+            };
             let earlier = self.embargoes.held.get(tx).map(|held| held.first_successor);
             self.stem_watch
                 .stemmed(*tx, successor, earlier, source, connector, deadline);
             self.embargoes.leave_lane(tx);
-            self.hold_stem(*tx, blob, source, successor, now);
+            self.hold_stem(*tx, blob, *shape, source, successor, now);
         }
     }
 
@@ -420,14 +454,14 @@ impl Relay {
         };
         self.stem_watch.settled(&stem.tx);
         self.record_stem(
-            &[(stem.tx, TxBlob::clone(&stem.blob))],
+            &[(stem.tx, TxBlob::clone(&stem.blob), stem.shape)],
             stem.peer,
             stem.source,
             now,
             rng,
         );
         if !self.stem_watch.watches(&stem.tx) {
-            let deadline = longest_transit_timer().deadline(now, rng);
+            let deadline = self.longest_draw(stem.shape, now, rng);
             self.stem_watch
                 .waiting(stem.tx, stem.peer, Some(earlier), stem.source, deadline);
         }
@@ -479,7 +513,7 @@ impl Relay {
     /// ([`crate::stem_watch::StemWatch::handed`]). The wait ends at [`Self::commit_stem`] or
     /// [`Self::stem_lost`].
     pub fn stem_out(&mut self, stem: &StemWork, now: Millis) {
-        let earlier = self.hold_stem(stem.tx, &stem.blob, stem.source, stem.peer, now);
+        let earlier = self.hold_stem(stem.tx, &stem.blob, stem.shape, stem.source, stem.peer, now);
         self.embargoes.leave_lane(&stem.tx);
         if let Some(held) = self.embargoes.held.get_mut(&stem.tx) {
             held.in_flight = Some(stem.peer);
@@ -507,8 +541,8 @@ impl Relay {
     ///
     /// The stem is held as a sent one is, with the alternate its source's
     /// pin names. Its embargo is drawn from the successor's connector as
-    /// [`Self::record_stem`] draws one, and from the longest declared
-    /// transit when that connector cannot be read: the moment the wait
+    /// [`Self::record_stem`] draws one, and from the longest hop its shape
+    /// can take when that connector cannot be read: the moment the wait
     /// ends is always a draw. A stem already under an observation keeps
     /// it, so going back to waiting draws nothing new. When the embargo
     /// fires, [`Self::fire_embargoes`] acts on it as on any other.
@@ -534,16 +568,16 @@ impl Relay {
             // here only through `stem_lost`.
             return work;
         }
-        let earlier = self.hold_stem(stem.tx, &stem.blob, stem.source, stem.peer, now);
+        let earlier = self.hold_stem(stem.tx, &stem.blob, stem.shape, stem.source, stem.peer, now);
         if self.carries_stems(stem.peer)
             && self.admit_or_fire(stem.peer, stem.source, stem.tx, now, rng, &mut work)
         {
             return work;
         }
         if !self.stem_watch.watches(&stem.tx) {
-            let deadline = match self.embargo_draw(stem.peer, now, rng) {
+            let deadline = match self.embargo_draw(stem.peer, stem.shape, now, rng) {
                 Some((_, deadline)) => deadline,
-                None => longest_transit_timer().deadline(now, rng),
+                None => self.longest_draw(stem.shape, now, rng),
             };
             self.stem_watch
                 .waiting(stem.tx, stem.peer, Some(earlier), stem.source, deadline);
@@ -605,6 +639,7 @@ impl Relay {
         &mut self,
         tx: TxId,
         blob: &TxBlob,
+        shape: EmbargoShape,
         source: Option<ConnectionId>,
         successor: ConnectionId,
         now: Millis,
@@ -620,6 +655,7 @@ impl Relay {
             .entry(tx)
             .or_insert_with(|| Held {
                 blob: TxBlob::clone(blob),
+                shape,
                 source,
                 first_successor: successor,
                 alternate,
@@ -703,22 +739,24 @@ impl Relay {
     /// itself, every message ahead of it is one window long and every
     /// window comes at the shortest interval: holding it would only delay
     /// the step its embargo takes.
-    /// The timer is the successor's connector's, or the longest declared
-    /// transit's when that cannot be read.
+    /// The timer is the successor's connector's for the costliest shape,
+    /// the carrier's window included, or the longest hop that shape can
+    /// take in this zone when the connector cannot be read: a bound from
+    /// the longest embargo any waiting stem can have holds every stem that
+    /// could still be reached.
     #[must_use]
     pub fn source_bound(&self, successor: ConnectionId) -> usize {
         if !matches!(self.carrier_to(successor), RelayCarrier::Noise { .. }) {
             return MAX_POOL_TXS;
         }
-        let secs = self
+        let timer = self
             .contexts
             .get(&successor)
-            .and_then(|peer| embargo_timer(&peer.declaration))
-            .map_or_else(
-                || longest_transit_timer().judge_failed_after_secs(origin_retry_one_in()),
-                |timer| timer.judge_failed_after_secs(origin_retry_one_in()),
-            );
-        lane_bound_for_wait_secs(secs)
+            .and_then(|peer| {
+                embargo_timer(&peer.declaration, costliest(), self.hop_carrier(successor))
+            })
+            .unwrap_or_else(|| longest_timer(costliest(), self.zone_carrier()));
+        lane_bound_for_wait_secs(timer.retry_secs())
     }
 
     /// How many stems may wait for `successor`'s lane in all.
@@ -755,6 +793,7 @@ impl Relay {
             peer,
             tx,
             blob: TxBlob::clone(&held.blob),
+            shape: held.shape,
             source: held.source,
         })
     }
@@ -820,10 +859,9 @@ impl Relay {
     /// ([`Self::carrier_to`]), so a re-stem to it would only wait out a
     /// second embargo.
     fn carries_stems(&self, peer: ConnectionId) -> bool {
-        self.contexts
-            .get(&peer)
-            .is_some_and(|context| embargo_timer(&context.declaration).is_some())
-            && !(self.covered(peer) && self.map.slot_of(peer).is_none())
+        self.contexts.get(&peer).is_some_and(|context| {
+            matches!(context.declaration.transit_ms(), Assessment::Assessed(_))
+        }) && !(self.covered(peer) && self.map.slot_of(peer).is_none())
     }
 
     /// One embargo's fire: the single path every held stem takes when its
@@ -867,6 +905,7 @@ impl Relay {
                     peer: alternate,
                     tx,
                     blob: TxBlob::clone(&held.blob),
+                    shape: held.shape,
                     source: held.source,
                 });
             }
@@ -885,13 +924,14 @@ impl Relay {
     /// Hold this node's own `txs`, which have nowhere safe to go
     /// (`AwaitSync`, `NoOwnEdge`): not shown, not fluffed (RX-2), planned
     /// again by [`Self::due_unsent`].
-    pub fn hold_origin(&mut self, txs: &[(TxId, TxBlob)], now: Millis) {
-        for (tx, blob) in txs {
+    pub fn hold_origin(&mut self, txs: &[(TxId, TxBlob, EmbargoShape)], now: Millis) {
+        for (tx, blob, shape) in txs {
             if self.embargoes.held.contains_key(tx) {
                 continue;
             }
             self.embargoes.unsent.entry(*tx).or_insert_with(|| Unsent {
                 blob: TxBlob::clone(blob),
+                shape: *shape,
                 due: now.saturating_add(NEVER_SENT_RETRY_MS),
                 armed_at: now,
             });
@@ -952,6 +992,7 @@ impl Relay {
                         peer,
                         tx,
                         blob: TxBlob::clone(&unsent.blob),
+                        shape: unsent.shape,
                         source: None,
                     });
                 }
@@ -989,21 +1030,33 @@ impl Relay {
     /// `None`.
     ///
     /// The same comparison as [`OriginPublication::judge`] on
-    /// [`Self::armed_at`].
+    /// [`Self::origin_arm`]'s arm time, against the budget of the transaction's own
+    /// shape in this zone ([`Self::origin_budget_ms`]).
     #[must_use]
     pub fn origin_publication(&self, tx: &TxId, now: Millis) -> Option<OriginPublication> {
-        self.armed_at(tx)
-            .map(|armed_at| OriginPublication::judge(armed_at, now))
+        self.origin_arm(tx).map(|(armed_at, shape)| {
+            OriginPublication::judge(armed_at, now, self.origin_budget_ms(shape))
+        })
     }
 
     /// The arm time of this node's own `tx`, while the zone holds it
-    /// unpublished: a held row counts only when this node is the source,
-    /// and an unsent row is an origin by construction.
+    /// unpublished ([`Self::origin_arm`]).
+    #[cfg(test)]
     pub(crate) fn armed_at(&self, tx: &TxId) -> Option<Millis> {
+        self.origin_arm(tx).map(|(armed_at, _)| armed_at)
+    }
+
+    /// The arm time and shape of this node's own `tx`, while the zone
+    /// holds it unpublished: a held row counts only when this node is the
+    /// source, and an unsent row is an origin by construction.
+    fn origin_arm(&self, tx: &TxId) -> Option<(Millis, EmbargoShape)> {
         if let Some(held) = self.embargoes.held.get(tx) {
             return held_arm(held);
         }
-        self.embargoes.unsent.get(tx).map(|unsent| unsent.armed_at)
+        self.embargoes
+            .unsent
+            .get(tx)
+            .map(|unsent| (unsent.armed_at, unsent.shape))
     }
 
     /// The pool dropped `tx` (mined, evicted, removed): the zone forgets it.

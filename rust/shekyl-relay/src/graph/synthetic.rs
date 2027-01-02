@@ -95,7 +95,7 @@ fn a_synthetic_column_drives_stem_own_edge_and_embargo() {
 
     let tx = TxId::from_bytes([9u8; 32]);
     relay.record_stem(
-        &[(tx, crate::TxBlob::from(&b"tx"[..]))],
+        &[(tx, crate::TxBlob::from(&b"tx"[..]), EmbargoShape::MODAL)],
         id(2),
         None,
         0,
@@ -107,7 +107,7 @@ fn a_synthetic_column_drives_stem_own_edge_and_embargo() {
         "unassessed transit records nothing"
     );
     relay.record_stem(
-        &[(tx, crate::TxBlob::from(&b"tx"[..]))],
+        &[(tx, crate::TxBlob::from(&b"tx"[..]), EmbargoShape::MODAL)],
         id(1),
         None,
         0,
@@ -115,7 +115,8 @@ fn a_synthetic_column_drives_stem_own_edge_and_embargo() {
     );
     assert_eq!(relay.stem_connector(tx), Some(ConnectorId::Clearnet));
 
-    let synthetic_mean = embargo_timer(&measured).map(|timer| timer.mean_secs());
+    let synthetic_mean = embargo_timer(&measured, EmbargoShape::MODAL, HopCarrier::Off)
+        .map(|timer| timer.mean_secs());
     assert!(synthetic_mean.is_some());
     assert_ne!(
         synthetic_mean,

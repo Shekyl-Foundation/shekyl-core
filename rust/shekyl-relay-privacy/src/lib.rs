@@ -197,7 +197,8 @@ pub use schedule::{
 };
 pub use stem_map::{ConnectionId, SlotIndex, SourceId, StemMap, StemSetChange};
 pub use verify_cost::{
-    adopted_hop_ms, transit_ms_for_connector, MeasuredConnector, Provenance, SpecVerifyCost,
-    TreeBasis, VerifyCell, VerifyCostRefusal, ADOPTED_TRANSIT, ADOPTED_TRANSIT_ASSUMPTION_MS,
-    ANON_ZONE_TRANSIT, GENESIS_TREE_DEPTH, MAX_TABLE_DEPTH, MAX_TABLE_INPUTS, SPEC_VERIFY_COST,
+    adopted_hop_ms, adopted_hop_ms_for, transit_ms_for_connector, HopCarrier, MeasuredConnector,
+    Provenance, SpecVerifyCost, TreeBasis, VerifyCell, VerifyCostRefusal, ADOPTED_LANE_WAIT,
+    ADOPTED_TRANSIT, ADOPTED_TRANSIT_ASSUMPTION_MS, ANON_ZONE_TRANSIT, CARRIER_WINDOW_WAIT,
+    GENESIS_TREE_DEPTH, MAX_TABLE_DEPTH, MAX_TABLE_INPUTS, SPEC_VERIFY_COST,
 };

@@ -75,8 +75,8 @@ enum Kind {
     /// A fluff notice's blobs or a stem notice's one transaction.
     Received {
         arrival: Arrival,
-        /// The admitted ones that came on a stem.
-        stem: Vec<(TxId, TxBlob)>,
+        /// The admitted ones that came on a stem, with their shapes.
+        stem: Vec<(TxId, TxBlob, crate::EmbargoShape)>,
         /// The admitted ones that came broadcast.
         fluffed: Vec<(TxId, TxBlob)>,
         /// The session's permit while the pool answers: kept only while
@@ -241,17 +241,17 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                     fluffed,
                     ..
                 },
-                Admit::Admitted(tx),
+                Admit::Admitted(tx, shape),
             ) => {
                 batch.parsed.push(tx);
                 if let Some(blob) = blob {
                     match arrival {
-                        Arrival::Stem => stem.push((tx, blob)),
+                        Arrival::Stem => stem.push((tx, blob, shape)),
                         Arrival::Fluff | Arrival::Refill => fluffed.push((tx, blob)),
                     }
                 }
             }
-            (Kind::Refill { .. }, Admit::Admitted(tx))
+            (Kind::Refill { .. }, Admit::Admitted(tx, _))
             | (_, Admit::Held(tx) | Admit::RefusedState(tx)) => batch.parsed.push(tx),
             (_, Admit::RefusedForm) => batch.severed = true,
             // Not taken: the next request names what the pool shows, so the

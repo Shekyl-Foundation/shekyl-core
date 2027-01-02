@@ -540,7 +540,7 @@ fn stem_records(connector: ConnectorId, transit: DerivationMs) {
     z.on_session_established(id(1), PeerDirection::Outbound, connector, &mut rng);
     let tx = TxId::from_bytes([9u8; 32]);
     z.record_stem(
-        &[(tx, crate::TxBlob::from(&b"tx"[..]))],
+        &[(tx, crate::TxBlob::from(&b"tx"[..]), EmbargoShape::MODAL)],
         id(1),
         None,
         0,
@@ -563,28 +563,6 @@ fn a_tor_stem_records_the_tor_embargo() {
     stem_records(
         ConnectorId::Tor,
         shekyl_relay_privacy::verify_cost::ANON_ZONE_TRANSIT,
-    );
-}
-
-#[test]
-fn the_longest_transit_is_the_max_of_the_assessed_entries() {
-    let longest = longest_transit();
-    let mut saw = false;
-    for connector in ConnectorId::ALL {
-        if let Some(transit) = transit_ms(*connector) {
-            saw = true;
-            assert!(
-                longest.ms() >= transit.ms(),
-                "{connector:?} at {} exceeds {}",
-                transit.ms(),
-                longest.ms()
-            );
-        }
-    }
-    assert!(saw, "no connector has an assessed transit");
-    assert_eq!(
-        longest,
-        shekyl_relay_privacy::verify_cost::ANON_ZONE_TRANSIT
     );
 }
 

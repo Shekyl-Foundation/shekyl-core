@@ -292,10 +292,11 @@ impl OfferDoor for OutsideDoor {
     }
 }
 
-/// Told an admitted submission's txid and bytes: the relay stems it as this
-/// node's origin. Latency only: the embargo and the periodic loop are the
-/// guarantee.
-pub type RelayNudge = std::sync::Arc<dyn Fn(&TxHash, &[u8]) + Send + Sync>;
+/// Told an admitted submission's txid, bytes and parsed transaction: the
+/// relay stems it as this node's origin, its embargo priced from the
+/// transaction's shape. Latency only: the embargo and the periodic loop are
+/// the guarantee.
+pub type RelayNudge = std::sync::Arc<dyn Fn(&TxHash, &[u8], &Transaction) + Send + Sync>;
 
 /// The Rust admission engine (§3). One instance per daemon. [`offer`] works
 /// and never waits; [`Offered::answered`] waits and holds no thread.

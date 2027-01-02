@@ -212,7 +212,10 @@ impl FakePool {
             .expect("verdicts")
             .get(blob)
             .copied()
-            .unwrap_or(Admit::Admitted(super::id_of(blob)))
+            .unwrap_or(Admit::Admitted(
+                super::id_of(blob),
+                shekyl_relay::EmbargoShape::MODAL,
+            ))
     }
 
     /// Every blob a session's intake took, offered or not yet.

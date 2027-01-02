@@ -63,7 +63,11 @@ pub fn scene(tor: bool) -> Scene {
     rig.freeze();
     rig.advance(Duration::from_secs(1));
     let probe = blob(0x01);
-    assert!(rig.relay.relay_local(id_of(&probe), probe.clone()));
+    assert!(rig.relay.relay_local(
+        id_of(&probe),
+        probe.clone(),
+        shekyl_relay::EmbargoShape::MODAL
+    ));
     let mut read = rig.batches_after_one(&mut [&mut one, &mut two], "this node's probe");
     let (on_two, on_one) = (read.pop().expect("two"), read.pop().expect("two"));
     match (on_one.len(), on_two.len()) {

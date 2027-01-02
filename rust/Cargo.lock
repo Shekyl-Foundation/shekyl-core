@@ -2933,6 +2933,7 @@ dependencies = [
  "shekyl-p-serve",
  "shekyl-pow-randomx",
  "shekyl-processor-budget",
+ "shekyl-relay-privacy",
  "shekyl-rpc-client",
  "shekyl-rpc-transport",
  "shekyl-rpc-types",

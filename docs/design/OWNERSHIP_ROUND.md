@@ -366,7 +366,7 @@ latency and memory, because each one in flight holds its block.
    - a pool batch timed while a block is being formed, and a pool batch timed while the miner runs;
    - the connector thread's share of a core during a sync. If it keeps a core busy for most of the sync, the connector question reopens, with the connector as a class above `Chain`.
 
-   The embargo's derivation from the relayed lane's wait is still owed (`RV-Q1`, A6): every embargo is priced at the one-input genesis shape today. Its lane-wait term is the worst of the pool timings above. The derivation keeps its shape term and everything that moves with the embargo, the wallet's failed-send wait first. alpha.13 ships the budget change without it (Rick, 2026-12-15); it is due before the alpha.14 cut, and until it is done it blocks that cut ([`FOLLOWUPS.md`](../FOLLOWUPS.md), the row "The embargo follows the transaction's shape").
+   The embargo is derived from the relayed lane's wait (`RV-Q1`, A6): each hop prices its embargo from the transaction's shape, and its lane-wait term is the per-offer wait at design-rate arrivals on this budget, 10 ms, not the burst timings above (Rick, 2027-01-01 and 2027-01-02; [`POOL_OWNER_ROUND.md`](POOL_OWNER_ROUND.md) §5e, as built).
 
 **No thread that holds a permit asks for another.** The hasher's docs state
 the rule today and say the crate cannot see it, because a permit belongs to

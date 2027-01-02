@@ -369,6 +369,10 @@ curve25519-dalek = { version = "4", default-features = false, features = ["alloc
 zeroize = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The relay's lane-wait term names the design load and proof-worker count
+# the floor run read it at (`pool_owner_floor_tests`); a test here holds
+# the two to this crate's run, so a change to either flags a re-derivation.
+shekyl-relay-privacy = { path = "../shekyl-relay-privacy" }
 # The scenario verifies the committed rows after settling a block (CVP-D6).
 shekyl-chain-store = { path = "../shekyl-chain-store", features = ["settlement-audit"] }
 # A test's log capture, whichever thread reaches a line first.

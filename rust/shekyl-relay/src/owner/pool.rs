@@ -36,8 +36,9 @@ use crate::stem_watch::TxId;
 /// refuses is nobody's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Admit {
-    /// Taken into the pool.
-    Admitted(TxId),
+    /// Taken into the pool, with the shape its admission read: what prices
+    /// its embargo if it stems.
+    Admitted(TxId, crate::EmbargoShape),
     /// Already held, in the pool or on the chain: nothing to relay.
     Held(TxId),
     /// Parsed and refused on chain state (a spent input, a full pool):

@@ -81,7 +81,9 @@ pub const EMBARGO_FULL_TRAVEL_PROBABILITY: f64 = 0.90;
 /// re-broadcast, at that same confidence. The re-broadcast is gone (Rick,
 /// 2026-11-18). Once a transaction has been sent, this node's own draws the
 /// same embargo as a relayed one. Nothing arms a timer from this rate. It
-/// prices two reads that do not know which connector carried the stem: the
+/// prices two reads that know the transaction's shape but not which
+/// connector carried the stem, so each reads the longest hop that shape can
+/// take: the
 /// age at which the daemon reports an unpublished own transaction overdue
 /// (`shekyl-relay`'s `origin_publication_budget_ms`, status only), and how
 /// long a test watches for an embargo fire that must not come
@@ -427,26 +429,25 @@ impl DandelionParams {
         }
     }
 
-    /// The parameter set production ships — [`Self::inherited`] with the
-    /// `hop` input derived from measured provenance (§80, §72.2; the floor
-    /// session of `CEN_I4_INPUT_CAP_DERIVATION.md` `ICD-R5`).
+    /// The modal clearnet parameter set — [`Self::inherited`] with the `hop`
+    /// input derived from measured provenance (§80, §72.2; the floor session
+    /// of `CEN_I4_INPUT_CAP_DERIVATION.md` `ICD-R5`): [`Self::for_shape`] at
+    /// 1 input, the genesis tree, [`crate::verify_cost::ADOPTED_TRANSIT`]
+    /// and no carrier. The relay prices each stem by its own shape through
+    /// [`Self::for_shape`]; this is the reference cell.
     ///
     /// # What moved, and what deliberately did not
     ///
     /// **`time_between_hop_ms` is derived through
-    /// [`crate::verify_cost::adopted_hop_ms`]** — the spec machine's modal
-    /// verification cell (the pool door's sequence at 1 input, genesis tree:
-    /// 141.00 ms on the Pi 4), its node crypto (0.96 ms), and the labelled
-    /// 50 ms transit assumption: 192 ms, where the inherited set restates
-    /// `175`. The inherited number was never pure transit (§71.3 — a ~80 ms
-    /// Monero-era verification figure plus one ocean crossing); our
-    /// verification is larger, so the clearnet embargo draw's mean is 193 s
-    /// against the inherited set's 190 s. (A longer measured transit takes a
-    /// longer hop — see [`Self::adopted_for_transit_ms`]. The wallet
-    /// failed-send wait is the longest measured transit's quantile, floor
-    /// included, currently 2407 s —
-    /// `ADOPTED_PROPAGATION_TIMEOUT_SECS` — and is a deletion target per
-    /// §89.6.)
+    /// [`crate::verify_cost::adopted_hop_ms_for`]** — the spec machine's
+    /// modal verification cell (the pool door's sequence at 1 input, genesis
+    /// tree: 141.00 ms on the Pi 4), its node crypto (0.96 ms), the pool
+    /// owner's lane wait (10 ms) and the labelled 50 ms transit assumption:
+    /// 202 ms, where the inherited set restates `175`. The inherited number
+    /// was never pure transit (§71.3 — a ~80 ms Monero-era verification
+    /// figure plus one ocean crossing); our verification is larger, so the
+    /// clearnet embargo draw's mean is 195 s against the inherited set's
+    /// 190 s.
     ///
     /// Every other field carries its own already-recorded disposition:
     /// `fluff_return_ms` is F-7's transit-free p90 at degree 12, provisional
@@ -464,15 +465,6 @@ impl DandelionParams {
     /// measurement lands it replaces this floor; until then the floor with
     /// stated provenance supersedes a comment about a 2019 laptop.
     ///
-    /// # Modal shape — an interim the doc prices
-    ///
-    /// Embargo timers still use the **modal shape** (1 input, genesis
-    /// tree) for each zone's hop. §83.1 prices the choice: the modal embargo
-    /// is effectively constant across the whole depth range (~3 s of drift),
-    /// while the tail rows are where per-shape derivation pays. Every legal
-    /// shape is now priced on the floor device (`ICD-R5`), so per-shape
-    /// consumption, the next RP cut, has its surface (`docs/FOLLOWUPS.md`).
-    ///
     /// # Panics
     ///
     /// Panics if the table refuses the modal genesis shape — a build-breaking
@@ -483,24 +475,48 @@ impl DandelionParams {
         Self::adopted_for_transit_ms(crate::verify_cost::ADOPTED_TRANSIT)
     }
 
-    /// The adopted parameter set for one transit term.
+    /// The modal parameter set for one transit term, no carrier:
+    /// [`Self::for_shape`] at 1 input and the genesis tree. The instruments
+    /// and the reference figures read it; the relay prices each stem by its
+    /// own shape.
     ///
-    /// The embargo draw uses this with the forwarded connector's declared
-    /// transit. Only `time_between_hop_ms` changes. The transit is a
-    /// [`crate::basis::DerivationMs`]: it carries its basis, and a C++-path
-    /// reading is not a basis this type can carry (§97).
+    /// # Panics
+    ///
+    /// Panics if the table refuses the modal genesis shape, as
+    /// [`Self::adopted`] does.
     #[must_use]
     pub fn adopted_for_transit_ms(transit: crate::basis::DerivationMs) -> Self {
-        let hop = crate::verify_cost::adopted_hop_ms_with_transit(
+        Self::for_shape(
             1,
             crate::verify_cost::GENESIS_TREE_DEPTH,
             transit,
+            crate::verify_cost::HopCarrier::Off,
         )
-        .expect("the modal genesis cell is a floor measurement");
-        Self {
+        .expect("the modal genesis cell is a floor measurement")
+    }
+
+    /// The adopted parameter set for one stem: its transaction's shape
+    /// (`n_in` inputs, a proof over `depth` layers), the successor's
+    /// declared transit, and whether the carrier takes the hop. Only
+    /// `time_between_hop_ms` changes, and it is one value: the draw's mean,
+    /// the floor and the overdue budget are all read from it (Rick,
+    /// 2027-01-01).
+    ///
+    /// # Errors
+    ///
+    /// The table's refusal, for a shape it does not price (§83.3). The
+    /// caller decides what an unpriced shape gets; this never clamps.
+    pub fn for_shape(
+        n_in: usize,
+        depth: u32,
+        transit: crate::basis::DerivationMs,
+        carrier: crate::verify_cost::HopCarrier,
+    ) -> Result<Self, crate::verify_cost::VerifyCostRefusal> {
+        let hop = crate::verify_cost::adopted_hop_ms_for(n_in, depth, transit, carrier)?;
+        Ok(Self {
             time_between_hop_ms: hop,
             ..Self::inherited()
-        }
+        })
     }
 
     /// The embargo timeout the inherited daemon actually uses:
@@ -716,6 +732,13 @@ pub mod inherited {
     /// inherited `CRYPTONOTE_NOISE_CHANNELS`).
     pub const NOISE_CHANNELS: usize = 2;
 }
+
+/// The longest an embargo's mean may be, floor included: 30 minutes
+/// (`COVER_TRAFFIC_RESTORATION.md` §1.7, axis 1). It binds the timer's
+/// mean, the draw and the floor together, on every zone and every shape,
+/// carrier included (Rick, 2027-01-01). The relay asserts every priced
+/// stem's timer against it.
+pub const EMBARGO_MEAN_LIMIT_SECS: u32 = 1_800;
 
 pub mod carrier;
 
@@ -947,16 +970,16 @@ mod tests {
     }
 
     /// The adopted set differs from the inherited one in the `hop` input
-    /// alone: the Pi modal cell's door sequence plus the stated transit
-    /// assumption is 192 ms against the inherited 175 (§72.2). Every other
-    /// field is the inherited value. If the hop assertion fails, a table cell
-    /// or the transit assumption moved — a legitimate act, but one that
+    /// alone: the Pi modal cell's door sequence plus the lane wait and the
+    /// stated transit assumption is 202 ms against the inherited 175 (§72.2).
+    /// Every other field is the inherited value. If the hop assertion fails, a
+    /// table cell, the lane wait or the transit assumption moved — a legitimate act, but one that
     /// re-derives the embargo (the §80.2 price list moves with it) and owes a
     /// CHANGELOG entry saying so.
     #[test]
     fn adopted_params_differ_from_inherited_only_in_the_hop() {
         let adopted = DandelionParams::adopted();
-        assert_eq!(adopted.time_between_hop_ms.ms(), 192);
+        assert_eq!(adopted.time_between_hop_ms.ms(), 202);
         assert_eq!(DandelionParams::inherited().time_between_hop_ms.ms(), 175);
         assert_eq!(
             DandelionParams {
@@ -976,7 +999,7 @@ mod tests {
         );
         assert_eq!(
             DandelionParams::adopted().time_between_hop_ms.ms(),
-            192,
+            202,
             "the clearnet hop moved off its derived value (§88, §72.2)"
         );
         // The adopted hop carries the clearnet transit's basis: an assumption.
@@ -995,7 +1018,7 @@ mod tests {
         let anon = DandelionParams::adopted_for_transit_ms(crate::verify_cost::ANON_ZONE_TRANSIT);
         // *Records-was:* §89.2 keyed this hop on `RelayZone::Tor`. The live
         // input is that connector's measured transit.
-        assert_eq!(anon.time_between_hop_ms.ms(), 1_767);
+        assert_eq!(anon.time_between_hop_ms.ms(), 1_777);
         assert!(
             anon.time_between_hop_ms.ms() > DandelionParams::adopted().time_between_hop_ms.ms(),
             "the anonymity hop must exceed clearnet's: a rendezvous path is six \

@@ -152,7 +152,7 @@ fn precision_increment_reproduces_delta_table() {
 
     let base = DandelionParams::adopted();
     // The SOLVED configuration: F-7-corrected `fluff_return_ms`, the shipped
-    // clearnet hop and its derived 193 s draw mean, obtained through the
+    // clearnet hop and its derived 195 s draw mean, obtained through the
     // production derivation path —
     // not a hand-transcribed tick count, so when `fluff_return_ms` next moves
     // this test measures the solved draw by construction and the δ pins below
@@ -170,14 +170,14 @@ fn precision_increment_reproduces_delta_table() {
     .expect("the adopted target is reachable");
     let e = EmbargoTimer::geometric_from_ticks(solved.mean_ticks, solved.tick_millis);
 
-    println!("\nδ increment re-run (independent-neighbour lower bound, 193s draw mean)");
+    println!("\nδ increment re-run (independent-neighbour lower bound, 195s draw mean)");
     println!(
         "{:>6} {:>12} {:>14} {:>12} {:>12}",
         "f", "Prec(C1)", "Prec(C1+C3)", "δ", "review"
     );
     println!("{}", "-".repeat(60));
 
-    // (f, δ at the adopted F′/193 s pair). The review's §13 column
+    // (f, δ at the adopted F′/195 s pair). The review's §13 column
     // (0.0010, 0.0019, 0.0045 at F=2250/144 s) is retained in the printout
     // header comment above; the pinned values are the shipping pair's.
     let cases = [(0.05_f64, 0.0010), (0.10, 0.0021), (0.30, 0.0048)];
