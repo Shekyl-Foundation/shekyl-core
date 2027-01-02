@@ -13,6 +13,10 @@
 //! allowlist entry must still exist, so the list only shrinks: the legacy
 //! entries go with the deletions (item 4), and the list then holds only the
 //! reference selection the rounds make and the regtest walks.
+//!
+//! A second gate holds retirement's one decider (Rick, 2027-01-01): a
+//! persona's keys are wiped in one place, the stake engine's carry of the
+//! ledger's answer to the owner's `Retire`.
 
 use std::path::{Path, PathBuf};
 
@@ -125,10 +129,15 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// The judgment functions `text` calls, comments and definitions aside.
 fn calls(text: &str) -> Vec<&'static str> {
+    calls_of(text, JUDGMENTS)
+}
+
+/// Which of `names` `text` calls, comments and definitions aside.
+fn calls_of(text: &str, names: &[&'static str]) -> Vec<&'static str> {
     let mut found = Vec::new();
     for line in text.lines() {
         let code = line.split("//").next().unwrap_or("");
-        for name in JUDGMENTS {
+        for name in names {
             let call = format!("{name}(");
             let mut rest = code;
             while let Some(at) = rest.find(&call) {
@@ -195,5 +204,70 @@ fn nothing_outside_the_owner_computes_a_lifecycle_judgment() {
     assert!(
         stale.is_empty(),
         "allowlist entries that no longer exist: {stale:?}"
+    );
+}
+
+/// The two functions that wipe a bonded persona's keys mid-session.
+const WIPES: &[&str] = &["wipe_retired", "wipe_bonded"];
+
+/// Retirement has one decider, the owner, so nothing else can cause a key
+/// wipe: `wipe_retired` is called in one place, the carry of the ledger's
+/// answer to the owner's `Retire` (`D1`), and `wipe_bonded` only by it. No
+/// message, scan path or facade reaches either. Tests are walked too: a
+/// test that wiped by another way would show a path the wallet does not
+/// have.
+///
+/// Red edit: call `wipe_retired` from another handler (say `EndServing`'s
+/// in `stake_engine/persona.rs`), and the gate names it.
+#[test]
+fn only_the_carry_of_the_ledgers_retire_answer_wipes_a_personas_keys() {
+    let root = src();
+    let mut files = Vec::new();
+    sources(&root, &mut files);
+    let mut found = Vec::new();
+    let mut carry = String::new();
+    for path in files {
+        let relative = path
+            .strip_prefix(&root)
+            .expect("under src")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = std::fs::read_to_string(&path).expect("read a source");
+        // This file names both functions in its own list.
+        if relative == "engine/stake_lifecycle/judgment_gate_tests.rs" {
+            continue;
+        }
+        for name in calls_of(&text, WIPES) {
+            found.push((relative.clone(), name));
+        }
+        if relative == "engine/stake_engine/owner_carry.rs" {
+            carry = text;
+        }
+    }
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            ("engine/stake_engine/actor.rs".to_owned(), "wipe_bonded"),
+            (
+                "engine/stake_engine/owner_carry.rs".to_owned(),
+                "wipe_retired"
+            ),
+        ],
+        "the key wipe has one caller"
+    );
+    let arm = carry
+        .split("LedgerAsk::Retire =>")
+        .nth(1)
+        .expect("the carry answers the ledger's retirement");
+    let arm_end = arm.find("LedgerAsk::").unwrap_or(arm.len());
+    assert!(
+        arm[..arm_end].contains("self.wipe_retired(slot)"),
+        "the wipe is in the carry of the ledger's retire answer"
+    );
+    assert_eq!(
+        carry.matches("wipe_retired(").count(),
+        1,
+        "and nowhere else in the carry"
     );
 }
