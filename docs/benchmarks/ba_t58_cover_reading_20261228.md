@@ -2102,7 +2102,7 @@ some of the transactions that share a burst with other traffic.
     24.9 against 97.8, `inside-1` 90.5 against 100.0, `inside-2` 82.3
     against 97.4, the floor device 72.3 against 92.4;
   - at `typical` the gain is mainly on `outside` (44.4 against 100.0);
-    on the others it is 0.1 to 2.3;
+    on the others it is 0.2 to 2.3;
   - at `low`, `inside-1`, `inside-2` and the floor device are caught
     *more* when paced (91.1 against 80.6, 91.7 against 89.5, 95.4
     against 62.9); only `outside` is caught less (85.0 against 100.0).
