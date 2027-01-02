@@ -11,11 +11,11 @@
 
 use super::expected_outputs_of;
 use super::tests::{
-    engine_at_genesis, nothing_new, probe, scan_result_with, CHAIN, OTHER_CHAIN, PER_BLOCK,
-    SEED_MULT,
+    ingest_genesis, nothing_new, probe, scan_result_with, CHAIN, OTHER_CHAIN, PER_BLOCK, SEED_MULT,
 };
 use crate::engine::test_support::{
-    non_staker_engine, seeded_commitment, seeded_output_key, seeded_tx_leaves,
+    edit_pending, edit_pending_file, non_staker_engine, reopen_after, seeded_commitment,
+    seeded_output_key, seeded_tx_leaves,
 };
 use crate::engine::{Engine, SoloSigner};
 use crate::scan::ScanResult;
@@ -57,41 +57,41 @@ fn persona_tx(seed: u64, n: usize) -> shekyl_wire::Transaction {
 
 const PERSONA: shekyl_types::PCanonicalId = shekyl_types::PCanonicalId::from_bytes([0xaa; 32]);
 
-/// The engine behind the lock the pending seal's one write path takes.
-type SharedEngine = std::sync::Arc<tokio::sync::RwLock<Engine<SoloSigner>>>;
-
-/// Run `f` over the wallet's saved staking records and save them, through
-/// the store the stake lifecycle's owner writes with.
-async fn mutate_pending<R>(
-    engine: &SharedEngine,
-    f: impl FnOnce(&mut shekyl_engine_state::pending_post_block::PendingPostBlock) -> (bool, R),
-) -> R {
-    let engine = engine.read().await;
-    crate::engine::test_support::edit_pending(&engine, |block| f(block).1).await
-}
-
-/// Seal `tx` as the persona's one pending drain, as the stake lifecycle's
-/// owner saves it before the first send.
-async fn seal_pending_drain(engine: &SharedEngine, tx: &shekyl_wire::Transaction) {
+/// Put `tx` on `block` as the persona's one pending drain, as the stake
+/// lifecycle's owner saves it before the first send.
+fn put_pending_drain(
+    block: &mut shekyl_engine_state::PendingPostBlock,
+    tx: &shekyl_wire::Transaction,
+) {
     use crate::engine::test_support::PendingFixtureBlock as _;
     use shekyl_engine_state::pending_post_block::{PendingDrain, PendingPostState};
 
-    let tx_bytes = crate::engine::test_support::whole_tx_wire_bytes(tx);
-    mutate_pending(engine, |block| {
-        block.put_drain(
-            PendingDrain {
-                persona: PERSONA,
-                tx_bytes,
-                funding_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(1)],
-                state: PendingPostState::Pending,
-                reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
-                terminal: None,
-            },
-            shekyl_types::ChainCount::from_raw(1),
-        );
-        (true, ())
-    })
-    .await;
+    block.put_drain(
+        PendingDrain {
+            persona: PERSONA,
+            tx_bytes: crate::engine::test_support::whole_tx_wire_bytes(tx),
+            funding_gindexes: vec![shekyl_types::GlobalOutputIndex::from_raw(1)],
+            state: PendingPostState::Pending,
+            reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
+            terminal: None,
+        },
+        shekyl_types::ChainCount::from_raw(1),
+    );
+}
+
+/// A wallet with no stake engine, opened over a pending file that holds
+/// `tx` as the persona's pending drain. A session reads the file once, at
+/// its open, so the file is written by an earlier session: the wallet is
+/// created, the drain is put in its file, and it is closed and opened
+/// again.
+async fn opened_over_a_pending_drain(
+    seed: u8,
+    tx: &shekyl_wire::Transaction,
+) -> (tempfile::TempDir, Engine<SoloSigner>) {
+    let (tmp, engine) = non_staker_engine(seed);
+    edit_pending_file(&engine, |block| put_pending_drain(block, tx)).await;
+    let engine = reopen_after(engine, &tmp.path().join("wallet"), |_| {}).await;
+    (tmp, engine)
 }
 
 /// The block at height 1 carrying `tx`, as the scan would hand it to
@@ -136,11 +136,9 @@ async fn result_carrying(tx: &shekyl_wire::Transaction) -> ScanResult {
 /// is its first registration and reads `after_drain == 1`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pending_transactions_outputs_are_registered_as_its_block_folds() {
-    let (_tmp, engine) = engine_at_genesis(SEED_MULT.wrapping_add(7)).await;
     let tx = persona_tx(900, 3);
-    let shared: SharedEngine = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
-    seal_pending_drain(&shared, &tx).await;
-    let engine = shared.read().await;
+    let (_tmp, engine) = opened_over_a_pending_drain(SEED_MULT.wrapping_add(7), &tx).await;
+    ingest_genesis(&engine).await;
 
     let mut result = result_carrying(&tx).await;
     let set = engine
@@ -177,60 +175,68 @@ async fn a_pending_transactions_outputs_are_registered_as_its_block_folds() {
     }
 }
 
-/// The expectation lives as long as its record: retired, it is gone
-/// from the next offer, and the output is the scan seal's to name.
+/// What `engine` offers the tree with nothing new scanned.
+async fn offered(engine: &Engine<SoloSigner>) -> super::OwnedSet {
+    engine
+        .owned_outputs(&nothing_new())
+        .await
+        .expect("the ledger owner runs")
+}
+
+/// The expectation lives as long as its record, as the session holds it.
+/// The session read its records at the open, so a drain taken out of the
+/// file under it is still expected; at the next open, which reads the file
+/// without it, it is gone from the offer, and the output is the scan
+/// seal's to name.
+/// Red edit: read the pending file in `owned_outputs`, in place of the
+/// session's records, and the drain is gone before the wallet is opened
+/// again.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_retired_pending_record_withdraws_its_expectations() {
-    let (_tmp, engine) = non_staker_engine(SEED_MULT.wrapping_add(8));
     let tx = persona_tx(901, 2);
-    let shared: SharedEngine = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
-    seal_pending_drain(&shared, &tx).await;
-    assert_eq!(
-        shared
-            .read()
-            .await
-            .owned_outputs(&nothing_new())
-            .await
-            .expect("the ledger owner runs")
-            .expected
-            .len(),
-        2
-    );
+    let (tmp, engine) = opened_over_a_pending_drain(SEED_MULT.wrapping_add(8), &tx).await;
+    assert_eq!(offered(&engine).await.expected.len(), 2);
 
-    mutate_pending(&shared, |block| {
+    let removed = edit_pending_file(&engine, |block| {
         use crate::engine::test_support::PendingFixtureBlock as _;
-        let removed = block.parts(|parts| {
+        block.parts(|parts| {
             let held = parts.drains.len();
             parts.drains.retain(|drain| drain.persona != PERSONA);
             parts.drains.len() != held
-        });
-        (removed, ())
+        })
     })
     .await;
+    assert!(removed, "the file held the drain");
+    assert_eq!(
+        offered(&engine).await.expected.len(),
+        2,
+        "the session expects by the records its open read"
+    );
 
-    let engine = shared.read().await;
-    let set = engine
-        .owned_outputs(&nothing_new())
-        .await
-        .expect("the ledger owner runs");
+    let engine = reopen_after(engine, &tmp.path().join("wallet"), |_| {}).await;
+    let set = offered(&engine).await;
     assert!(set.expected.is_empty());
     assert!(!set.persona_seal_unreadable);
 }
 
-/// Once the wallet's staking runs, a refresh expects by the records the
-/// stake lifecycle's owner published, never by the file the owner writes.
-/// A drain in the file when staking starts is in the published record and
-/// its outputs are expected. One put in the file after the start, behind
-/// the owner, is in no published record and expects nothing.
+/// With the wallet's staking started, a refresh expects by the records the
+/// stake engine holds and never by the file: the open's records until the
+/// stake lifecycle's owner is loaded, then the ones the owner published,
+/// read through one handle ([`Engine::pending_records`]). No owner is
+/// loaded here (the wallet has verified no block), so the records are the
+/// open's. A drain in them when staking starts is expected. One put in the
+/// file after the start, under the session, is in no record the stake
+/// engine holds and expects nothing.
 /// Red edit: read the pending file in `owned_outputs`, in place of the
-/// published records.
+/// session's records.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_refresh_expects_by_the_owners_record_once_staking_runs() {
+async fn a_refresh_expects_by_the_stake_engines_records_and_never_by_the_file() {
     use crate::engine::test_support::{staker_engine, start_staking};
 
     let (_tmp, engine) = staker_engine(3, SEED_MULT.wrapping_add(9)).await;
-    let before: SharedEngine = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
-    seal_pending_drain(&before, &persona_tx(903, 2)).await;
+    let tx = persona_tx(903, 2);
+    edit_pending(&engine, |block| put_pending_drain(block, &tx)).await;
+    let before = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
     let _scan = start_staking(&before).await;
     assert_eq!(
         before
@@ -242,21 +248,22 @@ async fn a_refresh_expects_by_the_owners_record_once_staking_runs() {
             .expected
             .len(),
         2,
-        "the record published at the start carries the drain"
+        "the records held at the start carry the drain"
     );
 
     let (_tmp, engine) = staker_engine(3, SEED_MULT.wrapping_add(10)).await;
-    let after: SharedEngine = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
+    let after = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
     let _scan = start_staking(&after).await;
-    seal_pending_drain(&after, &persona_tx(904, 2)).await;
     let engine = after.read().await;
+    let tx = persona_tx(904, 2);
+    edit_pending_file(&engine, |block| put_pending_drain(block, &tx)).await;
     let set = engine
         .owned_outputs(&nothing_new())
         .await
         .expect("the ledger owner runs");
     assert!(
         set.expected.is_empty(),
-        "the refresh reads the owner's record, which holds no drain"
+        "the refresh reads the session's records, which hold no drain"
     );
     assert!(!set.persona_seal_unreadable);
 }

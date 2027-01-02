@@ -374,12 +374,18 @@ fn genesis_leaves() -> std::sync::Arc<Vec<crate::scan::OwnedTxLeaves>> {
 /// starts at the scan's own range and asks the daemon for nothing.
 pub(super) async fn engine_at_genesis(seed: u8) -> (tempfile::TempDir, Engine<SoloSigner>) {
     let (tmp, engine) = non_staker_engine(seed);
+    ingest_genesis(&engine).await;
+    (tmp, engine)
+}
+
+/// Ingest the genesis into `engine`'s tree ([`engine_at_genesis`]), for a
+/// test that opened its wallet itself.
+pub(super) async fn ingest_genesis(engine: &Engine<SoloSigner>) {
     engine
         .curve_tree
         .ingest(test_block_link(BlockHeight::ZERO), genesis_leaves())
         .await
         .expect("the genesis ingests");
-    (tmp, engine)
 }
 
 /// What the tree says of `pair` now — the sync a spend would make.
