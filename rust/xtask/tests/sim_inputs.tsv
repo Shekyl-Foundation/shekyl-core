@@ -99,6 +99,7 @@ diagnostics	E/distribution.rs::credited_work_milli	total:0u64 >:0
 diagnostics	E/distribution.rs::max_share_divergence	0.0_f64
 diagnostics	E/distribution.rs::oq1_probe_report	naive:1.0 rational:0.0 deleted:0.0 writeln!:0 deleted:0 deleted:0.0 0 5 f./:5.0 mixed:0
 pins	E/distribution.rs::tests::R_SHALLOW	6
+lag	E/draw_capacity.rs::FILINGS	5 0 0
 draws	E/draw_capacity.rs::Sections::begin_block	self.charge:0 self.market_issued:0 self.bytes:0
 draws	E/draw_capacity.rs::Sections::new	members.==:0 members.key:0x61 members.key:32 members.key:0x62 members.key:32 members.members:0 roster:0 charge:0 market_issued:0 bytes:0
 draws	E/draw_capacity.rs::Sections::try_add	+=:1 all:0 reference.seed:0 reference.seed:32 reference:0 reference:32 ==:0
@@ -430,6 +431,8 @@ mechanics	E/rng.rs::POISSON_TRACE_SEED	0x5EED_F1FE_ED1E_5EED
 mechanics	E/rng.rs::PTRS_MEAN	10.0
 mechanics	E/rng.rs::PoissonTrace::next	>>:12 <<:25 >>:27
 mechanics	E/rng.rs::PoissonTrace::unit	>>:11 1u64 <<:53
+mechanics	E/rng.rs::RandStream::fill_bytes	8
+mechanics	E/rng.rs::RandStream::next_u32	>>:32
 mechanics	E/rng.rs::SEED_SPREAD	0x9E37_79B9
 mechanics	E/rng.rs::STAFFORD_MIX_1	0xBF58_476D_1CE4_E5B9
 mechanics	E/rng.rs::STAFFORD_MIX_2	0x94D0_49BB_1331_11EB
@@ -502,9 +505,13 @@ draws	E/secret_draw_production.rs::MINIMAL_MARGIN_BLOCKS	3
 draws	E/secret_draw_production.rs::ProductionRun	4 4 4
 draws	E/secret_draw_production.rs::ProductionRun::short_pairs	0 1 2
 draws	E/secret_draw_production.rs::ProductionRun::short_permille	*:1000.0
+lag	E/secret_draw_production.rs::READ_CEILING_BLOCKS	19
 draws	E/secret_draw_production.rs::Timing::esr11	margin:0 latency:0 latency:0 reorg_permille:0
+lag	E/secret_draw_production.rs::Timing::settled	reorg_permille:0
 draws	E/secret_draw_production.rs::Visible::issue	-=:1 *seen:1
 draws	E/secret_draw_production.rs::Visible::new	count.vec!:0 issued:0
+mechanics	E/secret_draw_production.rs::Waits	10
+mechanics	E/secret_draw_production.rs::Waits::read	epoch_last.-:1 hist.vec!:0u64 hist.vec!:1 0u64 0u64 0u64 0u64 0u64 0i64 0u64 assert!:1 +=:1 +=:1 +=:1 >:0 median.half:2 median.seen:0 median.>:0 median:0 short_by_last_draw_tenth:0u32 short_by_last_draw_tenth:10 0u32 0u32 +=:1 *:10 +=:1 min.>:0 min:0 max.>:0 max:0 filed_at_last_chance.-:1 tail_landing_mean.==:0 tail_landing_mean:0.0 tail_landing_max.==:0 tail_landing_max:0
 draws	E/secret_draw_production.rs::bar_holds	maturity.-:1 2
 draws	E/secret_draw_production.rs::bar_timing	0
 draws	E/secret_draw_production.rs::bar_timing_phrase	format!:1000.0
@@ -512,11 +519,13 @@ draws	E/secret_draw_production.rs::bar_timings	2
 draws	E/secret_draw_production.rs::cell	runs.handles:1 fate_permille:0.0 fate_permille:4 *share.*:1000.0 max_per_block:0 attempts_per_draw.==:0 attempts_per_draw:0.0 max_attempts:0
 draws	E/secret_draw_production.rs::evidence_specs	0 0
 draws	E/secret_draw_production.rs::fate	at:1
+mechanics	E/secret_draw_production.rs::ratio	==:0 0.0
 draws	E/secret_draw_production.rs::render_row	w:0 writeln!:10 writeln!:0 writeln!:1 writeln!:1000.0 writeln!:0 writeln!:10.0 writeln!:1 writeln!:10.0 writeln!:2 writeln!:10.0 writeln!:0 writeln!:10.0 writeln!:1 writeln!:10.0 writeln!:2 writeln!:10.0 writeln!:3 writeln!:10.0
 draws	E/secret_draw_production.rs::render_summary	writeln!:1 line.writeln!:10.0 line.writeln!:10 line.writeln!:-1
 draws	E/secret_draw_production.rs::run_epoch_observed	1
-draws	E/secret_draw_production.rs::run_epochs_observed	assert!:1 assert!:0 assert!:1000 assert!:1000 assert!:0 assert!:1 landing.vec!:1 in_flight:0 carry:0 run.drawn:0 run.issued:0 run.issued_hist:0 run.issued_hist:4 run.max_per_block:0 run.blocks_at_cap:0 run.unpaid_reads:0 run.blocks_by_fate:0 run.blocks_by_fate:4 run.drawn_by_fate:0 run.drawn_by_fate:4 run.attempts:0 run.max_attempts:0 run.last_attempt_draws:0 0 >:0 arriving.-:1 -=:1 +=:1 old.-:1 >:0 ==:0 in_flight:0 carry:0 rolls.dropout:1000 rolls.lag.+:1 rolls.latency.+:1 rolls.loss:1000 0 has_support.closed.+:1 block_fate.==:0 +=:1 ==:1 assert_eq!:0 assert_eq!:0 ==:1 +=:1
-draws	E/secret_draw_production.rs::run_packed_epoch	1 0
+draws	E/secret_draw_production.rs::run_epochs_traced	assert!:1 assert!:0 assert!:1000 assert!:1000 assert!:0 assert!:1 landing.vec!:1 in_flight:0 carry:0 run.drawn:0 run.issued:0 run.issued_hist:0 run.issued_hist:4 run.max_per_block:0 run.blocks_at_cap:0 run.unpaid_reads:0 run.blocks_by_fate:0 run.blocks_by_fate:4 run.drawn_by_fate:0 run.drawn_by_fate:4 run.attempts:0 run.max_attempts:0 run.last_attempt_draws:0 0 >:0 arriving.-:1 -=:1 +=:1 old.-:1 >:0 ==:0 in_flight:0 carry:0 rolls.dropout:1000 rolls.lag.+:1 rolls.latency.+:1 rolls.loss:1000 0 support.closed.+:1 rolls.lag:0 block_fate.==:0 block_fate:0 +=:1 ==:1 assert_eq!:0 assert_eq!:0 ==:1 +=:1
+draws	E/secret_draw_production.rs::run_packed_epoch_timed	1 0
+lag	E/secret_draw_production.rs::settled_lag	last_chance.-:1 0 attempts:1
 pins	E/secret_draw_production.rs::tests::D	512
 pins	E/secret_draw_production.rs::tests::Kept	32
 pins	E/secret_draw_production.rs::tests::rolls	dropout:999
@@ -715,6 +724,7 @@ purse	S/coupled.rs::Snapshot::epoch_aging	0.
 purse	S/coupled.rs::Snapshot::ordinal	-:1
 purse	S/coupled.rs::Snapshot::ordinal_age	whole_epochs.-:1
 purse	S/coupled.rs::Snapshot::priced_shards	0 0 pass.-:1 latest_close.-:1
+lag	S/coupled.rs::bundle_delay_sweep	pairs.>:0
 actors	S/coupled.rs::entry_price	>:0. best:1. best:1 best:0.0_f64 assert!:0.
 actors	S/coupled.rs::population	c.entry_per_epoch:6 c.participation_patience:3 c.init_active_frac:1. c.init_active_frac:0. c.epochs:96 c.churn_window:24 diagnostic.==:32 diagnostic:1. diagnostic./:16. c.age_weight:0. c.exit_cooldown_epochs:0 c.fetch_latency_per_unit:2. holders.>:0 collateral.per_shard.>:0 gross.>:0. previous:2 settled.<=:0.02 settled:2 initial_deep_under:0 cooldown_under_margin:0.10 age_churn_margin:0.05
 actors	S/coupled.rs::project_by_band	3 3 3 0 0.
@@ -803,17 +813,21 @@ pins	S/coupled/fees/tests.rs::reference	0 0
 pins	S/coupled/fees/tests.rs::steady	key:2 size:1 cover:1 holdings.shard_ids.vec!:1 offline_draws.vec!:0.5 operating.vec!:0. earned:0 earned.work.shard_entries.vec!:1 earned.work.shard_entries.vec!:1_000_000
 thin	S/coupled/fees/traffic.rs::Demand::project	spread.vec!:0 spread.vec!:0 copies.+:1 0 +=:1 +=:1 busiest_claim_close.+:1
 thin	S/coupled/fees/traffic.rs::Demand::record	+=:1 +=:1
+lag	S/coupled/serving.rs::BEST_CASE_DELAY	413
+lag	S/coupled/serving.rs::HALF_WINDOW	/:2
 draws	S/coupled/serving.rs::Load	3
 draws	S/coupled/serving.rs::Load::new	serial:1 serial:10 serial:60
 egress	S/coupled/serving.rs::Prices::new	storage:81. egress_skl_per_byte:80.
 draws	S/coupled/serving.rs::Profile::CONTROL	short:0.
-lag	S/coupled/serving.rs::Profile::project_with	assert!:0 delay./:2 delay:1 pending.vec!:0u64 pending.vec!:0. short:1. short:0. short:0. 0u64 0u64 0 0 !=:0 q:1. one.-:1 two.>=:2 two.-:1 two./:2. two.-:2 two:0. accept:1. accept:1. fallback:1. fallback.-:1 *slot:1. *slot:1. assert_eq!:0
+lag	S/coupled/serving.rs::Profile::project_with	assert!:0 assert!:1 pending.vec!:0u64 pending.vec!:0. short:1. short:0. short:0. 0u64 0u64 0 0 !=:0 q:1. one.-:1 two.>=:2 two.-:1 two./:2. two.-:2 two:0. accept:1. accept:1. fallback:1. fallback.-:1 *slot:1. *slot:1. assert_eq!:0
 draws	S/coupled/serving.rs::Profile::sample	paid:1.
 draws	S/coupled/serving.rs::Report	4
 draws	S/coupled/serving.rs::Service::non_observation	==:0
 draws	S/coupled/serving.rs::Service::quote	1
 draws	S/coupled/serving.rs::Service::report	==:0 capacity:1 capacity:10 capacity:32
 draws	S/coupled/serving.rs::Service::settle_with	seats:0 ==:0 0. unavailable:0 completed:0. unpaid:0 issued:0. charges.vec!:0. +=:1
+lag	S/coupled/serving.rs::WORST_CASE_DELAY	493
+lag	S/coupled/serving.rs::delay_sweep	1
 draws	S/coupled/serving.rs::market_load	==:0 sizes:0 0u64 0u64
 draws	S/coupled/serving.rs::served	passes:0 >:0
 pins	S/coupled/serving.rs::tests::bonded_market	actor.storage_capacity:1 actor.capital:1. actor.reservation:0. world.vec!:0. 0 world.wallet.vec!:1 world.wallet:5 world.indexed_bonds.epochs:1. world.indexed_bonds:1 rp.budget:1. rp.cap:8. rp.pseudonym_cost:0. rp.age_weight:0.
@@ -915,7 +929,7 @@ pins	S/l11_l13_pin.rs::SEEDS	5 0x5EED_1234 0x1111_1111 0x2222_2222 0xA5A5_A5A5 0
 pins	S/l11_l13_pin.rs::_	assert!:0
 pins	S/l11_l13_pin.rs::check_vector	3 11 5 assert_eq!:0 assert_eq!:0.0
 legacy	S/main.rs::apply_reservation	config.reservation_lo:0. config.reservation_hi:0. config.shortfall_coupling:0.
-actors	S/main.rs::main	args:1 carry:2 2 1 2 1 2 >:1 0 ==:2 1 2 ==:1 ==:2 0. 2 artifact.+:1 artifact:2 2 reward_arm:2 2 curve_impl:2 1
+actors	S/main.rs::main	args:1 carry:2 2 1 2 1 2 1 2 >:1 0 ==:2 1 2 ==:1 ==:2 0. 2 artifact.+:1 artifact:2 2 reward_arm:2 2 curve_impl:2 1
 actors	S/main.rs::print_clustering_report	eprintln!:1.5
 actors	S/main.rs::print_failure_confirmation_report	1
 actors	S/main.rs::print_gf7_seal_report	eprintln!:1.0 eprintln!:-1 1

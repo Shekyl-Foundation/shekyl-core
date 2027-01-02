@@ -21,6 +21,13 @@ shekyl-archival-retention = { path = "../shekyl-archival-retention" }
 # A valid fixture receipt key for the production support roster in the
 # capacity run. Also used by the armed regeneration guard in tests.
 shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
+# The bundle producer's read plan (`ReadPlan::draw`) and filing margin, the
+# schedule the settled arm files on (ECONOMICS_SIM_PRODUCTION_REBASE.md
+# §5.55), called rather than restated. Default features: no fetch client.
+shekyl-bundle-producer = { path = "../shekyl-bundle-producer" }
+# The generator `ReadPlan::draw` takes, behind the sim's own stream
+# (`rng::RandStream`). The producer's pin, already in the tree through it.
+rand = "0.8"
 # The validator's medians, its volume span and the reference-block age,
 # read rather than restated (`ECONOMICS_SIM_PRODUCTION_REBASE.md` ESR-3,
 # ESR-4, ESR-6).
@@ -78,6 +85,10 @@ time = { version = "0.3", default-features = false, features = ["std", "formatti
 # neither file is committed. Workspace pin, already in the tree through the
 # chain forge's digest pins.
 sha2 = { workspace = true }
+# `READ_CEILING_BLOCKS` is behind the producer's `fetch` feature, which
+# brings the fetch client. The sim states the value, and one test holds it
+# to the producer's own; the feature is on this test edge only.
+shekyl-bundle-producer = { path = "../shekyl-bundle-producer", features = ["fetch"] }
 
 # Rule 145. This crate does not inherit the workspace's lints, so it carries the
 # workspace's `unsafe_code` entry itself (rust/Cargo.toml, [workspace.lints.rust]).

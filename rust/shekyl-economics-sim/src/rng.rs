@@ -59,6 +59,40 @@ pub(crate) const PTRS_MEAN: f64 = 10.0;
 /// rung draws from its own lane after it ([`rung_lane`]).
 const INTERVAL_LANE: u64 = 0;
 
+/// A [`SplitMix64`] stream behind `rand`'s [`rand::RngCore`], for the
+/// production functions that take a `rand` generator: the producer's read
+/// plan (`ReadPlan::draw`, §5.55). Its own stream, so a run that draws
+/// plans leaves every other roll of the run where it was.
+pub(crate) struct RandStream(SplitMix64);
+
+impl RandStream {
+    pub(crate) fn seeded(seed: u64) -> Self {
+        Self(SplitMix64::seeded(seed))
+    }
+}
+
+impl rand::RngCore for RandStream {
+    fn next_u32(&mut self) -> u32 {
+        u32::try_from(self.0.word() >> 32).expect("the top half of a word fits 32 bits")
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.0.word()
+    }
+
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        for chunk in dest.chunks_mut(8) {
+            let word = self.0.word().to_le_bytes();
+            chunk.copy_from_slice(&word[..chunk.len()]);
+        }
+    }
+
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand::Error> {
+        self.fill_bytes(dest);
+        Ok(())
+    }
+}
+
 /// SplitMix64 over a `u64` state. The secret-draw stream.
 pub(crate) struct SplitMix64(u64);
 
@@ -94,6 +128,11 @@ impl SplitMix64 {
             *byte = u8::try_from(self.below(256)).expect("below 256 fits a byte");
         }
         out
+    }
+
+    /// One raw word of the stream.
+    pub(crate) fn word(&mut self) -> u64 {
+        self.next()
     }
 
     /// Uniform draw in `[0, n)` by rejection (no modulo bias).

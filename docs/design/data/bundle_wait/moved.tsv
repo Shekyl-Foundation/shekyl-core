@@ -1,0 +1,449 @@
+doc	line	figure	published	at_250	at_413	cause
+ARCHIVAL_BOND_SIZING.md	346	§9 two-epoch fetch check, unpaid pairs, shipped	0.455–0.511%	0.455–0.511%	0.991–1.062%	delay
+ARCHIVAL_BOND_SIZING.md	346	§9 two-epoch fetch check, unpaid pairs, two-epoch fetch	1.383–1.643%	1.383–1.643%	1.909–2.157%	delay
+ARCHIVAL_BOND_SIZING.md	347	§9 two-epoch fetch check, operating SKL per pair-epoch, shipped	0.09403–0.09406	0.09403–0.09406	0.09523–0.09527	delay
+ARCHIVAL_BOND_SIZING.md	347	§9 two-epoch fetch check, operating SKL per pair-epoch, two-epoch fetch	0.09295–0.09319	0.09295–0.09319	0.09416–0.09439	delay
+ARCHIVAL_BOND_SIZING.md	360	§9 purse digest	f4d77928ba59e93d63f4518d872f9ac554745059e910d540f3883814e3c98301	0951903fc1668055ba614038b00075e7bd3293704e7e1b70a1f2b3d50ead437f	0951903fc1668055ba614038b00075e7bd3293704e7e1b70a1f2b3d50ead437f	purse fixture: 02a3ee058e (2026-12-19)
+ARCHIVAL_BOND_SIZING.md	375	§9 organic reads table, 0, Payload MB per pair	10.85	10.85	10.99–11.00	delay
+ARCHIVAL_BOND_SIZING.md	375	§9 organic reads table, 0, Operating SKL per pair	0.09403–0.09406	0.09403–0.09406	0.09523–0.09527	delay
+ARCHIVAL_BOND_SIZING.md	375	§9 organic reads table, 0, Service seconds at 60 s, 4,096 shards	888,963–889,179	888,963–889,179	900,494–900,764	delay
+ARCHIVAL_BOND_SIZING.md	376	§9 organic reads table, 1, Payload MB per pair	13.85	13.85	13.99–14.00	delay
+ARCHIVAL_BOND_SIZING.md	376	§9 organic reads table, 1, Operating SKL per pair	0.11976–0.11979	0.11976–0.11979	0.12096–0.12100	delay
+ARCHIVAL_BOND_SIZING.md	376	§9 organic reads table, 1, Service seconds at 60 s, 4,096 shards	1,134,723–1,134,939	1,134,723–1,134,939	1,146,254–1,146,524	delay
+ARCHIVAL_BOND_SIZING.md	377	§9 organic reads table, 3, Payload MB per pair	19.85	19.85	19.99–20.00	delay
+ARCHIVAL_BOND_SIZING.md	377	§9 organic reads table, 3, Operating SKL per pair	0.17121–0.17125	0.17121–0.17125	0.17242–0.17246	delay
+ARCHIVAL_BOND_SIZING.md	377	§9 organic reads table, 3, Service seconds at 60 s, 4,096 shards	1,626,206–1,626,459	1,626,206–1,626,459	1,637,774–1,638,044	delay
+ARCHIVAL_BOND_SIZING.md	378	§9 organic reads table, 10, Payload MB per pair	40.85–40.86	40.85–40.86	40.99–41.00	delay
+ARCHIVAL_BOND_SIZING.md	378	§9 organic reads table, 10, Operating SKL per pair	0.35131–0.35137	0.35131–0.35137	0.35250–0.35259	delay
+ARCHIVAL_BOND_SIZING.md	378	§9 organic reads table, 10, Service seconds at 60 s, 4,096 shards	3,346,487–3,346,986	3,346,487–3,346,986	3,357,900–3,358,665	delay
+ARCHIVAL_BOND_SIZING.md	378	§9 organic reads table, 10, Settled reads of 12	7	7	9	delay
+ARCHIVAL_BOND_SIZING.md	381	§9 issued draws per pair, zero organic reads	3.6172–3.6181	3.6172–3.6181	3.6641–3.6652	delay
+ARCHIVAL_BOND_SIZING.md	381	§9 unpaid share, zero organic reads	0.455–0.511%	0.455–0.511%	0.991–1.062%	delay
+ARCHIVAL_BOND_SIZING.md	383	§9 projected issued draws per pair	3.618	3.618	3.666	delay
+ARCHIVAL_BOND_SIZING.md	383	§9 projected unpaid share	0.448%	0.448%	0.955%	delay
+ARCHIVAL_BOND_SIZING.md	384	§9 operating cost rise over the three-read grid point	20.32–20.35%	20.32–20.35%	21.86–21.90%	delay
+ARCHIVAL_BOND_SIZING.md	387	§9 serial capacity at 60 s, three organic reads, shards	3,022	3,022	3,000–3,001	delay
+ARCHIVAL_BOND_SIZING.md	387	§9 serial capacity at 60 s, ten organic reads, shards	1,468	1,468	1,463	delay
+ARCHIVAL_BOND_SIZING.md	392	§9 organic 3, further posts by full cohorts	5–17	5–17	6–15	delay
+ARCHIVAL_BOND_SIZING.md	393	§9 organic 10, deep market shards under target, shortfall-first	87.67–90.03%	87.67–90.03%	86.91–91.15%	delay
+ARCHIVAL_BOND_SIZING.md	394	§9 organic 10, readings not settled (of 12)	Five	Five	Three	delay
+ARCHIVAL_BOND_SIZING.md	539	§11 claim rules, year 10, two years, Covered, Inherited native	32.19 / 8	32.19 / 8	32.94 / 9	delay
+ARCHIVAL_BOND_SIZING.md	539	§11 claim rules, year 10, two years, Covered, Inherited operating	−16.72 / never	−16.72 / never	−16.62 / never	delay
+ARCHIVAL_BOND_SIZING.md	539	§11 claim rules, year 10, two years, Covered, Claim %	68.1	68.1	67.5	delay
+ARCHIVAL_BOND_SIZING.md	539	§11 claim rules, year 10, two years, Covered, N = 90 native	51.61 / 3	51.61 / 3	51.64 / 3	delay
+ARCHIVAL_BOND_SIZING.md	539	§11 claim rules, year 10, two years, Covered, N = 90 operating	28.25 / 3	28.25 / 3	27.98 / 3	delay
+ARCHIVAL_BOND_SIZING.md	539	§11 claim rules, year 10, two years, Covered, Claim %	8.6	8.6	8.5	delay
+ARCHIVAL_BOND_SIZING.md	540	§11 claim rules, year 10, two years, Share 10%, Inherited native	101.41 / 13	101.40 / 13	100.88 / 13	delay; #2097
+ARCHIVAL_BOND_SIZING.md	540	§11 claim rules, year 10, two years, Share 10%, Inherited operating	52.49 / 13	52.49 / 13	51.33 / 13	delay
+ARCHIVAL_BOND_SIZING.md	540	§11 claim rules, year 10, two years, Share 10%, Claim %	8.8	8.8	8.7	delay
+ARCHIVAL_BOND_SIZING.md	540	§11 claim rules, year 10, two years, Share 10%, N = 90 native	52.06 / 3	52.06 / 3	52.10 / 3	delay
+ARCHIVAL_BOND_SIZING.md	540	§11 claim rules, year 10, two years, Share 10%, N = 90 operating	28.71 / 3	28.71 / 3	28.43 / 3	delay
+ARCHIVAL_BOND_SIZING.md	540	§11 claim rules, year 10, two years, Share 10%, Claim %	7.8	7.8	7.7	delay
+ARCHIVAL_BOND_SIZING.md	541	§11 claim rules, year 10, two years, Share 25%, Inherited native	90.88 / 7	90.88 / 7	90.94 / 7	delay
+ARCHIVAL_BOND_SIZING.md	541	§11 claim rules, year 10, two years, Share 25%, Inherited operating	41.97 / 11	41.97 / 11	41.38 / 11	delay
+ARCHIVAL_BOND_SIZING.md	541	§11 claim rules, year 10, two years, Share 25%, Claim %	21.8	21.8	21.7	delay
+ARCHIVAL_BOND_SIZING.md	541	§11 claim rules, year 10, two years, Share 25%, N = 90 native	51.61 / 3	51.61 / 3	51.64 / 3	delay
+ARCHIVAL_BOND_SIZING.md	541	§11 claim rules, year 10, two years, Share 25%, N = 90 operating	28.25 / 3	28.25 / 3	27.98 / 3	delay
+ARCHIVAL_BOND_SIZING.md	541	§11 claim rules, year 10, two years, Share 25%, Claim %	8.6	8.6	8.5	delay
+ARCHIVAL_BOND_SIZING.md	542	§11 claim rules, year 10, two years, Window, last, Inherited native	61.74 / 27	61.73 / 27	61.78 / 27	delay; #2097
+ARCHIVAL_BOND_SIZING.md	542	§11 claim rules, year 10, two years, Window, last, Inherited operating	12.82 / 27	12.82 / 27	12.22 / 27	delay
+ARCHIVAL_BOND_SIZING.md	542	§11 claim rules, year 10, two years, Window, last, N = 90 native	29.92 / 27	29.92 / 27	29.94 / 27	delay
+ARCHIVAL_BOND_SIZING.md	542	§11 claim rules, year 10, two years, Window, last, N = 90 operating	6.57 / 27	6.57 / 27	6.28 / 27	delay
+ARCHIVAL_BOND_SIZING.md	543	§11 claim rules, year 10, two years, Window, two early, Inherited native	61.74 / 25	61.73 / 25	61.78 / 25	delay; #2097
+ARCHIVAL_BOND_SIZING.md	543	§11 claim rules, year 10, two years, Window, two early, Inherited operating	12.82 / 25	12.82 / 25	12.22 / 25	delay
+ARCHIVAL_BOND_SIZING.md	543	§11 claim rules, year 10, two years, Window, two early, N = 90 native	29.92 / 25	29.92 / 25	29.94 / 25	delay
+ARCHIVAL_BOND_SIZING.md	543	§11 claim rules, year 10, two years, Window, two early, N = 90 operating	6.57 / 25	6.57 / 25	6.28 / 25	delay
+ARCHIVAL_BOND_SIZING.md	544	§11 claim rules, year 10, two years, Scheduled 12, Inherited native	99.38 / 12	99.38 / 12	99.46 / 12	delay
+ARCHIVAL_BOND_SIZING.md	544	§11 claim rules, year 10, two years, Scheduled 12, Inherited operating	50.47 / 14	50.47 / 14	49.91 / 14	delay
+ARCHIVAL_BOND_SIZING.md	544	§11 claim rules, year 10, two years, Scheduled 12, N = 90 native	50.24 / 9	50.24 / 9	50.28 / 9	delay
+ARCHIVAL_BOND_SIZING.md	544	§11 claim rules, year 10, two years, Scheduled 12, N = 90 operating	26.88 / 9	26.88 / 9	26.62 / 9	delay
+ARCHIVAL_BOND_SIZING.md	547	§11 inherited claims paid, Share 10%, SKL	11.87	11.87	11.83	delay
+ARCHIVAL_BOND_SIZING.md	547	§11 inherited claims paid, Scheduled 12, SKL	11.80	11.80	11.76	delay
+ARCHIVAL_BOND_SIZING.md	548	§11 inherited pending, Share 10%, SKL	11.37	11.37	11.99	delay
+ARCHIVAL_BOND_SIZING.md	548	§11 inherited pending, Scheduled 12, SKL	13.47	13.47	13.48	delay
+ARCHIVAL_BOND_SIZING.md	548	§11 five-year operating net, inherited, Scheduled 12	152.38	152.38	150.92	delay
+ARCHIVAL_BOND_SIZING.md	549	§11 five-year operating net, inherited, Share 10%	151.32	151.31	149.92	delay; #2097
+ARCHIVAL_BOND_SIZING.md	549	§11 five-year operating net, N = 90, Scheduled 12	77.02	77.02	76.32	delay
+ARCHIVAL_BOND_SIZING.md	549	§11 five-year operating net, N = 90, Share 10%	72.97	72.97	72.36	delay
+ARCHIVAL_BOND_SIZING.md	556	§11 two-year operating net, Covered, half the year-10 rate	6.83	6.83	6.24	delay
+ARCHIVAL_BOND_SIZING.md	556	§11 two-year operating net, Covered, year-10 rate	−16.72	−16.72	−16.62	delay
+ARCHIVAL_BOND_SIZING.md	556	§11 two-year operating net, Covered, double the year-10 rate	−37.98	−37.98	−38.47	delay
+ARCHIVAL_BOND_SIZING.md	557	§11 two-year operating net, Share 10%, half the year-10 rate	59.04	59.04	58.08	delay
+ARCHIVAL_BOND_SIZING.md	557	§11 two-year operating net, Share 10%, year-10 rate	52.49	52.49	51.33	delay
+ARCHIVAL_BOND_SIZING.md	557	§11 two-year operating net, Share 10%, double the year-10 rate	−62.31	−62.31	−62.95	delay
+ARCHIVAL_BOND_SIZING.md	557	§11 two-year operating net, Scheduled 12, half the year-10 rate	58.46	58.46	57.86	delay
+ARCHIVAL_BOND_SIZING.md	557	§11 two-year operating net, Scheduled 12, year-10 rate	50.47	50.47	49.91	delay
+ARCHIVAL_BOND_SIZING.md	558	§11 two-year operating net, Scheduled 12, double the year-10 rate	34.56	34.55	33.96	delay; #2097
+ARCHIVAL_BOND_SIZING.md	558	§11 double rate, Share 10% personas at the batch cap (of 80)	79	79	all 80	delay
+ARCHIVAL_BOND_SIZING.md	559	§11 double rate, Share 10% mean earned, SKL	135.51	135.51	135.57	delay
+ARCHIVAL_BOND_SIZING.md	560	§11 double rate, Share 10% mean expired, SKL	69.10	69.10	69.29	delay
+ARCHIVAL_BOND_SIZING.md	560	§11 double rate, Share 10% mean pending, SKL	64.28	64.28	64.13	delay
+ARCHIVAL_BOND_SIZING.md	573	§11 fees by zone and year, Inherited, 1, Fees / earned (%)	35.5 / 3.5 / 1.1	35.5 / 3.5 / 1.1	35.3 / 3.5 / 1.1	delay
+ARCHIVAL_BOND_SIZING.md	573	§11 fees by zone and year, Inherited, 1, Mean net SKL at 1/16	−203.51 / 3247.69 / 11302.43	−203.52 / 3247.69 / 11302.43	−206.01 / 3223.44 / 11216.76	delay; #2097
+ARCHIVAL_BOND_SIZING.md	574	§11 fees by zone and year, Inherited, 10, Fees / earned (%)	97.5 / 71.4 / 33.7	97.5 / 71.4 / 33.7	96.9 / 70.8 / 33.7	delay
+ARCHIVAL_BOND_SIZING.md	574	§11 fees by zone and year, Inherited, 10, Mean net SKL at 1/16	−8.44 / −16.72 / 113.24	−8.44 / −16.72 / 113.24	−8.50 / −16.62 / 111.14	delay
+ARCHIVAL_BOND_SIZING.md	574	§11 fees by zone and year, Inherited, 10, No affordable batch out of 80	13 / 0 / 0	13 / 0 / 0	11 / 0 / 0	delay
+ARCHIVAL_BOND_SIZING.md	575	§11 fees by zone and year, Inherited, 30, Fees / earned (%)	151.9 / 102.3 / 81.7	151.9 / 102.4 / 81.7	152.1 / 102.4 / 81.7	delay; #2097
+ARCHIVAL_BOND_SIZING.md	575	§11 fees by zone and year, Inherited, 30, Mean net SKL at 1/16	−1.22 / −7.14 / −20.71	−1.22 / −7.14 / −20.71	−1.22 / −7.14 / −20.73	delay
+ARCHIVAL_BOND_SIZING.md	576	§11 fees by zone and year, N = 90, 1, Mean net SKL at 1/16	167.42 / 1943.98 / 6109.53	167.42 / 1943.98 / 6109.53	165.54 / 1931.02 / 6063.80	delay
+ARCHIVAL_BOND_SIZING.md	577	§11 fees by zone and year, N = 90, 10, Fees / earned (%)	73.5 / 8.8 / 2.7	73.5 / 8.8 / 2.7	73.2 / 8.8 / 2.7	delay
+ARCHIVAL_BOND_SIZING.md	577	§11 fees by zone and year, N = 90, 10, Mean net SKL at 1/16	−1.58 / 28.25 / 109.41	−1.58 / 28.25 / 109.41	−1.60 / 27.98 / 108.41	delay
+ARCHIVAL_BOND_SIZING.md	578	§11 fees by zone and year, N = 90, 30, Fees / earned (%)	87.4 / 92.5 / 83.2	87.4 / 92.5 / 83.2	87.4 / 92.4 / 83.1	delay
+ARCHIVAL_BOND_SIZING.md	578	§11 fees by zone and year, N = 90, 30, Mean net SKL at 1/16	−0.99 / −6.64 / −20.22	−0.99 / −6.64 / −20.22	−0.99 / −6.64 / −20.24	delay
+ARCHIVAL_BOND_SIZING.md	582	§11 inherited one floor, cannot pay the drain after a full slash (of 80)	73	73	74	delay
+ARCHIVAL_BOND_SIZING.md	590	§11 expiry per persona, last opportunity, 0 / 2 / 10% offline, SKL	0 / 0.477 / 2.481	0 / 0.477 / 2.481	0 / 0.470 / 2.476	delay
+ARCHIVAL_BOND_SIZING.md	592	§11 expiry per persona, Scheduled 12, 0 / 2 / 10% offline, SKL	0 / 0.473 / 5.229	0 / 0.473 / 5.229	0 / 0.476 / 5.230	delay
+ARCHIVAL_BOND_SIZING.md	593	§11 Scheduled 12 pending at 10% offline, W = 26, SKL	23.51	23.51	23.50	delay
+ARCHIVAL_BOND_SIZING.md	594	§11 Window two early pending at 10% offline, W = 52, SKL	106.87	106.87	106.91	delay
+ARCHIVAL_BOND_SIZING.md	594	§11 Window two early pending at 10% offline, W = 26, SKL	28.66	28.66	28.67	delay
+ARCHIVAL_BOND_SIZING.md	611	§11 claim traffic by policy, Covered, Claims/epoch	43,904	43,904	43,738	delay
+ARCHIVAL_BOND_SIZING.md	611	§11 claim traffic by policy, Covered, All persona tx/epoch	47,858	47,858	47,692	delay
+ARCHIVAL_BOND_SIZING.md	611	§11 claim traffic by policy, Covered, Added tx/block	4.786	4.786	4.769	delay
+ARCHIVAL_BOND_SIZING.md	611	§11 claim traffic by policy, Covered, Weight/epoch (MB)	2,032.91	2,032.96	2,025.62	delay; #2097
+ARCHIVAL_BOND_SIZING.md	611	§11 claim traffic by policy, Covered, Mean zone %	67.8	67.8	67.5	delay
+ARCHIVAL_BOND_SIZING.md	611	§11 claim traffic by policy, Covered, Peak at close / keyed	8,146 / 2.51	8,146 / 2.51	8,005 / 2.36	delay
+ARCHIVAL_BOND_SIZING.md	612	§11 claim traffic by policy, Share 10%, Claims/epoch	8,712	8,712	8,718	delay
+ARCHIVAL_BOND_SIZING.md	612	§11 claim traffic by policy, Share 10%, All persona tx/epoch	12,641	12,641	12,647	delay
+ARCHIVAL_BOND_SIZING.md	612	§11 claim traffic by policy, Share 10%, Added tx/block	1.264	1.264	1.265	delay
+ARCHIVAL_BOND_SIZING.md	612	§11 claim traffic by policy, Share 10%, Weight/epoch (MB)	480.38	480.43	480.64	delay; #2097
+ARCHIVAL_BOND_SIZING.md	612	§11 claim traffic by policy, Share 10%, Peak at close / keyed	4,643 / 1.80	4,643 / 1.80	4,643 / 1.95	delay
+ARCHIVAL_BOND_SIZING.md	613	§11 claim traffic by policy, Share 25%, Claims/epoch	18,486	18,486	18,443	delay
+ARCHIVAL_BOND_SIZING.md	613	§11 claim traffic by policy, Share 25%, All persona tx/epoch	22,415	22,415	22,372	delay
+ARCHIVAL_BOND_SIZING.md	613	§11 claim traffic by policy, Share 25%, Added tx/block	2.242	2.242	2.237	delay
+ARCHIVAL_BOND_SIZING.md	613	§11 claim traffic by policy, Share 25%, Weight/epoch (MB)	911.43	911.48	909.55	delay; #2097
+ARCHIVAL_BOND_SIZING.md	613	§11 claim traffic by policy, Share 25%, Mean zone %	30.4	30.4	30.3	delay
+ARCHIVAL_BOND_SIZING.md	613	§11 claim traffic by policy, Share 25%, Peak at close / keyed	6,865 / 2.08	6,865 / 2.08	6,534 / 2.08	delay
+ARCHIVAL_BOND_SIZING.md	614	§11 claim traffic by policy, Either Window, Claims/epoch	2,787	2,787	2,793	delay
+ARCHIVAL_BOND_SIZING.md	614	§11 claim traffic by policy, Either Window, All persona tx/epoch	6,907	6,907	6,919	delay
+ARCHIVAL_BOND_SIZING.md	614	§11 claim traffic by policy, Either Window, Added tx/block	0.691	0.691	0.692	delay
+ARCHIVAL_BOND_SIZING.md	614	§11 claim traffic by policy, Either Window, Weight/epoch (MB)	222.81	222.86	223.32	delay; #2097
+ARCHIVAL_BOND_SIZING.md	614	§11 claim traffic by policy, Either Window, Peak at close / keyed	11,048 / 2.90	11,048 / 2.90	11,046 / 2.90	delay
+ARCHIVAL_BOND_SIZING.md	615	§11 claim traffic by policy, Scheduled 12, Claims/epoch	5,507	5,507	5,495	delay
+ARCHIVAL_BOND_SIZING.md	615	§11 claim traffic by policy, Scheduled 12, All persona tx/epoch	9,615	9,615	9,621	delay
+ARCHIVAL_BOND_SIZING.md	615	§11 claim traffic by policy, Scheduled 12, Added tx/block	0.961	0.961	0.962	delay
+ARCHIVAL_BOND_SIZING.md	615	§11 claim traffic by policy, Scheduled 12, Weight/epoch (MB)	344.80	344.84	344.92	delay; #2097
+ARCHIVAL_BOND_SIZING.md	630	§11 SHA-256, priced output	5d140a6506efec7a80742a08334cfda1f5b6610efa65d9b04faf8a60df87a05b	7e93d2243d7d5ba642ef09f8f9a6e7332f6abfc038e5c59d987044e01effebbe	a75da7a96a3478de993806e277ac13594dd8a6e499b16ee53f2e3352e4c7546b	delay; #2097
+ARCHIVAL_BOND_SIZING.md	631	§11 SHA-256, zero-fee output	91b555e6d5dd44322dc80ddb4200afb6a9bcec9cc60fa515c818baeb865962a8	6508bec5aed6cc65eb01f9c1f1e2a7658996a0d7db901ece7eb17c75a0faf9d7	015c689f6ffb52299710e1ece09d7fc752ab415e74c5c82eed477a57422584bd	delay; #2097
+ARCHIVAL_BOND_SIZING.md	718	§12 year 30, Scheduled 12, five years, Inherited, 1, Operating 1/16	−0.413 / never	−0.413 / never	−0.415 / never	delay
+ARCHIVAL_BOND_SIZING.md	719	§12 year 30, Scheduled 12, five years, Inherited, 10, Native	2.040 / 24	2.040 / 24	2.042 / 24	delay
+ARCHIVAL_BOND_SIZING.md	719	§12 year 30, Scheduled 12, five years, Inherited, 10, Operating 1/16	0.506 / 51	0.506 / 51	0.488 / 51	delay
+ARCHIVAL_BOND_SIZING.md	719	§12 year 30, Scheduled 12, five years, Inherited, 10, Never / 80	10	10	13	delay
+ARCHIVAL_BOND_SIZING.md	720	§12 year 30, Scheduled 12, five years, Inherited, 32, Native	11.077 / 12	11.077 / 12	11.079 / 12	delay
+ARCHIVAL_BOND_SIZING.md	720	§12 year 30, Scheduled 12, five years, Inherited, 32, Operating 1/16	6.169 / 15	6.169 / 15	6.107 / 15	delay
+ARCHIVAL_BOND_SIZING.md	721	§12 year 30, Scheduled 12, five years, N = 90, 1, Operating 1/16	−0.132 / never	−0.132 / never	−0.133 / never	delay
+ARCHIVAL_BOND_SIZING.md	722	§12 year 30, Scheduled 12, five years, N = 90, 10, Operating 1/16	0.623 / 23	0.622 / 23	0.614 / 23	delay; #2097
+ARCHIVAL_BOND_SIZING.md	723	§12 year 30, Scheduled 12, five years, N = 90, 32, Operating 1/16	3.300 / 12	3.300 / 12	3.271 / 12	delay
+ARCHIVAL_BOND_SIZING.md	728	§12 year 30, ten floors at 1/8, N = 90 personas never recovering (of 80)	49	49	51	delay
+ARCHIVAL_BOND_SIZING.md	729	§12 year 30, two years at 1/16, inherited mean net SKL	−0.017	−0.017	−0.023	delay
+ARCHIVAL_BOND_SIZING.md	739	§12 claim policy, years 30 and 10, Covered, Inherited 30	−0.732 / never	−0.732 / never	−0.738 / never	delay
+ARCHIVAL_BOND_SIZING.md	739	§12 claim policy, years 30 and 10, Covered, N = 90 at 30	−0.233 / never	−0.233 / never	−0.236 / never	delay
+ARCHIVAL_BOND_SIZING.md	739	§12 claim policy, years 30 and 10, Covered, Inherited 10	−10.317 / never	−10.319 / never	−10.214 / never	delay; #2097
+ARCHIVAL_BOND_SIZING.md	739	§12 claim policy, years 30 and 10, Covered, N = 90 at 10	34.658 / 3	34.658 / 3	34.382 / 3	delay
+ARCHIVAL_BOND_SIZING.md	740	§12 claim policy, years 30 and 10, Share 10%, Inherited 30	−0.869 / never	−0.869 / never	−0.877 / never	delay
+ARCHIVAL_BOND_SIZING.md	740	§12 claim policy, years 30 and 10, Share 10%, N = 90 at 30	−0.342 / never	−0.342 / never	−0.346 / never	delay
+ARCHIVAL_BOND_SIZING.md	740	§12 claim policy, years 30 and 10, Share 10%, Inherited 10	58.899 / 13	58.897 / 13	57.732 / 13	delay; #2097
+ARCHIVAL_BOND_SIZING.md	740	§12 claim policy, years 30 and 10, Share 10%, N = 90 at 10	35.115 / 3	35.115 / 3	34.841 / 3	delay
+ARCHIVAL_BOND_SIZING.md	741	§12 claim policy, years 30 and 10, Share 25%, Inherited 30	−0.785 / never	−0.786 / never	−0.794 / never	delay; #2097
+ARCHIVAL_BOND_SIZING.md	741	§12 claim policy, years 30 and 10, Share 25%, N = 90 at 30	0.175 / 24	0.175 / 24	0.173 / 24	delay
+ARCHIVAL_BOND_SIZING.md	741	§12 claim policy, years 30 and 10, Share 25%, Inherited 10	48.378 / 7	48.376 / 7	47.790 / 7	delay; #2097
+ARCHIVAL_BOND_SIZING.md	741	§12 claim policy, years 30 and 10, Share 25%, N = 90 at 10	34.658 / 3	34.658 / 3	34.382 / 3	delay
+ARCHIVAL_BOND_SIZING.md	742	§12 claim policy, years 30 and 10, Window, last, Inherited 30	−0.233 / never	−0.233 / never	−0.242 / never	delay
+ARCHIVAL_BOND_SIZING.md	742	§12 claim policy, years 30 and 10, Window, last, N = 90 at 30	0.012 / 42	0.012 / 42	0.009 / 42	delay
+ARCHIVAL_BOND_SIZING.md	742	§12 claim policy, years 30 and 10, Window, last, Inherited 10	19.230 / 27	19.228 / 27	18.626 / 27	delay; #2097
+ARCHIVAL_BOND_SIZING.md	742	§12 claim policy, years 30 and 10, Window, last, N = 90 at 10	12.975 / 27	12.975 / 27	12.682 / 27	delay
+ARCHIVAL_BOND_SIZING.md	743	§12 claim policy, years 30 and 10, Window, two early, Inherited 30	−0.233 / never	−0.233 / never	−0.242 / never	delay
+ARCHIVAL_BOND_SIZING.md	743	§12 claim policy, years 30 and 10, Window, two early, N = 90 at 30	0.012 / 40	0.012 / 40	0.009 / 40	delay
+ARCHIVAL_BOND_SIZING.md	743	§12 claim policy, years 30 and 10, Window, two early, Inherited 10	19.230 / 25	19.228 / 25	18.626 / 25	delay; #2097
+ARCHIVAL_BOND_SIZING.md	743	§12 claim policy, years 30 and 10, Window, two early, N = 90 at 10	12.975 / 25	12.975 / 25	12.682 / 25	delay
+ARCHIVAL_BOND_SIZING.md	744	§12 claim policy, years 30 and 10, Scheduled 12, Inherited 30	−0.017 / 51	−0.017 / 51	−0.023 / 51	delay
+ARCHIVAL_BOND_SIZING.md	744	§12 claim policy, years 30 and 10, Scheduled 12, N = 90 at 30	0.173 / 23	0.173 / 23	0.169 / 23	delay
+ARCHIVAL_BOND_SIZING.md	744	§12 claim policy, years 30 and 10, Scheduled 12, Inherited 10	56.875 / 14	56.873 / 14	56.311 / 14	delay; #2097
+ARCHIVAL_BOND_SIZING.md	744	§12 claim policy, years 30 and 10, Scheduled 12, N = 90 at 10	33.289 / 9	33.289 / 9	33.022 / 9	delay
+ARCHIVAL_BOND_SIZING.md	770	§12 year-30 population, carry 1.5% → zero, Inherited rolling, Bonded actors	9.38–11.92 → 12.83–15.46	9.38–11.92 → 12.83–15.46	9.38–11.88 → 12.92–15.58	delay
+ARCHIVAL_BOND_SIZING.md	770	§12 year-30 population, carry 1.5% → zero, Inherited rolling, Annual return	0.127–0.133 → 0.382–0.412	0.127–0.133 → 0.382–0.412	0.124–0.131 → 0.384–0.419	delay
+ARCHIVAL_BOND_SIZING.md	771	§12 year-30 population, carry 1.5% → zero, N = 90 rolling, Annual return	−0.235 to −0.152 → 0.192–0.235	−0.235 to −0.152 → 0.192–0.235	−0.235 to −0.171 → 0.192–0.235	delay
+ARCHIVAL_BOND_SIZING.md	772	§12 year-30 population, carry 1.5% → zero, Inherited wallet, Bonded actors	12.00 → 14.04–16.71	12.00 → 14.04–16.71	12.00 → 14.33–16.42	delay
+ARCHIVAL_BOND_SIZING.md	772	§12 year-30 population, carry 1.5% → zero, Inherited wallet, Annual return	0.072–0.155 → 0.379–0.418	0.072–0.154 → 0.379–0.418	0.072–0.154 → 0.396–0.420	delay; published rounding (the maximum is 0.154495 at 874c421207, the run that published it)
+ARCHIVAL_BOND_SIZING.md	772	§12 year-30 population, carry 1.5% → zero, Inherited wallet, Deep market undercoverage	99.97–100% → 99.90–100%	99.97–100% → 99.90–100%	99.97–100% → 99.93–100%	delay
+ARCHIVAL_BOND_SIZING.md	779	§12 year 30, inherited rolling exits per epoch	5.92–6.08	5.92–6.08	5.92–6.12	delay
+ARCHIVAL_BOND_SIZING.md	788	§12 SHA-256, priced output	968c50670ae88ce31afc3fd9e9d1916dd55514fa5eb3dc822967e9caa02c2e72	37671ecd8878b01e3158da7916a928edb9851ae2b9b0a77db4382b179bf36888	adefb9b495502d869e59def39c96a875a6f6e55b183f1be31b2cceb8e7abcc89	delay; #2097
+ARCHIVAL_BOND_SIZING.md	789	§12 SHA-256, zero-fee output	559eff1de70af39adb102877e61d9e4d0a0a8a5ad431c30c5246a8b2cb9480ea	8291494641ccdc59e2c35255ce7abc46dd0cc44e509a3f4d1c02b5bf68dcce56	e1708847b70db89ca492021b9658d48ab0ea0736f075de85e2b5ecf8ac909455	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1009	§13 follow-up restating §11 Scheduled 12 pending, SKL	13.47	13.47	13.48	delay
+ARCHIVAL_BOND_SIZING.md	1175	§13 SCS sections outside weight per block, keyed schedule	349 kB	349 kB	354 kB	delay
+ARCHIVAL_BOND_SIZING.md	1177	§13 SCS sections outside weight per block, Covered	349 kB	349 kB	354 kB	delay
+ARCHIVAL_BOND_SIZING.md	1185	§13 mean section size per block at the three-holder floor, bytes	349,456	349,456	354,042	delay
+ARCHIVAL_BOND_SIZING.md	1193	§13 SCS persona transaction load, 2 years, Covered weight, kB	314.3	314.4	314.4	#2097
+ARCHIVAL_BOND_SIZING.md	1291	§13 Keyed schedule, SL-D13, Inherited, 1, Ten-floor net at large boundary, 1/16	12350 to 13460 / 24700 to 25810 / 61730 to 62830	12350 to 13460 / 24700 to 25810 / 61730 to 62830	12330 to 13440 / 24670 to 25780 / 61660 to 62770	delay
+ARCHIVAL_BOND_SIZING.md	1292	§13 Keyed schedule, SL-D13, Inherited, 10, Ten-floor net at large boundary, 1/16	118.7 to 270 / 239.6 to 545.8 / 1372 to 1395	118.7 to 270 / 239.6 to 545.8 / 1372 to 1395	118.4 to 269.7 / 238.9 to 545.2 / 1371 to 1393	delay
+ARCHIVAL_BOND_SIZING.md	1293	§13 Keyed schedule, SL-D13, Inherited, 30, Small ceiling	0.002081 to 0.002463 / 0.002723 to 0.002914 / 0.003085 to 0.003161	0.00208 to 0.002463 / 0.002723 to 0.002914 / 0.003085 to 0.003161	0.00208 to 0.002463 / 0.002723 to 0.002914 / 0.003085 to 0.003161	#2097
+ARCHIVAL_BOND_SIZING.md	1293	§13 Keyed schedule, SL-D13, Inherited, 30, Ten-floor net at large ceiling	0.1702 to 0.209 / 0.6838 to 0.7225 / 2.224 to 2.263	0.1701 to 0.2089 / 0.6837 to 0.7224 / 2.224 to 2.263	0.1701 to 0.2089 / 0.6837 to 0.7224 / 2.224 to 2.263	#2097
+ARCHIVAL_BOND_SIZING.md	1293	§13 Keyed schedule, SL-D13, Inherited, 30, Ten-floor net at large boundary, 1/16	2.787 to 2.943 / 5.908 to 6.064 / 15.26 to 15.42	2.787 to 2.943 / 5.908 to 6.064 / 15.26 to 15.42	2.783 to 2.939 / 5.9 to 6.056 / 15.24 to 15.4	delay
+ARCHIVAL_BOND_SIZING.md	1294	§13 Keyed schedule, SL-D13, N = 90, 1, Ten-floor net at large boundary, 1/16	2954 to 3245 / 5907 to 6198 / 14750 to 15040	2954 to 3245 / 5907 to 6198 / 14750 to 15040	2947 to 3238 / 5893 to 6184 / 14710 to 15000	delay
+ARCHIVAL_BOND_SIZING.md	1295	§13 Keyed schedule, SL-D13, N = 90, 10, Ten-floor net at large boundary, 1/16	132.3 to 144.2 / 264.8 to 276.8 / 662 to 673.9	132.3 to 144.2 / 264.8 to 276.8 / 662 to 673.9	132.2 to 144.1 / 264.5 to 276.5 / 661.2 to 673.1	delay
+ARCHIVAL_BOND_SIZING.md	1296	§13 Keyed schedule, SL-D13, N = 90, 30, Ten-floor net at large ceiling	0.2312 to 0.249 / 0.5439 to 0.5617 / 1.482 to 1.5	0.2312 to 0.2489 / 0.5439 to 0.5616 / 1.482 to 1.5	0.2312 to 0.2489 / 0.5439 to 0.5616 / 1.482 to 1.5	#2097
+ARCHIVAL_BOND_SIZING.md	1296	§13 Keyed schedule, SL-D13, N = 90, 30, Ten-floor net at large boundary, 1/16	0.589 to 1.416 / 1.227 to 2.913 / 7.4 to 7.504	0.5889 to 1.416 / 1.227 to 2.913 / 7.4 to 7.504	0.5871 to 1.414 / 1.223 to 2.909 / 7.39 to 7.494	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1302	§13 Keyed schedule with repeated submissions, SL-D13, Inherited, 1, Ten-floor net at large boundary, 1/16	−22.21 to 15.46 / −36.92 to 41.99 / −119.4 to −40.49	−22.21 to 15.45 / −36.92 to 41.98 / −119.4 to −40.49	−35.29 to 2.378 / −63.07 to 15.83 / −147.6 to 225.6	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1303	§13 Keyed schedule with repeated submissions, SL-D13, Inherited, 10, Ten-floor net at large ceiling	−19.23 to −16.09 / −29.61 to −26.46 / −60.73 to −57.59	−19.23 to −16.09 / −29.61 to −26.47 / −60.73 to −57.59	−19.23 to −16.09 / −29.61 to −26.47 / −60.73 to −57.59	#2097
+ARCHIVAL_BOND_SIZING.md	1303	§13 Keyed schedule with repeated submissions, SL-D13, Inherited, 10, Ten-floor net at large boundary, 1/16	−12.55 to −10.63 / −19.37 to −17.45 / −39.82 to −31.1	−12.55 to −10.63 / −19.38 to −17.45 / −39.82 to −31.1	−11.91 to −10.94 / −19.05 to −16.15 / −32.72 to −30.63	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1304	§13 Keyed schedule with repeated submissions, SL-D13, Inherited, 30, Small ceiling	0.002081 to 0.002463 / 0.002723 to 0.002914 / 0.003085 to 0.003161	0.00208 to 0.002463 / 0.002723 to 0.002914 / 0.003085 to 0.003161	0.00208 to 0.002463 / 0.002723 to 0.002914 / 0.003085 to 0.003161	#2097
+ARCHIVAL_BOND_SIZING.md	1304	§13 Keyed schedule with repeated submissions, SL-D13, Inherited, 30, Ten-floor net at large ceiling	−0.9178 to −0.8974 / −1.482 to −1.462 / −3.175 to −3.154	−0.9179 to −0.8975 / −1.482 to −1.462 / −3.175 to −3.155	−0.9179 to −0.8975 / −1.482 to −1.462 / −3.175 to −3.155	#2097
+ARCHIVAL_BOND_SIZING.md	1304	§13 Keyed schedule with repeated submissions, SL-D13, Inherited, 30, Ten-floor net at large boundary, 1/16	−0.6323 to −0.6195 / −0.9124 to −0.8607 / −1.792 to −1.764	−0.6324 to −0.6197 / −0.9125 to −0.8608 / −1.792 to −1.764	−0.6273 to −0.6134 / −0.9205 to −0.8927 / −1.812 to −1.784	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1305	§13 Keyed schedule with repeated submissions, SL-D13, N = 90, 1, Ten-floor net at large boundary, 1/16	−2.455 to 19.81 / −4.643 to 40.01 / −31.95 to 12.71	−2.455 to 19.81 / −4.643 to 40.01 / −31.95 to 12.71	12.74 to 35.13 / 3.481 to 70.44 / −22.92 to 179.6	delay
+ARCHIVAL_BOND_SIZING.md	1306	§13 Keyed schedule with repeated submissions, SL-D13, N = 90, 10, Ten-floor net at large boundary, 1/16	−1.046 to −0.6491 / −1.795 to −0.9745 / −4.249 to 0.009293	−1.046 to −0.6492 / −1.795 to −0.9746 / −4.249 to 0.009217	−0.8022 to −0.2368 / −1.743 to −0.2544 / −0.762 to 0.1352	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1307	§13 Keyed schedule with repeated submissions, SL-D13, N = 90, 30, Ten-floor net at large ceiling	−0.1685 to −0.1678 / −0.2552 to −0.2544 / −0.5152 to −0.5144	−0.1686 to −0.1678 / −0.2552 to −0.2545 / −0.5152 to −0.5144	−0.1686 to −0.1678 / −0.2552 to −0.2545 / −0.5152 to −0.5144	#2097
+ARCHIVAL_BOND_SIZING.md	1307	§13 Keyed schedule with repeated submissions, SL-D13, N = 90, 30, Ten-floor net at large boundary, 1/16	−0.1573 to −0.1513 / −0.2331 to −0.2213 / −0.466 to −0.4543	−0.1574 to −0.1514 / −0.2331 to −0.2214 / −0.4661 to −0.4543	−0.1592 to −0.1532 / −0.2368 to −0.225 / −0.4753 to −0.4635	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1315	§13 Keyed schedule, separate-backing comparison, Inherited, 30, Small ceiling	0.0002828 to 0.000474† / 0.0001414 to 0.000237† / 0.00005612 to 0.00009409†	0.0002823 to 0.0004736† / 0.0001412 to 0.0002368† / 0.00005603 to 0.000094†	0.0002823 to 0.0004736† / 0.0001412 to 0.0002368† / 0.00005603 to 0.000094†	#2097
+ARCHIVAL_BOND_SIZING.md	1315	§13 Keyed schedule, separate-backing comparison, Inherited, 30, Ten-floor net at large ceiling	−0.1062† / −0.1062† / −0.1062†	−0.1063† / −0.1063† / −0.1063†	−0.1063† / −0.1063† / −0.1063†	#2097
+ARCHIVAL_BOND_SIZING.md	1315	§13 Keyed schedule, separate-backing comparison, Inherited, 30, Ten-floor net at large boundary, 1/16	2.848† / 6.28† / 16.48†	2.848† / 6.28† / 16.48†	2.901† / 6.387† / 17.2†	delay
+ARCHIVAL_BOND_SIZING.md	1316	§13 Keyed schedule, separate-backing comparison, N = 90, 1, Ten-floor net at large boundary, 1/16	6408† / 12820† / 38970†	6408† / 12820† / 38970†	6401† / 12800† / 38940†	delay
+ARCHIVAL_BOND_SIZING.md	1317	§13 Keyed schedule, separate-backing comparison, N = 90, 10, Ten-floor net at large boundary, 1/16	129.1† / 262.9† / 705†	129.1† / 262.9† / 705†	131.1† / 262.6† / 704.2†	delay
+ARCHIVAL_BOND_SIZING.md	1318	§13 Keyed schedule, separate-backing comparison, N = 90, 30, Small ceiling	0.0005895 to 0.0006795† / 0.0002948 to 0.0003398† / 0.000117 to 0.0001349†	0.0005894 to 0.0006794† / 0.0002947 to 0.0003397† / 0.000117 to 0.0001348†	0.0005894 to 0.0006794† / 0.0002947 to 0.0003397† / 0.000117 to 0.0001348†	#2097
+ARCHIVAL_BOND_SIZING.md	1318	§13 Keyed schedule, separate-backing comparison, N = 90, 30, Ten-floor net at large ceiling	−0.1098 to 0.08571 / −0.1098 to 0.08571 / −0.1098 to 0.08571	−0.1098 to 0.08569 / −0.1098 to 0.08569 / −0.1098 to 0.08569	−0.1098 to 0.08569 / −0.1098 to 0.08569 / −0.1098 to 0.08569	#2097
+ARCHIVAL_BOND_SIZING.md	1318	§13 Keyed schedule, separate-backing comparison, N = 90, 30, Ten-floor net at large boundary, 1/16	−0.1271 to 1.41 / −0.1266 to 2.948 / −0.1236 to 7.642	−0.1271 to 1.41 / −0.1266 to 2.948 / −0.1236 to 7.642	−0.1268 to 1.433 / −0.1246 to 3.012 / −0.1147 to 7.85	delay
+ARCHIVAL_BOND_SIZING.md	1324	§13 Covered control, SL-D13, Inherited, 1, Ten-floor net at large boundary, 1/16	−102.2 / −196.8 / −484.5	−102.2 / −196.8 / −484.5	−115.2 / −223 / −550.3	delay
+ARCHIVAL_BOND_SIZING.md	1325	§13 Covered control, SL-D13, Inherited, 10, Ten-floor net at large boundary, 1/16	−28.94 / −51.99 / −122.2	−28.94 / −51.99 / −122.2	−29.26 / −52.63 / −123.9	delay
+ARCHIVAL_BOND_SIZING.md	1326	§13 Covered control, SL-D13, Inherited, 30, Small ceiling	— / 0.0003487 / 0.0007134	— / 0.0003485 / 0.0007133	— / 0.0003485 / 0.0007133	#2097
+ARCHIVAL_BOND_SIZING.md	1326	§13 Covered control, SL-D13, Inherited, 30, Ten-floor net at large ceiling	−1.434 / −2.536 / −5.854	−1.435 / −2.536 / −5.854	−1.435 / −2.536 / −5.854	#2097
+ARCHIVAL_BOND_SIZING.md	1326	§13 Covered control, SL-D13, Inherited, 30, Ten-floor net at large boundary, 1/16	−0.6261 / −0.9181 / −1.806	−0.6262 / −0.9183 / −1.806	−0.6302 / −0.9262 / −1.826	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1327	§13 Covered control, SL-D13, N = 90, 1, Ten-floor net at large boundary, 1/16	−2.362 / −4.457 / −10.82	−2.362 / −4.457 / −10.82	32.21 / 64.68 / 163.3	delay
+ARCHIVAL_BOND_SIZING.md	1328	§13 Covered control, SL-D13, N = 90, 10, Ten-floor net at large boundary, 1/16	−3.449 / −6.679 / −16.49	−3.449 / −6.679 / −16.49	−2.743 / −5.266 / −12.93	delay
+ARCHIVAL_BOND_SIZING.md	1329	§13 Covered control, SL-D13, N = 90, 30, Small ceiling	0.00008662 / 0.0002431 / 0.0003344	0.00008651 / 0.000243 / 0.0003344	0.00008651 / 0.000243 / 0.0003344	#2097
+ARCHIVAL_BOND_SIZING.md	1329	§13 Covered control, SL-D13, N = 90, 30, Ten-floor net at large boundary, 1/16	−0.207 / −0.3326 / −0.7102	−0.207 / −0.3326 / −0.7102	−0.2088 / −0.3363 / −0.7194	delay
+ARCHIVAL_BOND_SIZING.md	1337	§13 Covered control, separate-backing comparison, Inherited, 30, Ten-floor net at large ceiling	−0.4162† / −0.4162† / −0.4162†	−0.4163† / −0.4163† / −0.4163†	−0.4163† / −0.4163† / −0.4163†	#2097
+ARCHIVAL_BOND_SIZING.md	1337	§13 Covered control, separate-backing comparison, Inherited, 30, Ten-floor net at large boundary, 1/16	−0.5214† / −0.5145† / −0.5126†	−0.5215† / −0.5146† / −0.5127†	−0.5207† / −0.5129† / −0.471†	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1338	§13 Covered control, separate-backing comparison, N = 90, 1, Ten-floor net at large boundary, 1/16	39.27† / 78.95† / 756.5†	39.27† / 78.95† / 756.5†	32.2† / 64.81† / 720.8†	delay
+ARCHIVAL_BOND_SIZING.md	1339	§13 Covered control, separate-backing comparison, N = 90, 10, Ten-floor net at large boundary, 1/16	−0.26† / 0.1885† / 4.514†	−0.2601† / 0.1884† / 4.514†	−0.2295† / −0.1178† / 3.743†	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1340	§13 Covered control, separate-backing comparison, N = 90, 30, Ten-floor net at large boundary, 1/16	−0.1271 / −0.1266 / −0.1236	−0.1271 / −0.1266 / −0.1236	−0.1268 / −0.1246 / −0.1147	delay
+ARCHIVAL_BOND_SIZING.md	1374	§13 sampled small reversals across the grid	102	102	101	delay
+ARCHIVAL_BOND_SIZING.md	1385	§13 rows per free-entry file	198	594	594	format: b9e9afa2f2 (2026-12-23) emits nine years
+ARCHIVAL_BOND_SIZING.md	1389	§13 SHA-256 of the 15 free-entry files	e289ddd9b99cb84cbcead274ace57cfd016701eb227401fe9ce3e4211da92764	6f529939abb08c70392a0b061037213194ea0a2bf4be6688e9ecb47715777fc2	b7b90aea98a6baa4024e6198d2a12a430e6c5aa131fe1a3691530b7c6a3efacf	delay; #2097; format: 82e3c03820 and b9e9afa2f2 (2026-12-23)
+ARCHIVAL_BOND_SIZING.md	1446	§13 ten-floor persona at large prices, one-year Covered control cells recovering (of six)	never	never	one	delay
+ARCHIVAL_BOND_SIZING.md	1448	§13 small ten-floor recovery epochs, inherited, years 1 / 10 / 30	3, 12 and 26	3, 12 and 26	4, 12 and 26	delay
+ARCHIVAL_BOND_SIZING.md	1449	§13 small ten-floor recovery epochs, N = 90, years 1 / 10 / 30	1, 5 and 14	1, 5 and 14	1, 6 and 14	delay
+ARCHIVAL_BOND_SIZING.md	1450	§13 year-10 small ten-floor one-year net, inherited, SKL	+7.80	+7.80	+7.48	delay
+ARCHIVAL_BOND_SIZING.md	1450	§13 year-10 small ten-floor one-year net, N = 90, SKL	+1.01	+1.01	+0.86	delay
+ARCHIVAL_BOND_SIZING.md	1451	§13 year-10 annual return per bonded SKL, small, inherited	1.051	1.051	1.008	delay
+ARCHIVAL_BOND_SIZING.md	1452	§13 year-10 annual return per bonded SKL, large, inherited	0.051	0.051	0.008	delay
+ARCHIVAL_BOND_SIZING.md	1452	§13 year-10 annual return per bonded SKL, small, N = 90	0.137	0.137	0.116	delay
+ARCHIVAL_BOND_SIZING.md	1452	§13 year-10 annual return per bonded SKL, large, N = 90	0.011	0.011	0.024	delay
+ARCHIVAL_BOND_SIZING.md	1461	§13 inherited year 30, small market, shards with zero holders	160,386	160,406	161,146	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1461	§13 inherited year 30, small market, shards with one holder	893,410	893,390	892,650	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1469	§13 Covered control loads at 1/16, Inherited, 1, Bytes per pair per epoch	5,183 / 5,172	5,183 / 5,172	5,250 / 5,239	delay
+ARCHIVAL_BOND_SIZING.md	1469	§13 Covered control loads at 1/16, Inherited, 1, Mean section kB per block	132 / 144	132 / 144	134 / 146	delay
+ARCHIVAL_BOND_SIZING.md	1470	§13 Covered control loads at 1/16, Inherited, 10, Bytes per pair per epoch	5,103 / 5,066	5,103 / 5,066	5,170 / 5,133	delay
+ARCHIVAL_BOND_SIZING.md	1470	§13 Covered control loads at 1/16, Inherited, 10, Mean section kB per block	349 / 1,502	349 / 1,502	354 / 1,522	delay
+ARCHIVAL_BOND_SIZING.md	1471	§13 Covered control loads at 1/16, Inherited, 30, Bytes per pair per epoch	5,092 / 5,058	5,092 / 5,057	5,158 / 5,124	delay; published rounding (5,057.455 large bytes per pair)
+ARCHIVAL_BOND_SIZING.md	1471	§13 Covered control loads at 1/16, Inherited, 30, Mean section kB per block	455 / 6,395	455 / 6,395	460 / 6,479	delay
+ARCHIVAL_BOND_SIZING.md	1471	§13 Covered control loads at 1/16, Inherited, 30, Peak section kB per block	664 / 9,340	664 / 9,340	663 / 9,340	delay
+ARCHIVAL_BOND_SIZING.md	1472	§13 Covered control loads at 1/16, N = 90, 1, Bytes per pair per epoch	5,106 / 5,106	5,106 / 5,106	5,173 / 5,173	delay
+ARCHIVAL_BOND_SIZING.md	1472	§13 Covered control loads at 1/16, N = 90, 1, Mean section kB per block	324 / 326	324 / 326	329 / 328	delay
+ARCHIVAL_BOND_SIZING.md	1472	§13 Covered control loads at 1/16, N = 90, 1, Peak section kB per block	473 / 476	473 / 476	473 / 473	delay
+ARCHIVAL_BOND_SIZING.md	1473	§13 Covered control loads at 1/16, N = 90, 10, Bytes per pair per epoch	5,061 / 5,060	5,061 / 5,060	5,128 / 5,127	delay
+ARCHIVAL_BOND_SIZING.md	1473	§13 Covered control loads at 1/16, N = 90, 10, Mean section kB per block	2,634 / 3,424	2,634 / 3,424	2,669 / 3,467	delay
+ARCHIVAL_BOND_SIZING.md	1473	§13 Covered control loads at 1/16, N = 90, 10, Peak section kB per block	3,847 / 5,001	3,847 / 5,001	3,847 / 4,998	delay
+ARCHIVAL_BOND_SIZING.md	1474	§13 Covered control loads at 1/16, N = 90, 30, Bytes per pair per epoch	5,065 / 5,056	5,065 / 5,057	5,132 / 5,124	delay; published rounding (5,056.549 large bytes per pair)
+ARCHIVAL_BOND_SIZING.md	1474	§13 Covered control loads at 1/16, N = 90, 30, Mean section kB per block	1,642 / 9,836	1,642 / 9,836	1,664 / 9,966	delay
+ARCHIVAL_BOND_SIZING.md	1488	§13 N = 90 year 10, separate backing, uncovered shards, small entry	260,073	260,073	263,343	delay
+ARCHIVAL_BOND_SIZING.md	1489	§13 N = 90 year 10, separate backing, uncovered shards, large entry	254,173	254,173	258,269	delay
+ARCHIVAL_BOND_SIZING.md	1491	§13 N = 90 year 10, small persona at the large boundary, loss by year end, SKL	0.260	0.260	0.229	delay
+ARCHIVAL_BOND_SIZING.md	1496	§13 Covered control, separate backing, first seed, Inherited, 30, Pairs, small / large	198,670 / 536,576	198,640 / 536,576	197,690 / 528,384	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1496	§13 Covered control, separate backing, first seed, Inherited, 30, First profitable size	10 / 3,146	10 / 3,146	10 / 2,160	delay
+ARCHIVAL_BOND_SIZING.md	1496	§13 Covered control, separate backing, first seed, Inherited, 30, Offered weight per block	11,175 / 101	11,175 / 101	11,122 / 99.4	delay
+ARCHIVAL_BOND_SIZING.md	1496	§13 Covered control, separate backing, first seed, Inherited, 30, Mean / peak section kB, small then large	104 / 150 and 275 / 400	104 / 150 and 275 / 400	105 / 150 and 274 / 394	delay
+ARCHIVAL_BOND_SIZING.md	1497	§13 Covered control, separate backing, first seed, N = 90, 1, Pairs, small / large	26,260 / 24,576	26,260 / 24,576	25,920 / 24,576	delay
+ARCHIVAL_BOND_SIZING.md	1497	§13 Covered control, separate backing, first seed, N = 90, 1, Fixed SKL	0.304 / 0.336	0.305 / 0.336	0.305 / 0.336	#2097
+ARCHIVAL_BOND_SIZING.md	1497	§13 Covered control, separate backing, first seed, N = 90, 1, Offered weight per block	1,452 / 4.5	1,453 / 4.5	1,434 / 4.5	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1498	§13 Covered control, separate backing, first seed, N = 90, 10, Pairs, small / large	260,340 / 266,240	260,340 / 266,240	257,070 / 262,144	delay
+ARCHIVAL_BOND_SIZING.md	1498	§13 Covered control, separate backing, first seed, N = 90, 10, First profitable size	10 / 47	10 / 47	10 / 34	delay
+ARCHIVAL_BOND_SIZING.md	1498	§13 Covered control, separate backing, first seed, N = 90, 10, Offered weight per block	14,400 / 49.6	14,403 / 49.6	14,222 / 48.8	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1498	§13 Covered control, separate backing, first seed, N = 90, 10, Mean / peak section kB, small then large	135 / 196 and 138 / 200	135 / 196 and 138 / 200	135 / 193 and 138 / 197	delay
+ARCHIVAL_BOND_SIZING.md	1499	§13 Covered control, separate backing, first seed, N = 90, 30, Pairs, small / large	433,500 / 827,392	433,450 / 827,392	430,500 / 815,104	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1499	§13 Covered control, separate backing, first seed, N = 90, 30, First profitable size	10 / 3,497	10 / 3,497	10 / 1,975	delay
+ARCHIVAL_BOND_SIZING.md	1499	§13 Covered control, separate backing, first seed, N = 90, 30, Offered weight per block	24,383 / 156	24,386 / 156	24,220 / 154	delay; #2097
+ARCHIVAL_BOND_SIZING.md	1499	§13 Covered control, separate backing, first seed, N = 90, 30, Mean / peak section kB, small then large	222 / 325 and 422 / 615	222 / 325 and 422 / 615	224 / 322 and 421 / 605	delay
+ARCHIVAL_BOND_SIZING.md	1502	§13 projected short issuance at nonempty reference points	0.448%	0.448%	0.955%	delay
+ARCHIVAL_BOND_SIZING.md	1538	§13 first seed 1/16 ten-floor net at large prices, inherited, keyed schedule, SKL	+270.05	+270.05	+269.73	delay
+ARCHIVAL_BOND_SIZING.md	1538	§13 first seed 1/16 ten-floor net at large prices, inherited, repeated submissions, SKL	−12.55	−12.55	−10.94	delay
+ARCHIVAL_BOND_SIZING.md	1539	§13 first seed 1/16 ten-floor net at large prices, N = 90, keyed schedule, SKL	+132.31	+132.31	+132.15	delay
+ARCHIVAL_BOND_SIZING.md	1539	§13 first seed 1/16 ten-floor net at large prices, N = 90, repeated submissions, SKL	−1.01	−1.01	−0.24	delay
+ARCHIVAL_BOND_SIZING.md	1553	§13 policy files, sampled small reversals, SL-D13	24	24	21	delay
+ARCHIVAL_BOND_SIZING.md	1554	§13 policy files, sampled small reversals, split	24	24	21	delay
+ARCHIVAL_BOND_SIZING.md	1569	§13 SHA-256, free entry, separate backing, all policies	ed8bf41f21962a48f438841dba6cd91e7105adedc75b9f004d7f20bd04a3e479	878f1c0b0e647ee10f7828e13233f1cb2b094dcd70af3abac7d011464dc881a2	ac95b186d88b8a55ca86544bc503472663639cde3fdeda78711036c4d4c43bae	delay; #2097; format: 676dd2d3fb and 1f78072060 (2026-12-20), 82e3c03820 and b9e9afa2f2 (2026-12-23)
+ARCHIVAL_BOND_SIZING.md	1570	§13 SHA-256, free entry, SL-D13, all policies	9ba309454dda91352d7cabcedb51935341f35fc7bc83dae0363b5ace264ed744	f24e15e7adc4c63d3dce72cafb352641ca678365abd5e364d328db242cd48c43	c0d35db862f5b7db7b903dec1ec75d2da1a84dd2e6783e206afa3d1c94b80e6b	delay; #2097; format: 676dd2d3fb and 1f78072060 (2026-12-20), 82e3c03820 and b9e9afa2f2 (2026-12-23)
+ARCHIVAL_BOND_SIZING.md	1571	§13 SHA-256, free entry, SL-D13 split, all policies	2d606d1f14afaa0656ec62aca0b4c85af14db6245d5d3f2837c413041aebd972	bd99277459d9c73f2349963ff02b8598b4ac8e8a142bf11566319388c5ecec39	cf74fa1592ff662f0620a6f0c99606fe1cf09cb9d1c02bb265427b115ab1deab	delay; #2097; format: 676dd2d3fb and 1f78072060 (2026-12-20), 82e3c03820 and b9e9afa2f2 (2026-12-23)
+ARCHIVAL_BOND_SIZING.md	1572	§13 SHA-256, free entry, separate backing, Covered exact minimum	9b1502377dc99d384b3cbc209282d711315f7783b3d0514f7239912e85aa6032	c64eb8aae7be6d1b36456a09fac8b12bb6294bc6e34762239937834ceb5ea4cf	bb7ea1c3006b627d244883cd550a95bdb25fa1dde2f2af1cbb1c904226aa5ec5	delay; #2097; format: 676dd2d3fb and 1f78072060 (2026-12-20), 82e3c03820 and b9e9afa2f2 (2026-12-23)
+ARCHIVAL_BOND_SIZING.md	1573	§13 SHA-256, free entry, SL-D13, Covered exact minimum	ac6154ec2f92979379724b33f6275a78a0d3ffcbebf57beae5b1251f9b22ed65	66e658608ee4b35fe5b3a647eaa16ff0a2a0aa9db92d8103e0c180acf69fcbea	c40ca9388a3cbc08db653f3654f97bff7d50a2ed5f66a2efba82212e96fe4563	delay; #2097; format: 676dd2d3fb and 1f78072060 (2026-12-20), 82e3c03820 and b9e9afa2f2 (2026-12-23)
+FOLLOWUPS.md	142	§13 SCS sections outside weight per block, year-10 ten-floor SL-D13 one-year life	349 kB	349 kB	354 kB	delay
+ZONE_DECISION_TABLE.md	240	§4 table, Inherited, year 1: Section kB mean / peak	35.5 / 50.8	35.5 / 50.8	36.0 / 50.8	delay
+ZONE_DECISION_TABLE.md	241	§4 table, Inherited, year 10: Section kB mean / peak	349.5 / 509.0	349.5 / 509.0	354.1 / 509.0	delay
+ZONE_DECISION_TABLE.md	241	§4 table, Inherited, year 10: Persona kB small / large	48.03 / 1.42	48.04 / 1.42	48.04 / 1.42	#2097
+ZONE_DECISION_TABLE.md	241	§4 table, Inherited, year 10: Combined GB/day	0.486	0.486	0.489	delay
+ZONE_DECISION_TABLE.md	242	§4 table, Inherited, year 30: Ceiling small / large	0.0020807 / 0.0042313	0.0020802 / 0.0042313	0.0020802 / 0.0042313	#2097
+ZONE_DECISION_TABLE.md	242	§4 table, Inherited, year 30: Ten net	-0.8226	-0.8227	-0.8227	#2097
+ZONE_DECISION_TABLE.md	242	§4 table, Inherited, year 30: Section kB mean / peak	1601.4 / 2337.9	1601.4 / 2337.9	1622.6 / 2337.9	delay
+ZONE_DECISION_TABLE.md	242	§4 table, Inherited, year 30: Persona kB small / large	223.89 / 6.66	223.93 / 6.66	223.93 / 6.66	#2097
+ZONE_DECISION_TABLE.md	242	§4 table, Inherited, year 30: Combined GB/day	1.709	1.709	1.725	delay
+ZONE_DECISION_TABLE.md	243	§4 table, Ratio, year 1: Section kB mean / peak	77.8 / 112.2	77.8 / 112.2	78.8 / 112.2	delay
+ZONE_DECISION_TABLE.md	243	§4 table, Ratio, year 1: Combined GB/day	0.575	0.575	0.576	delay
+ZONE_DECISION_TABLE.md	244	§4 table, Ratio, year 10: Section kB mean / peak	794.2 / 1158.7	794.2 / 1158.7	804.7 / 1158.7	delay
+ZONE_DECISION_TABLE.md	244	§4 table, Ratio, year 10: Persona kB small / large	109.51 / 1.33	109.53 / 1.33	109.53 / 1.33	#2097
+ZONE_DECISION_TABLE.md	244	§4 table, Ratio, year 10: Combined GB/day	1.101	1.101	1.109	delay
+ZONE_DECISION_TABLE.md	245	§4 table, Ratio, year 30: Ceiling small / large	0.0010256 / 0.0017932	0.0010254 / 0.0017932	0.0010254 / 0.0017932	#2097
+ZONE_DECISION_TABLE.md	245	§4 table, Ratio, year 30: Ten net	-0.3437	-0.3438	-0.3438	#2097
+ZONE_DECISION_TABLE.md	245	§4 table, Ratio, year 30: Section kB mean / peak	2463.0 / 3596.7	2463.0 / 3596.7	2495.6 / 3596.7	delay
+ZONE_DECISION_TABLE.md	245	§4 table, Ratio, year 30: Persona kB small / large	344.35 / 4.14	344.41 / 4.14	344.41 / 4.14	#2097
+ZONE_DECISION_TABLE.md	245	§4 table, Ratio, year 30: Combined GB/day	2.328	2.328	2.351	delay
+ZONE_DECISION_TABLE.md	246	§4 table, 90, year 1: Section kB mean / peak	77.8 / 112.2	77.8 / 112.2	78.8 / 112.2	delay
+ZONE_DECISION_TABLE.md	246	§4 table, 90, year 1: Combined GB/day	0.575	0.575	0.576	delay
+ZONE_DECISION_TABLE.md	247	§4 table, 90, year 10: Section kB mean / peak	794.2 / 1158.7	794.2 / 1158.7	804.7 / 1158.7	delay
+ZONE_DECISION_TABLE.md	247	§4 table, 90, year 10: Persona kB small / large	109.51 / 1.33	109.53 / 1.33	109.53 / 1.33	#2097
+ZONE_DECISION_TABLE.md	247	§4 table, 90, year 10: Combined GB/day	1.101	1.101	1.109	delay
+ZONE_DECISION_TABLE.md	248	§4 table, 90, year 30: Ceiling small / large	0.0015481 / 0.001685	0.001548 / 0.001685	0.001548 / 0.001685	#2097
+ZONE_DECISION_TABLE.md	248	§4 table, 90, year 30: Ten net	-0.1704	-0.1705	-0.1705	#2097
+ZONE_DECISION_TABLE.md	248	§4 table, 90, year 30: Section kB mean / peak	2463.0 / 3596.7	2463.0 / 3596.7	2495.6 / 3596.7	delay
+ZONE_DECISION_TABLE.md	248	§4 table, 90, year 30: Persona kB small / large	344.35 / 4.14	344.41 / 4.14	344.41 / 4.14	#2097
+ZONE_DECISION_TABLE.md	248	§4 table, 90, year 30: Combined GB/day	2.328	2.328	2.351	delay
+ZONE_DECISION_TABLE.md	249	§4 table, 150¹, year 1: Section kB mean / peak	77.8 / 112.2	77.8 / 112.2	78.8 / 112.2	delay
+ZONE_DECISION_TABLE.md	249	§4 table, 150¹, year 1: Combined GB/day	0.575	0.575	0.576	delay
+ZONE_DECISION_TABLE.md	250	§4 table, 150¹, year 10: Section kB mean / peak	794.2 / 1158.7	794.2 / 1158.7	804.7 / 1158.7	delay
+ZONE_DECISION_TABLE.md	250	§4 table, 150¹, year 10: Persona kB small / large	109.51 / 1.33	109.53 / 1.33	109.53 / 1.33	#2097
+ZONE_DECISION_TABLE.md	250	§4 table, 150¹, year 10: Combined GB/day	1.101	1.101	1.109	delay
+ZONE_DECISION_TABLE.md	251	§4 table, 150¹, year 30: Ceiling small / large	0.0018569 / 0.0016211	0.0018568 / 0.0016211	0.0018568 / 0.0016211	#2097
+ZONE_DECISION_TABLE.md	251	§4 table, 150¹, year 30: Ten net	-0.06809	-0.0681	-0.0681	#2097
+ZONE_DECISION_TABLE.md	251	§4 table, 150¹, year 30: Section kB mean / peak	2463.0 / 3596.7	2463.0 / 3596.7	2495.6 / 3596.7	delay
+ZONE_DECISION_TABLE.md	251	§4 table, 150¹, year 30: Persona kB small / large	344.35 / 4.14	344.41 / 4.14	344.41 / 4.14	#2097
+ZONE_DECISION_TABLE.md	251	§4 table, 150¹, year 30: Combined GB/day	2.328	2.328	2.351	delay
+ZONE_DECISION_TABLE.md	255	ten-seat Inherited book, mean section bytes (§13's)	349,456 B	349,456 B	354,042 B	delay
+ZONE_DECISION_TABLE.md	282	90, year 10 large book: section MB per block	0.794 MB	0.794 MB	0.805 MB	delay
+ZONE_DECISION_TABLE.md	283	90, year 10: design block plus sections, GB/day at 1x	1.053 GB/day	1.053 GB/day	1.061 GB/day	delay
+ZONE_DECISION_TABLE.md	293	90, year 10 large book: receipts per block	566	566	574	delay
+ZONE_DECISION_TABLE.md	298	SCS-P22/P38 bodies in shards, GB/day	0.572 GB/day	0.572 GB/day	0.579 GB/day	delay
+ZONE_DECISION_TABLE.md	335	90, year 10: cold mean section transfer	6.35 s	6.35 s	6.44 s	delay
+ZONE_DECISION_TABLE.md	335	90, year 10: cold mean section, GB/day	0.572 GB/day	0.572 GB/day	0.579 GB/day	delay
+ZONE_DECISION_TABLE.md	336	90, year 10: cold full-zone transfer with section	21.6 s	21.6 s	21.7 s	delay
+ZONE_DECISION_TABLE.md	336	90, year 10: compact transfer	6.51 s	6.51 s	6.59 s	delay
+ZONE_DECISION_TABLE.md	337	90, year 30: mean section transfer	19.7 s	19.7 s	20.0 s	delay
+data/volume/ceilings.tsv	zone_B 300000, w_ref 3000, year 1, limit 148614	ten	12.81824828	12.81823809	12.81823809	#2097
+data/volume/ceilings.tsv	zone_B 300000, w_ref 3000, year 1, limit 148614	large	16.83330747	16.83330728	16.83330728	#2097
+data/volume/ceilings.tsv	zone_B 300000, w_ref 3000, year 1, limit 148614	ten_net	-1043.915389	-1043.917991	-1043.917991	#2097
+data/volume/ceilings.tsv	zone_B 300000, w_ref 3000, year 1, limit 148614	section_B	35535.8802	35535.8802	35963.2555	delay
+data/volume/ceilings.tsv	zone_B 300000, w_ref 3000, year 10, limit 148614	ten	0.2482658509	0.2482582162	0.2482582162	#2097
+data/volume/ceilings.tsv	zone_B 300000, w_ref 3000, year 10, limit 148614	large	0.3757026177	0.3757024639	0.3757024639	#2097
+data/volume/ceilings.tsv	zone_B 300000, w_ref 3000, year 10, limit 148614	ten_net	-33.13355939	-33.13550439	-33.13550439	#2097
+data/volume/ceilings.tsv	zone_B 300000, w_ref 3000, year 10, limit 148614	section_B	349519.5689	349519.5689	354105.9099	delay
+data/volume/ceilings.tsv	zone_B 300000, w_ref 3000, year 30, limit 148614	ten	0.001216476827	0.001216034519	0.001216034519	#2097
+data/volume/ceilings.tsv	zone_B 300000, w_ref 3000, year 30, limit 148614	large	0.004396936822	0.004396927832	0.004396927832	#2097
+data/volume/ceilings.tsv	zone_B 300000, w_ref 3000, year 30, limit 148614	ten_net	-0.8269195987	-0.8270322613	-0.8270322613	#2097
+data/volume/ceilings.tsv	zone_B 300000, w_ref 3000, year 30, limit 148614	section_B	1601415.805	1601415.805	1622585.198	delay
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 1, limit 148614	ten	7.019913887	7.019913557	7.019913557	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 1, limit 148614	large	8.074782801	8.074782794	8.074782794	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 1, limit 148614	ten_net	-274.2659175	-274.2660018	-274.2660018	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 1, limit 148614	section_B	69512.2109	69512.2109	70389.6947	delay
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 1, limit 317592	ten	7.01918451	7.019184179	7.019184179	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 1, limit 317592	large	8.652381008	8.652381007	8.652381007	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 1, limit 317592	ten_net	-424.6310895	-424.6311752	-424.6311752	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 1, limit 317592	section_B	69759.3697	69759.3697	70640.1917	delay
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 10, limit 148614	ten	0.152934965	0.1529346958	0.1529346958	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 10, limit 148614	large	0.1563410942	0.1563410887	0.1563410887	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 10, limit 148614	ten_net	-0.8855935848	-0.8856621649	-0.8856621649	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 10, limit 148614	section_B	698804.2218	698804.2218	708017.4198	delay
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 10, limit 317592	ten	0.1529346142	0.152934345	0.152934345	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 10, limit 317592	large	0.1723299602	0.1723299591	0.1723299591	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 10, limit 317592	ten_net	-5.042789955	-5.042859669	-5.042859669	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 10, limit 317592	section_B	699378.0261	699378.0261	708598.7572	delay
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 30, limit 148614	ten	0.001383708238	0.001383589008	0.001383589008	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 30, limit 148614	large	0.002476590922	0.002476588499	0.002476588499	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 30, limit 148614	ten_net	-0.2636469647	-0.2636773347	-0.2636773347	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 30, limit 148614	section_B	2107270.446	2107270.446	2135140.44	delay
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 30, limit 317592	ten	0.001383702738	0.001383583508	0.001383583508	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 30, limit 317592	large	0.002752750127	0.002752749654	0.002752749654	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 30, limit 317592	ten_net	-0.3354497331	-0.33548061	-0.33548061	#2097
+data/volume/ceilings.tsv	zone_B 637956, w_ref 370, year 30, limit 317592	section_B	2107308.868	2107308.868	2135179.421	delay
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 1, limit 148614	ten	6.995663471	6.995663121	6.995663121	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 1, limit 148614	large	7.366528366	7.36652836	7.36652836	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 1, limit 148614	ten_net	-96.42487281	-96.42496207	-96.42496207	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 1, limit 148614	section_B	77610.0987	77610.0987	78594.8685	delay
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 1, limit 476734	ten	6.995558235	6.995557885	6.995557885	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 1, limit 476734	large	8.828695592	8.828695591	8.828695591	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 1, limit 476734	ten_net	-476.6157128	-476.6158036	-476.6158036	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 1, limit 476734	section_B	77810.3063	77810.3063	78797.7377	delay
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 10, limit 148614	ten	0.1425569558	0.1425566673	0.1425566673	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 10, limit 148614	large	0.1669836689	0.1669836631	0.1669836631	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 10, limit 148614	ten_net	-6.350945425	-6.351018904	-6.351018904	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 10, limit 148614	section_B	792505.2913	792505.2913	802959.5643	delay
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 10, limit 476734	ten	0.1425579947	0.1425577062	0.1425577062	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 10, limit 476734	large	0.1502846971	0.1502846964	0.1502846964	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 10, limit 476734	ten_net	-2.008942623	-2.00901744	-2.00901744	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 10, limit 476734	section_B	794194.1481	794194.1481	804670.7558	delay
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 30, limit 148614	ten	0.001116744423	0.001116640577	0.001116640577	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 30, limit 148614	large	0.001855673637	0.0018556716	0.0018556716	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 30, limit 148614	ten_net	-0.1921215956	-0.1921480661	-0.1921480661	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 30, limit 148614	section_B	2460641.506	2460641.506	2493192.435	delay
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 30, limit 476734	ten	0.001116778077	0.001116674231	0.001116674231	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 30, limit 476734	large	0.002148177738	0.002148177485	0.002148177485	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 30, limit 476734	ten_net	-0.2681639119	-0.268190846	-0.268190846	#2097
+data/volume/ceilings.tsv	zone_B 956241, w_ref 735, year 30, limit 476734	section_B	2460925.125	2460925.125	2493479.681	delay
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 1, limit 148614	ten	6.995532654	6.995532281	6.995532281	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 1, limit 148614	large	7.393203591	7.393203584	7.393203584	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 1, limit 148614	ten_net	-103.3944435	-103.3945386	-103.3945386	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 1, limit 148614	section_B	77610.0987	77610.0987	78594.8685	delay
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 1, limit 660364	ten	6.995478803	6.99547843	6.99547843	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 1, limit 660364	large	8.832217288	8.832217287	8.832217287	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 1, limit 660364	ten_net	-477.5520061	-477.5521028	-477.5521028	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 1, limit 660364	section_B	77810.3063	77810.3063	78797.7377	delay
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 10, limit 148614	ten	0.1424480658	0.1424477619	0.1424477619	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 10, limit 148614	large	0.1837025664	0.1837025602	0.1837025602	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 10, limit 148614	ten_net	-10.72617016	-10.72624754	-10.72624754	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 10, limit 148614	section_B	792505.2913	792505.2913	802959.5643	delay
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 10, limit 660364	ten	0.142447854	0.1424475502	0.1424475502	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 10, limit 660364	large	0.1523095605	0.1523095598	0.1523095598	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 10, limit 660364	ten_net	-2.564043691	-2.564122499	-2.564122499	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 10, limit 660364	section_B	794194.1481	794194.1481	804670.7558	delay
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 30, limit 148614	ten	0.001076923942	0.001076812404	0.001076812404	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 30, limit 148614	large	0.002173737112	0.002173734841	0.002173734841	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 30, limit 148614	ten_net	-0.2851714242	-0.2851998336	-0.2851998336	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 30, limit 148614	section_B	2461137.907	2461137.907	2493695.395	delay
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 30, limit 660364	ten	0.001076926731	0.001076815192	0.001076815192	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 30, limit 660364	large	0.001759235123	0.00175923485	0.00175923485	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 30, limit 660364	ten_net	-0.1774001819	-0.1774291111	-0.1774291111	#2097
+data/volume/ceilings.tsv	zone_B 1323500, w_ref 1500, year 30, limit 660364	section_B	2462995.661	2462995.661	2495577.593	delay
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 1, limit 148614	ten	6.995664867	6.995664513	6.995664513	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 1, limit 148614	large	7.393232116	7.393232109	7.393232109	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 1, limit 148614	ten_net	-103.3674849	-103.3675751	-103.3675751	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 1, limit 148614	section_B	77610.0987	77610.0987	78594.8685	delay
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 1, limit 954162	ten	6.995611015	6.995610661	6.995610661	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 1, limit 954162	large	8.832248981	8.83224898	8.83224898	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 1, limit 954162	ten_net	-477.5258713	-477.525963	-477.525963	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 1, limit 954162	section_B	77810.3063	77810.3063	78797.7377	delay
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 10, limit 148614	ten	0.1425182971	0.1425180048	0.1425180048	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 10, limit 148614	large	0.1836835832	0.1836835773	0.1836835773	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 10, limit 148614	ten_net	-10.70297438	-10.70304884	-10.70304884	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 10, limit 148614	section_B	792505.2913	792505.2913	802959.5643	delay
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 10, limit 954162	ten	0.1425179268	0.1425176345	0.1425176345	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 10, limit 954162	large	0.1522926786	0.1522926779	0.1522926779	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 10, limit 954162	ten_net	-2.541435464	-2.541511279	-2.541511279	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 10, limit 954162	section_B	794194.1481	794194.1481	804670.7558	delay
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 30, limit 148614	ten	0.001097797115	0.001097689423	0.001097689423	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 30, limit 148614	large	0.002168713432	0.002168711239	0.002168711239	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 30, limit 148614	ten_net	-0.2784382424	-0.2784656721	-0.2784656721	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 30, limit 148614	section_B	2461137.907	2461137.907	2493695.395	delay
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 30, limit 954162	ten	0.0010978	0.001097692308	0.001097692308	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 30, limit 954162	large	0.00175480418	0.001754803918	0.001754803918	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 30, limit 954162	ten_net	-0.1708210869	-0.1708490186	-0.1708490186	#2097
+data/volume/ceilings.tsv	zone_B 1911096, w_ref 3000, year 30, limit 954162	section_B	2462995.661	2462995.661	2495577.593	delay
+data/zone/staking.tsv	column	post: #2097 moves 756 of 756 rows by +0.080% to +0.145%	the file at the PR's base	see figure	this file	#2097
+data/zone/staking.tsv	column	fixed_to_bond: #2097 moves 756 of 756 rows by +0.030% to +0.041%	the file at the PR's base	see figure	this file	#2097
+data/zone/staking.tsv	column	ceiling: #2097 moves 660 of 756 rows by -9.225% to -0.000%	the file at the PR's base	see figure	this file	#2097
+data/zone/staking.tsv	column	ten_net: #2097 moves 530 of 756 rows (sign changes at zero, |net| ≤ 9.1e-13, on 94 rows)	the file at the PR's base	see figure	this file	#2097
+data/zone/staking.tsv	column	draws: delay moves 756 of 756 rows by +1.325% to +1.325%	the file at the PR's base	see figure	this file	delay
+data/zone/staking.tsv	column	retained_B: delay moves 756 of 756 rows by +0.011% to +0.972%	the file at the PR's base	see figure	this file	delay
+data/zone/staking.tsv	column	prunable_B: delay moves 756 of 756 rows by +1.200% to +1.323%	the file at the PR's base	see figure	this file	delay
+data/zone/staking.tsv	column	section_B: delay moves 756 of 756 rows by +1.197% to +1.323%	the file at the PR's base	see figure	this file	delay
+data/zone/staking.tsv	column	section_pct: delay moves 756 of 756 rows by +1.197% to +1.323%	the file at the PR's base	see figure	this file	delay
+data/zone/staking.tsv	column	persona_B: #2097 moves 756 of 756 rows by +0.003% to +0.035%	the file at the PR's base	see figure	this file	#2097
+data/zone/staking.tsv	column	persona_pct: #2097 moves 756 of 756 rows by +0.003% to +0.035%	the file at the PR's base	see figure	this file	#2097
+data/zone/staking.tsv	column	combined_GB_day: delay moves 756 of 756 rows by +0.105% to +1.008%; #2097 moves 756 of 756 rows by +0.000% to +0.012%	the file at the PR's base	see figure	this file	delay; #2097
+SECURITY_STORAGE_BUDGET.md	350	large portfolio's year-30 operating ceiling at N = 90, linked claim limit (data/volume/ceilings.tsv)	0.00175480418 SKL	0.001754803918 SKL	0.001754803918 SKL	#2097
+ECONOMICS_SIM_PRODUCTION_REBASE.md	§5.44	free-entry size observations with exactly zero margin (`--free-entry`, 594 rows, 1,188 observations)	31	31	29	delay
+ECONOMICS_SIM_PRODUCTION_REBASE.md	§5.44	Gate 7 hypothetical admission totals past the unsigned 64-bit range (3,960 readings; first still growth year 19)	108	108	107	delay
+VOLUME_SIGNAL_DECISION_TABLE.md	477	SHA-256 of the tagged records (ceilings books and archived paths)	babf3824e9ef3b2052c482e1c6176681434ab3fa1c9b28bb4a854533f0f8d4bc	1a7f91111c7d4f5b9a294d09cc4caf683ab80508f28a85865add1d680e562797	5f0c558d72d39f20976e122972e2f4ae45f055899df135a0a615f9bed9480ac6	delay; #2097; format: 82e3c03820 (2026-12-23)

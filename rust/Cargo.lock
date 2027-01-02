@@ -3560,11 +3560,13 @@ name = "shekyl-economics-sim"
 version = "3.1.0"
 dependencies = [
  "libm",
+ "rand 0.8.8",
  "serde",
  "serde_json",
  "sha2",
  "shekyl-archival-retention",
  "shekyl-block-template",
+ "shekyl-bundle-producer",
  "shekyl-chain-rules",
  "shekyl-crypto-pq",
  "shekyl-curve-tree",

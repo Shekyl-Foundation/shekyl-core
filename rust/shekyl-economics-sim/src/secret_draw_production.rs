@@ -59,9 +59,11 @@ use serde::Serialize;
 use shekyl_archival_retention::{
     select_draw, CHALLENGE_RESPONSE_BLOCKS, DRAW_ATTEMPTS, SETTLEMENT_EPOCH_BLOCKS,
 };
-use shekyl_types::BlockHash;
+use shekyl_bundle_producer::plan::ReadPlan;
+use shekyl_bundle_producer::FILING_MARGIN;
+use shekyl_types::{BlockCount, BlockHash, BlockHeight};
 
-use crate::rng::SplitMix64;
+use crate::rng::{RandStream, SplitMix64};
 use crate::secret_draw::{
     self, capped_at, count_at, BAR_DROPOUT_PERMILLE, COUNTED_DRAWS, EVIDENCE_DROPOUT_PERMILLE,
     EVIDENCE_PAIRS, SEEDS, SHORT_BAR_PERMILLE,
@@ -92,6 +94,85 @@ pub enum Lag {
     Honest,
     /// At `W₂ − M` exactly: the last block its policy allows.
     Lazy,
+    /// Production's schedule (`shekyl-bundle-producer`, §5.55): the block
+    /// files once every one of its draws, economy and support, has
+    /// settled ([`settled_lag`]).
+    Settled {
+        reads: Reads,
+        /// Blocks one read takes, its start delay included.
+        read_blocks: u64,
+    },
+}
+
+/// Which heights of its plan a draw reads at in [`Lag::Settled`]. No
+/// reliable stall rate exists, so the arm brackets it (§5.55).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Reads {
+    /// No read stalls: the first read completes and ends the draw.
+    First,
+    /// Every read but the last stalls: the draw reads at every height of
+    /// its plan. Timing only: the last read completes.
+    Every,
+}
+
+/// `READ_CEILING_BLOCKS` of `shekyl-bundle-producer`'s `read` module: the
+/// longest one challenge read takes once started, in blocks at the target
+/// interval. That module is behind the producer's `fetch` feature, which
+/// brings the fetch client; the simulator takes the value and a test
+/// holds it to the producer's own (§5.55).
+pub const READ_CEILING_BLOCKS: u64 = 19;
+
+/// The seed of the read-plan stream, xored into the run's seed. Plans
+/// come from a stream of their own, so the arm leaves every other roll
+/// of a run where it was.
+const PLAN_STREAM: u64 = u64::from_le_bytes(*b"readplan");
+
+/// The filing lag of a block of `h` with `draws` draws under production's
+/// schedule: the tip at which its last draw settles, less `h`.
+///
+/// Each draw plans its reads with `ReadPlan::draw` from `plans`. With
+/// [`Reads::First`] it reads once, at its plan's first height; with
+/// [`Reads::Every`] at every height of its plan. An attempt starts at its
+/// height or when the one before it ends, whichever is later. One that
+/// would start after the filing deadline `h + W₂ − M` is abandoned, and
+/// the draw settles at that deadline (`Producer::ready`). The block files
+/// at its last draw's settling, and at `h + W₂ − 1` whatever is in flight
+/// (`Window::last_chance`). The producer is taken to have a read slot for
+/// every read: none waits for one.
+///
+/// # Panics
+///
+/// If the window is shorter than the filing margin.
+#[must_use]
+pub fn settled_lag(
+    plans: &mut impl rand::Rng,
+    h: u64,
+    draws: u64,
+    reads: Reads,
+    read_blocks: u64,
+) -> u64 {
+    let w2 = CHALLENGE_RESPONSE_BLOCKS;
+    let deadline = h + w2 - FILING_MARGIN.to_raw();
+    let last_chance = h + w2 - 1;
+    let mut settled = h;
+    for _ in 0..draws {
+        let plan = ReadPlan::draw(plans, BlockHeight::from_raw(h), BlockCount::from_raw(w2));
+        let attempts = match reads {
+            Reads::First => &plan.heights()[..1],
+            Reads::Every => plan.heights(),
+        };
+        let mut end = h;
+        for at in attempts {
+            let start = at.to_raw().max(end);
+            if start > deadline {
+                end = end.max(deadline);
+                break;
+            }
+            end = start + read_blocks;
+        }
+        settled = settled.max(end);
+    }
+    settled.min(last_chance) - h
 }
 
 /// How a block's bundle travels from its producer to the chain.
@@ -121,6 +202,19 @@ impl Timing {
         }
     }
 
+    /// Production's schedule at the default latency, the producer's filing
+    /// margin, and no reorg loss (§5.55).
+    #[must_use]
+    pub const fn settled(reads: Reads, read_blocks: u64) -> Self {
+        Self {
+            margin: FILING_MARGIN.to_raw(),
+            lag: Lag::Settled { reads, read_blocks },
+            latency: DEFAULT_LATENCY,
+            reorg_depth: DEFAULT_REORG_DEPTH,
+            reorg_permille: 0,
+        }
+    }
+
     /// ESR-11's reveal lag: uniform on `0..=W₂`, no latency, no loss. The
     /// one difference is that a lag of 0 lands in the next block, since a
     /// bundle is never included in its own.
@@ -142,6 +236,7 @@ impl Timing {
             match self.lag {
                 Lag::Honest => "bundle, honest lag",
                 Lag::Lazy => "bundle, lazy",
+                Lag::Settled { .. } => "bundle, settled",
             }
         }
     }
@@ -186,7 +281,9 @@ impl Fate {
 pub struct Rolls {
     /// Uniform on `0..1000`. The producer drops out below the dropout.
     pub dropout: u32,
-    /// Uniform on `0..=(W₂ − M)`. Unused by a lazy producer.
+    /// Uniform on `0..=(W₂ − M)`. Unused by a lazy producer. In the
+    /// settled arm the run puts [`settled_lag`] here in place of the roll,
+    /// which it still takes.
     pub lag: u64,
     /// Uniform on the latency range.
     pub latency: u64,
@@ -204,11 +301,7 @@ pub fn fate(h: u64, dropout_permille: u32, timing: &Timing, rolls: Rolls) -> Fat
         return Fate::NeverFiled;
     }
     let deadline = h + CHALLENGE_RESPONSE_BLOCKS;
-    let lag = match timing.lag {
-        Lag::Honest => rolls.lag,
-        Lag::Lazy => CHALLENGE_RESPONSE_BLOCKS - timing.margin,
-    };
-    let at = h + (lag + rolls.latency).max(1);
+    let at = h + (filing_lag(timing, rolls) + rolls.latency).max(1);
     if at > deadline {
         return Fate::Late;
     }
@@ -218,19 +311,38 @@ pub fn fate(h: u64, dropout_permille: u32, timing: &Timing, rolls: Rolls) -> Fat
     Fate::Admitted { at }
 }
 
+/// Blocks from a block to its producer's filing.
+const fn filing_lag(timing: &Timing, rolls: Rolls) -> u64 {
+    match timing.lag {
+        Lag::Honest | Lag::Settled { .. } => rolls.lag,
+        Lag::Lazy => CHALLENGE_RESPONSE_BLOCKS - timing.margin,
+    }
+}
+
 /// The issued counts every block can see.
 struct Visible {
     count: Vec<u16>,
+    /// Each pair's latest issued draw, by its source block's height in the
+    /// epoch; [`NO_DRAW`] for a pair with none. For [`Waits`] alone.
+    last_source: Vec<u16>,
     /// `Σ max(0, COUNTED_DRAWS − count)`.
     shortfall: u64,
     /// Draws issued so far.
     issued: u64,
 }
 
+/// [`Visible::last_source`] of a pair with no issued draw.
+const NO_DRAW: u16 = u16::MAX;
+
 impl Visible {
     fn new(pairs: u32) -> Self {
+        assert!(
+            SETTLEMENT_EPOCH_BLOCKS < u64::from(NO_DRAW),
+            "a block's height in its epoch fits below the no-draw mark"
+        );
         Self {
             count: vec![0; pairs as usize],
+            last_source: vec![NO_DRAW; pairs as usize],
             shortfall: u64::from(pairs) * u64::from(COUNTED_DRAWS),
             issued: 0,
         }
@@ -243,8 +355,15 @@ impl Visible {
 
     /// Issue an admitted bundle: every draw of its block, at once. This is
     /// the only way a draw becomes visible, and it takes the block whole.
-    fn issue(&mut self, block_draws: &[u32]) {
+    /// `source` is the block's height in its epoch.
+    fn issue(&mut self, block_draws: &[u32], source: u16) {
         for &pair in block_draws {
+            let last = &mut self.last_source[pair as usize];
+            *last = if *last == NO_DRAW {
+                source
+            } else {
+                (*last).max(source)
+            };
             let seen = &mut self.count[pair as usize];
             if *seen < u16::from(COUNTED_DRAWS) {
                 self.shortfall -= 1;
@@ -371,12 +490,14 @@ pub fn run_epoch_observed(
     run_epochs_observed(1, pairs, dropout_permille, timing, seed, None, observe)
 }
 
-pub(crate) fn run_packed_epoch(
+/// One packed epoch at `timing`, with its bundles' waits (§5.55).
+pub(crate) fn run_packed_epoch_timed(
     pairs: u32,
     seed: u64,
     sections: &mut crate::draw_capacity::Sections,
-) -> ProductionRun {
-    run_epochs_observed(1, pairs, 0, bar_timing(), seed, Some(sections), &mut |_| {})
+    timing: Timing,
+) -> (ProductionRun, Waits) {
+    run_epochs_traced(1, pairs, 0, timing, seed, Some(sections), &mut |_| {})
 }
 
 /// [`run_epoch_observed`] across `epochs` settlement epochs.
@@ -390,9 +511,32 @@ fn run_epochs_observed(
     dropout_permille: u32,
     timing: Timing,
     seed: u64,
-    mut sections: Option<&mut crate::draw_capacity::Sections>,
+    sections: Option<&mut crate::draw_capacity::Sections>,
     observe: &mut dyn FnMut(&BlockTrace<'_>),
 ) -> ProductionRun {
+    run_epochs_traced(
+        epochs,
+        pairs,
+        dropout_permille,
+        timing,
+        seed,
+        sections,
+        observe,
+    )
+    .0
+}
+
+/// [`run_epochs_observed`], with the bundles' [`Waits`]. The waits read
+/// the last epoch's pairs.
+fn run_epochs_traced(
+    epochs: u64,
+    pairs: u32,
+    dropout_permille: u32,
+    timing: Timing,
+    seed: u64,
+    mut sections: Option<&mut crate::draw_capacity::Sections>,
+    observe: &mut dyn FnMut(&BlockTrace<'_>),
+) -> (ProductionRun, Waits) {
     assert!(epochs >= 1, "a run covers at least one epoch");
     let seb = SETTLEMENT_EPOCH_BLOCKS;
     let w2 = CHALLENGE_RESPONSE_BLOCKS;
@@ -413,6 +557,9 @@ fn run_epochs_observed(
 
     let span = epochs * seb;
     let mut rng = SplitMix64::seeded(seed);
+    let mut plans = RandStream::seeded(seed ^ PLAN_STREAM);
+    // Each block's filing lag, for every block that files.
+    let mut filed: Vec<Option<u64>> = Vec::with_capacity(span as usize);
     let mut visible = Visible::new(pairs);
     let mut draws: Vec<Vec<u32>> = Vec::with_capacity(span as usize);
     let mut fates: Vec<Fate> = Vec::with_capacity(span as usize);
@@ -478,7 +625,9 @@ fn run_epochs_observed(
             for block in arriving {
                 let block_draws = &draws[block as usize];
                 if (block as u64) >= epoch_open {
-                    visible.issue(block_draws);
+                    let source = u16::try_from(u64::from(block) - epoch_open)
+                        .expect("a block's height in its epoch fits 16 bits");
+                    visible.issue(block_draws, source);
                     // A bundle is admitted at most `W₂` above its block, so
                     // one drawn in this epoch is still in this epoch's flight.
                     in_flight -= block_draws.len() as u64;
@@ -543,18 +692,34 @@ fn run_epochs_observed(
         }
 
         // SCS-P33: the producer files nothing without either kind of draw.
-        let has_support = sections.as_mut().map(|packer| {
+        let support = sections.as_mut().map(|packer| {
             let closed = h.checked_sub(w2 + 1).map(|old| {
                 let i = old as usize;
                 (i, fates[i].admitted_below(h))
             });
             packer.seat_support(h, closed)
         });
-        let block_fate = if count == 0 && has_support == Some(false) {
+        // Support draws are read and hold up the bundle as economy draws
+        // do (§5.55).
+        let rolls = match timing.lag {
+            Lag::Settled { reads, read_blocks } => Rolls {
+                lag: settled_lag(
+                    &mut plans,
+                    h,
+                    count + support.unwrap_or(0),
+                    reads,
+                    read_blocks,
+                ),
+                ..rolls
+            },
+            Lag::Honest | Lag::Lazy => rolls,
+        };
+        let block_fate = if count == 0 && support == Some(0) {
             Fate::NeverFiled
         } else {
             fate(h, dropout_permille, &timing, rolls)
         };
+        filed.push((block_fate != Fate::NeverFiled).then(|| filing_lag(&timing, rolls)));
         if let Fate::Admitted { at } = block_fate {
             assert!(
                 h < at && at <= h + w2,
@@ -617,7 +782,151 @@ fn run_epochs_observed(
             }
         }
     }
-    run
+    let waits = Waits::read(span, &fates, &filed, &draws, &visible);
+    (run, waits)
+}
+
+/// How long one run's bundles waited (§5.55), read from the fates the run
+/// ended with, after every deferral for space. Heights are blocks.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Waits {
+    /// Bundles admitted.
+    pub admitted: u64,
+    /// Inclusion height less the block, over the admitted bundles.
+    pub mean: f64,
+    pub median: u64,
+    pub min: u64,
+    pub max: u64,
+    /// Bundles filed, and of them those whose producer filed at the filing
+    /// deadline `h + W₂ − M`, after it, and at the last chance `h + W₂ − 1`.
+    pub filed: u64,
+    pub filed_at_deadline: u64,
+    pub filed_past_deadline: u64,
+    pub filed_at_last_chance: u64,
+    /// The producer's filing lag, over the bundles filed.
+    pub mean_filing_lag: f64,
+    /// The last epoch's final `W₂` source blocks: their admitted bundles,
+    /// where those land against the epoch's last block (mean, largest),
+    /// how many land after it, and their share of the issued draws.
+    pub tail_admitted: u64,
+    pub tail_landing_mean: f64,
+    pub tail_landing_max: i64,
+    pub tail_landing_after_epoch: u64,
+    pub tail_issued_share: f64,
+    /// Pairs short of [`COUNTED_DRAWS`] by the source block of their
+    /// latest issued draw, in tenths of the epoch, and those with none.
+    pub short_by_last_draw_tenth: [u32; 10],
+    pub short_without_draw: u32,
+    /// Short pairs whose latest issued draw came from the epoch's final
+    /// `W₂` source blocks.
+    pub short_last_draw_in_tail: u32,
+}
+
+impl Waits {
+    fn read(
+        span: u64,
+        fates: &[Fate],
+        filed: &[Option<u64>],
+        draws: &[Vec<u32>],
+        visible: &Visible,
+    ) -> Self {
+        let seb = SETTLEMENT_EPOCH_BLOCKS;
+        let w2 = CHALLENGE_RESPONSE_BLOCKS;
+        let deadline = w2 - FILING_MARGIN.to_raw();
+        let tail_from = span - w2;
+        let epoch_last = i64::try_from(span - 1).expect("a run's span fits i64");
+        let mut hist = vec![0u64; (w2 + 1) as usize];
+        let (mut admitted, mut total, mut issued, mut tail_issued) = (0u64, 0u64, 0u64, 0u64);
+        let (mut tail_admitted, mut tail_landing, mut tail_after) = (0u64, 0i64, 0u64);
+        let mut tail_landing_max = i64::MIN;
+        for (h, fate) in fates.iter().enumerate() {
+            let Fate::Admitted { at } = *fate else {
+                continue;
+            };
+            let h = h as u64;
+            let wait = at - h;
+            assert!(
+                (1..=w2).contains(&wait),
+                "every wait lies in 1..=W₂ (§5.55, check 4)"
+            );
+            hist[wait as usize] += 1;
+            admitted += 1;
+            total += wait;
+            let n = draws[h as usize].len() as u64;
+            issued += n;
+            if h >= tail_from {
+                let landing = i64::try_from(at).expect("a height fits i64") - epoch_last;
+                tail_admitted += 1;
+                tail_issued += n;
+                tail_landing += landing;
+                tail_landing_max = tail_landing_max.max(landing);
+                tail_after += u64::from(landing > 0);
+            }
+        }
+        let median = {
+            let half = admitted.div_ceil(2);
+            let mut seen = 0;
+            hist.iter()
+                .position(|&n| {
+                    seen += n;
+                    admitted > 0 && seen >= half
+                })
+                .unwrap_or(0) as u64
+        };
+        let lags: Vec<u64> = filed.iter().flatten().copied().collect();
+        let mut short_by_last_draw_tenth = [0u32; 10];
+        let (mut short_without_draw, mut short_last_draw_in_tail) = (0u32, 0u32);
+        let tail_in_epoch = seb - w2;
+        for (&seen, &last) in visible.count.iter().zip(&visible.last_source) {
+            if seen >= u16::from(COUNTED_DRAWS) {
+                continue;
+            }
+            if last == NO_DRAW {
+                short_without_draw += 1;
+                continue;
+            }
+            let last = u64::from(last);
+            short_by_last_draw_tenth[(last * 10 / seb) as usize] += 1;
+            short_last_draw_in_tail += u32::from(last >= tail_in_epoch);
+        }
+        Self {
+            admitted,
+            mean: ratio(total, admitted),
+            median,
+            min: hist.iter().position(|&n| n > 0).unwrap_or(0) as u64,
+            max: hist.iter().rposition(|&n| n > 0).unwrap_or(0) as u64,
+            filed: lags.len() as u64,
+            filed_at_deadline: lags.iter().filter(|&&lag| lag == deadline).count() as u64,
+            filed_past_deadline: lags.iter().filter(|&&lag| lag > deadline).count() as u64,
+            filed_at_last_chance: lags.iter().filter(|&&lag| lag == w2 - 1).count() as u64,
+            mean_filing_lag: ratio(lags.iter().sum(), lags.len() as u64),
+            tail_admitted,
+            tail_landing_mean: if tail_admitted == 0 {
+                0.0
+            } else {
+                tail_landing as f64 / tail_admitted as f64
+            },
+            tail_landing_max: if tail_admitted == 0 {
+                0
+            } else {
+                tail_landing_max
+            },
+            tail_landing_after_epoch: tail_after,
+            tail_issued_share: ratio(tail_issued, issued),
+            short_by_last_draw_tenth,
+            short_without_draw,
+            short_last_draw_in_tail,
+        }
+    }
+}
+
+/// `a / b`, or zero when nothing was counted.
+fn ratio(a: u64, b: u64) -> f64 {
+    if b == 0 {
+        0.0
+    } else {
+        a as f64 / b as f64
+    }
 }
 
 /// Which part of the evidence set a cell belongs to (§5.17).
@@ -825,6 +1134,7 @@ fn bar_timing_phrase(timing: Timing) -> String {
             match timing.lag {
                 Lag::Honest => "honest lag",
                 Lag::Lazy => "lazy lag",
+                Lag::Settled { .. } => "settled",
             }
         )
     }
@@ -1774,5 +2084,197 @@ mod tests {
             "the bar is graded at ESR-11's timing: {out}"
         );
         assert!(out.contains("(m, n) = ("));
+    }
+
+    /// The two numbers the settled arm states instead of importing are the
+    /// producer's own: the read ceiling (behind its `fetch` feature) and the
+    /// filing margin the bar's honest lag is graded at.
+    #[test]
+    fn the_settled_arm_s_constants_are_the_producer_s() {
+        assert_eq!(
+            READ_CEILING_BLOCKS,
+            shekyl_bundle_producer::read::READ_CEILING_BLOCKS.to_raw()
+        );
+        assert_eq!(HONEST_MARGIN_BLOCKS, FILING_MARGIN.to_raw());
+        assert!(READ_CEILING_BLOCKS < shekyl_bundle_producer::READ_SPACING.to_raw());
+    }
+
+    /// The settled lag against plans drawn by hand from the same stream:
+    /// the first height or the last, plus the read time, capped at the
+    /// last tip that still files.
+    #[test]
+    fn a_block_files_when_its_last_draw_settles() {
+        let h = 7_000;
+        let plans = |seed: u64| {
+            let mut rng = RandStream::seeded(seed);
+            (0..5)
+                .map(|_| {
+                    ReadPlan::draw(&mut rng, BlockHeight::from_raw(h), BlockCount::from_raw(W2))
+                        .heights()
+                        .iter()
+                        .map(|at| at.to_raw() - h)
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+        let by_hand = plans(3);
+        assert!(by_hand.iter().all(|p| p.len() == 3));
+        let first = by_hand.iter().map(|p| p[0]).max().unwrap();
+        let last = by_hand.iter().map(|p| p[2]).max().unwrap();
+        assert!(first <= W2 - 30 - 2 * 30 && last <= W2 - 30);
+        for (reads, read_blocks, want) in [
+            (Reads::First, 0, first),
+            (
+                Reads::First,
+                READ_CEILING_BLOCKS,
+                first + READ_CEILING_BLOCKS,
+            ),
+            (Reads::Every, 0, last),
+            (
+                Reads::Every,
+                READ_CEILING_BLOCKS,
+                last + READ_CEILING_BLOCKS,
+            ),
+        ] {
+            let mut rng = RandStream::seeded(3);
+            assert_eq!(settled_lag(&mut rng, h, 5, reads, read_blocks), want);
+        }
+        // No draws: nothing to wait for. A read that would outlast the
+        // window files at the last tip that can still include it.
+        assert_eq!(
+            settled_lag(&mut RandStream::seeded(3), h, 0, Reads::Every, 0),
+            0
+        );
+        assert_eq!(
+            settled_lag(&mut RandStream::seeded(3), h, 5, Reads::First, W2),
+            W2 - 1
+        );
+    }
+
+    /// §5.55 check 6: one block with two draws, from its read plans to the
+    /// pairs' pay, replayed by hand beside the run.
+    #[test]
+    fn one_block_with_two_draws_from_plan_to_payment() {
+        // About 1.4 draws a block, so the count rule draws one or two.
+        const PAIRS: u32 = 4_000;
+        let seed = 5;
+        let timing = Timing::settled(Reads::First, 0);
+        let (run, kept) = traced(PAIRS, 0, timing, seed);
+        let pick = kept
+            .iter()
+            .position(|b| b.draws.len() == 2)
+            .expect("some block draws exactly two");
+        // Replay the plan stream: every block before it drew its own.
+        let mut rng = RandStream::seeded(seed ^ PLAN_STREAM);
+        let h = pick as u64;
+        for (i, block) in kept[..pick].iter().enumerate() {
+            for _ in 0..block.draws.len() {
+                let _ = ReadPlan::draw(
+                    &mut rng,
+                    BlockHeight::from_raw(i as u64),
+                    BlockCount::from_raw(W2),
+                );
+            }
+        }
+        let first_reads: Vec<u64> = (0..2)
+            .map(|_| {
+                ReadPlan::draw(&mut rng, BlockHeight::from_raw(h), BlockCount::from_raw(W2))
+                    .heights()[0]
+                    .to_raw()
+            })
+            .collect();
+        let lag = first_reads.iter().max().unwrap() - h;
+        let Fate::Admitted { at } = kept[pick].fate else {
+            panic!("no dropout, no loss: the bundle is admitted");
+        };
+        // Included 1..=3 blocks after its filing, never before its last
+        // draw settled.
+        assert!((1..=3).contains(&(at - h - lag)), "lag {lag} at {at}");
+        // Visible from the block after its inclusion, both draws at once.
+        let pairs = &kept[pick].draws;
+        let before = &kept[at as usize].visible;
+        let after = &kept[at as usize + 1].visible;
+        for &pair in pairs {
+            let twice = u16::from(pairs[0] == pairs[1]);
+            assert!(after[pair as usize] >= before[pair as usize] + 1 + twice);
+        }
+        // Pay: each pair's final count is its admitted draws; three or
+        // more is a served row, fewer is no pay.
+        let mut count = vec![0usize; PAIRS as usize];
+        for block in kept
+            .iter()
+            .filter(|b| matches!(b.fate, Fate::Admitted { .. }))
+        {
+            for &pair in &block.draws {
+                count[pair as usize] += 1;
+            }
+        }
+        let mut hist = [0u32; 4];
+        for &n in &count {
+            hist[n.min(3)] += 1;
+        }
+        assert_eq!(hist, run.issued_hist);
+        // The block §5.55 works by hand: the first block, first reads
+        // planned 129 and 112 blocks up, filed at 129, included at 132,
+        // both pairs on three draws by the epoch's end.
+        assert_eq!(
+            (h, first_reads.as_slice(), lag, at),
+            (0, &[129, 112][..], 129, 132)
+        );
+        assert_eq!(pairs.as_slice(), [3_108, 3_314]);
+        assert_eq!(
+            pairs.iter().map(|&p| count[p as usize]).collect::<Vec<_>>(),
+            [3, 3]
+        );
+        assert_eq!(hist, [0, 9, 12, 3_979]);
+        for &pair in pairs {
+            let n = count[pair as usize];
+            let paid = shekyl_types::archival::SettlementRow::settle(if n >= 3 { 3 } else { 0 }, n)
+                .unwrap()
+                .outcome()
+                == shekyl_types::archival::SettlementOutcome::Served;
+            assert_eq!(paid, n >= 3);
+        }
+    }
+
+    /// §5.55 checks 3 and 4 on the settled arm: draws conserved, the
+    /// buckets add to the population, every wait inside the window, and
+    /// each corner's filing where its reads put it.
+    #[test]
+    fn the_settled_arm_conserves_draws_and_keeps_every_wait_in_the_window() {
+        for (reads, read_blocks) in [
+            (Reads::First, 0),
+            (Reads::First, READ_CEILING_BLOCKS),
+            (Reads::Every, 0),
+            (Reads::Every, READ_CEILING_BLOCKS),
+        ] {
+            let (run, waits) = run_epochs_traced(
+                1,
+                D,
+                0,
+                Timing::settled(reads, read_blocks),
+                9,
+                None,
+                &mut |_| {},
+            );
+            let [_, never, late, lost] = run.drawn_by_fate;
+            assert_eq!(run.issued, run.drawn - never - late - lost);
+            assert_eq!(run.issued_hist.iter().sum::<u32>(), D);
+            assert_eq!(waits.admitted, SEB);
+            assert!(waits.min >= 1 && waits.max <= W2);
+            assert_eq!(waits.filed_at_last_chance, 0);
+            let first_max = W2 - 30 - 2 * 30;
+            match reads {
+                Reads::First => {
+                    assert!(waits.max <= first_max + read_blocks + 3);
+                    assert_eq!(waits.filed_at_deadline + waits.filed_past_deadline, 0);
+                }
+                Reads::Every => assert!(waits.max > first_max + read_blocks + 3),
+            }
+            assert_eq!(
+                waits.short_without_draw + waits.short_by_last_draw_tenth.iter().sum::<u32>(),
+                run.short_pairs()
+            );
+        }
     }
 }

@@ -14,7 +14,9 @@ use crate::rng::SplitMix64;
 use crate::scenarios::{baseline, run_observed, CapitalCarry, SimConfig};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shekyl_archival_retention::{archival_params, shard_age_milli, ARCHIVAL_REORG_DEPTH_BLOCKS};
+use shekyl_archival_retention::{
+    archival_params, shard_age_milli, DrawablePairs, ARCHIVAL_REORG_DEPTH_BLOCKS,
+};
 use shekyl_types::{archival::COUNTED_DRAWS, BlockHeight, SHARD_LENGTH};
 use std::sync::OnceLock;
 
@@ -893,6 +895,35 @@ fn report_row(s: &Series, y: &Snapshot, k: usize, fractions: &[f64], market: Mar
     serde_json::to_string(&row).expect("serialize coupled snapshot")
 }
 
+/// How `--bundle-delay-sweep` is called.
+pub const DELAY_SWEEP_USAGE: &str = "--bundle-delay-sweep MARKET_PAIRS...";
+
+/// The projected service profile at every fixed bundle delay from one
+/// block to `W₂`, for each drawable pair count given (ruling 2, letter B;
+/// ECONOMICS_SIM_PRODUCTION_REBASE.md §5.55). One JSON object.
+pub fn bundle_delay_sweep(args: &[String]) -> Result<String, String> {
+    if args.is_empty() {
+        return Err(DELAY_SWEEP_USAGE.into());
+    }
+    let mut populations = Vec::with_capacity(args.len());
+    for arg in args {
+        let pairs: u64 =
+            arg.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
+                format!("{DELAY_SWEEP_USAGE}: {arg} is not a positive pair count")
+            })?;
+        let pairs =
+            DrawablePairs::new(pairs).map_err(|past| format!("{DELAY_SWEEP_USAGE}: {past}"))?;
+        populations.push(serde_json::json!({
+            "pairs": pairs.get(),
+            "default_delay": serving::BEST_CASE_DELAY,
+            "control_delay": serving::HALF_WINDOW,
+            "worst_case_delay": serving::WORST_CASE_DELAY,
+            "rows": serving::delay_sweep(pairs),
+        }));
+    }
+    Ok(serde_json::json!({ "populations": populations }).to_string())
+}
+
 pub const CELL_USAGE: &str =
     "--coupled ECONOMY ZONE EMISSION-SHARE YEAR BOND-FLOORS [COST-FRACTION] [--bond=flat|indexed:K|floor-plus-index:K] [--entry=value-ranked|named-list|wallet|wallet-squared|served-plus-new|shortfall-first|top-band] [--timing=sequential|concurrent|staggered] [--full-start=policy|random] [--serving=issued|counted] [--organic=0|1|3|10] [--capital-carry=off|baseline] [--reservation=baseline]";
 
@@ -1055,6 +1086,32 @@ pub fn report(carry: CapitalCarry, reservation_per_epoch: f64) -> impl Iterator<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_delay_sweep_covers_the_window_and_refuses_no_population() {
+        assert!(bundle_delay_sweep(&[]).is_err());
+        assert!(bundle_delay_sweep(&["0".into()]).is_err());
+        assert!(bundle_delay_sweep(&["many".into()]).is_err());
+        // Past what bonds can lock: refused, never projected.
+        let max = shekyl_archival_retention::ValidArchivalParams::SHIPPED.pairs_max();
+        assert!(bundle_delay_sweep(&[(max + 1).to_string()]).is_err());
+        assert!(bundle_delay_sweep(&[u64::MAX.to_string()]).is_err());
+        // At it: every delay's counts fit.
+        let at_max: serde_json::Value =
+            serde_json::from_str(&bundle_delay_sweep(&[max.to_string()]).unwrap()).unwrap();
+        assert_eq!(at_max["populations"][0]["pairs"], max);
+        let report: serde_json::Value =
+            serde_json::from_str(&bundle_delay_sweep(&["4".into()]).unwrap()).unwrap();
+        let rows = report["populations"][0]["rows"].as_array().unwrap();
+        assert_eq!(
+            rows.len() as u64,
+            shekyl_archival_retention::CHALLENGE_RESPONSE_BLOCKS
+        );
+        assert_eq!(rows[0]["delay"], 1);
+        assert_eq!(report["populations"][0]["default_delay"], 413);
+        assert_eq!(report["populations"][0]["control_delay"], 250);
+        assert_eq!(report["populations"][0]["worst_case_delay"], 493);
+    }
     use crate::model::Shard;
     use crate::reward::{evaluate, RewardParams};
 

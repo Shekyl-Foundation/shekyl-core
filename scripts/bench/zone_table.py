@@ -182,7 +182,7 @@ def book(b, honest):
     section = load["bytes_per_block"]
     body = 3193 + load["draws_per_block"] * 1397
     assert 80 <= section - body <= 81 + load["draws_per_block"] / 8
-    assert t["goal"] == 3 and t["book"]["min"] == 3
+    assert t["holder_floor"] == 3 and t["book"]["min"] == 3
     assert f["fixed_fees"] == sum(
         tx["fee"] for tx in (f["send"], f["post"], f["exit"]["release"], f["exit"]["drain"])
     )

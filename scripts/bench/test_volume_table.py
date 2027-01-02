@@ -157,7 +157,7 @@ class Comparison(unittest.TestCase):
             life=26,
             target=dict(
                 book=dict(min=3, pairs=69),
-                goal=3,
+                holder_floor=3,
                 issued_service=dict(bytes_per_block=100),
                 cost_ceiling_skl_per_seat_epoch=0.5,
                 ten_floor_net_skl_at_ceiling=-26,

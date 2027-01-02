@@ -14,7 +14,7 @@ use crate::reward::{evaluate, evaluate_production, RewardEval, RewardParams};
 use crate::rng::SplitMix64;
 use serde::Serialize;
 use shekyl_archival_retention::{
-    archival_params, draw_count, draw_horizon, secret_draw::FULL_PAIR_ACCEPT_MASK,
+    archival_params, draw_count, draw_horizon, secret_draw::FULL_PAIR_ACCEPT_MASK, DrawablePairs,
     CHALLENGE_RESPONSE_BLOCKS, DRAW_ATTEMPTS, SETTLEMENT_EPOCH_BLOCKS,
 };
 use shekyl_types::archival::{SettlementOutcome, SettlementRow, COUNTED_DRAWS};
@@ -56,7 +56,7 @@ pub(super) fn market_load(pairs: u64) -> Option<DrawLoad> {
     let budget = section_budget(params, pairs, blocks).get();
     let bound = section_byte_bound(sizes, blocks).references_and_bodies();
     let (mut total, mut peak) = (0u64, 0u64);
-    let profile = Profile::project_with(pairs, |n| {
+    let profile = Profile::project_with(pairs, BEST_CASE_DELAY, |n| {
         let count = u32::try_from(n).expect("bondable market draw count");
         assert!(bundle_charge(count) <= budget);
         let bytes = REFERENCE_FIXED_BYTES
@@ -79,6 +79,58 @@ pub(super) fn market_load(pairs: u64) -> Option<DrawLoad> {
     })
 }
 
+/// The default, labelled "best case: every read succeeds first time":
+/// the fixed delay that matches production's filing schedule, measured in
+/// the packed instrument, when no draw stalls and every read is instant
+/// (ECONOMICS_SIM_PRODUCTION_REBASE.md §5.55; Rick, 2027-01-02). It
+/// stands until alpha.14's market testnet gives real waits.
+pub(super) const BEST_CASE_DELAY: u64 = 413;
+
+/// The historical control: every bundle in flight for half the response
+/// window, whatever its draw count. Unsourced; the default until §5.55
+/// measured it against production's filing schedule.
+pub(super) const HALF_WINDOW: u64 = CHALLENGE_RESPONSE_BLOCKS / 2;
+
+/// The worst case, reported beside the control: the fixed delay that
+/// matches production's schedule when every draw uses all its attempts
+/// and every read takes `READ_CEILING_BLOCKS` (§5.55).
+pub(super) const WORST_CASE_DELAY: u64 = 493;
+
+const _: () = assert!(
+    HALF_WINDOW < BEST_CASE_DELAY
+        && BEST_CASE_DELAY < WORST_CASE_DELAY
+        && WORST_CASE_DELAY <= CHALLENGE_RESPONSE_BLOCKS,
+    "each delay is a fixed delay inside the window, in the order §5.55 measured"
+);
+
+/// One row of the delay sweep: the projected profile at one fixed delay.
+#[derive(Serialize)]
+pub(super) struct DelayRow {
+    delay: u64,
+    issued_per_pair: f64,
+    /// Shares of pairs with zero, one and two issued draws.
+    short: [f64; COUNTED_DRAWS],
+    short_fraction: f64,
+}
+
+/// The projected profile at every fixed delay from one block to `W₂`
+/// (ruling 2: sweep one block through the full challenge window). The
+/// count is held to the bondable maximum, so the projection's counts fit
+/// a `u64`: the shipped count cap holds an epoch to nine draws per pair.
+pub(super) fn delay_sweep(pairs: DrawablePairs) -> Vec<DelayRow> {
+    (1..=CHALLENGE_RESPONSE_BLOCKS)
+        .map(|delay| {
+            let p = Profile::project_with(pairs.get(), delay, |_| {});
+            DelayRow {
+                delay,
+                issued_per_pair: p.issued,
+                short: p.short,
+                short_fraction: p.short.iter().sum(),
+            }
+        })
+        .collect()
+}
+
 #[derive(Clone, Copy)]
 struct Profile {
     issued: f64,
@@ -92,20 +144,25 @@ impl Profile {
         short: [0.; COUNTED_DRAWS],
     };
 
+    /// One source epoch, honest all-pass filing, no losses, every bundle
+    /// held for [`BEST_CASE_DELAY`].
+    fn project(pairs: u64) -> Self {
+        Self::project_with(pairs, BEST_CASE_DELAY, |_| {})
+    }
+
     /// One source epoch, honest all-pass filing, no losses. Hold every
-    /// bundle in flight for half the response window and drain the tail.
+    /// bundle in flight for `delay` blocks, `1..=W₂`, and drain the tail.
     /// With equal delays, a pair still short at admission was also short
     /// at selection. Its hits in that bundle are binomial with the
     /// per-draw selection probability frozen at selection (SCS §4.4).
-    fn project(pairs: u64) -> Self {
-        Self::project_with(pairs, |_| {})
-    }
-
-    fn project_with(pairs: u64, mut on_bundle: impl FnMut(u64)) -> Self {
+    fn project_with(pairs: u64, delay: u64, mut on_bundle: impl FnMut(u64)) -> Self {
         assert!(pairs > 0);
+        assert!(
+            (1..=CHALLENGE_RESPONSE_BLOCKS).contains(&delay),
+            "a bundle is included above its block and inside the window"
+        );
         let params = archival_params();
         let epoch = SETTLEMENT_EPOCH_BLOCKS;
-        let delay = (CHALLENGE_RESPONSE_BLOCKS / 2).max(1);
         let mut pending = vec![(0u64, 0.); delay as usize];
         let d = pairs as f64;
         let mut short = [1., 0., 0.];
@@ -464,13 +521,17 @@ mod tests {
 
     #[test]
     fn production_counts_track_the_packed_reference_and_scale_to_small_sets() {
-        // #1893, packed control (324k) and year-ten paired populations.
-        // Allow 0.02 reads and 0.05 percentage points for the lag model.
+        // Production's filing schedule in the packed instrument with no
+        // stall and instant reads (§5.55, data/bundle_wait/packed.tsv,
+        // `settled-first-instant`): the packed control (324k, the mean
+        // of its eight seeds) and the year-ten paired populations. The
+        // default projection matches each within §5.55's tolerance, 0.02
+        // reads and 0.05 percentage points.
         for (pairs, issued, short) in [
-            (324_000, 3.61048, 0.0043),
-            (1_202_955, 434.37 * 10_000. / 1_202_955., 5011. / 1_202_955.),
-            (1_191_462, 430.19 * 10_000. / 1_191_462., 5113. / 1_191_462.),
-            (1_306_394, 471.52 * 10_000. / 1_306_394., 5754. / 1_306_394.),
+            (324_000, 3.666014, 0.0094101),
+            (1_202_955, 3.666020, 0.0095124),
+            (1_191_462, 3.666231, 0.0096621),
+            (1_306_394, 3.665865, 0.0096326),
         ] {
             let profile = Profile::project(pairs);
             assert!((profile.issued - issued).abs() < 0.02);
@@ -480,6 +541,91 @@ mod tests {
         assert!(single.issued >= COUNTED_DRAWS as f64);
         assert_eq!(single.issued.fract(), 0.);
         assert_eq!(single.short, [0.; COUNTED_DRAWS]);
+    }
+
+    /// The named control is today's profile, bit for bit (§5.55, check 1),
+    /// and the delay is the only input the sweep moves.
+    #[test]
+    fn the_half_window_control_is_the_historical_profile_bit_for_bit() {
+        // Recorded at feb96bf557, before the delay became an input, when
+        // it was the default.
+        let p = Profile::project_with(324_000, HALF_WINDOW, |_| {});
+        assert_eq!(p.issued, 3.6180462962962965);
+        assert_eq!(
+            p.short,
+            [
+                8.196642330290191e-5,
+                0.0007712455762206758,
+                0.0036284283342568227
+            ]
+        );
+        let year_ten = Profile::project_with(1_202_955, HALF_WINDOW, |_| {});
+        assert_eq!(year_ten.issued, 3.6180480566604736);
+        assert_eq!(
+            year_ten.short,
+            [
+                8.197251003208833e-5,
+                0.0007712916203385984,
+                0.0036285972743488213
+            ]
+        );
+        let sooner = Profile::project_with(324_000, 1, |_| {});
+        let later = Profile::project_with(324_000, CHALLENGE_RESPONSE_BLOCKS, |_| {});
+        assert_ne!(sooner.issued, p.issued);
+        assert_ne!(later.issued, p.issued);
+    }
+
+    #[test]
+    fn the_default_is_the_best_case_with_the_worst_case_beside_it() {
+        let best = Profile::project_with(324_000, BEST_CASE_DELAY, |_| {});
+        let default = Profile::project(324_000);
+        assert_eq!((default.issued, default.short), (best.issued, best.short));
+        assert_eq!(best.issued, 3.6659722222222224);
+        assert_eq!(
+            best.short,
+            [
+                0.00021077985640239,
+                0.0017842007052945431,
+                0.007551401334390445
+            ]
+        );
+        let load = market_load(324_000).unwrap();
+        assert_eq!(load.issued_per_pair, best.issued);
+        assert_eq!(load.short_fraction, best.short.iter().sum::<f64>());
+        assert_eq!(load.bytes_per_pair, 5222.85299382716);
+        assert_eq!(load.peak_bytes, 243_579);
+        let year_ten = Profile::project(1_202_955);
+        assert_eq!(year_ten.issued, 3.6659733739001044);
+        assert_eq!(
+            year_ten.short,
+            [
+                0.00021079232975197414,
+                0.0017842841452638276,
+                0.007551670433291353
+            ]
+        );
+        let worst = Profile::project_with(324_000, WORST_CASE_DELAY, |_| {});
+        assert_eq!(worst.issued, 3.685570987654321);
+        assert_eq!(
+            worst.short,
+            [
+                0.0003105666721630182,
+                0.0025084986117624598,
+                0.010130763205697675
+            ]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "inside the window")]
+    fn a_delay_of_zero_is_refused() {
+        let _ = Profile::project_with(4, 0, |_| {});
+    }
+
+    #[test]
+    #[should_panic(expected = "inside the window")]
+    fn a_delay_past_the_window_is_refused() {
+        let _ = Profile::project_with(4, CHALLENGE_RESPONSE_BLOCKS + 1, |_| {});
     }
 
     #[test]

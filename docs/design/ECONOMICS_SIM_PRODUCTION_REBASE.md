@@ -8266,6 +8266,463 @@ short bonds. The launch tests use small groups and short paths.
 Neither full report runs in PR CI. All four Stage 2 release
 narrations matched their fixtures unchanged.
 
+### 5.55 How long a bundle waits
+
+**Predictions, 2027-01-01, before the runs.** B starts at
+`feb96bf557`. Each block's draws count only once a later block
+includes its bundle. The staking sim's projected profile
+(`coupled/serving.rs`, `Profile::project_with`) holds every bundle
+for half the response window, 250 blocks. The packed instrument
+(`--draw-capacity`, §5.41) gives each bundle one filing lag,
+uniform on `0..=470`, whatever its draw count. Production's
+producer (`shekyl-bundle-producer`) files a block once every one of
+its draws has settled. Each draw reads at the first height of its
+plan (`ReadPlan::draw`), uniform on about the first 410 blocks, and
+reads again 30 or more blocks later only after a stall.
+
+Part one sweeps the projected profile at every fixed delay from 1
+to `W₂` (500), with 250 as the named control. Part two adds
+production's schedule to the packed instrument as a new arm. It
+counts support draws, keeps the 1–3 block inclusion latency
+(unsourced), and has no dropout and no reorg loss. It brackets two
+inputs, giving four corners: no draw stalls or every draw uses all
+three attempts, and a read takes zero blocks or
+`READ_CEILING_BLOCKS` (19). In every corner the producer has as
+many read slots as it has reads. The driver starts due reads
+before it files (`shekyl-chain-ingest` `bundle_producer.rs`), so no
+read is ever left unstarted at the `h + 470` deadline. The latest
+read then ends by `h + 489`, and no bundle reaches the `h + 499`
+backstop. Both are zero by construction, not measurements.
+
+Cells: 324,000 pairs with 100 support trees at seeds 1–8; the three
+year-10 controls of §5.41 at their own seeds with 6 trees; and the
+free-entry pair counts at zero operating cost for years 1, 10 and 30
+at each of the three holding sizes (`data/goal6/placement.tsv`,
+market seed 1592594996, nine populations from 5,268,980 to
+279,915,915 pairs), with 6 trees. The packed instrument takes every
+one of these counts. None falls back to the projected profile.
+
+1. **Projected profile at 324,000 pairs.** At 250 blocks it
+   reproduces today's output bit for bit: 3.61805 issued draws
+   per pair and 0.440% of pairs short. Both the short share and
+   the issued count rise with the delay. At 1 block I expect under
+   0.05% short and 3.45–3.55 issued. At 500 blocks I expect
+   0.80–1.00% short and 3.70–3.80 issued. The projected figures
+   barely depend on the pair count, so the same holds at every
+   population.
+2. **Mean wait, production arm, no stall, zero read time**, from
+   the first read's spread, the largest of a block's draws and
+   1–3 blocks of latency: about 408 blocks at 324,000 pairs, 410–411
+   at the year-10 controls, and 411–412 at every free-entry
+   population. A read time of 19 blocks adds 19. With every draw
+   stalling I expect 471–472, and 490–491 with the read time. The
+   median lies within two blocks of the mean. The largest wait is
+   at most 473, 492, 473 and 492 blocks respectively.
+3. **Filing at `h + 470`.** None without stalls, since a first read
+   is planned no later than `h + 410`. With every draw stalling
+   and zero read time, most bundles at 324,000 pairs and nearly
+   all at every larger count. None in the corners with a read
+   time. None at `h + 499` in any corner.
+4. **Unpaid share, production arm against the 250-block control.**
+   With no stall and zero read time I expect 0.65–0.80% short at
+   every population against the control's 0.440%, and 0.02–0.08
+   more issued draws per pair. The other three corners lie
+   further out. Every corner at every population lies outside the
+   tolerance of 0.02 issued per pair and 0.05 percentage points
+   short.
+5. **Matching delay.** The fixed delay that best matches each
+   corner lies within 5 blocks of that corner's mean wait. At
+   324,000 pairs and above it matches within the tolerance.
+6. **Default.** Under the rule the brief set, the default changes.
+   Half the window stays as a labelled historical control.
+7. **Section bytes and deferrals.** The longer wait moves arrivals
+   later and bunches them no more than the uniform lag does. The
+   largest section at 324,000 pairs stays within 10% of 831,812
+   bytes, and deferrals per run stay within 102–129 ± 50.
+8. **Epoch end.** More than half of the short pairs that received
+   any issued draw had their last one from a source block in the
+   epoch's final 1,000 blocks.
+9. **Free-entry income.** Free entry pays every pair every epoch
+   (`free_entry/market.rs`: `sigma` over all pairs, one `Earned`
+   row per epoch). It does not subtract unpaid pairs. The pair-epochs
+   it pays and production does not are the short share, 0.440% at
+   the control. Production divides the purse over served work only
+   (`settle_epoch`), so the book's total pay is the same.
+
+The grading rule, fixed now: a population is outside the tolerance
+if any corner differs from the 250-block projection by more than
+0.02 issued per pair or 0.05 percentage points short. If the
+corners disagree on the verdict, the default goes to a ruling. I do
+not choose it after seeing the numbers. The best-matching delay
+minimises the larger of the two differences, each divided by its
+tolerance. The packed seeds are averaged first.
+
+**Instrument, pending review.** Part one adds `--bundle-delay-sweep
+PAIRS...` to the staking sim. It prints `Profile::project_with` at
+every delay from 1 to 500 for each population. `project` keeps 250,
+now named `HALF_WINDOW`, and a delay outside `1..=W₂` is refused.
+Part two adds `--filing=KEY` as an optional fifth argument to
+`--draw-capacity`. Without it the report is byte for byte the one
+§5.41 published. The arm calls the producer's `ReadPlan::draw`
+directly from a stream of its own (`shekyl-bundle-producer` is a
+dependency of the economics sim). `READ_CEILING_BLOCKS` sits behind
+the producer's `fetch` feature, so the arm mirrors it, and a test
+built with that feature pins the mirror to the producer's value. The
+same test pins the filing margin (30) and checks that the read time
+is shorter than the read spacing. A draw's attempts start at its
+planned heights, or when the previous attempt ends if that is later.
+An attempt that would start after `h + 470` is abandoned and its
+draw settles at `h + 470`. The block files when its last draw
+settles, and nothing files after `h + 499`. Inclusion
+then adds the 1–3 blocks of unsourced latency. Support draws are
+seated and counted as in §5.41.
+
+**Projected profile, part one, pending review.** The sweep is the
+same at every population to 6.1 × 10⁻⁶ issued draws per pair and
+5.9 × 10⁻⁷ short, so one table stands for all thirteen. It took
+12.7 seconds for all thirteen populations. Both the issued count and
+the short share rise with the delay.
+
+| Delay, blocks | Issued per pair | Short | Zero / one / two draws |
+| ---: | ---: | ---: | --- |
+| 1 | 3.5321 | 0.078% | 0.001% / 0.011% / 0.066% |
+| 50 | 3.5437 | 0.129% | 0.002% / 0.020% / 0.107% |
+| 100 | 3.5635 | 0.184% | 0.003% / 0.029% / 0.152% |
+| 150 | 3.5828 | 0.254% | 0.004% / 0.041% / 0.208% |
+| 200 | 3.6010 | 0.341% | 0.006% / 0.057% / 0.278% |
+| **250** (control) | 3.6180 | 0.448% | 0.008% / 0.077% / 0.363% |
+| 300 | 3.6340 | 0.577% | 0.011% / 0.102% / 0.464% |
+| 350 | 3.6488 | 0.729% | 0.015% / 0.132% / 0.582% |
+| 400 | 3.6626 | 0.905% | 0.020% / 0.168% / 0.717% |
+| 410 | 3.6652 | 0.943% | 0.021% / 0.176% / 0.746% |
+| 430 | 3.6703 | 1.022% | 0.023% / 0.193% / 0.807% |
+| 450 | 3.6753 | 1.105% | 0.025% / 0.210% / 0.869% |
+| 470 | 3.6802 | 1.191% | 0.028% / 0.228% / 0.935% |
+| 475 | 3.6814 | 1.213% | 0.029% / 0.233% / 0.952% |
+| 490 | 3.6849 | 1.281% | 0.031% / 0.248% / 1.003% |
+| 500 | 3.6872 | 1.328% | 0.032% / 0.258% / 1.038% |
+
+Every delay at 324,000 pairs is in
+[`data/bundle_wait/projected.tsv`](data/bundle_wait/projected.tsv).
+
+**Production's schedule, part two, pending review.** Seeds 1–8 at
+324,000 pairs are averaged. Every other population is one seed.
+"Short" is the share of pairs with fewer than three counted draws.
+Their issued draw counts are split into zero, one or two draws.
+"Reads per unpaid pair" counts the reads issued to pairs that end
+the epoch short. With no dropout, every read issued is served. The
+score divides each difference from the delay by its tolerance and
+takes the larger one. A score below 1 is inside the tolerance.
+
+| Filing | Population | Populations | Issued per pair | Short | Zero / one / two draws | Reads per short pair | Δ issued | Δ short | Best delay |
+| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| Uniform lag (§5.41) | 324,000, seeds 1–8 | 1 | 3.6105 | 0.425% | 0.009% / 0.071% / 0.345% | 1.79 | −0.0076 | −0.023 pp | 237 |
+| Uniform lag (§5.41) | Year-10 controls | 3 | 3.6093–3.6109 | 0.417%–0.440% | 0.007%–0.009% / 0.067%–0.074% / 0.341%–0.358% | 1.79–1.80 | −0.0087 to −0.0072 | −0.032 pp to −0.008 pp | 234–241 |
+| Uniform lag (§5.41) | Free entry | 3 | 3.6109–3.6114 | 0.425%–0.428% | 0.007%–0.008% / 0.073%–0.074% / 0.344%–0.346% | 1.79 | −0.0072 to −0.0067 | −0.024 pp to −0.020 pp | 237–239 |
+| No stall, instant read | 324,000, seeds 1–8 | 1 | 3.6660 | 0.941% | 0.020% / 0.172% / 0.749% | 1.77 | +0.0480 | +0.493 pp | 410 |
+| No stall, instant read | Year-10 controls | 3 | 3.6659–3.6662 | 0.951%–0.966% | 0.021%–0.023% / 0.174%–0.183% / 0.754%–0.762% | 1.77 | +0.0478–+0.0482 | +0.503 pp–+0.518 pp | 412–416 |
+| No stall, instant read | Free entry | 9 | 3.6656–3.6661 | 0.954%–0.960% | 0.020%–0.021% / 0.178%–0.181% / 0.754%–0.761% | 1.77 | +0.0476–+0.0481 | +0.506 pp–+0.512 pp | 413–414 |
+| No stall, 19-block read | 324,000, seeds 1–8 | 1 | 3.6710 | 1.014% | 0.022% / 0.187% / 0.805% | 1.77 | +0.0529 | +0.566 pp | 428 |
+| No stall, 19-block read | Year-10 controls | 3 | 3.6707–3.6709 | 1.028%–1.039% | 0.023%–0.025% / 0.192%–0.199% / 0.811%–0.821% | 1.76–1.77 | +0.0526–+0.0529 | +0.580 pp–+0.591 pp | 432–434 |
+| No stall, 19-block read | Free entry | 9 | 3.6704–3.6711 | 1.029%–1.036% | 0.022%–0.024% / 0.193%–0.197% / 0.812%–0.818% | 1.77 | +0.0524–+0.0530 | +0.580 pp–+0.588 pp | 432–433 |
+| Every stall, instant read | 324,000, seeds 1–8 | 1 | 3.6811 | 1.203% | 0.029% / 0.227% / 0.948% | 1.76 | +0.0630 | +0.755 pp | 473 |
+| Every stall, instant read | Year-10 controls | 3 | 3.6806–3.6808 | 1.206%–1.217% | 0.028%–0.031% / 0.228%–0.236% / 0.940%–0.956% | 1.76 | +0.0626–+0.0628 | +0.758 pp–+0.768 pp | 473–476 |
+| Every stall, instant read | Free entry | 9 | 3.6804–3.6811 | 1.204%–1.210% | 0.028%–0.029% / 0.231%–0.232% / 0.945%–0.950% | 1.76 | +0.0624–+0.0631 | +0.756 pp–+0.762 pp | 473–474 |
+| Every stall, 19-block read | 324,000, seeds 1–8 | 1 | 3.6856 | 1.290% | 0.031% / 0.246% / 1.013% | 1.76 | +0.0675 | +0.842 pp | 492 |
+| Every stall, 19-block read | Year-10 controls | 3 | 3.6849–3.6854 | 1.289%–1.302% | 0.031%–0.034% / 0.249%–0.253% / 1.004%–1.019% | 1.75–1.76 | +0.0668–+0.0674 | +0.841 pp–+0.854 pp | 492–495 |
+| Every stall, 19-block read | Free entry | 9 | 3.6849–3.6855 | 1.289%–1.293% | 0.030%–0.031% / 0.249%–0.251% / 1.007%–1.012% | 1.76 | +0.0668–+0.0675 | +0.840 pp–+0.845 pp | 492–493 |
+
+| Filing | Population | Wait mean | Median | Range | At 470 | Past 470 | Largest section vs uniform lag | Deferrals |
+| --- | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| Uniform lag (§5.41) | 324,000, seeds 1–8 | 237.71 | 238.2 | 1–473 | 0.2% | 0.0% | — | 102–129 |
+| Uniform lag (§5.41) | Year-10 controls | 235.21–238.06 | 235.0–238.0 | 1–473 | 0.2% | 0.0% | — | 118–126 |
+| Uniform lag (§5.41) | Free entry | 238.06 | 238.0 | 1–473 | 0.2% | 0.0% | — | 126 |
+| No stall, instant read | 324,000, seeds 1–8 | 407.36 | 410.0 | 327–413 | 0.0% | 0.0% | −0.2% | 52–72 |
+| No stall, instant read | Year-10 controls | 411.00–411.09 | 411.0 | 387–413 | 0.0% | 0.0% | −1.4% to −0.8% | 10–14 |
+| No stall, instant read | Free entry | 411.91–412.00 | 412.0 | 406–413 | 0.0% | 0.0% | −11.9% (3 of 9) | 0 |
+| No stall, 19-block read | 324,000, seeds 1–8 | 426.37 | 429.0 | 307–432 | 0.0% | 0.0% | −0.2% | 56–72 |
+| No stall, 19-block read | Year-10 controls | 430.00–430.10 | 430.0 | 405–432 | 0.0% | 0.0% | −1.1% to 0.0% | 8–21 |
+| No stall, 19-block read | Free entry | 430.92–431.00 | 431.0 | 425–432 | 0.0% | 0.0% | −11.9% to −2.0% (3 of 9) | 0 |
+| Every stall, instant read | 324,000, seeds 1–8 | 471.95 | 472.0 | 462–473 | 96.4% | 0.0% | −12.2% | 0 |
+| Every stall, instant read | Year-10 controls | 472.00 | 472.0 | 470–473 | 100.0% | 0.0% | −12.2% to −12.0% | 0 |
+| Every stall, instant read | Free entry | 472.00 | 472.0 | 471–473 | 100.0% | 0.0% | −11.9% (3 of 9) | 0 |
+| Every stall, 19-block read | 324,000, seeds 1–8 | 490.95 | 491.0 | 484–492 | 0.0% | 100.0% | −12.2% | 0 |
+| Every stall, 19-block read | Year-10 controls | 491.00 | 491.0 | 490–492 | 0.0% | 100.0% | −12.2% to −12.0% | 0 |
+| Every stall, 19-block read | Free entry | 491.00 | 491.0 | 490–492 | 0.0% | 100.0% | −11.9% (3 of 9) | 0 |
+
+Every run is a row of [`data/bundle_wait/packed.tsv`](data/bundle_wait/packed.tsv). The six
+largest free-entry populations (139,100,160 to 279,915,915 pairs) ran the
+four production corners only, so their sections have no uniform-lag
+run to compare with; their largest sections are the TSV's
+`peak_section_bytes`.
+
+The uniform lag row at 324,000 pairs is §5.41's default. It
+reproduces §5.41's short counts (1,285–1,451 per seed), peak section
+(831,812 bytes) and deferrals (102–129). With a 19-block read and
+every draw stalling, nothing files at `h + 470`: the last attempt
+starts at or before `h + 470` and ends up to 19 blocks later. That
+is what "past 470" counts. No bundle in any corner reaches
+`h + 499`.
+
+**Epoch end, pending review.** The last 500 source blocks of the
+epoch land inside the window, but after the epoch's last block.
+Their draws are about 1.36% of the draws issued. Few of the short
+pairs come from there.
+
+| Filing | Population | Last 500 blocks land, mean / max past the epoch | Their share of issued draws | Short pairs with a draw: last one in the last 500 blocks | In the final 1,000 | Short pairs with no draw |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Uniform lag (§5.41) | 324,000, seeds 1–8 | −10.5 / 468 | 1.38% | 13.3% | 24.7% | 2.0% |
+| Uniform lag (§5.41) | Year-10 controls | −28.0 to −12.1 / 442–456 | 1.38%–1.39% | 13.0%–13.5% | 24.6%–25.0% | 1.7%–2.2% |
+| Uniform lag (§5.41) | Free entry | −18.2 / 442 | 1.38% | 13.5%–13.9% | 25.0%–25.4% | 1.7%–1.9% |
+| No stall, instant read | 324,000, seeds 1–8 | 150.9 / 410 | 1.36% | 13.1% | 24.1% | 2.1% |
+| No stall, instant read | Year-10 controls | 159.5–159.9 / 408–411 | 1.36% | 12.8%–13.0% | 23.6%–23.8% | 2.1%–2.4% |
+| No stall, instant read | Free entry | 162.2–162.5 / 411 | 1.36% | 12.9%–13.1% | 23.8%–24.1% | 2.1%–2.2% |
+| No stall, 19-block read | 324,000, seeds 1–8 | 169.7 / 430 | 1.36% | 12.9% | 23.8% | 2.2% |
+| No stall, 19-block read | Year-10 controls | 178.5–178.9 / 427–432 | 1.36% | 12.6%–12.8% | 23.1%–23.6% | 2.2%–2.4% |
+| No stall, 19-block read | Free entry | 181.1–181.5 / 429–430 | 1.36% | 12.8%–13.0% | 23.6%–23.9% | 2.2%–2.3% |
+| Every stall, instant read | 324,000, seeds 1–8 | 222.3 / 473 | 1.36% | 12.7% | 23.2% | 2.4% |
+| Every stall, instant read | Year-10 controls | 222.5 / 471–473 | 1.36% | 12.4%–12.9% | 22.7%–23.3% | 2.3%–2.5% |
+| Every stall, instant read | Free entry | 222.5 / 471 | 1.36% | 12.6%–12.7% | 23.2%–23.4% | 2.3%–2.4% |
+| Every stall, 19-block read | 324,000, seeds 1–8 | 241.3 / 492 | 1.36% | 12.4% | 22.8% | 2.4% |
+| Every stall, 19-block read | Year-10 controls | 241.5 / 490–492 | 1.36% | 12.2%–12.7% | 22.4%–22.8% | 2.4%–2.6% |
+| Every stall, 19-block read | Free entry | 241.5 / 490 | 1.36% | 12.5%–12.6% | 23.0%–23.1% | 2.3%–2.4% |
+
+**Free-entry income, pending review.** Free entry does not subtract
+unpaid pairs. `free_entry/market.rs` computes `sigma` over the
+whole balanced book, and `trace` gives every pair the same
+`reward_share_floor` amount in every epoch of its life. Production's
+`settle_epoch` (`shekyl-archival-retention` `consensus_state.rs`)
+sums work over served shards only. An unpaid pair's share goes to
+the served pairs, and the epoch's total pay is unchanged. Free entry
+therefore pays `s / (1 − s)` more pair-epochs than production, where
+`s` is the short share. That is 0.450% at the 250-block control and
+0.950–0.976% with no stall and instant reads, up to 1.319% when every draw stalls with a 19-block read under production's schedule. A random holder's expected
+income is the same under both rules, since the purse is the same and
+a served pair's share rises by the same factor. Free entry's cost is
+storage plus `issued_per_pair` times the read price, so no
+zero-cost figure reads the delay through cost.
+
+**Figures that read the profile, pending review.** `Mode::Issued`
+is the default serving mode, so every `--coupled` cell reads the
+profile unless it asks for `--serving=counted`. Four paths read it:
+
+- `Service` in `coupled/serving.rs`. `quote` prices operating cost
+  per shard from `issued`, and `settle_with` samples short pairs into
+  unpaid seats, even at zero cost. `report` prints both.
+- The persona cohort (`coupled/fees/cohort.rs`, `--persona-fees`
+  and `--thin-market`), always in `Mode::Issued`.
+- Free entry's seat cost (`market_load` → `DrawLoad` → `Point::cost`)
+  and its `issued_service` block. At zero cost the population, the
+  ceiling and the ten-floor net do not depend on the delay. The
+  `issued_service` bytes do at every cost, and the reversal count
+  reads points cached across every cost.
+- `coupled_domains::non_observation`, the incident slash window. It
+  runs only in the diagnostic cell. I found no published figure from
+  it after `serving.rs` landed.
+
+**What moved, rerun 2027-01-02, pending review.** Every published
+figure that reads the profile was rerun at the 413-block default
+(`b3ba6a3440`) and at the 250-block control (`7ad95d5d82`).
+[`data/bundle_wait/moved.tsv`](data/bundle_wait/moved.tsv) lists
+each of the 448 figures that changed, with its published value, its
+value at 250 and at 413, and the cause. The causes are kept apart:
+
+- **The delay** moves 325 figures. For 274 of them it is the only
+  cause: the control at 250 reproduces the published value and 413
+  moves it.
+- **#2097** (merged 2026-12-29) added 32 bytes to the market post. A
+  staking sim built just before its merge (`7d0553b1de`) gives a post
+  of 25,584 bytes and one built at the merge (`5e398ccb36`) 25,616.
+  It moves 169 figures, 48 of them also moved by the delay: post fees,
+  ceilings and ten-floor nets in the last digits, persona traffic and
+  the persona digests, the ZONE and VOLUME ceiling columns, and the
+  [storage budget's](SECURITY_STORAGE_BUDGET.md) cost sensitivity.
+  The build before the merge reproduces the published value of
+  every one (digests once the format changes below are undone), and
+  ZONE's `staking.tsv` and VOLUME's four tables byte for byte. The
+  largest change is a one-shard year-30 ceiling 9.2251% lower (zone
+  3,184,236, `w_ref` 3,000, seed 286331153). The 94 ten-seat nets
+  that change sign are ten-shard rows priced at their own ceiling,
+  where the net is zero and only rounding is left (at most 9.1 ×
+  10⁻¹³ SKL).
+- **Published rounding errors**, three figures in ABS: 0.155 as the
+  largest year-30 inherited wallet return, which is 0.154495 at
+  `874c421207`, the commit that published it; and large bytes per
+  pair of 5,058 and 5,056 in year 30, which are 5,057.455 and
+  5,056.549. Each is listed with its correct value.
+- **Output format** moves digests and row counts, not values. The
+  purse fixture's digest changed at `02a3ee058e` (2026-12-19).
+  `676dd2d3fb` and `1f78072060` (2026-12-20) added four free-entry
+  fields and relabelled SL-D13; `82e3c03820` (2026-12-23) renamed
+  `goal`, `at_goal`, `below_goal`, `exit_at_small_goal` and
+  `large_claim_at_goal` and added five fields; `b9e9afa2f2`
+  (2026-12-23) emits nine years in place of three, so a free-entry
+  file has 594 rows and a policy file 3,564. With those undone, the
+  build before #2097 reproduces ABS's 15-file and five policy-file
+  digests and VOLUME's tagged records.
+
+What the delay changes in a conclusion:
+
+- The unpaid share in ABS's two-epoch fetch check is 0.991–1.062%
+  with the shipped fetch, above the 0.3–0.6% its prediction gave, and
+  operating cost rises 21.86–21.90% in place of 20.32–20.35%.
+- At 1/16 the large Covered SL-D13 population in year 1 at N = 90 is
+  one grid step smaller (634,880 pairs against 638,976). Its ten-floor
+  net at the large boundary is +32.21 SKL against −2.36, so the large
+  ten-floor taker recovers its outlay in one of the six one-year
+  cells, where it recovered in none.
+- The first profitable large sizes with Covered claims fall from
+  3,146, 47 and 3,497 to 2,160, 34 and 1,975.
+- Sampled reversals fall from 24 to 21 on SL-D13 and on split, and
+  from 102 to 101 among the sampled small rows. Three of the twelve
+  organic-10 readings do not settle, against five.
+- In §5.44, 29 of the 1,188 free-entry size observations have exactly
+  zero margin, against 31 (`--free-entry`, no other argument), and
+  107 of Gate 7's hypothetical admission totals exceed the unsigned
+  64-bit range, against 108. The first is still in growth year 19.
+  1,011 of Gate 7's 3,960 readings change; none is at zero cost.
+- Section bytes rise 1.2–1.3% everywhere: ABS's and ZONE's 349,456 B
+  per block is 354,042 B.
+
+The placement figures (`--goal6`: the priced rows of
+`data/goal6/placement-firsts.tsv`, §5.46's reversals at 1/16 and
+§5.47's 1/32 and 1/16 entry years) are rerun separately.
+
+These do not depend on it: every ceiling and ten-floor net at a
+ceiling, the floor-probe traffic, `data/goal6/placement.tsv`,
+`data/goal6/baseline.tsv`, the zero-cost rows of
+`placement-firsts.tsv`, every market observation of §5.50–5.54 and
+every `--serving=counted` cell. §5.14, §5.18 and §5.41's packed
+rows, [SCS](ARCHIVAL_SERVE_CREDIT_SPEC.md) and the input census
+figures come from instruments with their own lag. §5.41's coupled
+pair counts, SCS's year tables, ABS §9 and §6.5 were run before the
+profile existed. A rerun at today's head reads it.
+
+Four tests pin the profile's values:
+`the_half_window_control_is_the_historical_profile_bit_for_bit`,
+`the_default_is_the_best_case_with_the_worst_case_beside_it`,
+`production_counts_track_the_packed_reference_and_scale_to_small_sets`
+and `the_delay_sweep_covers_the_window_and_refuses_no_population`.
+
+**Reading against the rule, pending review.** The rule was fixed before the runs. Every corner at every one
+of the thirteen populations lies outside the tolerance. The nearest
+is 2.4 times the issued tolerance and 9.9 times the short tolerance
+from the 250-block projection, so the corners agree and the rule
+changes the default. What it does not settle is which corner: the
+matching fixed delay is 410–416 blocks with no stall and instant
+reads, 428–434 with a 19-block read, 473–476 when every draw stalls
+with instant reads and 492–495 when every draw stalls with a
+19-block read. Each matches its corner within a score of 0.06. No
+measurement here says which corner production runs at, so the
+measurement set no default; the ruling below chose the corner.
+
+**One delay for every population, computed after the runs.** The
+projected profile takes one delay whatever the pair count. The single
+delay whose largest score over all thirteen populations is smallest
+is 413 blocks with no stall and instant reads (largest score 0.27),
+431 with a 19-block read (0.26), 474 when every draw stalls with
+instant reads (0.155) and 493 when every draw stalls with a 19-block
+read (0.14). Each is inside the tolerance at every population. The
+brief's other choice is production's schedule itself in place of a
+fixed delay.
+
+**The default, ruled 2027-01-02.** The projected profile defaults to
+413 blocks, labelled *best case: every read succeeds first time*: the
+single delay that matches production's schedule at every population
+when no draw stalls and every read is instant. The 250-block half
+window stays as the historical control, and 493 blocks, the single
+delay for every draw stalling with a 19-block read, is reported beside
+it as the worst case (`serving.rs`: `BEST_CASE_DELAY`, `HALF_WINDOW`,
+`WORST_CASE_DELAY`; `--bundle-delay-sweep` prints all three). 413
+stands until alpha.14's market testnet gives real waits. At 324,000
+pairs:
+
+| Delay | Label | Issued per pair | Short | Zero / one / two draws | Free entry overstates pair-epochs by |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 250 | historical control | 3.6180 | 0.448% | 0.008% / 0.077% / 0.363% | 0.450% |
+| **413** | **default, best case** | **3.6660** | **0.955%** | **0.021% / 0.178% / 0.755%** | **0.964%** |
+| 493 | worst case | 3.6856 | 1.295% | 0.031% / 0.251% / 1.013% | 1.312% |
+
+The default's sections at 324,000 pairs average 5,222.85 bytes per
+pair against 5,155.90 at 250; the largest section stays 243,579 bytes.
+Every figure that reads the profile was rerun at the default; those
+that moved are listed below with their earlier values.
+
+**Predictions, pending review.** Graded against the list above.
+
+| # | Prediction | Result |
+| --- | --- | --- |
+| 1 | 250 reproduces today's output bit for bit, 3.61805 issued | Held. The test pins today's output bit for bit. |
+| 1 | Today's output is 0.440% short | Wrong as written. Today's output is 0.448% short (0.0044816); I summed the probe wrongly before the runs. |
+| 1 | One block: under 0.05% short, 3.45–3.55 issued | Short missed: 0.078%. Issued held: 3.532. |
+| 1 | 500 blocks: 0.80–1.00% short, 3.70–3.80 issued | Both missed: 1.328% and 3.687. |
+| 1 | The same at every population | Held, to 6.1 × 10⁻⁶ issued and 5.9 × 10⁻⁷ short. |
+| 2 | Mean wait with no stall and instant reads: about 408, 410–411, 411–412 | Held: 407.36, 411.00–411.09, 411.91–412.00. |
+| 2 | A 19-block read adds 19; every stall 471–472, with the read 490–491 | Held: +19.0 at every population; 471.95–472.00; 490.95–491.00. |
+| 2 | Median within two blocks of the mean | Missed at 324,000 pairs with no stall: 410.0 against 407.36 and 429.0 against 426.37. Held everywhere else. |
+| 2 | Largest wait at most 473, 492, 473 and 492 | Held: 413, 432, 473 and 492. |
+| 3 | Filing at `h + 470`: none without stalls; most at 324,000 and nearly all above with every stall and instant reads; none with a read time; none at `h + 499` | Held: 0%; 96.4% and 100%; 0% (all past 470); 0%. |
+| 4 | No stall and instant reads: 0.65–0.80% short, 0.02–0.08 more issued | Short missed: 0.941–0.966%. Issued held: +0.0476 to +0.0482. |
+| 4 | The other corners lie further out; every corner outside the tolerance | Held. |
+| 5 | The matching delay within 5 blocks of the corner's mean, inside the tolerance | Held, at the edge: 0.98–4.997 blocks above the mean (the largest, 416 against 411.0032 at 1,191,462 pairs), scores at most 0.06. |
+| 6 | The default changes | Held under the rule. The ruling chose the best case, 413 blocks. |
+| 7 | Largest section at 324,000 pairs within 10% of 831,812 | Held with no stall (830,414). Missed with every stall: 730,738, 12.2% below. |
+| 7 | Deferrals within 102–129 ± 50 | Held with no stall at the edge (52–72). Missed with every stall: none. |
+| 8 | More than half of the short pairs with a draw had their last one in the final 1,000 blocks | Missed: 22.4–24.1% in the production corners and 24.6–25.0% under the uniform lag, against 10% if the last draws were spread evenly. |
+| 9 | Free entry pays every pair; overstated pair-epochs are the short share; production's total pay is the same | Held. The overstatement is `s / (1 − s)` of production's paid pair-epochs, 0.450% at the control. |
+| 9 | The control's short share is 0.440% | Wrong as written, as in 1: 0.448%. |
+
+**Checks, pending review.** Predictions were committed at
+`69273721be`, the sweep at `cb72868657` and the packed arm at
+`8dedf77ca3`. The runs used a release build of the same source but
+for the census file. After merging `dev` the sweep, the default
+report at 324,000 pairs and seed 1, and the no-stall instant-read
+cell at the same pairs and seed were rerun and matched byte for byte.
+
+1. At 250 the projected profile matches the output before B bit
+   for bit. The test pins 324,000 and 1,202,955 pairs with the values
+   read from `feb96bf557`.
+2. Without `--filing` the 324,000-pair packed control at seeds 1–8
+   reproduces §5.41's reports byte for byte, as do the three year-10
+   controls at their own seeds: all eleven JSON files equal those
+   from `feb96bf557`.
+3. Every run asserts that the issued draws are exactly the admitted
+   blocks' draws, that none is in flight once the last window ends,
+   and that every issued draw is on its pair's count.
+   `the_settled_arm_conserves_draws_and_keeps_every_wait_in_the_window`
+   also checks, in every corner at 512 pairs, that the drawn count
+   is the issued count plus those never filed, late or lost, and that
+   the zero, one, two and three-or-more buckets add up to the pairs.
+4. `Waits::read` asserts every wait is in `1..=W₂` in every run. A
+   test (`a_block_files_when_its_last_draw_settles`) checks each
+   block's lag against plans drawn by hand from the same stream.
+   Nothing files before its last draw settles.
+5. The narration pins for the four Stage 2 fixtures (with ESR-10,
+   EUP-4 and the JG grid) passed in 1,582 seconds. At this commit no
+   placement cell can move, since no default has changed and a
+   zero-cost placement cell does not read the profile. The zero-cost
+   placement run is owed with the default change.
+6. `one_block_with_two_draws_from_plan_to_payment` follows one block
+   with two draws at 4,000 pairs, seed 5, no stall and instant reads,
+   and pins what follows. Block 0 draws pairs 3,108 and 3,314. Their
+   plans put the first reads at heights 129 and 112, so the last draw
+   settles at 129 and the block files there. Inclusion is three blocks
+   later, at 132, inside the window. From block 133 each pair's
+   visible count is one higher. By the epoch's end each pair has three
+   admitted draws, and `SettlementRow::settle(3, 3)` is `Served`: both
+   are paid. Over the run 9 pairs end on one draw, 12 on two and 3,979
+   on three or more.
+
+**Run times, pending review.** On a build VM with 16 cores, four
+runs at a time at lower priority: 6.7–9.3 seconds per run at 324,000
+pairs, 25–39 at the year-10 controls, 2–2.7 minutes at 5,268,980 and 5,935,330, 7–8 minutes at
+18,524,500, 54–60 minutes at the two wire-maximum controls of years
+10 and 30, 83–87 at the claim-capacity populations of years 10 and
+30, and 107–116 at the two of year 1. The 94 runs took 8 hours 44 minutes. The sweep took 12.7
+seconds. PR CI runs only small cases (512 to 4,000 pairs). The
+CI profile on both sims took 461.99, 463.56 and 478.53 seconds
+before (464 tests) and 479.47, 468.38 and 473.19 after (473 tests).
+
 ## 6. The staking sim — the plan for staking, checked against what is built (a separate PR)
 
 **The check half landed 2026-11-08** (EUP-3, branch

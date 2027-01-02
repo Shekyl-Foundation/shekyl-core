@@ -95,6 +95,14 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: economics sim lane, [input ruling 6](design/ECONOMICS_SIM_INPUTS.md#input-rulings)
   - Target: pre-genesis
 
+- **Read bundle waits from alpha.14's market testnet.** [§5.55](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#555-how-long-a-bundle-waits) brackets production's filing schedule from the producer's plans, because no network trace exists: alpha.13 predates the market stake (#1916) and alpha.14's cut wipes the testnet. Once alpha.14 admits market bundles, collect for each admitted bundle its source height, its inclusion height and its draw count, and for each draw its read attempts and read times. Compare the waits and the inclusion latency with §5.55's four corners and the unsourced 1–3 blocks, and replace the projected profile's 413-block default (the best case, ruled 2027-01-02) with the delay the waits give. Forged chains are not network traces.
+  - Owner: economics sim lane, [input ruling 2](design/ECONOMICS_SIM_INPUTS.md#input-disposition-sequence)
+  - Target: pre-genesis
+
+- **Weigh how long a bundle waits against the pairs it leaves unpaid.** [§5.55](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#555-how-long-a-bundle-waits) puts production's filing schedule on the packed instrument. A draw's first read is planned uniformly over about the first 410 blocks of the response window and a block files once its last draw settles, so with no stall a bundle waits 407–412 blocks. That leaves 0.94–0.97% of market pairs short of three counted draws; the projected profile gives 0.078% at a one-block wait and 0.448% at 250. B changes no filing margin, read spacing, response window or count rule. Decide whether any of them should change.
+  - Owner: serving lane with settlement, [serve-credit spec](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) and [input ruling 2](design/ECONOMICS_SIM_INPUTS.md#input-disposition-sequence)
+  - Target: pre-genesis
+
 - **Check whether per-bond work precision is sufficient for small portfolios.** [L’s regrouping of H](design/ECONOMICS_SIM_PRODUCTION_REBASE.md#554-bond-grouping-and-rounding-loss) measures singleton losses of 21.68–22.14%, 0.617–0.666% and 0.098–0.126% of pooled credit in years 1, 10 and 30. No honest bond rounded to zero. These pending readings split ten-shard portfolios after fresh yearly placement with zero operating cost. They leave the precision decision open.
   - Owner: settlement lane and Rick, [input ruling 9](design/ECONOMICS_SIM_INPUTS.md#input-disposition-sequence) and [reward arithmetic](design/ARCHIVAL_REWARD_ARITHMETIC.md)
   - Target: pre-genesis
@@ -131,7 +139,7 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: settlement lane, [serve credit](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) and [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §13
   - Target: pre-genesis (before ruling on shard length)
 
-- **Bound market challenge traffic and reconcile bundle retention (SCS-P44, 2026-12-17).** At three market holders per pruned shard in the inherited zone, the year-10 ten-floor model with SL-D13 shapes and a one-year life offers 349 kB of sections outside weight per block. Persona transactions add 48 to 60 kB of weight on the keyed schedule or 327 kB under Covered. See [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §13. The store sweeps bodies but omits their lengths from the shard partition ruled in SCS-P38. Settlement must specify how sampled or unissued shards earn pay and how omissions are detected before the sim can compare a persona draw with the pair control. Return the traffic and retention envelope to the zone and maximum block weight derivations.
+- **Bound market challenge traffic and reconcile bundle retention (SCS-P44, 2026-12-17).** At three market holders per pruned shard in the inherited zone, the year-10 ten-floor model with SL-D13 shapes and a one-year life offers 354 kB of sections outside weight per block. Persona transactions add 48 to 60 kB of weight on the keyed schedule or 327 kB under Covered. See [bond sizing](design/ARCHIVAL_BOND_SIZING.md) §13. The store sweeps bodies but omits their lengths from the shard partition ruled in SCS-P38. Settlement must specify how sampled or unissued shards earn pay and how omissions are detected before the sim can compare a persona draw with the pair control. Return the traffic and retention envelope to the zone and maximum block weight derivations.
   - Owner: the settlement lane, with the store, shard and economics lanes — [`ARCHIVAL_SERVE_CREDIT_SPEC.md`](design/ARCHIVAL_SERVE_CREDIT_SPEC.md) §13.10
   - Target: pre-genesis (before the zone and maximum block weight are fixed)
 

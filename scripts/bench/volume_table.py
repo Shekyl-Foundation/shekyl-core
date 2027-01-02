@@ -210,7 +210,7 @@ def ceilings(books):
         if b["size"] != large:
             continue
         t = b["target"]
-        assert t["goal"] == 3 and t["book"]["min"] == 3
+        assert t["holder_floor"] == 3 and t["book"]["min"] == 3
         cost = t["cost_ceiling_skl_per_seat_epoch"]
         ten = t["ten_floor_net_skl_at_ceiling"]
         # Trace::margin is affine in cost for the same settled portfolio.

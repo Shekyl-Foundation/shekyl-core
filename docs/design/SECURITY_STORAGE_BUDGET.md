@@ -347,7 +347,7 @@ per epoch, with the 0.5% schedule on FeeGB50 as the example.
 At the [volume study's](VOLUME_SIGNAL_DECISION_TABLE.md) illustrative
 0.14 cost, even perfect allocation falls short for the shipped and
 flat histories in year 11. In the annual 15-send stress, hold the
-baseline stock and emission fixed instead. Use 0.00175480418 SKL
+baseline stock and emission fixed instead. Use 0.001754803918 SKL
 as a separate cost sensitivity, the [large portfolio's year-30
 operating ceiling](data/volume/ceilings.tsv) at N = 90 with the
 linked claim limit. It is not a measured cost. The FeeGB50 gross
