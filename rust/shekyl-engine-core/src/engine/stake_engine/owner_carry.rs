@@ -163,6 +163,7 @@ impl StakeEngine {
             Effect::SubmitFunding { funding, slot } => owner.submit_funding(answers, funding, slot),
             Effect::RebindSaved { slot, saved } => owner.rebind_saved(slot, saved),
             Effect::Ledger { slot, ask } => owner.ledger(answers, slot, ask),
+            Effect::RecordServingEnd { slot, tip } => owner.record_serving_end(slot, tip),
             Effect::AskFates { sends } => owner.fates(answers, sends),
             Effect::ResendFunding { tx, .. } => owner.resend_funding(tx),
             // The serving slot is always one this engine holds.

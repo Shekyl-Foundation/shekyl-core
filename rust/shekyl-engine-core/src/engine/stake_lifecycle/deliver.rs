@@ -188,6 +188,9 @@ pub(super) enum PersonaEvent {
     Ledger { ok: bool },
     /// `E1`, with the entry gap drawn.
     ServingDown { gap: BlockCount, tip: ChainCount },
+    /// `C12`: the stopped persona's serving host is down and its end is not
+    /// recorded; record it at `tip`.
+    ServingEnded { tip: BlockHeight },
     /// `L2`, `L3`.
     Close,
 }

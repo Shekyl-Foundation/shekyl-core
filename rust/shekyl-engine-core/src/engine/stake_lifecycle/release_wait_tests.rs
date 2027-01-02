@@ -33,7 +33,7 @@ fn release_round(effects: &[Effect]) -> Option<RoundId> {
 
 /// A stopped persona whose claims are read at `tip` and whose release
 /// round, started on the next tick at `tip`, answers not ready for `wait`.
-fn not_ready_at(tip: u64, wait: ReleaseWait) -> Lifecycle {
+pub(super) fn not_ready_at(tip: u64, wait: ReleaseWait) -> Lifecycle {
     let mut lifecycle = loaded(true);
     read_no_claim(&mut lifecycle, release_tick(tip), epoch_after(tip));
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(release_tick(tip))));
@@ -49,12 +49,12 @@ fn not_ready_at(tip: u64, wait: ReleaseWait) -> Lifecycle {
 }
 
 /// Whether a tick at `tip` starts a release round.
-fn starts_at(lifecycle: &mut Lifecycle, tip: u64) -> bool {
+pub(super) fn starts_at(lifecycle: &mut Lifecycle, tip: u64) -> bool {
     release_started(&lifecycle.handle(WorldEvent::Tick(Box::new(release_tick(tip)))))
 }
 
 /// The first tip whose reading is in the epoch after `tip`'s.
-fn next_epoch_tip(tip: u64) -> u64 {
+pub(super) fn next_epoch_tip(tip: u64) -> u64 {
     let epoch = epoch_after(tip);
     (tip..)
         .find(|t| epoch_after(*t) != epoch)
@@ -118,7 +118,9 @@ fn no_release_round_starts_before_its_last_passes_are_recorded() {
 }
 
 /// A cause no block lifts holds the release until a fresh reading of the
-/// record: the next claim round's. Proposed to Rick, not ruled.
+/// record: the next claim round's. Proposed to Rick, not ruled. An
+/// unrecorded serving end is held for its record instead
+/// (`serving_end_tests.rs`).
 ///
 /// Red edit: answer `true` for `ReleaseWait::Held` in
 /// `rules::release_wait_over`, and the round starts again on the next tick.
@@ -129,7 +131,13 @@ fn a_held_release_waits_for_a_fresh_reading() {
     let next = next_epoch_tip(tip);
     assert!(!starts_at(&mut lifecycle, tip + 1), "held");
     assert!(!starts_at(&mut lifecycle, next - 1), "held all epoch");
-    // The next epoch's claim round reads the record.
+    read_fresh(&mut lifecycle, next);
+    assert!(starts_at(&mut lifecycle, next), "a fresh reading lifts it");
+}
+
+/// The claim round the tick at `next`, the first of its epoch, starts reads
+/// the persona's record: a fresh, non-zero reading.
+pub(super) fn read_fresh(lifecycle: &mut Lifecycle, next: u64) {
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(release_tick(next))));
     let round = effects
         .iter()
@@ -164,5 +172,4 @@ fn a_held_release_waits_for_a_fresh_reading() {
         },
         reading: Some(reading),
     });
-    assert!(starts_at(&mut lifecycle, next), "a fresh reading lifts it");
 }

@@ -16,6 +16,10 @@ pub(super) fn bonded(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `C12` reaches a stopped persona only.
+        PersonaEvent::ServingEnded { .. } => {
+            cannot_arise("only a stopped persona's serving end is recorded")
+        }
         PersonaEvent::Unstake { ask, .. } => {
             if let Some(p) = state.personas.get_mut(&slot) {
                 p.park = Some(PersonaPark::Stop { ask: *ask });
@@ -70,6 +74,11 @@ pub(super) fn stopped(
             set_stage(state, slot, Stage::Exited);
             Step::none()
         }
+        // The host is down: its serving ended at the tick's tip, the block
+        // the last passes' wait is measured from (`C12`).
+        PersonaEvent::ServingEnded { tip } => {
+            Step::effects(vec![Effect::RecordServingEnd { slot, tip: *tip }])
+        }
         PersonaEvent::ServingDown { .. }
         | PersonaEvent::Close
         | PersonaEvent::Fate { .. }
@@ -100,6 +109,10 @@ pub(super) fn exited(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `C12` reaches a stopped persona only.
+        PersonaEvent::ServingEnded { .. } => {
+            cannot_arise("only a stopped persona's serving end is recorded")
+        }
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::ExitInProgress),
         PersonaEvent::NoCoins => {
             set_stage(state, slot, Stage::Drained(Drained::Released));
@@ -137,6 +150,10 @@ pub(super) fn ended_plan(
     event: PersonaEvent,
 ) -> Step {
     match event {
+        // `C12` reaches a stopped persona only.
+        PersonaEvent::ServingEnded { .. } => {
+            cannot_arise("only a stopped persona's serving end is recorded")
+        }
         PersonaEvent::Unstake { ask, .. } => refuse(ask, Refusal::ExitInProgress),
         PersonaEvent::FundingFound {
             gindexes,
@@ -202,6 +219,10 @@ pub(super) fn slashed(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `C12` reaches a stopped persona only.
+        PersonaEvent::ServingEnded { .. } => {
+            cannot_arise("only a stopped persona's serving end is recorded")
+        }
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::ExitInProgress),
         PersonaEvent::NoCoins => {
             set_stage(state, slot, Stage::Drained(Drained::Slashed(exit)));
@@ -239,6 +260,10 @@ pub(super) fn drained_persona(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `C12` reaches a stopped persona only.
+        PersonaEvent::ServingEnded { .. } => {
+            cannot_arise("only a stopped persona's serving end is recorded")
+        }
         // `admit` delivers these only when the persona is not active and
         // holds no funding: park the retirement.
         PersonaEvent::Retired | PersonaEvent::NoCoins => {

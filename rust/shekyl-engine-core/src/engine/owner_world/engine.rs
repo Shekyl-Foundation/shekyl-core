@@ -20,7 +20,7 @@ use shekyl_engine_file::{Durability, WalletFile};
 use shekyl_engine_state::pending_post_block::PlannedPosture;
 use shekyl_engine_state::PendingPostBlock;
 use shekyl_operator_alarm::OperatorAlarms;
-use shekyl_types::{BlockHash, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
+use shekyl_types::{BlockHash, BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use tokio::sync::RwLock;
 
 use super::super::drain_assembly::DrainDestination;
@@ -46,7 +46,7 @@ use super::super::Engine;
 use super::claim::{run_claim_round, ClaimRound, ClaimRoundParts, CLAIM_RPC_TIMEOUT};
 use super::drain::{run_drain_round, DrainRoundParts, DrainSubject};
 use super::fates::funding_fates;
-use super::ledger::ledger_ask;
+use super::ledger::{ledger_ask, record_serving_end};
 use super::post::{run_post_round, PostRoundParts, PostSubject};
 use super::reference::{round_reference, NoReference, ReferenceRule};
 use super::release::{run_release_round, ReleaseRound, ReleaseRoundParts, ReleaseSubject};
@@ -374,5 +374,9 @@ where
 
     fn ledger(&self, slot: PSlot, ask: LedgerAsk) -> Boxed<'_, bool> {
         Box::pin(async move { ledger_ask(&self.services.ledger, slot, &ask).await })
+    }
+
+    fn record_serving_end(&self, slot: PSlot, tip: BlockHeight) -> Boxed<'_, ()> {
+        Box::pin(async move { record_serving_end(&self.services.ledger, slot, tip).await })
     }
 }

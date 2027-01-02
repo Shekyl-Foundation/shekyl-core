@@ -13,7 +13,7 @@ use shekyl_engine_state::pending_post_block::{
     PendingBondPlan, PendingBondPost, PendingPostBlock, RecordKind,
 };
 use shekyl_engine_state::UnfundedStake;
-use shekyl_types::{ChainCount, GlobalOutputIndex, PSlot, TxHash};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PSlot, TxHash};
 use shekyl_units::AtomicUnits;
 
 use super::event::{AskId, FundingId, OpeningId, RoundId, SaveSeq};
@@ -55,6 +55,10 @@ pub(crate) enum Effect {
     SubmitFunding { funding: FundingId, slot: PSlot },
     /// Ask the ledger owner; the answer comes back as `D1` or `D2`.
     Ledger { slot: PSlot, ask: LedgerAsk },
+    /// `C12`: have the ledger owner record the stopped persona's serving as
+    /// ended at `tip`. Nothing answers: the next tick carries the record,
+    /// or asks again.
+    RecordServingEnd { slot: PSlot, tip: BlockHeight },
     /// Ask the fates of these plans' funding sends, by slot (`D3`).
     AskFates { sends: Vec<(PSlot, TxHash)> },
     /// Resend a pending funding, `tx`, once this session.
@@ -126,6 +130,7 @@ impl Effect {
             | Self::StartFunding { .. }
             | Self::EndFunding { .. }
             | Self::Ledger { .. }
+            | Self::RecordServingEnd { .. }
             | Self::AskFates { .. }
             | Self::BeginServing { .. }
             | Self::EndServing { .. }
@@ -156,6 +161,7 @@ impl Effect {
             | Self::EndFunding { .. }
             | Self::SubmitFunding { .. }
             | Self::Ledger { .. }
+            | Self::RecordServingEnd { .. }
             | Self::AskFates { .. }
             | Self::BeginServing { .. }
             | Self::EndServing { .. }

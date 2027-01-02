@@ -12,7 +12,7 @@ use shekyl_types::{BlockHeight, PSlot};
 use super::super::emission_source::BondReading;
 use super::deliver::RecordEvent;
 use super::effect::{Effect, RoundKind};
-use super::event::{NodeAnswer, ProofResult, ReleaseWait};
+use super::event::{HeldCause, NodeAnswer, ProofResult, ReleaseWait};
 use super::save::{Subject, Undo};
 use super::state::{Heard, Kind, Record, Sealed, State};
 use super::Step;
@@ -219,8 +219,12 @@ fn note_reading(state: &mut State, slot: PSlot, reading: BondReading) {
     let Some(persona) = state.personas.get_mut(&slot) else {
         return;
     };
-    // A cause no block lifts waits for a fresh reading: this is one.
-    if matches!(persona.release_wait, Some(ReleaseWait::Held(_))) {
+    // A cause no block lifts waits for a fresh reading: this is one. The
+    // serving end waits for its record instead (`C12`).
+    if matches!(
+        persona.release_wait,
+        Some(ReleaseWait::Held(cause)) if cause != HeldCause::ServingEndNotRecorded
+    ) {
         persona.release_wait = None;
     }
     persona.zero_kept = if reading.bonded_total_atomic == 0 {

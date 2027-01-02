@@ -45,7 +45,7 @@ use shekyl_engine_file::Durability;
 use shekyl_engine_state::pending_post_block::PlannedPosture;
 use shekyl_engine_state::PendingPostBlock;
 use shekyl_operator_alarm::OperatorAlarms;
-use shekyl_types::{GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
+use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 
 use self::claim::ClaimRound;
 use self::reference::{NoReference, ReferenceRule};
@@ -167,4 +167,9 @@ pub(crate) trait OwnerWorld: Send + Sync + 'static {
     /// Ask the ledger owner to save `ask` for the persona at `slot` (`D1`,
     /// `D2`).
     fn ledger(&self, slot: PSlot, ask: LedgerAsk) -> Boxed<'_, bool>;
+
+    /// Have the ledger owner record the stopped persona at `slot`'s serving
+    /// as ended at `tip` (`C12`). A save that did not hold is logged; the
+    /// next tick sees the end unrecorded and asks again.
+    fn record_serving_end(&self, slot: PSlot, tip: BlockHeight) -> Boxed<'_, ()>;
 }

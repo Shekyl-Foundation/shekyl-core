@@ -20,6 +20,10 @@ pub(super) fn unresolved(
     event: PersonaEvent,
 ) -> Step {
     match event {
+        // `C12` reaches a stopped persona only.
+        PersonaEvent::ServingEnded { .. } => {
+            cannot_arise("only a stopped persona's serving end is recorded")
+        }
         PersonaEvent::Unstake { ask, at, .. } => {
             // A submit still in flight ends first; the send journal settles
             // one already under way, so the withdrawal never lands between
@@ -153,6 +157,10 @@ pub(super) fn planned(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `C12` reaches a stopped persona only.
+        PersonaEvent::ServingEnded { .. } => {
+            cannot_arise("only a stopped persona's serving end is recorded")
+        }
         PersonaEvent::Unstake { ask, at, .. } => end_plan(
             state,
             slot,
@@ -281,6 +289,10 @@ pub(super) fn proving(
     let mut persona = persona;
     persona.stage = Stage::Planned(plan.clone());
     match event {
+        // `C12` reaches a stopped persona only.
+        PersonaEvent::ServingEnded { .. } => {
+            cannot_arise("only a stopped persona's serving end is recorded")
+        }
         PersonaEvent::Unstake { ask, at, .. } => {
             // The prover skips the proof if it has not started; a late answer
             // is dropped (`SLO-C1`, `SLO-C4`).
@@ -421,6 +433,10 @@ pub(super) fn unsent(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `C12` reaches a stopped persona only.
+        PersonaEvent::ServingEnded { .. } => {
+            cannot_arise("only a stopped persona's serving end is recorded")
+        }
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::BondConfirming),
         PersonaEvent::SpentElsewhere { at } => end_unsent(
             state,
@@ -510,6 +526,10 @@ pub(super) fn resigning(
     let mut persona = persona;
     persona.stage = Stage::Unsent(post.clone());
     match event {
+        // `C12` reaches a stopped persona only.
+        PersonaEvent::ServingEnded { .. } => {
+            cannot_arise("only a stopped persona's serving end is recorded")
+        }
         PersonaEvent::Proved {
             round: seen,
             result,
@@ -645,6 +665,10 @@ pub(super) fn sent_post(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `C12` reaches a stopped persona only.
+        PersonaEvent::ServingEnded { .. } => {
+            cannot_arise("only a stopped persona's serving end is recorded")
+        }
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::BondConfirming),
         // Admitted this session: a later answer is an older offer's, and
         // does not undo the admission (as a record's, `sealed_record`).

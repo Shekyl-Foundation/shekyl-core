@@ -54,6 +54,8 @@ mod release_wait_tests;
 #[cfg(test)]
 mod save_tests;
 #[cfg(test)]
+mod serving_end_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod timing_tests;

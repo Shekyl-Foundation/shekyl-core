@@ -252,7 +252,10 @@ pub(crate) enum ReleaseWait {
     Held(HeldCause),
 }
 
-/// The not-ready causes no block lifts (`ReleaseNotReady`'s names).
+/// The not-ready causes no block lifts (`ReleaseNotReady`'s names). Each
+/// lifts with a fresh reading of the record, but
+/// [`Self::ServingEndNotRecorded`], which lifts once the tick carries the
+/// persona's serving end (`C12`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HeldCause {
     IntervalLogFull,
@@ -297,6 +300,14 @@ pub(crate) struct Tick {
     /// once its persona can be reached over Tor (`SINGLE_STAKE_ENTRY.md`
     /// SV-Q4): the post names the persona to the market.
     pub(crate) onion_up: BTreeSet<PSlot>,
+    /// The slots whose persona's serving host the serving lane shows down
+    /// and proven gone this tick (`ServingLane::wait_down`, no wait). A
+    /// host not proven gone may still publish its onion, and is not down.
+    pub(crate) serving_down: BTreeSet<PSlot>,
+    /// The serving ends the ledger's staking block records, by slot: the
+    /// tip a stopped persona's serving was recorded as ended at. The
+    /// release's last wait is measured from it (`C12`).
+    pub(crate) serving_ends: BTreeMap<PSlot, BlockHeight>,
     /// The dispersal delay of this tick's one send, drawn by the owner:
     /// uniform below the tick interval, from the OS
     /// (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.2).

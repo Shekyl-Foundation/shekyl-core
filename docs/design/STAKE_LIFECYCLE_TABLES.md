@@ -193,6 +193,7 @@ admitted as `P8`.
 | `U4` | Refuse `ExitInProgress`. |
 | `C11` | Note the slashed exit (`note_slashed_exit`), save, `P13`. |
 | `C10` | The release confirmed. `P11`. The release paid the exit keys, so no persona drain starts. |
+| `C12` | The serving host is down and gone, and the ledger does not record when serving ended: ask the ledger owner to record it at the tick's tip. Nothing parks, and nothing answers. The next tick carries the record, or asks again. A release held for the record (`ServingEndNotRecorded`) starts once the tick carries it. |
 
 A claim start is `C8` on the claim `R`. A release start is `C9` on the
 release `R`, and claims-first (§6.6) is what keeps it from starting early.

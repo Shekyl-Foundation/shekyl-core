@@ -11,12 +11,12 @@
 use std::collections::BTreeSet;
 
 use shekyl_engine_state::PendingBondPost;
-use shekyl_types::{ChainCount, GlobalOutputIndex, PSlot};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PSlot};
 
 use super::super::bond_plan::{canonical_reference, is_due};
 
 use super::effect::Refusal;
-use super::event::ReleaseWait;
+use super::event::{HeldCause, ReleaseWait};
 use super::state::{Kind, Record, Stage, State};
 
 /// **Claims first.** A release, or a drain of a `P12` or `P13` persona, does
@@ -152,9 +152,16 @@ pub(super) fn aged(post: &PendingBondPost, tip: ChainCount) -> bool {
 /// answer named has lifted, judged on the tick: at `epoch`, the settlement
 /// epoch a release at this tip connects in, and at `tip`. The predicates
 /// are consensus's and the producer's own, called, never restated as a
-/// boundary (`release_cooldown.rs`). A held cause lifts only with a fresh
-/// reading, which clears it (`records::note_reading`).
-pub(super) fn release_wait_over(wait: Option<&ReleaseWait>, epoch: u64, tip: ChainCount) -> bool {
+/// boundary (`release_cooldown.rs`). An unrecorded serving end lifts once
+/// the ledger records the persona's serving end, `serving_end` (`C12`).
+/// Any other held cause lifts only with a fresh reading, which clears it
+/// (`records::note_reading`).
+pub(super) fn release_wait_over(
+    wait: Option<&ReleaseWait>,
+    epoch: u64,
+    tip: ChainCount,
+    serving_end: Option<BlockHeight>,
+) -> bool {
     match wait {
         None => true,
         Some(ReleaseWait::Cooldown { last_served }) => {
@@ -171,6 +178,7 @@ pub(super) fn release_wait_over(wait: Option<&ReleaseWait>, epoch: u64, tip: Cha
                 shekyl_archival_retention::SettlementSchedule::effective(),
             )
         }),
+        Some(ReleaseWait::Held(HeldCause::ServingEndNotRecorded)) => serving_end.is_some(),
         Some(ReleaseWait::Held(_)) => false,
     }
 }

@@ -11,7 +11,7 @@
 //! the persona until it answers. Saved is `D1`; refused or failed is `D2`,
 //! and the persona's cell undoes what it parked for.
 
-use shekyl_types::PSlot;
+use shekyl_types::{BlockHeight, PSlot};
 
 use super::super::ledger_owner::LedgerHandle;
 use super::super::stake_lifecycle::LedgerAsk;
@@ -39,6 +39,21 @@ pub(crate) async fn ledger_ask(ledger: &LedgerHandle, slot: PSlot, ask: &LedgerA
             );
             false
         }
+    }
+}
+
+/// Have the ledger owner record the stopped persona at `slot`'s serving as
+/// ended at `tip` (`C12`). Nothing parks on it: a save that did not hold is
+/// logged, and the next tick, seeing the end unrecorded, asks again. A
+/// stopped ledger records nothing: the wallet is closing.
+pub(crate) async fn record_serving_end(ledger: &LedgerHandle, slot: PSlot, tip: BlockHeight) {
+    match ledger.record_serving_end(slot, tip).await {
+        Ok(Ok(_)) | Err(_) => {}
+        Ok(Err(e)) => tracing::warn!(
+            p_slot = slot.index(),
+            error = %e,
+            "staking: a stopped persona's serving end was not saved; the next tick asks again"
+        ),
     }
 }
 

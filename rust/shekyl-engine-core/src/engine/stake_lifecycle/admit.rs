@@ -41,7 +41,7 @@ pub(super) enum Work {
 }
 
 /// The stages of `T1`, in §5.4's order: `C1` to `C5`, then each plan's
-/// `due`, `aged` or `select`, then `C6` to `C11`.
+/// `due`, `aged` or `select`, then `C6` to `C12`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TickStage {
     Confirmed,
@@ -56,10 +56,11 @@ pub(super) enum TickStage {
     Releases,
     Drains,
     FinalZero,
+    ServingEnds,
 }
 
 impl TickStage {
-    pub(super) const ORDER: [Self; 12] = [
+    pub(super) const ORDER: [Self; 13] = [
         Self::Confirmed,
         Self::Settled,
         Self::EndDates,
@@ -72,6 +73,7 @@ impl TickStage {
         Self::Releases,
         Self::Drains,
         Self::FinalZero,
+        Self::ServingEnds,
     ];
 }
 
@@ -500,7 +502,12 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                 }
                 // A kept zero reading waits for `C11`: nothing to release.
                 if p.zero_kept.is_some()
-                    || !rules::release_wait_over(p.release_wait.as_ref(), release_epoch, tick.tip)
+                    || !rules::release_wait_over(
+                        p.release_wait.as_ref(),
+                        release_epoch,
+                        tick.tip,
+                        tick.serving_ends.get(slot).copied(),
+                    )
                     || rules::record_live(state, *slot, Kind::Release)
                     || !rules::claims_first(state, *slot, release_epoch)
                 {
@@ -567,6 +574,24 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                 )
             })
             .collect(),
+        // `C12`: a stopped persona whose serving host is down and proven
+        // gone, and whose serving end the ledger does not record, has its
+        // serving recorded as ended at the tick's tip. The ledger parks
+        // nothing for it: the next tick reads the record back, and a save
+        // that did not hold is asked for again.
+        TickStage::ServingEnds => {
+            let Some(tip) = tick.tip.tip() else {
+                return Vec::new();
+            };
+            personas
+                .filter(|(slot, p)| {
+                    matches!(p.stage, Stage::Stopped)
+                        && tick.serving_down.contains(slot)
+                        && !tick.serving_ends.contains_key(slot)
+                })
+                .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::ServingEnded { tip }))
+                .collect()
+        }
     }
 }
 

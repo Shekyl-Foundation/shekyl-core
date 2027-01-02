@@ -494,6 +494,7 @@ the scanned height, and the evidence in the order today's Phase 1 reads it
 | `C9` | a stopped persona still bonded and not exited, whose last not-ready answer's wait has lifted | `release_candidates` |
 | `C10` | an exited or slashed persona holding coins | `drain_owed` |
 | `C11` | the ledger's window, against which the owner judges a bonded or stopped persona's kept zero reading final | `note_if_final` |
+| `C12` | the slots whose serving host the serving lane shows down and gone, and the serving ends the ledger records: a stopped persona whose host is down and whose end is unrecorded has it recorded at the tip | `record_serving_ends` |
 
 **The tick carries observations, not conclusions** (Rick, 2027-01-01): the
 daemon tip; the scan's evidence (`pscan::end_date::StakeScan`: its frontier,
@@ -501,7 +502,9 @@ every unspent coin with its paying transaction and heights, the stakes it
 confirmed, the releases it matched, the personas it retired); the ledger's
 verified height and its reorg window's hashes; the slots whose persona's onion the serving lane confirms,
 one reading per slot, since a post leaves only once its persona can be
-reached over Tor (`SINGLE_STAKE_ENTRY.md` SV-Q4); and the dispersal draw.
+reached over Tor (`SINGLE_STAKE_ENTRY.md` SV-Q4); the slots whose serving
+host the lane shows down and gone, and the serving ends the ledger's
+staking block records; and the dispersal draw.
 Every lifecycle judgment is made in the owner from these. `C4` is the
 scan's coins that the plan's funding transaction paid its slot. A plan's
 due, entry gap, maximum wait and an unsent post's age are judged from the
@@ -522,8 +525,11 @@ read. A not-ready answer carries its cause (`ReleaseWait`), and no release
 round starts until it lifts (`rules::release_wait_over`). For a cooldown,
 that is the epoch it elapses in (`release_cooldown_elapsed`). For the last
 passes, it is the block by which they are recorded (`last_passes_recorded`).
-A cause no block lifts holds the release until a fresh reading; that rule
-is proposed and not yet ruled. A test walks the crate and refuses a
+An unrecorded serving end lifts once the tick carries the persona's
+serving end, which `C12` has the ledger owner record once the host is down
+and gone. It is the only writer of that end, and a fresh reading does not
+lift it. Any other cause no block lifts holds the release until a fresh
+reading; that rule is proposed and not yet ruled. A test walks the crate and refuses a
 lifecycle judgment computed outside `stake_lifecycle`
 (`judgment_gate_tests.rs`). A scan that
 halts on an exhaustiveness failure sends no tick (`pscan/task.rs:826-838`);
@@ -583,6 +589,7 @@ one due delivery per plan that `C5` did not end.
 | `F4` | its persona, at any stage. One no longer at `P1` when the delivery runs, or parked, does not follow: its submit is told so at once (`RebindSaved` not saved) and sends nothing under the new id, rather than waiting for a save no one makes |
 | `U4`, `E1`, `C4`, `C5`, `C6`, `C7`, `C9`, `C11`, `D3` | the named persona's `P`. `U4` for a persona that does not exist yet reaches `O` |
 | `U5` | no machine. The exit-key sweep (§6.0) |
+| `C12` | the named persona's `P`, at `P10` only. Its cell at any other stage is a defect |
 | `C8` | the persona's claim `R`, when §6.6 lets it start or the record is already live |
 | `C10` | the persona's drain `R` when the persona is `P12` or `P13`; `P` when the persona is `P10` and the release has confirmed (`P11`) |
 | `C1` | the post's `P` |
@@ -635,7 +642,7 @@ A citation of those numbers is a heading there.
 list of deliveries, and `step` runs that list against the state each
 delivery returned.
 
-`T1` expands in §5.4's order, `C1` through `C11`. After `C5` and before
+`T1` expands in §5.4's order, `C1` through `C12`. After `C5` and before
 `C8`, a plan or a post that `C5` did not end receives at most one of
 `due`, `aged` or `select` (§6.2). A persona at `P1` also receives
 `fates`, which asks the funding fates. Each evidence item is delivered

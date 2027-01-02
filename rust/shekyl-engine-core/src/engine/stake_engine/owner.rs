@@ -31,7 +31,7 @@ use kameo::actor::{ActorRef, WeakRecipient};
 use shekyl_engine_file::Durability;
 use shekyl_engine_state::pending_post_block::RecordKind;
 use shekyl_operator_alarm::cadence::{apply_claim, ClaimObservation};
-use shekyl_types::{ChainCount, PCanonicalId, PSlot, TxHash};
+use shekyl_types::{BlockHeight, ChainCount, PCanonicalId, PSlot, TxHash};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
@@ -310,6 +310,14 @@ impl Owner {
             },
             failed,
         );
+        Self::keep(&mut self.tasks, task);
+    }
+
+    /// `C12`: record a stopped persona's serving end. Nothing answers: the
+    /// next tick carries the record, or the owner asks again.
+    pub(super) fn record_serving_end(&mut self, slot: PSlot, tip: BlockHeight) {
+        let world = Arc::clone(&self.world);
+        let task = tokio::spawn(async move { world.record_serving_end(slot, tip).await });
         Self::keep(&mut self.tasks, task);
     }
 
