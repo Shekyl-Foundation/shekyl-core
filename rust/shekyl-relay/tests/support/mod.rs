@@ -22,7 +22,7 @@ use shekyl_levin::{
     GetTxpoolComplement, NewTransactions, PeerlistEntry, PortableMap, ResponseTxpoolComplement,
     StemTransaction,
 };
-use shekyl_p2p_session::harness::{self, Heard, Loopback, PaceDriver, Wire};
+use shekyl_p2p_session::harness::{self, Heard, Loopback, Wire};
 use shekyl_p2p_session::{
     AdvertisedTip, Asks, ClaimCarrier, Command, CoreSyncData, DialAim, DialEnd, DialOutcome,
     Direction, Endpoint, Established, Intervals, Owners, Parts, PeerOwner, PerConnector,
@@ -348,9 +348,6 @@ pub struct Rig {
     /// A manual clock does not wake the engine by moving: a command does.
     /// This owner's `clear` is that command.
     nudge: OwnerHandle<ManualClock>,
-    /// Moves the clock to each paced cell's instant, so a message leaves
-    /// without the test stepping for it. Gone after [`Self::freeze`].
-    pace: Mutex<Option<PaceDriver>>,
     loopback: Arc<Loopback>,
     dialed: Mutex<tokio::sync::mpsc::UnboundedReceiver<Wire>>,
     /// The start-up refill is still to be answered ([`Build::answer_start_refill`]).
@@ -462,13 +459,6 @@ impl Rig {
             runtime: runtime.handle().clone(),
             rng: Box::new(SplitMix64::new(0x5eed + 1)),
         });
-        let pace = PaceDriver::start(
-            layer.clone(),
-            clock.clone(),
-            timing
-                .register(OwnerClass::Housekeeping)
-                .expect("the pace driver registers"),
-        );
         Self {
             clock,
             sockets,
@@ -481,7 +471,6 @@ impl Rig {
             others,
             holds,
             tip: tip_tx,
-            pace: Mutex::new(Some(pace)),
             nudge,
             loopback,
             dialed: Mutex::new(dialed),
@@ -508,14 +497,6 @@ impl Rig {
             .filter(|(held, _)| *held == command)
             .map(|(_, lived)| *lived)
             .collect()
-    }
-
-    /// From here the clock moves by [`Self::advance`] alone, for a test
-    /// that reads it to the millisecond. A cell that is not the first
-    /// after an idle interval then waits for a step: advance by a second
-    /// before the traffic the test reads.
-    pub fn freeze(&self) {
-        drop(self.pace.lock().expect("the pace driver").take());
     }
 
     /// Advance the manual clock by `by` and let the engine fire what is

@@ -6,9 +6,9 @@
 //! The send scheduler (`WSZ-7`; `LINK_LAYER_LAYOUT.md`, "The send side").
 //!
 //! A [`Sender`] holds the messages one session has been given to send and
-//! says which cell leaves next, and when. It does no I/O and reads no
-//! clock: the caller passes `now`, the time since any fixed origin of its
-//! own, which must not go back.
+//! says which cell leaves next. It does no I/O and reads no clock: the
+//! caller passes `now`, the time since any fixed origin of its own, which
+//! must not go back.
 //!
 //! # What it cannot see
 //!
@@ -28,7 +28,7 @@
 //!   it holds. Handing over cannot be refused. The place comes back with
 //!   the message's last cell ([`Finished`]), for the session to give out
 //!   again.
-//! - A cell is cut only while the sender holds the paced lane's [`Took`],
+//! - A cell is cut only while the sender holds the cell lane's [`Took`],
 //!   and a window only while it holds the window lane's. Each lane has one,
 //!   made with the sender. A cut unit carries it to the queue, and only the
 //!   queue, which holds the [`QueueKey`], takes it out, when the transport
@@ -44,9 +44,9 @@
 //! - **Turns.** Open messages take turns, one cell each. Cells are one
 //!   size, so the turns are byte-fair. A new message joins the round at
 //!   its end.
-//! - **Pace.** The next cell is due one cell's time after the last, at the
-//!   rate of the backlog's age ([`crate::pace`]). A sender with nothing
-//!   held keeps one cell's credit, so a first cell leaves at once.
+//! - **No pace.** A cell leaves when the transport takes it: while a cell
+//!   is held and the cell lane is empty, [`Sender::poll`] gives one (Rick,
+//!   2027-01-01, `BA-T58`).
 //! - **Deadlines.** Each message has the total deadline a receiver would
 //!   hold it to ([`total_deadline`]), from the instant it can first send.
 //!   A message has left when the transport has taken its last cell
@@ -56,8 +56,7 @@
 //!   ([`Sender::pause`]).
 //! - **Windows.** A carrier window is [`WINDOW_CELLS`] cells in one piece:
 //!   the next cells of a carried message, and dummy cells for the rest.
-//!   It is outside the turns and the pace, and does not count toward the
-//!   backlog's age.
+//!   It is outside the turns.
 
 use std::collections::VecDeque;
 use std::marker::PhantomData;
@@ -68,9 +67,7 @@ use crate::budget::Cap;
 use crate::cell::{CellHeader, Marks, MessageId};
 use crate::clock::{total_deadline, Clock, RunningTime};
 use crate::message::{Command, Declared, MessageHeader};
-use crate::pace::{
-    cell_interval, Age, SEND_BODY, SEND_CELL_BODY, SEND_CELL_LEN, SEND_OPENING_ROOM,
-};
+use crate::send_cell::{SEND_BODY, SEND_CELL_BODY, SEND_CELL_LEN, SEND_OPENING_ROOM};
 
 /// The cells of one carrier window (`DAEMON_RELAY_PRIVACY.md` §42).
 pub const WINDOW_CELLS: usize = 20;
@@ -338,7 +335,7 @@ fn push_dummy(out: &mut Vec<u8>) {
     out.resize(end, 0);
 }
 
-/// The paced lane: one cell at a time.
+/// The cell lane: one cell at a time.
 #[derive(Debug)]
 pub enum CellLane {}
 
@@ -431,11 +428,9 @@ pub enum Poll {
         /// The message whose last cell it is, when it is one.
         finished: Option<Finished>,
     },
-    /// Cells are held and the next is due at this instant.
-    Due(Duration),
-    /// No paced cell is held.
+    /// No cell is held in the turns.
     Idle,
-    /// The paced lane holds a cell the transport has not taken.
+    /// The cell lane holds a cell the transport has not taken.
     Untaken,
 }
 
@@ -583,7 +578,7 @@ pub struct Sender {
     /// N: the messages a link carries at once (`WSZ-5`), which a deadline
     /// is read at.
     turns: usize,
-    /// The paced lane's report, while the lane is empty.
+    /// The cell lane's report, while the lane is empty.
     cell: Option<Took<CellLane>>,
     /// The window lane's report, while the lane is empty.
     window: Option<Took<WindowLane>>,
@@ -594,13 +589,11 @@ pub struct Sender {
     waiting: Vec<Waiting>,
     /// Messages a carrier sends by windows, outside the round.
     carried: Vec<Held>,
-    /// The message whose last paced cell the transport has not taken.
+    /// The message whose last cell in the turns the transport has not
+    /// taken.
     leaving_cell: Option<Leaving>,
     /// The carried message whose last window the transport has not taken.
     leaving_window: Option<Leaving>,
-    age: Age,
-    /// When the next paced cell may leave.
-    due: Duration,
     clock: Clock,
 }
 
@@ -631,8 +624,6 @@ impl Sender {
             carried: Vec::new(),
             leaving_cell: None,
             leaving_window: None,
-            age: Age::new(now),
-            due: now,
             clock: Clock::start(now),
         };
         Opened {
@@ -714,12 +705,6 @@ impl Sender {
     }
 
     fn join(&mut self, message: Placed, place: Place, now: Duration) {
-        let backlog = !self.round.is_empty();
-        self.age.read(now, backlog);
-        if !backlog {
-            // One cell's credit and no more, however long nothing was held.
-            self.due = self.due.max(now);
-        }
         let places = Spent {
             first: place,
             second: None,
@@ -809,7 +794,7 @@ impl Sender {
         }
     }
 
-    /// The transport has taken the paced cell the last poll gave: a
+    /// The transport has taken the cell the last poll gave: a
     /// message whose last cell that was has left, and its deadline is
     /// met. The report is the lane's, which the queue gave back, so this
     /// cannot be said when nothing was taken.
@@ -830,21 +815,16 @@ impl Sender {
         self.window.is_some()
     }
 
-    /// The next paced cell, if one is held, due at `now`, and the paced
-    /// lane is empty. Asking does not take it: a last cell's deadline runs
-    /// until the next [`Self::cell_taken`].
+    /// The next cell in the turns, if one is held and the cell lane is
+    /// empty. Asking does not take it: a last cell's deadline runs until
+    /// the next [`Self::cell_taken`].
     pub fn poll(&mut self, now: Duration) -> Poll {
         let Some(front) = self.round.front_mut() else {
-            self.age.read(now, false);
             return Poll::Idle;
         };
-        if now < self.due {
-            return Poll::Due(self.due);
-        }
         let Some(took) = self.cell.take() else {
             return Poll::Untaken;
         };
-        let age = self.age.read(now, true);
         let mut bytes = Vec::with_capacity(SEND_CELL_LEN);
         let finished = if front.cutting.cut(&mut bytes) {
             let name = front.name();
@@ -863,7 +843,6 @@ impl Sender {
             self.round.rotate_left(1);
             None
         };
-        self.due = self.due.saturating_add(cell_interval(age));
         Poll::Cell {
             cut: Cut { bytes, took },
             finished,

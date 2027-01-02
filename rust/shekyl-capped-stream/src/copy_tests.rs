@@ -188,9 +188,9 @@ impl ReadyRead for Pipe {
     }
 }
 
-/// A queue with `paced` bytes of room in its paced lane and no window.
-fn room(paced: usize) -> QueueRoom {
-    QueueRoom { paced, window: 0 }
+/// A queue with `cell` bytes of room in its cell lane and no window.
+fn room(cell: usize) -> QueueRoom {
+    QueueRoom { cell, window: 0 }
 }
 
 fn freeze(gate: &LinkGate) {
@@ -217,7 +217,7 @@ async fn a_discarded_queue_cancels_a_blocked_write() {
     let queue = ByteQueue::new(room(8));
     let sender = queue.clone();
     queue
-        .try_push(Lane::Paced, b"abcdefgh".to_vec())
+        .try_push(Lane::Cell, b"abcdefgh".to_vec())
         .expect("queue");
     let task = tokio::spawn(async move {
         let mut write = StuckWrite { entered: flag };
@@ -233,7 +233,7 @@ async fn a_discarded_queue_cancels_a_blocked_write() {
     // The eight bytes are still counted while the write is stuck, and a
     // send that does not fit closes nothing.
     assert_eq!(
-        sender.try_push(Lane::Paced, b"x".to_vec()),
+        sender.try_push(Lane::Cell, b"x".to_vec()),
         Err(PushError::Full)
     );
     assert!(!task.is_finished());
@@ -263,7 +263,7 @@ async fn a_writer_waiting_on_the_up_budget_says_so() {
     let sender = queue.clone();
     assert!(!sender.limited());
     queue
-        .try_push(Lane::Paced, vec![b'a'; MESSAGE])
+        .try_push(Lane::Cell, vec![b'a'; MESSAGE])
         .expect("queue");
     let gate_task = gate.clone();
     let task = tokio::spawn(async move {
@@ -280,10 +280,10 @@ async fn a_writer_waiting_on_the_up_budget_says_so() {
         .await
         .expect("the wait was marked");
     assert!(sender.limited());
-    assert!(!sender.fits(Lane::Paced, 64), "still counted");
+    assert!(!sender.fits(Lane::Cell, 64), "still counted");
     gate.set_up(None);
     tokio::time::timeout(Duration::from_secs(2), async {
-        while sender.limited() || !sender.fits(Lane::Paced, 64) {
+        while sender.limited() || !sender.fits(Lane::Cell, 64) {
             sender.turned().await;
         }
     })
@@ -333,9 +333,7 @@ async fn a_delayed_write_is_a_bucket_and_the_max() {
     let parked = Arc::clone(&slot);
     let queue = ByteQueue::new(room(8));
     let closer = queue.clone();
-    queue
-        .try_push(Lane::Paced, b"abcd".to_vec())
-        .expect("queue");
+    queue.try_push(Lane::Cell, b"abcd".to_vec()).expect("queue");
     let before = process_write_stall();
     let task = tokio::spawn(async move {
         let mut write = DelayWrite {
@@ -471,9 +469,7 @@ async fn aborting_a_stuck_write_releases_the_stamp() {
     let gate = LinkGate::new();
     let gate_task = gate.clone();
     let queue = ByteQueue::new(room(8));
-    queue
-        .try_push(Lane::Paced, b"abcd".to_vec())
-        .expect("queue");
+    queue.try_push(Lane::Cell, b"abcd".to_vec()).expect("queue");
     let task = tokio::spawn(async move {
         let mut write = StuckWrite { entered: flag };
         let mut stall = WriteStall::new(name(ConnectorId::Clearnet));
@@ -518,7 +514,7 @@ async fn aborting_a_stuck_read_releases_the_stamp() {
 async fn a_prefix_before_an_error_stamps_the_send() {
     let queue = ByteQueue::new(room(64));
     queue
-        .try_push(Lane::Paced, b"abcdef".to_vec())
+        .try_push(Lane::Cell, b"abcdef".to_vec())
         .expect("queue");
     let gate = LinkGate::new();
     let mut stall = WriteStall::new(name(ConnectorId::Clearnet));
@@ -541,7 +537,7 @@ async fn a_prefix_before_an_error_stamps_the_send() {
 async fn a_write_that_accepts_nothing_does_not_stamp() {
     let queue = ByteQueue::new(room(64));
     queue
-        .try_push(Lane::Paced, b"abcdef".to_vec())
+        .try_push(Lane::Cell, b"abcdef".to_vec())
         .expect("queue");
     let gate = LinkGate::new();
     let mut stall = WriteStall::new(name(ConnectorId::Clearnet));
@@ -653,7 +649,7 @@ async fn a_cancelled_prefix_returns_the_untaken_grant() {
     gate.set_up(Some(MESSAGE as u64));
     let queue = ByteQueue::new(room(64));
     queue
-        .try_push(Lane::Paced, vec![b'a'; MESSAGE])
+        .try_push(Lane::Cell, vec![b'a'; MESSAGE])
         .expect("queue");
     let closer = queue.clone();
     let gate_task = gate.clone();
@@ -742,7 +738,7 @@ async fn each_connectors_writer_logs_a_sent_line_under_its_name() {
         let socket = name(connector);
         let queue = ByteQueue::new(room(cells.len()));
         let sender = queue.clone();
-        queue.try_push(Lane::Paced, cells.clone()).expect("queue");
+        queue.try_push(Lane::Cell, cells.clone()).expect("queue");
         let task = tokio::spawn(async move {
             let mut sink = tokio::io::sink();
             let gate = LinkGate::new();

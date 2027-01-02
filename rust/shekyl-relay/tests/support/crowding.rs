@@ -4,8 +4,8 @@
 // BSD-3-Clause
 
 //! A rig for the stem places: two outbound sessions with this node's
-//! successor known, inbound peers opened before the clock was frozen, and
-//! far sides that read at a link's pace.
+//! successor known, inbound peers opened before the traffic the tests
+//! read, and far sides that read at a Tor link's rate.
 
 use std::thread;
 use std::time::Duration;
@@ -29,7 +29,7 @@ pub fn sized(tag: u8, len: usize) -> Vec<u8> {
 /// The pieces a second a flooded successor's link takes: about the floor
 /// a Tor circuit was measured at, 7,000 to 10,000 B/s (`BA-T62`), in
 /// cells of about 1 KiB. The rig's wire otherwise takes everything at
-/// once, and a pace that doubles under a backlog then empties any flood.
+/// once, and a sender with no pace then empties any flood.
 pub const LINK_PIECES_A_SECOND: usize = 10;
 
 /// A rig with two outbound sessions and this node's successor known.
@@ -39,7 +39,7 @@ pub struct Scene {
     pub successor: Wire,
     /// The other outbound session.
     pub other: Wire,
-    /// Inbound peers, opened before the clock was frozen.
+    /// Inbound peers, opened before the traffic the tests read.
     pub inbound: Vec<Wire>,
 }
 
@@ -60,8 +60,6 @@ pub fn scene(tor: bool) -> Scene {
     let mut two = rig.outbound(2);
     let inbound: Vec<Wire> = (10..16).map(|last| rig.inbound(last)).collect();
     thread::sleep(SETTLE);
-    rig.freeze();
-    rig.advance(Duration::from_secs(1));
     let probe = blob(0x01);
     assert!(rig.relay.relay_local(id_of(&probe), probe.clone()));
     let mut read = rig.batches_after_one(&mut [&mut one, &mut two], "this node's probe");

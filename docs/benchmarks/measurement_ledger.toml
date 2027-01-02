@@ -632,6 +632,8 @@ cleared = [
   { through = "d49118068dd2dbf166e7bf2c78d9b642fbc967b3", reason = "d49118068d: the door's floor session on fips204 0.5.1 re-cites the cells' capture in verify_cost.rs's module doc and moves the modal-hop and node-crypto-fraction test pins and comments with the cells. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here builds, so the throughput this row prices does not move." },
   { through = "3cf38ca590481cec00f0200fcfd65267f2183d46", reason = "Documentation only in verify_cost.rs: two comments name the stem notice as the message a cell's size is taken from. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here changes, so the throughput this row prices does not move." },
   { through = "939f78caf4baf13494c7025fc9b4079f64b64742", reason = "939f78caf4: the door's floor session on fips204 0.5.2 re-cites the cells' capture in verify_cost.rs's module and table docs and moves the modal-hop test's tail pin (1324 to 1327 ms) and its comments with the cells; the node-crypto-fraction pin holds. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here builds, so the throughput this row prices does not move." },
+  { through = "b5aec2b32cca6943567d113d15728dae7d47aa0c", reason = "dae7a6522a changed one doc line in verify_cost.rs and its rows file when the carrier's tests were deleted, and 144e90cd65 reverted it; b5aec2b32c, the pace's removal, does not touch these paths. The file is as it was before the two. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, so the throughput this row prices does not move." },
+  { through = "5b3c37cccbf2635c0b4693472f6527b6e53f484b", reason = "69cb6444ba, the carrier's deletion, changed one doc line in verify_cost.rs, and 5b3c37cccb reverted it whole (Rick, 2027-01-02: the carrier is kept), so the file is as it was before the two. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, so the throughput this row prices does not move." },
 ]
 
 [[constant]]
@@ -1244,6 +1246,8 @@ stale_through = [
   { through = "9c5f5a6ba7b0c4a33064a3ebb3f7386708ef53c4", note = "The size tap leaves this crate for the copy under both connectors (shekyl-capped-stream): sizes.rs moves there, the measurement-spans feature goes with it, and drive.rs passes ConnectorId::Clearnet to write_capped and read_capped in place of feeding its own tap. A release build had a zero-sized tap before and has one after, fed in the copy instead of the closure. The dial, the handshake and the gap wait are unchanged. Not re-measured." },
   { through = "85d5d8343272a46744c02ae27947013abeb9ff32", note = "The socket table names the socket: drive.rs and handshake.rs pass the SocketName the reservation gave them (its id and connector) to the copy, the write-stall histogram and the link gate, in place of a bare u64 and a connector literal; the gate and budget key on SocketId. The same calls run on the same values, the log fields are the same numbers, and a release build's size tap is still zero-sized. No dial, handshake or gap path changes and no I/O is added; no cost moved." },
   { through = "8d140b70f94b3c53d34489ac00ddee746ca23e8b", note = "In these paths the commit changes cause.rs alone: close kinds 28 (InboxOverrun, a full session inbox, outside the session-refusal class) and 29 (ReplyBeforeAsked, a reply opened before its request had left, in that class) are added to the table and its tests. The table is read only at a close; the dial, handshake and gap paths run no new code, so their cost is unchanged." },
+  { through = "b5aec2b32cca6943567d113d15728dae7d47aa0c", note = "dae7a6522a removed the pace and the carrier's lane together, and 144e90cd65 reverted it whole, so the two leave these paths as they were. b5aec2b32c removes the pace alone (Rick, 2027-01-01): drive.rs and the tests name the connector queue's lanes Lane::Cell and QueueRoom::cell, where they read Paced; the window lane stays. The dial and the channel handshake do the same I/O. A handshake over one cell (at its cap, 1,415 bytes) no longer waits 62.5 ms for its second cell at the starting rate: that cell leaves when the socket takes it, so the gap for such a handshake is that much shorter and the same for one that fits a cell. Not re-measured." },
+  { through = "5b3c37cccbf2635c0b4693472f6527b6e53f484b", note = "69cb6444ba deleted the carrier's window lane from the clearnet tests and the transport layer's declaration, and 5b3c37cccb reverted it whole (Rick, 2027-01-02: the carrier is kept), so the two leave these paths as they were at b5aec2b32c. The dial, the channel handshake and the gap do the same I/O; no cost moved." },
 ]
 
 [[constant]]
@@ -1415,6 +1419,8 @@ cleared = [
   { through = "9c5f5a6ba7b0c4a33064a3ebb3f7386708ef53c4", reason = "The copy under both connectors (shekyl-capped-stream) feeds the size tap each queued buffer before encode and each decoded piece before the session, and write_capped and read_capped take the connector; the Tor connector passes ConnectorId::Tor. In a release build the tap is zero-sized and its feed is empty. The dial, the gap wait and the shutdown are unchanged. Not re-measured." },
   { through = "85d5d8343272a46744c02ae27947013abeb9ff32", reason = "The socket table names the socket: drive.rs passes the SocketName the reservation gave it to write_capped (through the write-stall histogram) and read_capped, in place of a bare u64 and ConnectorId::Tor; the gate and budget key on SocketId. The same calls run on the same values and the log fields are the same numbers; a release build's size tap is still zero-sized. The dial, the gap wait and the shutdown are untouched." },
   { through = "8d140b70f94b3c53d34489ac00ddee746ca23e8b", reason = "In these paths the commit changes cause.rs alone: close kinds 28 (InboxOverrun, a full session inbox, outside the session-refusal class) and 29 (ReplyBeforeAsked, a reply opened before its request had left, in that class) are added to the table and its tests. The table is read only at a close; the dial, handshake and gap paths run no new code, so their cost is unchanged." },
+  { through = "b5aec2b32cca6943567d113d15728dae7d47aa0c", reason = "dae7a6522a removed the pace and the carrier's lane together, and 144e90cd65 reverted it whole, so the two leave these paths as they were. b5aec2b32c removes the pace alone (Rick, 2027-01-01): drive.rs and the listener tests name the connector queue's lanes Lane::Cell and QueueRoom::cell, where they read Paced; the window lane stays. The dial and the shutdown do the same work. A handshake over one cell no longer waits 62.5 ms for its second cell at the starting rate, so the gap wait for such a handshake is that much shorter and the same for one that fits a cell. Not re-measured." },
+  { through = "5b3c37cccbf2635c0b4693472f6527b6e53f484b", reason = "69cb6444ba deleted the carrier's window lane from drive.rs, the listener tests and the transport layer's declaration, and 5b3c37cccb reverted it whole (Rick, 2027-01-02: the carrier is kept), so the two leave these paths as they were at b5aec2b32c. The dial, the gap wait and the shutdown do the same work; no cost moved." },
 ]
 
 [[constant]]
@@ -2654,18 +2660,28 @@ id = "link-deadlines"
 spec = [
   "rust/shekyl-link/src",
 ]
+cleared = [
+  { through = "dae7a6522ae768507f0954df75aae8e3f8bcb6fe", reason = "dae7a6522a (#2179): The first commit of the pace's removal, reverted whole by 144e90cd65 to split it in two; with its revert it changes nothing. The reading was taken on the unpaced build, which is what the removal ships." },
+  { through = "144e90cd65570ba935d100eb6ec249541d12a238", reason = "144e90cd65 (#2179): Reverts dae7a6522a whole, so the pair changes nothing in this path set." },
+  { through = "b5aec2b32cca6943567d113d15728dae7d47aa0c", reason = "b5aec2b32c (#2179): Removes the send pace on every connector (sender.rs). BA-T58's reading ran 0a6d688641 with the one-line unpaced patch (START_RATE at 10 Gbit/s, so the pace never binds), on inside-1 and inside-2 in the first half: a cell left as soon as the socket took it, which is what this commit ships. The rate is the Tor link's, read at the receiver with the sender backlogged; the code path the reading timed sends the same way." },
+  { through = "a55c4ac3362d22c3d3ad0666822178501c548713", reason = "a55c4ac336 (#2179): Test comments in sender_tests.rs only. No compiled item changes." },
+  { through = "69cb6444bab20bf025e8f53a969a183eac76176f", reason = "69cb6444ba (#2179): Deletes the relay's cover carrier in sender.rs and its tests; 5b3c37cccb restores it whole, so the pair changes nothing. The carrier was off in both halves of BA-T58." },
+  { through = "5b3c37cccbf2635c0b4693472f6527b6e53f484b", reason = "5b3c37cccb (#2179): Restores what 69cb6444ba deleted, whole, so the pair changes nothing in this path set." },
+  { through = "4bf6abbd55d49bb3a0dd2a62c1b026ae58ea96d6", reason = "4bf6abbd55 (#2179): Doc comments in clock.rs: LINK_FLOOR_RATE's text says the rate is confirmed. The constant's value and every compiled item are unchanged." },
+]
 
 [[constant]]
 name = "link_floor_rate"
 defined_in = "rust/shekyl-link/src/clock.rs"
 needle = "pub const LINK_FLOOR_RATE: u64 = 8 * 1024;"
 measured_by = ["BA-T58"]
-status = "unmeasured"
+status = "current"
 compiler_built = false
 compiler_independent_reason = "The bytes a second the slowest honest Tor link carries: set by the link and the Tor network, not by codegen."
-carrier = "BA-T58. PROVISIONAL (Rick, 2026-12-25): 8 KiB/s, the figure chain sync's rate has, and not held equal to it. One reading of the after run sets it: sustained per-session throughput on onion sessions, from the cell walker's record, read from the receiving node's lines on the no-pace build while the sender has a backlog, over many socket reads. The figure is then set from that reading or confirmed at 8 KiB/s, and stays provisional until then. It is the link's rate, not one message's: open messages take byte-fair turns (WSZ-7), so each of the N = K + R a link carries gets an N-th. This node's own sender is held to the same figure: with a backlog it must never send below this rate, or this node misses other nodes' deadlines; constant assertions in the send scheduler hold START_RATE at or above it. Owner: the link layer."
+capture = "docs/benchmarks/ba_t58_cover_reading_20261228_tables/link_floor_rate.tsv"
+capture_rev = "0a6d6886418bf57444e05143fb780d903e72291c"
+rev_source = "BA-T58's record names the build: a stagenet measurement build of dev 0a6d688641 with the one-line unpaced patch beside the record (START_RATE at 10 Gbit/s, so the pace never binds), read from the run's first half on inside-1 and inside-2, which ran it. The pace's removal ships that behaviour: a cell leaves as soon as the socket takes it. Per-session throughput on onion sessions while the sender had a backlog, from the cell walker's record on the receiving node, over many socket reads: no run of any size below 8 KiB/s, the lowest 14,191 B/s, on healthy links between two hosts. CONFIRMED at 8 KiB/s (Rick, 2027-01-02); BA-T52 still tests slow links. The constant is the link's rate, not one message's: open messages take byte-fair turns (WSZ-7), so each of the N = K + R a link carries gets an N-th; fixed_cost and meets_deadlines (send_cell.rs) are derived from it. Owner: the link layer."
 path_set = "link-deadlines"
-disposition = "floor"
 
 [[constant]]
 name = "link_deadline_allowance_s"
@@ -2764,49 +2780,25 @@ path_set = "link-deadlines"
 disposition = "floor"
 
 # The link layer's send scheduler (`LINK_LAYER_LAYOUT.md` §8; `WSZ-7`,
-# amended 2026-12-24): the length of every cell a node sends and the pace
-# they leave at. What a watcher reads on the wire sets these figures, not
-# this tree's code.
+# amended 2026-12-24 and 2027-01-01): the length of every cell a node
+# sends. The pace and its two figures were removed on 2027-01-01
+# (`BA-T58`; Rick), and their rows with them.
 
 [[path_set]]
-id = "link-send-pace"
+id = "link-send-cell"
 spec = [
-  "rust/shekyl-link/src/pace.rs",
+  "rust/shekyl-link/src/send_cell.rs",
   "rust/shekyl-link/src/sender.rs",
 ]
 
 [[constant]]
 name = "link_send_cell_len"
-defined_in = "rust/shekyl-link/src/pace.rs"
+defined_in = "rust/shekyl-link/src/send_cell.rs"
 needle = "pub const SEND_CELL_LEN: usize = 1024;"
-measured_by = ["BA-T58"]
+measured_by = ["BA-T59"]
 status = "unmeasured"
 compiler_built = false
-compiler_independent_reason = "The one length of every cell a node sends: chosen for what a watcher's window holds at the starting rate, which the texture run on the new wire reads. Not a time codegen sets."
-carrier = "BA-T58. PROVISIONAL (Rick, 2026-12-24, S1): 1,024 bytes with the header, a message's last cell padded up to it. At the starting rate a cell leaves every 62.5 ms, so a 0.1 s window holds one or two cells; the header is 0.7 % of it; it is twice the receiver's floor (NON_FINAL_BODY_FLOOR). The CPU and platform tests on the built layer confirm or move it (WSZ-8 step 5), and the after texture run judges it against the pass mark (CBS-E5). The carrier's window is 20 of these by a compile-time check, so the two move together. Owner: the link layer."
-path_set = "link-send-pace"
-disposition = "floor"
-
-[[constant]]
-name = "link_send_start_rate"
-defined_in = "rust/shekyl-link/src/pace.rs"
-needle = "pub const START_RATE: u64 = 16 * 1024;"
-measured_by = ["BA-T58"]
-status = "unmeasured"
-compiler_built = false
-compiler_independent_reason = "The bytes a second a link with no backlog sends at: the first build's provisional figure; the after run looks for the fastest pace at which a transaction's cells still look like the link's other traffic, and reads how long a block takes a hop beside it. Not a time codegen sets."
-carrier = "BA-T58. PROVISIONAL (Rick, 2026-12-24, S2): 16 KiB a second on the wire, twice LINK_FLOOR_RATE, which a constant assertion holds it at or above in wire bytes and in the declared bytes a receiver's deadlines count. At this rate a typical transaction of about 17 kB takes about a second to leave, a cost of the pace and not its aim: the pace is there so a transaction's cells look like the link's other traffic. The after texture run and CBS-E5 judge it. The per-hop delay of a block announcement on the multi-node rig (Rick, 2026-12-24, T.3) can move it before the fleet run, by ruling on those figures. Owner: the link layer."
-path_set = "link-send-pace"
-disposition = "floor"
-
-[[constant]]
-name = "link_send_doubling_s"
-defined_in = "rust/shekyl-link/src/pace.rs"
-needle = "pub const DOUBLING: Duration = Duration::from_secs(1);"
-measured_by = ["BA-T58"]
-status = "unmeasured"
-compiler_built = false
-compiler_independent_reason = "How long a backlog takes to double the send rate: chosen for how fast a block or a sync reply leaves and what the rise looks like to a watcher. Not a time codegen sets."
-carrier = "BA-T58. PROVISIONAL (Rick, 2026-12-24, S2): 1 s. The rate is START_RATE doubled each second of the backlog's age, to A_MAX, which is derived from these two figures (17 s, where the rate passes 10 Gbit/s). The after texture run and CBS-E5 judge it, and the block announcement's per-hop delay (T.3) can move it before the fleet run. Owner: the link layer."
-path_set = "link-send-pace"
+compiler_independent_reason = "The one length of every cell a node sends: chosen for what a watcher sees and what a cell costs to cut and read. Not a time codegen sets."
+carrier = "BA-T59. PROVISIONAL (Rick, 2026-12-24, S1; 2027-01-01): 1,024 bytes with the header, a message's last cell padded up to it; the header is 0.7 % of it; it is twice the receiver's floor (NON_FINAL_BODY_FLOOR). It stays provisional until the CPU and platform tests on the built layer (WSZ-8 step 5). BA-T58 read the watcher's test at this length with and without the pace, and the pace is removed (Rick, 2027-01-01); the carrier's window is 20 of these by a compile-time check, so the two move together while the carrier stays. Owner: the link layer."
+path_set = "link-send-cell"
 disposition = "floor"

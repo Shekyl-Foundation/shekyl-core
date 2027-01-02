@@ -115,7 +115,7 @@ fn a_dial_to_a_plaintext_node_ends_once_and_proves_nothing() {
             let _sent = end_tx.send(end);
         }),
         send_queue: QueueRoom {
-            paced: 65_536,
+            cell: 65_536,
             window: 65_536,
         },
         admitted: super::super::publish_on(admitted_tx),

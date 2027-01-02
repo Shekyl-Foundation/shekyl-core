@@ -66,7 +66,7 @@ fn config(
         dial_within: dial,
         gap_within: gap,
         send_queue: QueueRoom {
-            paced: 64,
+            cell: 64,
             window: 64,
         },
         accept_backoff: Duration::from_millis(1),
@@ -248,9 +248,7 @@ fn bytes_pass_through_the_socks_dial() {
     listener.dial(onion());
     let handle = listener.runtime_handle().clone();
     let mut session = handle.block_on(next_session(&mut listener.sessions));
-    session
-        .try_send(Lane::Paced, b"out".to_vec())
-        .expect("send");
+    session.try_send(Lane::Cell, b"out".to_vec()).expect("send");
     assert_eq!(handle.block_on(got).expect("joined"), *b"out");
     let got = handle.block_on(session.recv()).expect("inbound");
     assert_eq!(got, b"in");
@@ -320,9 +318,7 @@ fn inbound_bytes_are_the_socket_bytes_and_the_gap_closes_an_unestablished_sessio
     let mut session = handle.block_on(next_session(&mut listener.sessions));
     let got = handle.block_on(session.recv()).expect("bytes");
     assert_eq!(got, b"levin");
-    session
-        .try_send(Lane::Paced, b"out".to_vec())
-        .expect("send");
+    session.try_send(Lane::Cell, b"out".to_vec()).expect("send");
     let mut buf = [0u8; 3];
     client.read_exact(&mut buf).expect("read");
     assert_eq!(&buf, b"out");
@@ -824,7 +820,7 @@ fn a_send_that_does_not_fit_is_refused_and_the_connection_stays_open() {
         recorded.sink,
     );
     capped.send_queue = QueueRoom {
-        paced: 0,
+        cell: 0,
         window: 64,
     };
     let mut listener = listen(pool, &engine.handle(), &Sockets::new(), &capped).expect("listen");
@@ -833,7 +829,7 @@ fn a_send_that_does_not_fit_is_refused_and_the_connection_stays_open() {
     let handle = listener.runtime_handle().clone();
     let session = handle.block_on(next_session(&mut listener.sessions));
     assert_eq!(
-        session.try_send(Lane::Paced, b"x".to_vec()),
+        session.try_send(Lane::Cell, b"x".to_vec()),
         Err(PushError::Full)
     );
     session

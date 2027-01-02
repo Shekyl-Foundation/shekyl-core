@@ -41,7 +41,6 @@ async fn an_inbound_session_serves_the_sync_after_its_claim() {
         2,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let (peer, seen) = ServingPeer::new(Arc::clone(&held.store), Bodies::Honest);
@@ -75,7 +74,6 @@ async fn a_connected_announcement_is_relayed_to_every_other_session() {
         2,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let (_, work, top) = node.chain.tip().expect("a chain");
@@ -137,7 +135,6 @@ async fn a_synced_node_is_never_behind_across_an_announced_block() {
         2,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let (_, work, top) = node.chain.tip().expect("a chain");
@@ -205,7 +202,6 @@ async fn more_blocks_than_a_sessions_places_are_each_relayed_in_a_returned_place
         2,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let (_, work, top) = node.chain.tip().expect("a chain");
@@ -264,7 +260,6 @@ async fn a_block_fetched_by_sync_is_relayed_to_all_but_its_supplier() {
         2,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let (_, work, top) = node.chain.tip().expect("a chain");
@@ -323,7 +318,6 @@ async fn a_block_this_node_mined_is_relayed_to_every_session() {
         2,
         rng(),
         session_rng(),
-        support::pace,
     )
     .await;
     let (_, work, top) = node.chain.tip().expect("a chain");

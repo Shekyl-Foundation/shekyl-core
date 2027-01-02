@@ -404,7 +404,7 @@ once: the K a peer may start and the R replies this node may await
 (`LINK_LAYER_LAYOUT.md` §5, "Clocks"). The total and second-cell deadlines
 are derived from the rate, the allowance and N, so the session checks them
 and does not set them. The rate, `link_floor_rate`, is not this session's:
-the "after" run sets it (section 17).
+`BA-T58` confirmed it at 8 KiB/s (section 17).
 
 **Preconditions.** The session sends cells (`WSZ-8` step 3).
 
@@ -428,17 +428,14 @@ cell length on the built layer (`WSZ-8` step 5). The scheduler is
 `LINK_LAYER_LAYOUT.md` §8.
 
 **Preconditions.** Every node of the run sends through the send scheduler
-(`WSZ-7`, amended 2026-12-24). The floor device is one of the run's
-senders: shape must not depend on the hardware that sends. Each starting
-rate read (16, 32, 64 and 256 KiB/s, and no pace) is its own build of the
-measuring nodes, the commit and a one-line patch kept with the captures.
+with no pace (`WSZ-7`, amended 2027-01-01). The floor device is one of the
+run's senders: shape must not depend on the hardware that sends.
 `link_floor_rate`'s reading is the cell walker's record on onion
 sessions: the size record of `rust/shekyl-capped-stream/src/sizes.rs`,
 which both connectors' sessions write, each line naming its connector and
 session as the socket table named them. It
-is read from the receiving node's lines, on the no-pace build, while the
-sender has a backlog: a paced or idle session reads this node's own pace,
-not the circuit. A sent line's time is when the local Tor client took the
+is read from the receiving node's lines while the sender has a backlog:
+an idle session reads what the sender had to send, not the circuit. A sent line's time is when the local Tor client took the
 bytes, and that client holds more behind its own flow control. Several
 cells from one socket read carry nearly the same time, so the rate is
 taken over many reads (Rick, 2026-12-25).
@@ -446,9 +443,6 @@ taken over many reads (Rick, 2026-12-25).
 | Constant | What the session reads |
 | --- | --- |
 | `link_send_cell_len` | what a watcher's window holds at one cell length, and what a cell of that length costs to send and read |
-| `link_send_start_rate` | whether a send on a link with no backlog stands out, and how long a block announcement takes a hop |
-| `link_send_doubling_s` | whether the rise of the rate with a backlog is readable, and how long a block or a sync reply takes to leave |
-| `link_floor_rate` | sustained per-session throughput on onion sessions, from the cell walker's record on the receiving node, no-pace build, sender with a backlog; the figure is set from that one reading or confirmed at 8 KiB/s |
 
 ## 18. The daemon's memory with a full pool (`BA-T57`)
 

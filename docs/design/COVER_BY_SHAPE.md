@@ -1,8 +1,8 @@
 # Round 0: cover by shape — 2026-11-19
 
-**Status: OPEN — Round 0 (Rick). The direction in §2 was ruled on 2026-11-19, and `CBS-E1` and `CBS-E4` on 2026-11-20; `CBS-E7` was closed on 2026-12-24; `CBS-E2`, `CBS-E3`, `CBS-E5` and `CBS-E6` in §6 are open. Last ruling recorded: 2026-12-24 (the send scheduler's rulings beside `CBS-E5`).** The pieces and the pace of §4 are built as the link layer's send scheduler ([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), `WSZ-7`, amended 2026-12-24); the carrier of the volume build is still in the tree (`CBS-E5`, the carrier's revisit). Read at two commits of this repository: `88864d06`, the head of PR #1431's branch on 2026-11-19, and `d86ef32f` on `dev`; the file and line citations in §3 are at those commits unless an item names another. This is a second approach to wire-observer cover, beside the volume build of #1431, which is held and then closed unmerged, its branch kept (`CBS-E4`).
+**Status: OPEN for the stem carrier only (`CBS-E5`, and `CBS-E6` for large transactions on it) — Round 0 (Rick). The pace is CLOSED: removed on every connector on `BA-T58`'s reading (2027-01-01), with `CBS-E2` and `CBS-E3`, which were about its spread (2027-01-02). `CBS-E6` is open for one question, large transactions on the carrier, which the carrier's test `BA-T69` answers (Rick, 2027-01-02). The direction in §2 was ruled on 2026-11-19, and `CBS-E1` and `CBS-E4` on 2026-11-20; `CBS-E7` was closed on 2026-12-24. Last ruling recorded: 2027-01-02 (the carrier is kept and tested on nodes with Tor off; once it passes, every node runs it; `CBS-E6` is reopened for large transactions on it); before it, 2027-01-01 (the send pace is removed on every connector).** The pieces of §4 are built as the link layer's cells and turns ([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), `WSZ-7`, amended 2027-01-01); the pace was built and then removed. The carrier of the volume build is in the tree, off unless its testnet flag is set (`CBS-E5`). Read at two commits of this repository: `88864d06`, the head of PR #1431's branch on 2026-11-19, and `d86ef32f` on `dev`; the file and line citations in §3 are at those commits unless an item names another. This is a second approach to wire-observer cover, beside the volume build of #1431, which is held and then closed unmerged, its branch kept (`CBS-E4`).
 
-**Identifier family:** `CBS-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `CBS-R1`–`CBS-R6` are the rulings of §2; `CBS-E1`–`CBS-E7` are the decisions of §6, of which `CBS-E1` and `CBS-E4` are ruled, `CBS-E7` is closed, and `CBS-E2`, `CBS-E3`, `CBS-E5` and `CBS-E6` are open.
+**Identifier family:** `CBS-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `CBS-R1`–`CBS-R6` are the rulings of §2; `CBS-E1`–`CBS-E7` are the decisions of §6, of which `CBS-E1` and `CBS-E4` are ruled, `CBS-E2`, `CBS-E3` and `CBS-E7` are closed, and `CBS-E5` and `CBS-E6` are open for the carrier.
 
 ## 1. The idea (Rick)
 
@@ -53,7 +53,7 @@ Rick: "If a transaction (or part of one) is indistinguishable from the rest of t
 - Its cost was fixed and its benefit unmeasured.
 - It coupled cover rate to stem delay, and stem delay to the embargo.
 
-## 6. Decisions — `CBS-E1` and `CBS-E4` RULED 2026-11-20; `CBS-E7` CLOSED 2026-12-24; `CBS-E2`, `CBS-E3`, `CBS-E5`, `CBS-E6` OPEN
+## 6. Decisions — `CBS-E1` and `CBS-E4` RULED 2026-11-20; `CBS-E7` CLOSED 2026-12-24; `CBS-E2`, `CBS-E3` CLOSED 2027-01-02 with the pace; `CBS-E5` OPEN for the carrier; `CBS-E6` OPEN for large transactions on the carrier
 
 ### `CBS-E1` — measure the texture first — RULED 2026-11-20 (Rick): from outside the daemon
 
@@ -106,14 +106,18 @@ What was read for it stands as fact (dev `ac63d95d`):
 - The existing message-size record is on clearnet sessions only (`shekyl-clearnet`, `sizes.rs`) and keeps a command's class, not its name. It writes one line per cell, and a message's cell carries the message's id, so interleaved messages are told apart (Rick, 2026-12-25); a dummy belongs to no message, and its line has no id (Rick, 2026-12-26). UPDATE 2026-12-25: the record is in the copy under both connectors (`shekyl-capped-stream`, `sizes.rs`), and each line names its connector. Ruled 2026-12-25 (Rick): a line carries the command's class and never its name, and a transaction message's line does not say stem or broadcast.
 - Its time stamp for a sent message is taken when the writer takes the message off the session's queue (`shekyl-capped-stream`, `copy.rs`), which is neither the time it was queued nor the time the write returned. A future record carries all three.
 
-### `CBS-E2` — does a relay wait for the whole transaction? — OPEN
+### `CBS-E2` — does a relay wait for the whole transaction? — CLOSED 2027-01-02, with the pace
+
+- **Closed.** The link hands a relay whole messages, so each hop collects and verifies before it forwards: (a), as built. With no pace, a transaction's cells cross a hop in milliseconds (`CBS-E5`'s table: 1 to 3 ms up to 100 kB on an idle link), so collecting adds no spread to re-derive the embargo for. The stem carrier's wait is another matter, and is `CBS-E5`'s.
 
 - **Problem.** If each hop collects all pieces before forwarding, a hop adds about the spread (roughly a second), and the embargo grows by roughly four minutes a fire.
 - **Options.** (a) Collect, verify, then forward. (b) Pass pieces on as they arrive.
 - **Wargame of (b).** A relay forwards bytes it cannot verify, so junk travels a stem's length at no cost to the sender; and a node cannot record or embargo a transaction it has not yet identified.
 - **Recommendation.** (a), with the embargo re-derived.
 
-### `CBS-E3` — filler on a quiet link — OPEN
+### `CBS-E3` — filler on a quiet link — CLOSED 2027-01-02, with the pace
+
+- **Closed.** `BA-T58` read cells and turns with no filler, and the pace was removed on that reading with none added. A node's own stem on clearnet is the carrier's (`CBS-E5`), whose windows are its own filler.
 
 - **Recommendation.** None by default. Run the pass mark with pieces on; add filler only if it fails, and then as a lone dummy of real size on a uniformly drawn outgoing connection, dropped by the receiver.
 
@@ -131,29 +135,34 @@ Ruled beside it with the send scheduler (Rick, 2026-12-24; `WSZ-7`, amended 2026
 
 - **What the run judges.** The scheduler's three provisional figures: the cell length (`SEND_CELL_LEN`), the starting rate (`START_RATE`) and the doubling time (`DOUBLING`). Every cell a node sends is one length, a message's last included, so no short cell marks where a message ends.
 - **Jitter: none, with a reopening criterion.** Rick: "I'd like to avoid jitter by having a natural cadence that does the job, so agree, add jitter only if necessary AND it actually provides value." Every message on a session is a train of equal pieces, blocks and sync included, so a train by itself is not a transaction's mark. Jitter is reopened only when both hold: this test still separates sends from other traffic on spacing, and a measured trial shows jitter removes that separation.
-- **The carrier: kept, marked for revisit.** Rick: "For now, I'm likely to say keep it but mark it as something we need to revisit if it is no longer providing value." The stem carrier of the volume build keeps its timing and its length on covered links; its window is 20 cells of the send length in one piece ([`DAEMON_RELAY_PRIVACY.md`](DAEMON_RELAY_PRIVACY.md) §42). The "after" run includes a reading on encrypted clearnet with the carrier off. If shaped traffic passes this test without it, the carrier and its lane code are removed whole: `noise_queue`, the lane, the waiting queue, turns by source and the rebind grace. If it fails, the carrier stays, and the failure is read before anything is added.
+- **The carrier: kept, marked for revisit.** Rick: "For now, I'm likely to say keep it but mark it as something we need to revisit if it is no longer providing value." The stem carrier of the volume build keeps its timing and its length on covered links; its window is 20 cells of the send length in one piece ([`DAEMON_RELAY_PRIVACY.md`](DAEMON_RELAY_PRIVACY.md) §42). The "after" run read encrypted clearnet with the carrier off; whether the carrier stays was ruled on 2027-01-02 (below): it is kept, and tested on nodes with Tor off.
 - **Block propagation time, and what the pace is for.** Rick, 2026-12-24: "it's not a pass mark, it's a goal. And you mentioned that slowing down was the goal - but it isn't, it's SHAPE, not speed or volume." The scheduler is for shape: every message leaves as same-size cells taking turns, so a transaction's pieces look like the link's other traffic. Delay is a cost of the pace and never its purpose; slowing the network makes each movement more distinct (`CBS-R4`). Blocks have no exemption from the pace: an unpaced class would mark itself, and blocks would stop covering transactions. More orphaned blocks help a miner who withholds, so a block's delay is a security question. **The goal:** pacing adds as little as it can to a block's propagation, aiming for no more than about 2 % of the block time across the network for a full block's announcement. `START_RATE` is the first build's provisional figure, not a setting to defend. The "after" run looks for the fastest pace that keeps the shape: it reads this section's watcher's test at several starting rates, one of them no pace at all (same-size cells and turns only), and each reading reports block propagation beside the watcher's figures. If shape holds with no pace, the pace is removed. Otherwise the fastest rate at which a send no longer stands out is taken. Each rate is its own build of the measuring nodes; no production setting is added for a test. The per-hop delay, from an announcement's hand-over to the next node holding it whole, is read on the session harness, which counts as the rig for it.
 
   Read 2026-12-24 on the session harness, two nodes joined in memory on one machine, so the figure is the pace alone with no network in it (`a_block_announcement_crosses_a_hop_in_these_times` in `rust/shekyl-p2p-session/tests/sessions/send.rs`, which prints them). A link is idle when nothing has been sent on it for two seconds; busy when a 900 kB fluff notice and a 2 MB header reply were handed over one second before the block and are still leaving. The largest block is one at the compact-block cap of a tip with empty sections.
 
-  | Block | Link | Before the scheduler | With it |
-  | --- | --- | --- | --- |
-  | 4,000 B | idle | 0.2 ms | 182 ms |
-  | 9,834 B | idle | 0.1 ms | 485 ms |
-  | 100,000 B | idle | 0.2 ms | 2,403 ms |
-  | 4,027,573 B | idle | 7.6 ms | 7,436 ms |
-  | 4,000 B | busy | 1.0 ms | 317 ms |
-  | 9,834 B | busy | 1.9 ms | 712 ms |
-  | 100,000 B | busy | 1.0 ms | 2,894 ms |
-  | 4,027,573 B | busy | 6.3 ms | 7,209 ms |
+  | Block | Link | Before the scheduler | Paced, 2026-12-24 | No pace, 2027-01-01 |
+  | --- | --- | --- | --- | --- |
+  | 4,000 B | idle | 0.2 ms | 182 ms | 1 ms |
+  | 9,834 B | idle | 0.1 ms | 485 ms | 3 ms |
+  | 100,000 B | idle | 0.2 ms | 2,403 ms | 2 ms |
+  | 4,027,573 B | idle | 7.6 ms | 7,436 ms | 26 ms |
+  | 4,000 B | busy | 1.0 ms | 317 ms | 2 ms |
+  | 9,834 B | busy | 1.9 ms | 712 ms | 2 ms |
+  | 100,000 B | busy | 1.0 ms | 2,894 ms | 15 ms |
+  | 4,027,573 B | busy | 6.3 ms | 7,209 ms | 127 ms |
 
   The 9,834 B row is a full block's announcement with no transactions attached: 138 B of header and count and 303 transaction ids of 32 B. Against the goal, 2 % of the 120 s block time is 2.4 s, which at 485 ms a hop on idle links is five hops.
 
-  The largest block is no slower on the busy link because that link's backlog was a second old when the block joined it, and the rate had doubled. Before the scheduler a message left in one write, so the first column is the harness's own time.
+  With the pace, the largest block is no slower on the busy link because that link's backlog was a second old when the block joined it, and the rate had doubled. Before the scheduler a message left in one write, so the first column is the harness's own time.
 
-### `CBS-E6` — large transactions — OPEN
+- **Ruled 2027-01-01 (Rick, `BA-T58`): the pace is removed on every connector.** The "after" run read the pace against no pace on Tor and on clearnet (`docs/benchmarks/ba_t58_cover_reading_20261228.md`, #2128). Same-size cells and turns stay, and no faster pace is run. `START_RATE` and `DOUBLING` are deleted; `SEND_CELL_LEN` stays provisional until the CPU and platform tests (`WIRE_SIZE_SYSTEM.md`, `WSZ-8` step 5). The last column of the table above is the same test on the tree with no pace, one reading on the same kind of harness; it is whole milliseconds, as the test prints them. The carrier, and so `CBS-E5`, are not ruled by this.
+- **Ruled 2027-01-02 (Rick): the stem carrier is not deleted.** `BA-T58` ran with the carrier off in both builds, so it did not judge it. When Tor is unavailable for any reason (off, blocked, or the network down), clearnet is the fallback, and it must have real protection. This replaces "if it passes without the carrier, the carrier goes". The carrier is tested on nodes with Tor off, with this section's pass mark; if it fails, a replacement is owed before mainnet, and it is never deleted without one. It gates mainnet, not alpha.14. DUMMY cells and the staging class stay.
+- **Ruled 2027-01-02 (Rick, addendum): every node runs the carrier**, not only nodes with Tor off. If only Tor-off nodes ran it, their stem peers could tell, and would know that a stem from such an address may be its own. Once the carrier passes its test, it is on by default on every node with clearnet connections, mainnet included, with no switch to turn it off. `CBS-R6` stands: it is best effort under the operator's upload limit. It stays off in alpha.14; nothing ships with it on until it has passed.
 
-- A 97 KB transaction is about six times the modal one. Under this design it is simply more pieces over a longer spread. Whether that spread is itself a mark depends on `CBS-E1`'s numbers.
+### `CBS-E6` — large transactions — OPEN for one question (Rick, 2027-01-02): large transactions on the carrier
+
+- **Closed for the pace, 2027-01-02.** With no pace, a large transaction is more cells in milliseconds, not a longer spread (`CBS-E5`'s table: 26 ms for the largest block on an idle link). What `BA-T58`'s watcher still finds on clearnet is a transaction's size, not its spread.
+- **Open for the carrier.** The carrier sends a stem notice a window at a time, one window a cadence. A modal transaction's notice fits one window, one of 8 inputs three, one of 22 inputs eight, so a large transaction crosses a covered hop over several cadences. Whether a watcher can tell it, and how often its embargo fires early, is answered by the carrier's test `BA-T69`, which reads own sends of two or more windows apart from one-window sends.
 
 ### `CBS-E7` — one fragmented message at a time per session — CLOSED 2026-12-24, by cells and turns
 

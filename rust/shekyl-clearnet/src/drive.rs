@@ -997,10 +997,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_joined_writer_is_not_polled_again() {
-        let ends = StreamEnds::open(QueueRoom {
-            paced: 8,
-            window: 8,
-        });
+        let ends = StreamEnds::open(QueueRoom { cell: 8, window: 8 });
         let mut writer = tokio::spawn(async { Some(CloseCause::new(CloseKind::IoError)) });
         let joined = (&mut writer).await.ok().flatten().expect("writer cause");
         let end = end_connection(

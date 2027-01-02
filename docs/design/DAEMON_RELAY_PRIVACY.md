@@ -9473,12 +9473,15 @@ value."
    A session whose notice has not left by then closes, and the stem
    waits in the zone like any stem that was not sent (§12.12). A window
    of dummies is not a message and has no deadline.
-8. **Marked for revisit.** The "after" texture run reads encrypted
-   clearnet with the carrier off. If shaped traffic passes `CBS-E5`'s
-   test without it, the carrier and its lane code are removed whole:
-   `noise_queue`, the lane, the waiting queue, turns by source and the
-   rebind grace. If it fails, the carrier stays, and the failure is read
-   before anything is added. The record is
+8. **Kept, with a test (Rick, 2027-01-02).** When Tor is unavailable
+   (off, blocked, or the network down), clearnet is the fallback and must
+   have real protection, so the carrier is not removed. It is tested on
+   nodes with Tor off against `CBS-E5`'s pass mark; if it fails, a
+   replacement is owed before mainnet. Once it passes, it is on by
+   default on every node with clearnet connections, mainnet included,
+   with no switch to turn it off, best effort under the operator's upload
+   limit (`CBS-R6`). Every node runs it, so a stem peer cannot tell which
+   addresses run it. It stays off in alpha.14. The record is
    [`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md), `CBS-E5`.
 
 The code and its tests are `rust/shekyl-link/src/sender.rs` (the window)

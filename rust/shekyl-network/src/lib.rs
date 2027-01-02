@@ -362,7 +362,9 @@ impl Staging {
     #[must_use]
     pub const fn exit(self) -> &'static str {
         match self {
-            Self::RelayCover => "promoted or deleted by TRC-1's outcome",
+            Self::RelayCover => {
+                "promoted once measured on nodes with Tor off, or replaced by a mechanism that passes the same test"
+            }
         }
     }
 
