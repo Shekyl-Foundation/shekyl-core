@@ -6323,6 +6323,61 @@ async fn start_driving_pscan(
     .expect("start pscan")
 }
 
+/// Drive the production P-scan, mining between looks, until the stake
+/// lifecycle's owner has retired `persona` at `slot`: the scan's record of
+/// the retirement is sealed and the ledger lists the slot as bonded no
+/// more. Answers the sealed scan state.
+///
+/// The owner orders a released persona's retirement at the first tick that
+/// shows it holding no coin of its own, and the scan's record of the
+/// retirement replaces the persona's pending release in the same seal. A
+/// wait for the pending release can therefore miss it between two reads of
+/// the file; the retirement is the state that stays. The wait is by
+/// condition and names no height the retirement comes at.
+async fn retired_by_the_owner(
+    daemon: &RegtestDaemon,
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    persona: shekyl_types::PCanonicalId,
+    slot: u32,
+) -> shekyl_engine_state::pscan_state::PScanState {
+    use super::test_support::sealed_scan;
+    /// Looks the wait takes before it gives up, a second apart, two blocks
+    /// mined between them.
+    const LOOKS: usize = 60;
+
+    let pscan = start_driving_pscan(arc).await;
+    let mut retired = None;
+    for _ in 0..LOOKS {
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        let sealed = sealed_scan(arc.clone())
+            .await
+            .expect("the persona scan's state reads")
+            .filter(|state| {
+                state
+                    .retired_records()
+                    .iter()
+                    .any(|record| record.p_canonical_id == persona)
+            });
+        let bonded = arc
+            .read()
+            .await
+            .ledger_copy()
+            .staking
+            .bonded_slots
+            .contains(&slot);
+        if let (Some(state), false) = (sealed, bonded) {
+            retired = Some(state);
+            break;
+        }
+        daemon.generate_blocks(2).await;
+        refresh(arc).await;
+    }
+    pscan.shutdown().await;
+    retired.unwrap_or_else(|| {
+        panic!("the owner did not retire the released persona at slot {slot} in {LOOKS} looks")
+    })
+}
+
 /// The refusal on the serving-socket row, if the persona's serving host
 /// refused its start: a walk that waits for the onion or the serve set
 /// fails on it at once, naming it, so a refused start never reads as the
@@ -7863,18 +7918,14 @@ async fn e2e_release_accepted_and_connected() {
     );
 }
 
-/// The **composed-arc walk** (PR-C): the retire-on-a-real-chain arm the
-/// PR-B ruling deferred here by its recorded conditional, driven through
-/// the PRODUCT façades — [`StakeFacade::unstake`] stops the persona and the
-/// stake lifecycle's owner posts the exit, which spends the persona's coins and pays the
-/// slot's exit keys, so the slot is empty; [`StakeFacade::collect_unstaked`]
-/// drains the exit keys; and the pscan task's funded-gated retirement fires
-/// on **real-chain evidence**. Until PR-C that gate had passing coverage and zero
-/// production reach (the engine walk #575 constructed its trigger states
-/// synthetically; no user path could produce the exact-zero pool) — this
-/// walk is the reachability check the synthetic one structurally could not
-/// be: every state it retires from was produced by the shipped verbs
-/// against a real daemon.
+/// The **composed-arc walk** (PR-C): the retirement on a real chain,
+/// driven through the PRODUCT façades. [`StakeFacade::unstake`] stops the
+/// persona and the stake lifecycle's owner posts the exit, which spends the
+/// persona's coins and pays the slot's exit keys, so the slot is empty; the
+/// owner retires the persona on that evidence; and
+/// [`StakeFacade::collect_unstaked`] drains the exit keys of the persona
+/// already retired. Every state the walk retires from and collects from
+/// was produced by the shipped verbs against a real daemon.
 ///
 /// The bond is a market bond onto shard 0, so the walk opens by closing
 /// and pricing that shard ([`shard::close_shard_through_the_daemon`]): CEN-J15
@@ -7883,39 +7934,33 @@ async fn e2e_release_accepted_and_connected() {
 /// close. Every height below is relative to the exit, so the fill moves
 /// nothing else.
 ///
-/// The eight-block regtest epoch lever is what makes the claim
-/// window affordable (`MAX_CLAIM_AGE_W` = 26 epochs ⇒ ~250 blocks; at the
-/// genesis SEB the wait would be tens of thousands). Eight rather than
-/// two: the retention prune discards the filled shard's bodies two epochs
-/// after its close, and the staker wallet's P-scan must cover the fill
-/// before that boundary connects; under a two-block epoch that boundary
-/// lands inside the scan's finality lag (the helper refuses it). The
-/// lever is legitimate here
-/// because the persona earns no serve credit: the cooldown predicates are vacuous
-/// exactly as on the PR-B walk, and the claim-window expiry the retire
-/// waits on is epoch-denominated (the lever's own unit), not the
-/// block-denominated slash watermark the PR-B doc warns the lever cannot
-/// faithfully shorten. Run in its own process (the schedule latch is
-/// irreversible; sibling e2es guard the genesis pin).
+/// The epoch is eight blocks rather than two: the retention prune discards
+/// the filled shard's bodies two epochs after its close, and the staker
+/// wallet's P-scan must cover the fill before that boundary connects; under
+/// a two-block epoch that boundary lands inside the scan's finality lag
+/// (the helper refuses it). The lever is legitimate here because the
+/// persona earns no serve credit: the cooldown predicates are vacuous
+/// exactly as on the PR-B walk. Run in its own process (the schedule latch
+/// is irreversible; sibling e2es guard the genesis pin).
 ///
 /// Sequenced observables, each a distinct write:
 /// 1. `unstake` → Broadcast; an immediate second `unstake` refuses
 ///    `ExitInProgress` (the one-live-exit lane, through the public verb).
 /// 2. Connect: the daemon row reads back present with `bonded_total == 0`.
-/// 3. The production P-scan observes the exit (`pending_releases`) with the
-///    persona's slot already empty, and the exit-key scan holds the payout
-///    on the slot's exit keys.
-/// 4. `collect_unstaked` → `Swept` with everything the stake sent but the
-///    three fees, and `another_pool_remains == false` (one drain empties
-///    the slot's exit keys).
+/// 3. The production P-scan observes the exit with the persona's slot
+///    already empty, and the owner retires the persona: the pending release
+///    empties into `retired_records` and the ledger lists the slot no more
+///    ([`retired_by_the_owner`]). The exit-key scan holds the payout on the
+///    slot's exit keys.
+/// 4. `collect_unstaked`, asked of the wallet whose persona is retired →
+///    `Swept` with everything the stake sent but the three fees, and
+///    `another_pool_remains == false` (one drain empties the slot's exit
+///    keys).
 /// 5. After the drain confirms, `collect_unstaked` again → `NothingLeft`
 ///    (the completion contract, end-to-end).
-/// 6. Active moves away (slot 1 activation — retirement skips the active
-///    slot by design), the claim window expires on-chain, and the sweep
-///    retires the persona: `pending_releases` empties into
-///    `retired_records`, and the wipe is observed through a DIFFERENT
-///    handler (`persona_canonical_id` refuses) — never graded by the
-///    retire call's own return.
+/// 6. The wipe is observed through a DIFFERENT handler
+///    (`persona_canonical_id` refuses), never graded by the retirement's
+///    own answer.
 /// 7. The daemon row is STILL present with `bonded_total == 0`:
 ///    retirement is a wallet-side act; the chain record outlives it.
 #[tokio::test(flavor = "multi_thread")]
@@ -8126,23 +8171,31 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         "block-connect must zero the bonded total"
     );
 
-    // 3. The production P-scan observes the exit, and the persona's slot is
+    // 3. The production P-scan observes the exit with the persona's slot
     //    already empty: the release spent its two coins with the bond and
     //    paid the slot's exit keys (`STAKING_SERVICE.md` §7), which the
-    //    exit-key scan holds.
+    //    exit-key scan holds. The persona holds no coin of its own, so the
+    //    owner retires it on that evidence: the scan's record of the
+    //    retirement takes the pending release's place, and the ledger lists
+    //    the slot no more.
     daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
     refresh(&fixture.arc).await;
-    pscan_until(
-        &fixture.arc,
-        &fixture.pscan_seal,
-        "the observed exit, with the persona's slot empty",
-        |s| {
-            s.pending_releases().contains_key(&fixture.persona_id)
-                && !s.funding_outputs().iter().any(|r| r.p_slot == slot)
-        },
-    )
-    .await;
     let exit_slot = slot.index();
+    let retired_state =
+        retired_by_the_owner(&daemon, &fixture.arc, fixture.persona_id, exit_slot).await;
+    assert!(
+        !retired_state
+            .funding_outputs()
+            .iter()
+            .any(|r| r.p_slot == slot),
+        "the retired persona's slot holds none of its coins"
+    );
+    assert!(
+        !retired_state
+            .pending_releases()
+            .contains_key(&fixture.persona_id),
+        "retirement must move the exit out of pending_releases"
+    );
     let paid = {
         let g = fixture.arc.read().await;
         let readiness = g.curve_tree.published_readiness();
@@ -8156,11 +8209,15 @@ async fn e2e_unstake_collect_retire_composed_arc() {
             .is_some_and(|holding| holding.holds_any()),
         "the release's payout is on the slot's exit keys: {paid:?}"
     );
-    eprintln!("exit observed by pscan; the payout is on the exit keys of slot {exit_slot}");
+    eprintln!(
+        "the exit was observed and the persona retired; the payout is on the exit keys of \
+         slot {exit_slot}"
+    );
 
-    // 4. The collection, through the product verb: the exit-key drain,
-    //    asked for (IG-Q135). The payout must mature first. The cadence's own
-    //    exit-drain leg is not fired here, so the drain is the verb's.
+    // 4. The collection, through the product verb, after the retirement:
+    //    the exit-key drain, asked for (IG-Q135). The payout must mature
+    //    first. The cadence's own exit-drain leg is not fired here, so the
+    //    drain is the verb's.
     let mut swept_outcome = None;
     for attempt in 0..24 {
         match StakeFacade::collect_unstaked(fixture.arc.clone()).await {
@@ -8251,44 +8308,10 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         other => panic!("a fully drained exit must answer NothingLeft, got {other:?}"),
     }
 
-    // 6. Stop serving the persona (retirement skips the serving slot by
-    //    design), expire the claim window on-chain, and let the production
-    //    sweep retire the persona on real evidence.
-    {
-        let g = fixture.arc.read().await;
-        let stake = g.stake_handle().expect("staker fixture");
-        stake
-            .end_serving(slot)
-            .await
-            .expect("stop serving the exited persona");
-    }
-    // MAX_CLAIM_AGE_W (26) epochs past the exit epoch, plus settlement lag
-    // and the pscan horizon; at SEB=8 this is a few hundred empty blocks —
-    // the recorded conditional that routed this arm to PR-C.
-    let window_blocks =
-        (shekyl_archival_retention::MAX_CLAIM_AGE_W + 4) * SEB + PSCAN_TEST_REORG_DEPTH + 4;
-    daemon.generate_blocks(window_blocks).await;
-    refresh(&fixture.arc).await;
-    let retired_state = pscan_until(
-        &fixture.arc,
-        &fixture.pscan_seal,
-        "the funded-gated retirement on real-chain evidence",
-        |s| {
-            s.retired_records()
-                .iter()
-                .any(|r| r.p_canonical_id == fixture.persona_id)
-        },
-    )
-    .await;
-    assert!(
-        !retired_state
-            .pending_releases()
-            .contains_key(&fixture.persona_id),
-        "retirement must move the exit out of pending_releases"
-    );
-
-    // The wipe, observed through a DIFFERENT handler than the retire path
-    // (the retire_walk discipline): the slot no longer resolves an id.
+    // 6. The wipe, observed through a DIFFERENT handler than the retire
+    //    path (the retire_walk discipline): the slot no longer resolves an
+    //    id. The ledger's answer to the owner's retirement wiped the keys
+    //    before the collection above was asked for.
     {
         let g = fixture.arc.read().await;
         let stake = g.stake_handle().expect("staker fixture");
@@ -8312,9 +8335,8 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         0,
     );
     eprintln!(
-        "composed arc COMPLETE: unstake -> connect -> collect (one pass) -> \
-         NothingLeft -> funded-gated retire on real-chain evidence — the gate \
-         that had coverage without reach is now reached by the shipped verbs"
+        "composed arc COMPLETE: unstake -> connect -> retired by the owner -> collect \
+         (one pass) -> NothingLeft, all through the shipped verbs"
     );
 }
 

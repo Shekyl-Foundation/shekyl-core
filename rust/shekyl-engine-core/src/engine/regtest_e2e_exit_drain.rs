@@ -12,10 +12,14 @@
 //! and the stake lifecycle's owner sends its exit, which pays the slot's exit
 //! keys under the slot's release key: the outputs the join registered, or
 //! consensus would refuse it (REO-D3). The wallet's scan knows the release
-//! by its bond input and finds both outputs under the exit keys, the wallet
-//! is closed and opened again, and the cadence's drain leg moves them to the
-//! wallet's own address on the send path. A rescan at the end rebuilds the
-//! same exit rows from the chain.
+//! by its bond input and finds both outputs under the exit keys. The owner
+//! retires the released persona, which holds no coin of its own. The wallet
+//! is closed and opened again, with no bonded slot and no stake engine, and
+//! the cadence's drain leg moves the outputs to the wallet's own address on
+//! the send path: a persona retired right after its release still collects
+//! what the release paid, across a restart (Rick, 2027-01-01). A rescan at
+//! the end rebuilds the same exit rows from the chain, which only the exit
+//! keys derived at that open can recognise.
 
 #![cfg(test)]
 
@@ -41,9 +45,9 @@ use super::super::traits::DaemonEngine;
 use super::super::unstake_facade::UnstakeOutcome;
 use super::super::{DaemonClient, Engine, SoloSigner};
 use super::{
-    exit_sent_by_the_owner, mine_until_pool_drains, pscan_until, refresh, regtest_expectation,
-    stake_persona_to_confirmed_bond, FixtureStake, PersonaFunding, RegtestDaemon, SentExit,
-    PSCAN_TEST_REORG_DEPTH,
+    exit_sent_by_the_owner, mine_until_pool_drains, refresh, regtest_expectation,
+    retired_by_the_owner, stake_persona_to_confirmed_bond, FixtureStake, PersonaFunding,
+    RegtestDaemon, SentExit, PSCAN_TEST_REORG_DEPTH,
 };
 use crate::StakeFacade;
 
@@ -256,14 +260,18 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         "the scan found the release's two outputs under slot {SLOT}'s exit keys: {total} in all"
     );
 
-    // The persona's own scan sees its exit, and nothing of the payout: the
-    // outputs are not the persona's.
+    // 3. The persona's own scan sees its exit, and nothing of the payout:
+    //    the outputs are not the persona's. The persona holds no coin of its
+    //    own, so the owner retires it: the scan seals its record of the
+    //    retirement and the ledger lists the slot no more. What the release
+    //    paid the exit keys is untouched by it.
     daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
     refresh(&arc).await;
-    let state = pscan_until(&arc, &fixture.pscan_seal, "the observed exit", |s| {
-        s.pending_releases().contains_key(&persona)
-    })
-    .await;
+    let state = retired_by_the_owner(&daemon, &arc, persona, SLOT).await;
+    assert!(
+        !state.pending_releases().contains_key(&persona),
+        "the retirement's record takes the pending release's place"
+    );
     assert!(
         state
             .funding_outputs()
@@ -271,9 +279,17 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
             .all(|r| r.tx_hash != release_hash),
         "the persona's scan takes nothing the release paid"
     );
+    assert_eq!(
+        exit_rows(&arc).await,
+        found,
+        "the retirement took nothing of what the release paid the exit keys"
+    );
+    eprintln!("the owner retired the released persona; its payout is still on the exit keys");
 
-    // 3. Close and open again: the exit rows are kept, the exit keys are
-    //    derived again at open, and the tree's registrations are rebuilt.
+    // 4. Close and open again, the persona retired: the wallet has no bonded
+    //    slot and starts no stake engine. The exit rows are kept, the exit
+    //    keys of the retired slot are derived again at open, and the tree's
+    //    registrations are rebuilt.
     let creds = super::super::lifecycle::Credentials::password_only(b"pr4-staker");
     let wallet_path = fixture._tmp.path().join("wallet");
     drop(fixture.arc);
@@ -295,6 +311,17 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         .expect("the wallet opens again")
         .into_wallet(),
     ));
+    {
+        let wallet = arc.read().await;
+        assert!(
+            wallet.ledger_copy().staking.bonded_slots.is_empty(),
+            "the reopened wallet's ledger lists no bonded slot"
+        );
+        assert!(
+            !wallet.has_stake_engine(),
+            "a wallet whose last persona was retired starts no stake engine"
+        );
+    }
     assert_eq!(
         exit_rows(&arc).await,
         found,
@@ -302,7 +329,7 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
     );
     refresh(&arc).await;
 
-    // 4. The cadence's drain leg sends the drain on its own once the
+    // 5. The cadence's drain leg sends the drain on its own once the
     //    outputs can be spent, mining between looks.
     let mut leg = super::super::cadence::exit_drain_leg(Arc::downgrade(&arc));
     let drain_of = |arc: &Wallet| {
@@ -358,7 +385,7 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         1
     );
 
-    // 5. The drain lands: two outputs, both to the wallet's own address.
+    // 6. The drain lands: two outputs, both to the wallet's own address.
     mine_until_pool_drains(&daemon, "the drain from the exit keys", 1).await;
     // The node's height is its block count: the tip is one below.
     let drain_height = daemon.height().await - 1;
@@ -413,9 +440,10 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         drain_row.fee
     );
 
-    // 6. A rescan rebuilds the same exit rows from the chain: the release
-    //    is found again by its bond input and its outputs are spent again
-    //    by the drain.
+    // 7. A rescan rebuilds the same exit rows from the chain: the retired
+    //    slot's release is found again by its bond input, under the exit
+    //    keys this open derived, and its outputs are spent again by the
+    //    drain.
     Engine::start_rescan(
         arc.clone(),
         super::super::refresh::RefreshOptions::default(),
