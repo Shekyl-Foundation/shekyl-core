@@ -20,6 +20,7 @@ paced	high	pooled	10	duration	0
 paced	high	pooled	10	peak_rate	0						
 paced	high	pooled	10	since_arrival	0						
 paced	high	pooled	best	best	0						
+paced	high	pooled	upper	upper	0						
 paced	idle	pooled	0.1	size	0						
 paced	idle	pooled	0.1	duration	0						
 paced	idle	pooled	0.1	peak_rate	0						
@@ -41,6 +42,7 @@ paced	idle	pooled	10	duration	0
 paced	idle	pooled	10	peak_rate	0						
 paced	idle	pooled	10	since_arrival	0						
 paced	idle	pooled	best	best	0						
+paced	idle	pooled	upper	upper	0						
 paced	low	pooled	0.1	size	0						
 paced	low	pooled	0.1	duration	0						
 paced	low	pooled	0.1	peak_rate	0						
@@ -62,6 +64,7 @@ paced	low	pooled	10	duration	0
 paced	low	pooled	10	peak_rate	0						
 paced	low	pooled	10	since_arrival	0						
 paced	low	pooled	best	best	0						
+paced	low	pooled	upper	upper	0						
 paced	typical	pooled	0.1	size	0						
 paced	typical	pooled	0.1	duration	0						
 paced	typical	pooled	0.1	peak_rate	0						
@@ -83,6 +86,7 @@ paced	typical	pooled	10	duration	0
 paced	typical	pooled	10	peak_rate	0						
 paced	typical	pooled	10	since_arrival	0						
 paced	typical	pooled	best	best	0						
+paced	typical	pooled	upper	upper	0						
 unpaced	high	pooled	0.1	size	0						
 unpaced	high	pooled	0.1	duration	0						
 unpaced	high	pooled	0.1	peak_rate	0						
@@ -104,6 +108,7 @@ unpaced	high	pooled	10	duration	0
 unpaced	high	pooled	10	peak_rate	0						
 unpaced	high	pooled	10	since_arrival	0						
 unpaced	high	pooled	best	best	0						
+unpaced	high	pooled	upper	upper	0						
 unpaced	idle	pooled	0.1	size	0						
 unpaced	idle	pooled	0.1	duration	0						
 unpaced	idle	pooled	0.1	peak_rate	0						
@@ -125,6 +130,7 @@ unpaced	idle	pooled	10	duration	0
 unpaced	idle	pooled	10	peak_rate	0						
 unpaced	idle	pooled	10	since_arrival	0						
 unpaced	idle	pooled	best	best	0						
+unpaced	idle	pooled	upper	upper	0						
 unpaced	low	pooled	0.1	size	0						
 unpaced	low	pooled	0.1	duration	0						
 unpaced	low	pooled	0.1	peak_rate	0						
@@ -146,6 +152,7 @@ unpaced	low	pooled	10	duration	0
 unpaced	low	pooled	10	peak_rate	0						
 unpaced	low	pooled	10	since_arrival	0						
 unpaced	low	pooled	best	best	0						
+unpaced	low	pooled	upper	upper	0						
 unpaced	typical	pooled	0.1	size	0						
 unpaced	typical	pooled	0.1	duration	0						
 unpaced	typical	pooled	0.1	peak_rate	0						
@@ -167,3 +174,4 @@ unpaced	typical	pooled	10	duration	0
 unpaced	typical	pooled	10	peak_rate	0						
 unpaced	typical	pooled	10	since_arrival	0						
 unpaced	typical	pooled	best	best	0						
+unpaced	typical	pooled	upper	upper	0						

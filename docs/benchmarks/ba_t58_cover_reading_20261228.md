@@ -797,6 +797,9 @@ non-own bursts are every burst that is not `own` and not `mixed`, and that
 does not start within 30 s after an own send's first "transactions queued
 for fluff" line: from then the node offers that send to every peer as a
 relayed transaction, and the tap does not tell it from another's.
+(Read 2027-01-02: no own send of this run has such a line, so this rule
+left nothing out; the node never broadcast its own sends, "Own sends
+that came back by broadcast" below.)
 `start` is one span a build on a host, with no other cycle to fit on: its
 threshold is set on the same build's load steps, every cycle, and its
 figures have no cycle range. A load step logged in fewer than two cycles
@@ -897,8 +900,10 @@ fixture's test names the edit that turns it red and was run red.
   better than this reading says; one with less of the link could do
   worse.
 - **Added 2027-01-01, at Rick's answers of 2027-01-01 on the clearnet
-  reading:** the load hosts ran the default, paced build for the whole
-  run. So "unpaced" here is one unpaced node among mostly paced peers,
+  reading:** only the load hosts ran the default, paced build for the
+  whole run. The measuring nodes were peers of one another too, and two
+  of them were unpaced in each half. So "unpaced" here is one unpaced
+  node among mostly paced peers,
   and what it receives was mostly shaped by its peers' pace. Removing the
   pace on every node could expose more than this reading shows, on Tor
   and on clearnet.
@@ -1777,7 +1782,18 @@ bytes. It does not see the tap or the node's log; those give the labels.
   watcher who looks at one timescale. The best is chosen on the other
   cycles of the same host, build and step and applied to the held one;
   the best read on the held cycles themselves is given beside it as an
-  upper limit.
+  upper limit. **Corrected 2027-01-02 (Rick's review):** as first run,
+  each `upper` row took the one setting best over all cycles pooled. That
+  is a fixed-setting comparison, not an upper limit, and in (a) it fell
+  below `best` in 1 to 14 of the 80 `type_catch` rows a host and 3 to 13
+  `type_auc` rows (`outside`, `high`, sent, `combined`: 42.3 against
+  61.7). Each `upper` is now chosen on `best`'s
+  own held cycles: one setting a cycle, read on that cycle, taken for the
+  highest pooled figure any such choice gives (the pooled ratio, by
+  Dinkelbach's method; in (a)'s `type_auc`, each cycle's highest
+  distance, averaged). It is at least `best` in every row of every host.
+  It bounds the pooled figure, not each cycle's: its cycle range can
+  reach lower than `best`'s. No other figure moved.
 - **Thin cells.** A figure resting on fewer than 20 bursts, arrivals or
   ten-minute spans on either side is not given; the count is. Known
   before any figure: the measuring nodes sent 8 block data replies in 48
@@ -2013,6 +2029,10 @@ written by `shekyl-dev` `scripts/texture/clearnet_halves.py`.
 - **20:08Z** (`0dc5d583`, the 16:36Z script), on the floor device once
   it was free. Every figure of its 16:07Z run was written again byte for
   byte, with the same two additions.
+- **2027-01-02, 16:43Z** (`shekyl-dev` `2bfa0406`, `clearnet_read.py`
+  `f368ddc7`), on all four hosts: the `upper` rows recomputed as
+  corrected above; every other row of every table was written again byte
+  for byte. The halves were written again from them.
 
 The reducer's tests and their red edits, each run red, are listed in
 `test_clearnet_read.py` and `test_clearnet_halves.py`.
@@ -2111,7 +2131,8 @@ some of the transactions that share a burst with other traffic.
 
   On a host these bursts are 2 to 64 % of its sent transaction bursts
   a row. On the
-  received side, which carries the peers' build (paced throughout), the
+  received side, which carries the peers' build (the load hosts paced
+  throughout, two of the measuring nodes unpaced in each half), the
   sign follows the half: paced lower in the first half, higher in the
   second.
 - **Unseen size bins.** Leaving out the held bursts whose size bin
@@ -2645,8 +2666,10 @@ What this reading says about it:
 - **Limits** on what was read:
   - (c) is pooled and rests on 57 to 123 spans a row, with no
     within-half comparison;
-  - every peer ran the paced build, so removing the pace on every node
-    could expose more than this reading shows.
+  - only the load hosts ran the paced build throughout; the measuring
+    nodes were peers of one another too, two of them unpaced in each
+    half. A network where no node paces was not read, so removing the
+    pace on every node could expose more than this reading shows.
 
 **Tests.** `shekyl-dev` `scripts/texture/test_clearnet_read.py`. Each
 test names its red edits in its docstring, and each was run red:
@@ -2668,6 +2691,14 @@ test names its red edits in its docstring, and each was run red:
 - `test_busyness_follows_the_large_bursts`: the truth from stems only.
 - `test_a_thin_step_is_pooled_and_gives_no_figure`: the pooled mark
   dropped; the thin rule `n >= 0`.
+- `test_the_upper_is_the_highest_pooled_ratio` (2027-01-02): the upper
+  taken as each cycle's highest ratio. Two cycles whose highest ratios
+  pool below another choice.
+- `test_every_upper_row_is_at_least_its_best` (2027-01-02): the upper
+  taken as each cycle's lowest ratio. The fixture's cycles are alike, so
+  the single setting best over all cycles (the first run's `upper`) stays
+  at least `best` on it and does not turn this test red; the field tables
+  showed that defect, and the first test holds the choice that fixes it.
 
 `test_clearnet_halves.py`:
 
@@ -2683,9 +2714,82 @@ day):
 - own sends on clearnet with Tor off: every measuring node had Tor on,
   so its own sends left on Tor; this is the reading the carrier's pass
   mark names;
-- a network where no node paces: the load hosts, every measuring node's
-  peers, ran the paced build throughout, so the unpaced build was read
-  only among paced peers.
+- a network where no node paces: only the load hosts ran the paced
+  build throughout. The measuring nodes were peers of one another too,
+  and two of them were unpaced in each half, so the unpaced build was
+  read among mostly paced peers.
+
+**Read 2027-01-02 from the node logs, not registered (Rick's questions of
+that day).** Read on each host from its kept node log and send rows
+(`shekyl-dev` `scripts/texture/broadcast_back.py` `f605215d` and
+`stem_fires.py` `45735ad2`); each host's counts are in
+`<role>/clearnet/broadcast_back.tsv` and `stem_fires.tsv`.
+
+*Own sends that came back by broadcast.* Of each node's own sends that
+came back to it by broadcast (an `arrival=Fluff` line listing it after the
+submit), how many it then broadcast (a "transactions queued for fluff"
+line listing it after that return):
+
+| Host | Half's build | Own sends | Back by broadcast | Broadcast by the node after | Back as a stem |
+|---|---|---:|---:|---:|---:|
+| `outside` | paced | 463 | 306 | 0 | 133 |
+| `outside` | unpaced | 473 | 289 | 0 | 145 |
+| `inside-1` | unpaced | 449 | 295 | 0 | 140 |
+| `inside-1` | paced | 451 | 290 | 0 | 102 |
+| `inside-2` | unpaced | 457 | 280 | 0 | 135 |
+| `inside-2` | paced | 449 | 279 | 0 | 117 |
+| floor | paced | 451 | 267 | 0 | 147 |
+| floor | unpaced | 432 | 263 | 0 | 109 |
+| all | | 3,625 | 2,269 | 0 | 1,028 |
+
+- None, as Rick expected. A return by broadcast ends the node's hold, so
+  no embargo could publish the send afterwards, and that line is the
+  relay's one way to broadcast an arrival. The parser reads the line: it
+  read 1,458 to 2,583 of them a host and half, for relayed transactions.
+- No own send has that line at any time. An embargo's own publish (its
+  second fire) writes no such line, so whether a node's second fire ever
+  published its own send is not read here.
+- This is the relay defect Rick ruled on 2027-01-02: a node never
+  broadcasts a transaction it stemmed, its own included, so the peers
+  that see it not relayed learn the node held it. Its fix is its own
+  change.
+- 1,028 own sends also came back as a stem (`arrival=Stem`): a stem that
+  looped back to its sender.
+
+*Stems dropped in silence.* Embargo fires per stem sent, by the
+connector the first stem left on. A first fire re-stems the transaction
+to the alternate, which writes a second "a stem was sent" line for it; a
+fire is left out when a broadcast of the transaction had arrived before
+the re-stem. First fires, of stems sent:
+
+| Host | Half's build | Own, Tor | Relayed, Tor | Relayed, clearnet | Relayed, not joined |
+|---|---|---:|---:|---:|---:|
+| `outside` | paced | 31 of 463 (6.7 %) | 207 of 1,398 (14.8 %) | none | 7 of 22 (31.8 %) |
+| `outside` | unpaced | 28 of 473 (5.9 %) | 160 of 743 (21.5 %) | none | 1 of 9 (11.1 %) |
+| `inside-1` | unpaced | 32 of 449 (7.1 %) | 178 of 1,153 (15.4 %) | 121 of 351 (34.5 %) | 8 of 36 (22.2 %) |
+| `inside-1` | paced | 32 of 451 (7.1 %) | 92 of 531 (17.3 %) | 109 of 274 (39.8 %) | 7 of 27 (25.9 %) |
+| `inside-2` | unpaced | 32 of 457 (7.0 %) | 149 of 1,030 (14.5 %) | 104 of 307 (33.9 %) | 7 of 21 (33.3 %) |
+| `inside-2` | paced | 26 of 449 (5.8 %) | 111 of 585 (19.0 %) | 115 of 317 (36.3 %) | 11 of 25 (44.0 %) |
+| floor | paced | 29 of 451 (6.4 %) | 175 of 1,134 (15.4 %) | 90 of 359 (25.1 %) | 6 of 38 (15.8 %) |
+| floor | unpaced | 29 of 432 (6.7 %) | 92 of 500 (18.4 %) | 112 of 334 (33.5 %) | 13 of 39 (33.3 %) |
+| all | | 239 of 3,625 (6.6 %) | 1,164 of 7,074 (16.5 %) | 651 of 1,942 (33.5 %) | 60 of 217 (27.6 %) |
+
+- One fire was left out for an earlier broadcast (`inside-2`, paced,
+  relayed on Tor); every other fire came with no broadcast before it.
+- Own stems all left on Tor: no host sent an own stem on clearnet.
+- A relayed stem is placed on its connector by the clearnet reading's
+  join (the sent message nearest its line, of the length it arrived
+  with); "not joined" is a stem no such message was found for.
+  `outside` sent no relayed stem on clearnet.
+- These are lower bounds on first fires: a first fire with no alternate
+  publishes at once and writes no line naming the transaction.
+- **Second fires are not read.** A second fire publishes through the
+  zone's own fluff queue, which writes no line naming the transaction.
+  Their denominator, the re-stems sent, is the first fires above and the
+  one left out.
+- Why a fire came is not read here: a silent successor, a return slower
+  than the drawn deadline, or the relay defect above, under which the
+  nodes on a stem's path never broadcast it.
 
 **Ruled 2027-01-01 (Rick), on this reading:** the send pace is removed
 on every connector. Same-size cells and turns stay. No faster pace is

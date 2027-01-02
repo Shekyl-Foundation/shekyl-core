@@ -20,7 +20,7 @@ paced	high		10	duration	26	2	0.0769231	0.0589964	0.0179267
 paced	high		10	peak_rate	26	1	0.0384615	0.0589964	-0.0205348		
 paced	high		10	since_arrival	26	0	0	0.0589964	-0.0589964		
 paced	high		best	best	6						
-paced	high		upper:10	size	26	4	0.153846	0.0589964	0.0948498		
+paced	high		upper	upper	6						
 paced	idle	pooled	0.1	size	66	6	0.0909091	0.0591012	0.0318079	0.0214216	0.0413194
 paced	idle	pooled	0.1	duration	66	5	0.0757576	0.0591012	0.0166564	-0.0185784	0.0413194
 paced	idle	pooled	0.1	peak_rate	66	2	0.030303	0.0591012	-0.0287981	-0.060124	-0.00868056
@@ -42,7 +42,7 @@ paced	idle	pooled	10	duration	66	3	0.0454545	0.0591012	-0.0136466	-0.0585784	0.0
 paced	idle	pooled	10	peak_rate	66	2	0.030303	0.0591012	-0.0287981	-0.060124	-0.00868056
 paced	idle	pooled	10	since_arrival	66	0	0	0.0591012	-0.0591012	-0.060124	-0.0585784
 paced	idle	pooled	best	best	66	12	0.181818	0.0591012	0.122717	0.101422	0.141319
-paced	idle	pooled	upper:10	size	66	12	0.181818	0.0591012	0.122717	0.101422	0.141319
+paced	idle	pooled	upper	upper	66	12	0.181818	0.0591012	0.122717	0.101422	0.141319
 paced	low	pooled	0.1	size	66	6	0.0909091	0.0591012	0.0318079	0.0214216	0.0413194
 paced	low	pooled	0.1	duration	66	5	0.0757576	0.0591012	0.0166564	-0.0185784	0.0413194
 paced	low	pooled	0.1	peak_rate	66	2	0.030303	0.0591012	-0.0287981	-0.060124	-0.00868056
@@ -64,7 +64,7 @@ paced	low	pooled	10	duration	66	3	0.0454545	0.0591012	-0.0136466	-0.0585784	0.04
 paced	low	pooled	10	peak_rate	66	2	0.030303	0.0591012	-0.0287981	-0.060124	-0.00868056
 paced	low	pooled	10	since_arrival	66	0	0	0.0591012	-0.0591012	-0.060124	-0.0585784
 paced	low	pooled	best	best	66	12	0.181818	0.0591012	0.122717	0.101422	0.141319
-paced	low	pooled	upper:10	size	66	12	0.181818	0.0591012	0.122717	0.101422	0.141319
+paced	low	pooled	upper	upper	66	12	0.181818	0.0591012	0.122717	0.101422	0.141319
 paced	typical	pooled	0.1	size	66	6	0.0909091	0.0591012	0.0318079	0.0214216	0.0413194
 paced	typical	pooled	0.1	duration	66	5	0.0757576	0.0591012	0.0166564	-0.0185784	0.0413194
 paced	typical	pooled	0.1	peak_rate	66	2	0.030303	0.0591012	-0.0287981	-0.060124	-0.00868056
@@ -86,7 +86,7 @@ paced	typical	pooled	10	duration	66	3	0.0454545	0.0591012	-0.0136466	-0.0585784	
 paced	typical	pooled	10	peak_rate	66	2	0.030303	0.0591012	-0.0287981	-0.060124	-0.00868056
 paced	typical	pooled	10	since_arrival	66	0	0	0.0591012	-0.0591012	-0.060124	-0.0585784
 paced	typical	pooled	best	best	66	12	0.181818	0.0591012	0.122717	0.101422	0.141319
-paced	typical	pooled	upper:10	size	66	12	0.181818	0.0591012	0.122717	0.101422	0.141319
+paced	typical	pooled	upper	upper	66	12	0.181818	0.0591012	0.122717	0.101422	0.141319
 unpaced	high	pooled	0.1	size	39	0	0	0.0595148	-0.0595148		
 unpaced	high	pooled	0.1	duration	39	2	0.0512821	0.0595148	-0.00823278		
 unpaced	high	pooled	0.1	peak_rate	39	0	0	0.0595148	-0.0595148		
@@ -108,7 +108,7 @@ unpaced	high	pooled	10	duration	39	2	0.0512821	0.0595148	-0.00823278
 unpaced	high	pooled	10	peak_rate	39	0	0	0.0595148	-0.0595148		
 unpaced	high	pooled	10	since_arrival	39	0	0	0.0595148	-0.0595148		
 unpaced	high	pooled	best	best	39	0	0	0.0595148	-0.0595148		
-unpaced	high	pooled	upper:0.1	duration	39	2	0.0512821	0.0595148	-0.00823278		
+unpaced	high	pooled	upper	upper	39	5	0.128205	0.0595148	0.0686903		
 unpaced	idle	pooled	0.1	size	39	0	0	0.0595148	-0.0595148		
 unpaced	idle	pooled	0.1	duration	39	2	0.0512821	0.0595148	-0.00823278		
 unpaced	idle	pooled	0.1	peak_rate	39	0	0	0.0595148	-0.0595148		
@@ -130,7 +130,7 @@ unpaced	idle	pooled	10	duration	39	2	0.0512821	0.0595148	-0.00823278
 unpaced	idle	pooled	10	peak_rate	39	0	0	0.0595148	-0.0595148		
 unpaced	idle	pooled	10	since_arrival	39	0	0	0.0595148	-0.0595148		
 unpaced	idle	pooled	best	best	39	0	0	0.0595148	-0.0595148		
-unpaced	idle	pooled	upper:0.1	duration	39	2	0.0512821	0.0595148	-0.00823278		
+unpaced	idle	pooled	upper	upper	39	5	0.128205	0.0595148	0.0686903		
 unpaced	low	pooled	0.1	size	39	0	0	0.0595148	-0.0595148		
 unpaced	low	pooled	0.1	duration	39	2	0.0512821	0.0595148	-0.00823278		
 unpaced	low	pooled	0.1	peak_rate	39	0	0	0.0595148	-0.0595148		
@@ -152,7 +152,7 @@ unpaced	low	pooled	10	duration	39	2	0.0512821	0.0595148	-0.00823278
 unpaced	low	pooled	10	peak_rate	39	0	0	0.0595148	-0.0595148		
 unpaced	low	pooled	10	since_arrival	39	0	0	0.0595148	-0.0595148		
 unpaced	low	pooled	best	best	39	0	0	0.0595148	-0.0595148		
-unpaced	low	pooled	upper:0.1	duration	39	2	0.0512821	0.0595148	-0.00823278		
+unpaced	low	pooled	upper	upper	39	5	0.128205	0.0595148	0.0686903		
 unpaced	typical	pooled	0.1	size	39	0	0	0.0595148	-0.0595148		
 unpaced	typical	pooled	0.1	duration	39	2	0.0512821	0.0595148	-0.00823278		
 unpaced	typical	pooled	0.1	peak_rate	39	0	0	0.0595148	-0.0595148		
@@ -174,4 +174,4 @@ unpaced	typical	pooled	10	duration	39	2	0.0512821	0.0595148	-0.00823278
 unpaced	typical	pooled	10	peak_rate	39	0	0	0.0595148	-0.0595148		
 unpaced	typical	pooled	10	since_arrival	39	0	0	0.0595148	-0.0595148		
 unpaced	typical	pooled	best	best	39	0	0	0.0595148	-0.0595148		
-unpaced	typical	pooled	upper:0.1	duration	39	2	0.0512821	0.0595148	-0.00823278		
+unpaced	typical	pooled	upper	upper	39	5	0.128205	0.0595148	0.0686903		
