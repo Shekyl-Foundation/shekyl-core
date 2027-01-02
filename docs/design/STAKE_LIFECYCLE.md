@@ -974,9 +974,9 @@ surprising. All ruled by Rick on 2026-12-27.
   stake owner does not store a second copy as authority.
 - **SLO-Q5. The file. RULED.** In-flight states are not saved and the
   generation counter goes, so `.wallet.pending` changes once:
-  `PENDING_POST_VERSION` 26, its snapshot, no migration code. A slashed
-  exit keeps its list; no new stage needs a field. PR B checks `dev` for
-  the number when it takes it.
+  `PENDING_POST_VERSION` 27, its snapshot, no migration code. A slashed
+  exit keeps its list; no new stage needs a field. 27 was the next number
+  free on `dev` when PR B took it.
 - **SLO-Q6. The package's number. RULED: 14**, in the wallet's order 1, 3,
   14, 2, 4, 5, 6 (`OW-R5`, corrected here).
 - **SLO-Q7. When the owner starts. RULED: always.** The stake engine

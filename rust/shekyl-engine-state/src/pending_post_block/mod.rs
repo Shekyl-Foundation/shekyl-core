@@ -92,8 +92,8 @@ pub use slashed_exit::SlashedExit;
 /// not enter WI-3's due-check/dispatch plan, and its confirmation observable
 /// is reservation-shaped (its reserved inputs are gone) rather than a
 /// pscan bond-post match. **v8** adds
-/// the persisted `generation` reservation-release counter (see its field
-/// docs): release-then-reseal races are invisible to the set-union check, so
+/// the persisted `generation` reservation-release counter (removed in v27):
+/// release-then-reseal races are invisible to the set-union check, so
 /// the seal compares against the count the assembly snapshotted. **v6** REMOVES
 /// `PendingBondPost::entry_offset_blocks` — the offset for a second entry-seam
 /// event that does not exist: at entry only the bond post is attributable, so
@@ -186,8 +186,13 @@ pub use slashed_exit::SlashedExit;
 /// **v26** (2026-12-27): a persona's id is framed under the network's name
 /// (`archival-p-id-v2`), so every persona id the block holds is another
 /// value in the same layout. A v25 file is refused.
+/// **v27** (2027-01-02) removes `generation`, v8's count of released
+/// reservations: the stake lifecycle's owner holds the one reserved set and
+/// starts each record in its own turn (`STAKE_LIFECYCLE.md` `SLO-3`), so no
+/// save races a read of the set and nothing reads the count. A v26 file is
+/// refused.
 /// Pre-genesis: refuse, don't migrate.
-pub const PENDING_POST_VERSION: u32 = 26;
+pub const PENDING_POST_VERSION: u32 = 27;
 
 /// The block's name in a version refusal, which is how a caller tells the
 /// pending file from the wallet's other files.
@@ -524,9 +529,6 @@ pub struct PendingPostBlock {
     /// Per-block schema version — [`PENDING_POST_VERSION`] on construction,
     /// version-gated on load.
     version: u32,
-    /// Saved as zero and read by nothing: the stake lifecycle's owner holds
-    /// one reserved set in one turn, so no save races an assembly's read.
-    generation: u64,
     /// The stake whose shards are being gathered, with nothing funded yet
     /// (v24). One per wallet.
     unfunded: Option<UnfundedStake>,
@@ -565,7 +567,6 @@ pub struct PendingPostBlock {
 #[derive(Serialize, Deserialize, postcard_schema::Schema)]
 pub(crate) struct PendingPostBody {
     version: u32,
-    generation: u64,
     unfunded: Option<UnfundedStake>,
     plans: Vec<PendingBondPlan>,
     ended_plans: Vec<EndedPlan>,
@@ -625,7 +626,6 @@ impl PendingPostBlock {
         } = parts;
         Self {
             version: PENDING_POST_VERSION,
-            generation: 0,
             unfunded,
             plans,
             ended_plans,
@@ -643,7 +643,6 @@ impl PendingPostBlock {
     pub fn into_parts(self) -> PendingPostParts {
         let Self {
             version: _,
-            generation: _,
             unfunded,
             plans,
             ended_plans,
@@ -672,12 +671,6 @@ impl std::fmt::Debug for PendingPostBlock {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PendingPostBlock")
             .field("version", &self.version)
-            // Redacted like the record collections, and for the same reason
-            // this type already gives above: a count IS `P`-activity volume.
-            // This one is a lifetime total of settled records, so it is
-            // strictly more telling than the in-flight count the doc names.
-            // The field is kept so a reader can see the guard exists.
-            .field("generation", &"<redacted release count>")
             .field("unfunded", &"<redacted unfunded-stake>")
             .field("plans", &"<redacted pending-plans>")
             .field("ended_plans", &"<redacted ended-plans>")
@@ -702,7 +695,6 @@ impl PendingPostBlock {
     pub fn empty() -> Self {
         Self {
             version: PENDING_POST_VERSION,
-            generation: 0,
             unfunded: None,
             plans: Vec::new(),
             ended_plans: Vec::new(),
@@ -761,7 +753,6 @@ impl PendingPostBlock {
     pub fn has_live_entry(&self) -> bool {
         let Self {
             version: _,
-            generation: _,
             unfunded,
             plans,
             ended_plans,
@@ -818,7 +809,6 @@ impl PendingPostBlock {
     pub fn to_postcard_bytes(&self) -> Result<Vec<u8>, WalletLedgerError> {
         let Self {
             version,
-            generation,
             unfunded,
             plans,
             ended_plans,
@@ -831,7 +821,6 @@ impl PendingPostBlock {
         } = self.clone();
         postcard::to_allocvec(&PendingPostBody {
             version,
-            generation,
             unfunded,
             plans,
             ended_plans,
@@ -855,7 +844,6 @@ impl PendingPostBlock {
         crate::version_gate::gate_leading_version(bytes, PENDING_POST_BLOCK, PENDING_POST_VERSION)?;
         let PendingPostBody {
             version,
-            generation,
             unfunded,
             plans,
             ended_plans,
@@ -867,7 +855,6 @@ impl PendingPostBlock {
         } = postcard::from_bytes(bytes)?;
         Ok(Self {
             version,
-            generation,
             unfunded,
             plans,
             ended_plans,
@@ -974,7 +961,6 @@ mod tests {
     fn version_mismatch_fails_closed() {
         let wrong = PendingPostBlock {
             version: PENDING_POST_VERSION + 1,
-            generation: 0,
             unfunded: None,
             plans: Vec::new(),
             ended_plans: Vec::new(),
@@ -1027,7 +1013,6 @@ mod tests {
     fn v1_seal_fails_closed_under_v2_binary() {
         let v1 = PendingPostBlock {
             version: 1,
-            generation: 0,
             unfunded: None,
             plans: Vec::new(),
             ended_plans: Vec::new(),
