@@ -455,7 +455,9 @@ mod end_to_end {
         //
         // Red edits: answer `NoneOwed` with another epoch than the source's
         // (`nothing_owed`); count the pair in flight as a fault, or a
-        // syncing node as a wait (`lifted_by_blocks`).
+        // syncing node as a wait (`lifted_by_blocks`); refuse a source with
+        // no bond record as `SourceInvalid` in `derive_claimable_epochs`
+        // (the released persona below).
         {
             use crate::engine::owner_world::claim::{run_claim_round, ClaimRoundParts, EpochsRead};
             use crate::engine::stake_lifecycle::ProofResult;
@@ -510,6 +512,48 @@ mod end_to_end {
                         assert_eq!(round.epochs, None, "{what}");
                     }
                 }
+            }
+
+            // A released persona, read on the tick that first shows its
+            // release (Rick, 2027-01-02, C-12): its own coin is the
+            // round's. The node answers with no bond record and no epochs
+            // when it holds none for the persona, and with every epoch
+            // claimed when it keeps one (the release waited for a reading
+            // that found nothing owed). Either way the round reads nothing
+            // owed and raises no fault, so the owner keeps no record and
+            // raises no alarm for it.
+            let mut no_record = source_at_count(chain_height, vec![], vec![]);
+            no_record.bond = None;
+            let own: Vec<GlobalOutputIndex> =
+                funding_records.iter().map(|record| record.gindex).collect();
+            for (what, source) in [
+                ("no bond record", no_record),
+                (
+                    "every epoch claimed",
+                    source_at_count(chain_height, vec![2], vec![]),
+                ),
+            ] {
+                let round = run_claim_round(
+                    ClaimRoundParts {
+                        rpc: &synced(source),
+                        stake: &stake.actor,
+                        tree: &tree,
+                        funding_records: &funding_records,
+                        reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
+                        estimates,
+                    },
+                    PSlot::from_raw(0),
+                    p_id,
+                    &own,
+                    handed,
+                )
+                .await;
+                assert_eq!(
+                    (round.result, round.fault.as_deref()),
+                    (ProofResult::NoneOwed { read_in }, None),
+                    "a released persona, {what}: nothing owed and no fault"
+                );
+                assert_eq!(round.epochs, Some(EpochsRead::Nothing), "{what}");
             }
         }
 

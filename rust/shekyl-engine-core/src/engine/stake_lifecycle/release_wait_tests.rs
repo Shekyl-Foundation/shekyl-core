@@ -13,10 +13,11 @@ use shekyl_types::{BlockHeight, GlobalOutputIndex};
 
 use super::event::{HeldCause, ProofResult, ReleaseWait, RoundId, WorldEvent};
 use super::tests::{
-    answer_save, claim_round, claim_tick, epoch_after, loaded, read_no_claim, release_started,
-    release_tick, SLOT,
+    answer_save, claim_round, claim_tick, epoch_after, loaded, persona, read_no_claim,
+    release_started, release_tick, SLOT,
 };
 use super::*;
+use crate::engine::pscan::end_date::test_scan::scanned_through;
 
 /// The release round a tick started.
 fn release_round(effects: &[Effect]) -> Option<RoundId> {
@@ -232,4 +233,57 @@ pub(super) fn read_fresh(lifecycle: &mut Lifecycle, next: u64) {
         },
         reading: Some(reading),
     });
+}
+
+/// The tick that first shows a persona's release still starts one claim
+/// round for it: the claims stage runs before the releases stage, and the
+/// persona holds a coin of its own with no reading of the epoch. That round
+/// ends with no record and no alarm (Rick, 2027-01-02): it reads nothing
+/// owed, no record stays, and its answer asks for nothing, neither a save
+/// nor an alarm. The persona is exited. (The round's side, a released
+/// persona's claim read as nothing owed with no fault, is in
+/// `claim_orchestrator_tests.rs`.)
+///
+/// Red edit: keep the claim's record in the `NoneOwed` arm of
+/// `records::proved` (leave out its `state.records.remove`), and a record
+/// stays after the round.
+#[test]
+fn the_claim_round_on_the_tick_of_a_release_ends_with_no_record_and_no_alarm() {
+    let tip = 40_000;
+    let mut lifecycle = loaded(true);
+    let mut tick = release_tick(tip);
+    tick.scan = scanned_through(tip - 1)
+        .own_coin(7, SLOT, 1)
+        .released(persona(3))
+        .evidence();
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(tick)));
+    let (round, _) = claim_round(&effects).expect("the tick that shows the release reads claims");
+    for effect in &effects {
+        assert!(
+            !matches!(
+                effect,
+                Effect::Defect { .. } | Effect::HoldRaised | Effect::BeyondFinality { .. }
+            ),
+            "no alarm on the tick: {effect:?}"
+        );
+    }
+    let answered = lifecycle.handle(WorldEvent::Proved {
+        round,
+        result: ProofResult::NoneOwed {
+            read_in: epoch_after(tip),
+        },
+        reading: None,
+    });
+    assert!(
+        answered.is_empty(),
+        "the round's end asks for nothing: {answered:?}"
+    );
+    assert!(
+        !lifecycle
+            .state
+            .records
+            .contains_key(&(SLOT, state::Kind::Claim)),
+        "no claim record stays"
+    );
+    assert_eq!(lifecycle.state.personas[&SLOT].stage, state::Stage::Exited);
 }

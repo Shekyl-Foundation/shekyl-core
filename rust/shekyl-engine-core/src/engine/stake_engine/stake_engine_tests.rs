@@ -2301,7 +2301,7 @@ mod drain_assembly_shape {
 /// The bond post confirms its built bytes against the shape its fee was
 /// priced on (Bugbot, #1570): a post priced over fewer funding inputs than
 /// it spends is refused after it proves, by name, with both weights.
-pub(crate) mod bond_post_weight {
+mod bond_post_weight {
     use super::*;
 
     use shekyl_archival_retention::HoldingsDescriptor;
@@ -2314,12 +2314,12 @@ pub(crate) mod bond_post_weight {
 
     /// The funding inputs [`bond_funding`] builds, and the depth of their
     /// tree.
-    pub(crate) const BOND_FUNDING_INPUTS: usize = 2;
-    pub(crate) const BOND_FUNDING_DEPTH: u8 = 2;
+    const BOND_FUNDING_INPUTS: usize = 2;
+    const BOND_FUNDING_DEPTH: u8 = 2;
 
     /// A one-shard market bond: one bond floor, which [`bond_funding`]
     /// covers.
-    pub(crate) fn cheapest() -> HoldingsDescriptor {
+    fn cheapest() -> HoldingsDescriptor {
         HoldingsDescriptor {
             kind: shekyl_archival_retention::HoldingsKind::ShardSetCompact,
             shard_ids: shekyl_archival_retention::ShardSet::new(vec![70_000]).expect("one shard"),
@@ -2329,7 +2329,7 @@ pub(crate) mod bond_post_weight {
     /// [`BOND_FUNDING_INPUTS`] REAL funding inputs of persona 0, in one
     /// depth-consistent synthetic leaf chunk, together holding one bond
     /// floor of the cheapest bond and `surplus` past it.
-    pub(crate) fn bond_funding(surplus: u64) -> (Vec<FundingInputContext>, TreeContext) {
+    fn bond_funding(surplus: u64) -> (Vec<FundingInputContext>, TreeContext) {
         let keys = derive_bundle(0);
         let floor = shekyl_archival_retention::archival_params().bond_floor_atomic;
         let (rec0, leaf0) =
@@ -2474,7 +2474,7 @@ async fn assemble_claim(
 }
 
 /// The stake actor's bond assembly, asked as the post round asks it.
-pub(crate) async fn assemble_bond(
+async fn assemble_bond(
     handle: &StakeEngineHandle,
     bond: AssembleBond,
 ) -> Result<AssembledBondPost, StakeEngineError> {

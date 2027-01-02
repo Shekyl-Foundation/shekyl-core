@@ -593,3 +593,43 @@ async fn a_receipt_is_signed_while_a_funding_is_built() {
     reached(MINUTE, "the funding is sent", || !sends(&world).is_empty()).await;
     stake.shutdown().await;
 }
+
+/// A funding build that panics is a failed build, not the end of the stake
+/// engine: the panicked task answers as a failed build, and the stake is
+/// priced and built again, so the engine goes on and the stake is funded:
+/// one plan is saved and one funding sent, the rebuilt one's. (The deleted drivers stopped the stake
+/// engine on such a panic.)
+///
+/// Red edit: in `Owner::run` (`stake_engine/owner.rs`), return without
+/// answering when the task panicked, and the stake is never built again.
+#[tokio::test(start_paused = true)]
+async fn a_funding_build_that_panics_is_built_again() {
+    let wallet = Wallet::new();
+    let (stake, world) = hosted(&wallet).await;
+    // The build waits for a sender the test has already dropped, so it
+    // panics before it returns.
+    drop(hold_the_build(&wallet));
+    let persona = request(&stake).await;
+    reached(HOUR, "the stake is built again and sent", || {
+        !sends(&world).is_empty()
+    })
+    .await;
+    assert!(
+        wallet.steps().contains(&"build dropped"),
+        "the first build panicked: {:?}",
+        wallet.steps()
+    );
+    let steps = wallet.steps();
+    assert_eq!(
+        steps.iter().filter(|step| **step == "build").count(),
+        2,
+        "built once more after the panic: {steps:?}"
+    );
+    let saved = written(&stake);
+    let [plan] = saved.plans() else {
+        panic!("one plan is saved: {:?}", saved.plans());
+    };
+    assert_eq!((plan.p_slot, plan.persona), (SLOT, persona));
+    assert_eq!(sends(&world), [plan.funding_tx]);
+    stake.shutdown().await;
+}
