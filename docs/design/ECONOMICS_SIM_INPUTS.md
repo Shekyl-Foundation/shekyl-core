@@ -120,8 +120,8 @@ separate launch path without placement, as ruled on 2026-12-28.
 | 3 | I | 8 | [Measure A3 stranding on the observations](ECONOMICS_SIM_PRODUCTION_REBASE.md#551-a3-stranding-on-market-observations) and retain the historical size control | Done in #2085 |
 | 4 | J | 8 | [Measure A4 archive stuffing on the observations](ECONOMICS_SIM_PRODUCTION_REBASE.md#552-a4-archive-stuffing-on-market-observations) at fresh and attained ages | Done in #2137 |
 | 5 | K | 6 | [Read immediate replication against J and follow the launch epochs](ECONOMICS_SIM_PRODUCTION_REBASE.md#553-immediate-response-and-launch) | Done in #2143 |
-| 6 | L | 9 | [Sweep attacker holdings and measure per-bond rounding loss](ECONOMICS_SIM_PRODUCTION_REBASE.md#554-bond-grouping-and-rounding-loss) | Implemented here, readings pending review |
-| 7 | B | 2 | Sweep bundle inclusion delay over the challenge window | Open |
+| 6 | L | 9 | [Sweep attacker holdings and measure per-bond rounding loss](ECONOMICS_SIM_PRODUCTION_REBASE.md#554-bond-grouping-and-rounding-loss) | Done in #2164 |
+| 7 | B | 2 | [Sweep bundle inclusion delay over the challenge window and file on production's schedule](ECONOMICS_SIM_PRODUCTION_REBASE.md#555-how-long-a-bundle-waits) | Measured here, readings pending review; the default waits for a ruling |
 | 8 | D | 5 | Measure tail share and the crossing height | Open |
 | 9 | E | 5 | Derive the ratchet offer from feasible block weights | Open |
 | 10 | F | 5 | Derive archive age bands from closure history | Open |
@@ -376,7 +376,7 @@ No placement count feeds the purse. Neither budget target is set.
 | Bonded plus one, scarcity exponent 1 or 2, served plus first epoch, shortfall then scarcity, uniform top fifth | S market_entry:15–43,90–185 | Design candidate, ABS §9, SL-D9 and #1892 | Placement and masking. Use production `join_scarcity_micro`. Recheck the shortfall comparison with flat targets. |
 | Catch-up 700 per mille, horizon floor 200 blocks, count cap ×3, section budget ×2, 256 attempts, 10 support draws per epoch | C:53–56, rust/shekyl-archival-retention/src/secret_draw.rs:35 and support_draw.rs:25 | Production, secret and support draw schedules | Demand, retries and bounds. Support earns no market share. |
 | Three counted draws, two passes, zero credit below three draws | rust/shekyl-types/src/archival/settlement.rs:24, S coupled/serving:40–76 | Production, `COUNTED_DRAWS` and settlement | Pay and unpaid reads. Use issued draws for service. Keep counted-only for reproduction. |
-| Inclusion delay half a response window, minimum one block | S coupled/serving:54 | Unsourced | Affects retries and short draws. Replace approximation with packed traces or measure inclusion lag against the chain. |
+| Inclusion delay half a response window (250 blocks), the historical control | S coupled/serving:86,138; E secret_draw_production:123–176, draw_capacity:176 | Measured against production's filing schedule, Rebase §5.55, readings pending review | Production files a block when its last draw settles, then adds 1–3 blocks of unsourced latency. Every corner of the stall and read-time brackets lies outside the tolerance of the 250-block projection. The default waits for a ruling on the corner. No chain trace yet: alpha.13 carries no market bundles. |
 | Storage 1/81 and egress 80/81 of the three-read cost | S coupled/serving:134–147 | Unsourced | One response byte costs 80/3 times one stored byte-epoch. Estimate separately from storage and egress tariffs and observed serves. |
 | 0, 1, 3, 10 organic fetches per pair per epoch, 1, 10, 60 seconds per serve, 1, 10, 32, 4,096 shards | S coupled:945–950, coupled/serving:333,391 | Swept over listed values | Load and serial utilisation. Check organic residual with market serve totals less chain draws. |
 | Zero organic as default | ABS §9 serving control | Ruled 2026-12-19, bond series defaults recorded below | Isolate challenge cost. No inference about actual demand. |
