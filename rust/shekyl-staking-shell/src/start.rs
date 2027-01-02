@@ -25,6 +25,7 @@
 
 use std::ffi::OsString;
 use std::io::Write;
+use std::path::Path;
 
 use shekyl_daemon_config::exit::{EXIT_FAILED, EXIT_REFUSED};
 use shekyl_daemon_config::Platform;
@@ -33,7 +34,7 @@ use shekyl_options::Diagnostic;
 use shekyl_process::stop::{FirstStop, Inherited, Stops};
 use shekyl_rpc_transport::channel::{create_client_key, fingerprint_hex, read_client_key};
 
-use crate::config::{self, Action, Config};
+use crate::config::{self, Action, Config, KeyFile};
 use crate::directory::{self, Lock};
 use crate::half::Half;
 
@@ -99,27 +100,26 @@ pub fn sequence(
             );
             EXIT_OK
         }
-        Action::KeyCreate(path) => match create_client_key(&path) {
-            Ok(key) => {
-                tell(&mut std::io::stdout(), &fingerprint_hex(key.public()));
-                EXIT_OK
+        Action::KeyCreate(key) => {
+            let path = match key_path(&key) {
+                Ok(path) => path,
+                Err(refusal) => return refuse(&[refusal]),
+            };
+            match create_client_key(path) {
+                Ok(key) => {
+                    tell(&mut std::io::stdout(), &fingerprint_hex(key.public()));
+                    EXIT_OK
+                }
+                Err(why) => fail(program, &why),
             }
-            Err(why) => fail(program, &why),
-        },
-        Action::KeyShow(path) => match read_client_key(&path) {
-            Ok(Some(key)) => {
-                tell(&mut std::io::stdout(), &fingerprint_hex(key.public()));
-                EXIT_OK
-            }
-            Ok(None) => fail(
-                program,
-                &format!(
-                    "there is no key at {}; make one with --rpc-key-create",
-                    path.display()
-                ),
-            ),
-            Err(why) => fail(program, &why),
-        },
+        }
+        Action::KeyShow(key) => {
+            let path = match key_path(&key) {
+                Ok(path) => path,
+                Err(refusal) => return refuse(&[refusal]),
+            };
+            show_key(program, path)
+        }
         Action::Verify(config, effective) => match directory::check(&config.data_dir) {
             Ok(()) => {
                 tell(
@@ -131,6 +131,39 @@ pub fn sequence(
             Err(refusal) => refuse(&[refusal]),
         },
         Action::Run(config) => run(half, &config, inherited),
+    }
+}
+
+/// The path a key switch acts on. The default is in the half's data
+/// directory, which holds the half's keys: the start's checks run on it
+/// first, so no key is made in, or read from, a directory the half would
+/// refuse to run in (Rick, 2027-01-02). A path `rpc-key-file` names is
+/// taken as it is.
+fn key_path(key: &KeyFile) -> Result<&Path, Diagnostic> {
+    match key {
+        KeyFile::Named(path) => Ok(path),
+        KeyFile::InDataDir { data_dir, path } => {
+            directory::check(data_dir)?;
+            Ok(path)
+        }
+    }
+}
+
+/// `rpc-key-show`: the fingerprint of the key at `path`.
+fn show_key(program: &str, path: &Path) -> i32 {
+    match read_client_key(path) {
+        Ok(Some(key)) => {
+            tell(&mut std::io::stdout(), &fingerprint_hex(key.public()));
+            EXIT_OK
+        }
+        Ok(None) => fail(
+            program,
+            &format!(
+                "there is no key at {}; make one with --rpc-key-create",
+                path.display()
+            ),
+        ),
+        Err(why) => fail(program, &why),
     }
 }
 

@@ -31,15 +31,32 @@ pub enum Action {
     Help,
     /// `version`.
     Version,
-    /// `rpc-key-create`: make the half's client key at this path.
-    KeyCreate(PathBuf),
-    /// `rpc-key-show`: print the fingerprint of the key at this path.
-    KeyShow(PathBuf),
+    /// `rpc-key-create`: make the half's client key.
+    KeyCreate(KeyFile),
+    /// `rpc-key-show`: print the fingerprint of the half's client key.
+    KeyShow(KeyFile),
     /// `config-verify` (IG-Q63): the configuration loaded; the start's
     /// checks follow, then this effective-configuration line.
     Verify(Box<Config>, String),
     /// Run the half.
     Run(Box<Config>),
+}
+
+/// Where a key switch finds the half's client key.
+#[derive(Debug)]
+pub enum KeyFile {
+    /// A path `rpc-key-file` names, on the command line or in the file. It
+    /// is the operator's choice, and the switch acts on it as it is.
+    Named(PathBuf),
+    /// The default, in the half's data directory. The directory holds the
+    /// half's keys, so a switch makes or reads the key only after the
+    /// start's checks pass on it (Rick, 2027-01-02).
+    InDataDir {
+        /// The half's data directory, checked first.
+        data_dir: PathBuf,
+        /// The key's path in it.
+        path: PathBuf,
+    },
 }
 
 /// A half to run, or to verify.
@@ -86,11 +103,11 @@ where
         // written.
         let named = cli.given.iter().find(|g| g.row.name == "rpc-key-file");
         if let Some(Value::Path(path)) = named.map(|g| &g.value) {
-            let path = path.clone();
+            let key = KeyFile::Named(path.clone());
             return Ok(if key_create {
-                Action::KeyCreate(path)
+                Action::KeyCreate(key)
             } else {
-                Action::KeyShow(path)
+                Action::KeyShow(key)
             });
         }
     }
@@ -98,18 +115,27 @@ where
     let data_dir = data_dir(half, platform, network).map_err(|d| vec![d])?;
     let loaded = load_file(half, cli, &data_dir)?;
     let resolved = loaded.resolved;
-    let key_file = path_of(&resolved, "rpc-key-file").unwrap_or_else(|| {
+    let named_key = path_of(&resolved, "rpc-key-file");
+    let key_file = named_key.clone().unwrap_or_else(|| {
         data_dir.join(format!(
             "rpc-{}-{}.key",
             half.program(),
             loaded.network.name()
         ))
     });
-    if key_create {
-        return Ok(Action::KeyCreate(key_file));
-    }
-    if key_show {
-        return Ok(Action::KeyShow(key_file));
+    if key_create || key_show {
+        let key = match named_key {
+            Some(path) => KeyFile::Named(path),
+            None => KeyFile::InDataDir {
+                data_dir,
+                path: key_file,
+            },
+        };
+        return Ok(if key_create {
+            Action::KeyCreate(key)
+        } else {
+            Action::KeyShow(key)
+        });
     }
     let log_file = path_of(&resolved, "log-file").unwrap_or_else(|| {
         data_dir.join(format!("{}-{}.log", half.program(), loaded.network.name()))

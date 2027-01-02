@@ -29,6 +29,11 @@ fn the_data_directory_is_checked_and_never_made() {
 }
 
 #[test]
+fn the_key_switches_check_the_default_directory() {
+    half_process::the_key_switches_check_the_default_directory(&HALF);
+}
+
+#[test]
 fn a_run_holds_its_directory_and_stops_cleanly() {
     half_process::a_run_holds_its_directory_and_stops_cleanly(&HALF, CHILD_TEST);
 }

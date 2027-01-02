@@ -309,6 +309,64 @@ pub fn the_data_directory_is_checked_and_never_made(half: &Half) {
     );
 }
 
+/// `rpc-key-create` and `rpc-key-show` on the default key, which is in the
+/// data directory: each runs the start's checks on the directory first, so
+/// a directory the half would refuse to run in gets no key and gives none
+/// up. A path `rpc-key-file` names on the command line is taken as it is.
+/// Red edit: drop the check from the default's path in `start::key_path`,
+/// and the key is made in a directory its group can enter.
+#[cfg(unix)]
+pub fn the_key_switches_check_the_default_directory(half: &Half) {
+    use std::os::unix::fs::PermissionsExt;
+    let (parent, data) = installed(half);
+    let file = config_file(parent.path());
+    let key = data.join(format!("rpc-{}-{NETWORK}.key", half.program()));
+    let switch = |name: &str| run_here(half, parent.path(), args(&file, &[name]));
+
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o750)).expect("loosen");
+    assert_eq!(
+        switch("--rpc-key-create"),
+        shekyl_daemon_config::exit::EXIT_REFUSED,
+        "a key made in a directory its group can enter"
+    );
+    assert!(!key.exists(), "no key was made");
+
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).expect("restore");
+    assert_eq!(
+        switch("--rpc-key-create"),
+        EXIT_OK,
+        "the package's directory"
+    );
+    assert!(key.exists(), "the key is at its default path");
+    assert_eq!(switch("--rpc-key-show"), EXIT_OK, "the key it made");
+
+    std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o750)).expect("loosen");
+    assert_eq!(
+        switch("--rpc-key-show"),
+        shekyl_daemon_config::exit::EXIT_REFUSED,
+        "a key read from a directory its group can enter"
+    );
+
+    let elsewhere = shekyl_os_account::test_fixture::tempdir().expect("a test directory");
+    let named = elsewhere.path().join("named.key");
+    let named_arg = named.to_str().expect("a test path is text");
+    let bare = shekyl_os_account::test_fixture::tempdir().expect("a test directory");
+    let on_the_line = |name: &str| {
+        run_here(
+            half,
+            bare.path(),
+            args(&file, &[name, "--rpc-key-file", named_arg]),
+        )
+    };
+    assert_eq!(
+        on_the_line("--rpc-key-create"),
+        EXIT_OK,
+        "a named key, with no data directory at all"
+    );
+    assert!(named.exists(), "the named key was made");
+    assert_eq!(on_the_line("--rpc-key-show"), EXIT_OK, "the named key");
+}
+
 /// A run: it says it runs, a second run for the same network is refused
 /// naming the first, and a stop ends the first cleanly. Red edit: drop the
 /// lock from the run, and the second run starts.
