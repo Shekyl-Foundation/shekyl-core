@@ -398,7 +398,9 @@ fn feed(
 /// Red edit: put a pace back. In `Sender::poll`, give `Poll::Untaken` when
 /// a cell was already given at this same `now` (a field holding the
 /// instant of the last cell given, compared before the lane's report is
-/// taken). Only the first cell then leaves at `START`.
+/// taken). Only the first cell then leaves at `START`: the next poll
+/// gives `Poll::Untaken` with the lane empty, which the test's driver
+/// refuses ("the lane's report was handed back").
 #[test]
 fn nothing_waits_while_the_transport_can_take_a_cell() {
     let mut sender = sender();
