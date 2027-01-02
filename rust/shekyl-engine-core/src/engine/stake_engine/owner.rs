@@ -16,6 +16,21 @@
 //! refused), so no round sits with its coins reserved and no save slot
 //! stays full. A task the owner ends (a round's end, the actor's stop)
 //! answers nothing.
+//!
+//! # Its longest step
+//!
+//! A read of the stake engine waits behind its queue, so the owner's longest
+//! step is the longest a read waits (`OW-R2`, `STAKE_LIFECYCLE.md` `SLO-1`).
+//! On the floor device (a Raspberry Pi 4, its files on the microSD card;
+//! `owner_step_time_tests`, three passes, 2027-01-02), in a wallet of sixteen
+//! personas with 32 saved transactions of 32 KiB and 1,000 kept endings, a
+//! tick's own step takes a median of 5.1 ms and at most 6.3 ms, and a read
+//! waits at most 6.6 ms, at the heaviest tick too, where every saved record
+//! ends one save after another; a tick in a hold takes at most 3.5 ms. The
+//! pending file's seal runs in a task, outside the step: reading that file
+//! and writing it back takes a median of 102 ms, with a tail of 2.6 s on the
+//! card, and only an ask that needs its save confirmed waits for it. Against
+//! the receipt's 30 s and the inbox's 64, the step is not the limit.
 
 use std::collections::BTreeMap;
 use std::future::Future;
