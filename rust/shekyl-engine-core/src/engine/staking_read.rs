@@ -46,6 +46,7 @@
 //!   design item (see `docs/FOLLOWUPS.md`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use shekyl_archival_retention::bond_floor;
 use shekyl_engine_file::WalletFileError;
@@ -350,9 +351,9 @@ fn staked_outputs_from_state(state: &PScanState) -> Vec<StakedOutput> {
         .collect()
 }
 
-// `F = WalletFile`, any ledger: the two sealed sibling files raw, for the
-// cadence driver's outcome leg (its legs are generic over the ledger) and the
-// exit resolutions.
+// `F = WalletFile`, any ledger: the persona scan's saved state and the pending
+// records, for the cadence driver's outcome leg (its legs are generic over
+// the ledger), the exit resolutions and the staking read.
 #[allow(private_bounds)]
 impl<
         S: EngineSignerKind,
@@ -363,25 +364,30 @@ impl<
         P: PendingTxEngine,
     > Engine<S, D, L, E, R, P, shekyl_engine_file::WalletFile>
 {
-    /// Open the two sealed sibling files raw — the decoded [`PScanState`] and
-    /// [`PendingPostBlock`] — for consumers that need the **sets** rather
-    /// than the aggregated view (the `unstake_facade` resolutions and the
-    /// cadence driver's outcome leg, whose legs are generic over the ledger).
-    /// Same fail-closed posture as the staking read view: an absent seal is
-    /// the ordinary empty case; a corrupt or version-mismatched one errors.
-    /// A plain read, not the dispatch seams' generation-coherent basis —
-    /// callers that only *propose* on it must leave every race to the seam's
-    /// seal admission.
-    pub(crate) fn sealed_staking_records(
-        &self,
-    ) -> Result<(Option<PScanState>, Option<PendingPostBlock>), StakingReadError> {
+    /// The persona scan's saved state, decoded, for consumers that need
+    /// the set and not the aggregated view. An absent file is the ordinary
+    /// empty case; a corrupt or version-mismatched one errors.
+    pub(crate) fn saved_scan(&self) -> Result<Option<PScanState>, StakingReadError> {
         let wrap_key = self.state_wrap_key().as_bytes();
-        let pscan = match self.persistence.open_pscan_state(wrap_key)? {
-            Some(body) => Some(PScanState::from_postcard_bytes(&body)?),
-            None => None,
-        };
-        let pending = open_pending_records(&self.persistence, wrap_key)?;
-        Ok((pscan, pending))
+        match self.persistence.open_pscan_state(wrap_key)? {
+            Some(body) => Ok(Some(PScanState::from_postcard_bytes(&body)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// The pending records as the stake lifecycle's owner last wrote them,
+    /// never the file it writes (`STAKE_LIFECYCLE.md` `SLO-5`). A wallet
+    /// whose persona scan has not started has published nothing yet; the
+    /// file is read for it, as the scan's start would read it. `None` when
+    /// there is no record and no file.
+    pub(crate) fn pending_records(
+        &self,
+    ) -> Result<Option<Arc<PendingPostBlock>>, StakingReadError> {
+        if let Some(written) = self.stake_handle().and_then(|stake| stake.written()) {
+            return Ok(Some(written));
+        }
+        let wrap_key = self.state_wrap_key().as_bytes();
+        Ok(open_pending_records(&self.persistence, wrap_key)?.map(Arc::new))
     }
 }
 
@@ -455,30 +461,16 @@ impl<
         let staking_enabled = facts.staking_enabled;
         let recovery_pending_reopen = facts.recovery_pending_reopen;
         let ledger_tip = facts.ledger_tip;
-        // No key copy: the region-2 wrap key is borrowed straight from its
-        // owner for the two seal opens.
-        let wrap_key = self.state_wrap_key().as_bytes();
-        let pscan = match self.persistence.open_pscan_state(wrap_key)? {
-            Some(body) => Some(PScanState::from_postcard_bytes(&body)?),
-            None => None,
-        };
-        // The pending records as the stake lifecycle's owner last wrote
-        // them, never the file it writes (`STAKE_LIFECYCLE.md` `SLO-5`). A
-        // wallet whose persona scan has not started has published nothing
-        // yet; the file is read for it, as the scan's start would read it.
-        let written = self.stake_handle().and_then(|stake| stake.written());
-        let pending = match written {
-            Some(block) => Some(PendingPostBlock::clone(&block)),
-            None => open_pending_records(&self.persistence, wrap_key)?,
-        };
+        let pscan = self.saved_scan()?;
+        let pending = self.pending_records()?;
 
-        let balance = staked_balance_from_records(pscan.as_ref(), pending.as_ref())?;
+        let balance = staked_balance_from_records(pscan.as_ref(), pending.as_deref())?;
         let outputs = pscan
             .as_ref()
             .map(staked_outputs_from_state)
             .unwrap_or_default();
         let pscan_synced_height = pscan.as_ref().map(PScanState::synced_height);
-        let (in_flight, outcomes) = match pending.as_ref() {
+        let (in_flight, outcomes) = match pending.as_deref() {
             None => (Vec::new(), Vec::new()),
             Some(block) => {
                 let scan = StakeScan::from_saved(pscan.as_ref());

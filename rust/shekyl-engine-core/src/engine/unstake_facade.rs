@@ -602,7 +602,7 @@ where
         .into_iter()
         .map(PSlot::from_raw)
         .collect();
-    let (pscan, _) = g.sealed_staking_records().map_err(evidence_failed)?;
+    let pscan = g.saved_scan().map_err(evidence_failed)?;
     Ok(ExitEvidence {
         pscan,
         pending: Some(PendingPostBlock::clone(&pending)),

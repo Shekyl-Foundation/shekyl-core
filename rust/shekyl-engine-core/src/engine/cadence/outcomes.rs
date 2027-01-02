@@ -136,11 +136,15 @@ where
             if guard.ledger.synced_height().await.is_err() {
                 return;
             }
-            let read = guard.sealed_staking_records();
+            // The records the stake lifecycle's owner last wrote, never
+            // the file it writes.
+            let read = guard
+                .saved_scan()
+                .and_then(|pscan| Ok((pscan, guard.pending_records()?)));
             match read {
                 Ok((_, None)) if guard.stake_handle().is_none() => {}
                 Ok((pscan, block)) => {
-                    let block = block.unwrap_or_else(PendingPostBlock::empty);
+                    let block = block.unwrap_or_default();
                     let now = IntegrityCounts {
                         spent_elsewhere: spent_elsewhere_count(&block),
                         held_stakes: u64::try_from(held_spent_stakes(&block, pscan.as_ref()).len())
@@ -206,6 +210,83 @@ mod tests {
         );
     }
 
+    /// The pending-funds integrity alarm a board shows, if one is raised.
+    fn live(alarms: &OperatorAlarms) -> Option<OperatorAlarm> {
+        alarms
+            .board()
+            .condition(AlarmCondition::PendingFundsIntegrity)
+            .live()
+            .map(shekyl_operator_alarm::RaisedAlarm::alarm)
+    }
+
+    /// Once the wallet's staking runs, the leg reports by the records the
+    /// stake lifecycle's owner published, never by the file the owner
+    /// writes. A `spent_elsewhere` outcome in the file when staking starts
+    /// is in the published record and raises the alarm. One put in the file
+    /// after the start, behind the owner, is in no published record and
+    /// raises nothing.
+    /// Red edit: read the pending file in the leg
+    /// (`open_pending_records` in place of `pending_records`).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_pending_outcomes_leg_reports_by_the_owners_record_once_staking_runs() {
+        use crate::engine::test_support::{
+            chain_with_tip, edit_pending, staker_engine, start_staking, PendingFixtureBlock as _,
+        };
+        use shekyl_engine_state::pending_post_block::{OutcomeKind, RecordKind, StakingOutcome};
+        use shekyl_types::{BlockHeight, PCanonicalId};
+
+        let spent = || StakingOutcome {
+            kind: RecordKind::Drain,
+            persona: PCanonicalId::from_bytes([0x09; 32]),
+            outcome: OutcomeKind::SpentElsewhere,
+            at_height: BlockHeight::from_raw(194),
+            sent: true,
+        };
+        let raised = OperatorAlarm::ReservationSpentElsewhere {
+            records: 1,
+            held_stakes: 0,
+        };
+
+        // The outcome is in the file when staking starts.
+        let (_tmp, engine) = staker_engine(3, 11).await;
+        edit_pending(&engine, |block| block.put_ending(spent())).await;
+        let before = Arc::new(RwLock::new(engine));
+        let _scan = start_staking(&before).await;
+        let board = Arc::new(OperatorAlarms::new());
+        PendingOutcomeLeg {
+            engine: Arc::downgrade(&before),
+            alarms: Arc::clone(&board),
+            logged: Arc::default(),
+        }
+        .fire(chain_with_tip(1))
+        .await;
+        assert_eq!(
+            live(&board),
+            Some(raised),
+            "the record published at the start carries the outcome"
+        );
+
+        // The outcome reaches the file after the start, and not by the
+        // owner.
+        let (_tmp, engine) = staker_engine(3, 12).await;
+        let after = Arc::new(RwLock::new(engine));
+        let _scan = start_staking(&after).await;
+        edit_pending(&*after.read().await, |block| block.put_ending(spent())).await;
+        let board = Arc::new(OperatorAlarms::new());
+        PendingOutcomeLeg {
+            engine: Arc::downgrade(&after),
+            alarms: Arc::clone(&board),
+            logged: Arc::default(),
+        }
+        .fire(chain_with_tip(1))
+        .await;
+        assert_eq!(
+            live(&board),
+            None,
+            "the leg reads the owner's record, which holds no outcome"
+        );
+    }
+
     /// The pending-outcomes leg (WR-Q3): a sealed `spent_elsewhere` outcome
     /// raises the pending-funds integrity alarm, a fresh board after a restart
     /// re-derives it from the same seal, and once the outcome is acknowledged a
@@ -217,14 +298,6 @@ mod tests {
             OutcomeKind, PendingDrain, PendingPostState, RecordKind, StakingOutcome,
         };
         use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId};
-
-        fn live(alarms: &OperatorAlarms) -> Option<OperatorAlarm> {
-            alarms
-                .board()
-                .condition(AlarmCondition::PendingFundsIntegrity)
-                .live()
-                .map(shekyl_operator_alarm::RaisedAlarm::alarm)
-        }
 
         let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 11).await;
         let arc = Arc::new(RwLock::new(engine));

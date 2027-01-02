@@ -527,18 +527,15 @@ async fn an_acknowledgement_clears_every_personas_outcome_through_the_height_sho
     assert_eq!(ack(RecordKind::Claim).await.expect("ack twice"), 0);
     assert_eq!(ack(RecordKind::Post).await.expect("no stake outcome"), 0);
 
-    let reread = engine
-        .read()
-        .await
-        .sealed_staking_records()
-        .expect("read")
-        .1
-        .expect("two endings are left");
-    let left: Vec<_> = reread
-        .outcomes()
-        .iter()
-        .map(|o| (o.kind, o.persona.to_bytes()[0]))
-        .collect();
+    // The file, as the owner saved it.
+    let left: Vec<_> = crate::engine::test_support::read_pending(&*engine.read().await, |saved| {
+        saved
+            .outcomes()
+            .iter()
+            .map(|o| (o.kind, o.persona.to_bytes()[0]))
+            .collect()
+    })
+    .await;
     assert_eq!(
         left,
         vec![(RecordKind::Drain, 0x73), (RecordKind::Claim, 0x74)],
