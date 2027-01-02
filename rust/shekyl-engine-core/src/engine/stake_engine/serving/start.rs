@@ -173,14 +173,22 @@ where
             Ok(ServingNow::Persona(active)) => active,
             // A staker with no serving persona has nothing to serve yet.
             Ok(ServingNow::NoPersona) => return Ok(None),
-            // The owner names a slot this engine holds no keys for (a post
-            // in the file past the held lookahead). It cannot be served,
-            // and that is no reason to fail the wallet's open, which an
-            // error from here does: nothing starts, and it is said.
+            // The owner names a slot this engine holds no keys for. The
+            // wallet's own writes do not produce this: a stake's slot is
+            // saved in the ledger before its plan is saved, the open
+            // derives the keys of every slot the ledger lists, and a
+            // listed slot with no keys fails the owner's load instead
+            // (`SpawnError::UnheldSlot`). It takes a pending file whose
+            // signed post names a slot the ledger does not list. Such a
+            // persona cannot be served, and as before this read moved to
+            // the owner, nothing starts and the wallet's open goes on. A
+            // reopen derives the same slots and does not cure it.
             Err(StakeEngineError::LookaheadExhausted { requested }) => {
                 tracing::error!(
                     p_slot = requested.index(),
-                    "staking: the persona that is to serve is not held by this wallet's stake                      engine; its onion is not started. Reopen the wallet"
+                    "staking: the wallet's saved stake names a persona whose keys this wallet \
+                     does not derive (its ledger does not list the slot); its onion is not \
+                     started"
                 );
                 return Ok(None);
             }
