@@ -709,8 +709,9 @@ impl Arena {
         free.split_off(from)
     }
 
-    /// The address of a slot. `class` and `index` came from [`Arena::take`],
-    /// so the slot is inside the body.
+    /// The address of a slot. `class` and `index` came from a reservation,
+    /// which took them from [`Arena::take_free`], so the slot is inside the
+    /// body.
     fn slot_address(&self, class: usize, index: SlotIndex) -> core::ptr::NonNull<u8> {
         let run = self.classes[class].run;
         let at = index
@@ -719,7 +720,7 @@ impl Arena {
             .and_then(|by| run.offset.checked_add(by))
             .and_then(|offset| self.mapping.at(offset, run.stride));
         // `layout` placed every slot of every run inside the body, and
-        // `take` hands out only indices below the run's count, so `at` is
+        // `take_free` hands out only indices below the run's count, so `at` is
         // always `Some`. Anything else is a bug in this crate, not a state
         // a caller can reach.
         at.unwrap_or_else(|| unreachable!("a slot the arena handed out lies inside its body"))
