@@ -10,12 +10,13 @@
 //!
 //! The load is the design load (`CHAIN_FORGE.md` `CF-R21`): 28 2-in/2-out
 //! spends, the count one template holds at the genesis median (`BA-T46`),
-//! built on a scenario chain paying its relay floor and offered at once by
-//! as many peers. The relayed lane serves them in turn, so the last one's
-//! wait is the lane's wait at that load: what `RV-Q1`'s derivation takes as
-//! the lane-wait term (A6). The committed design-load block's spends cannot
-//! serve: their fee is below the relay floor the policy step reads, and is
-//! signed into them.
+//! built on a scenario chain paying its relay floor, offered at once by as
+//! many peers, or at the design rate. The relayed lane serves a burst in
+//! turn, so its last answer is the wait at the back of a whole block's
+//! traffic. A stem transaction meets a hop alone, so `RV-Q1`'s lane-wait
+//! term (A6) is each offer's wait at the design rate (Rick, 2027-01-01).
+//! The committed design-load block's spends cannot serve: their fee is
+//! below the relay floor the policy step reads, and is signed into them.
 //!
 //! Each measurement runs at a proof-worker count, one worker always the
 //! chain's, with the block pipeline idle and then busy: a second thread
@@ -316,6 +317,64 @@ async fn form_once(
     took
 }
 
+/// The ingest service forming the committed design-load block on the
+/// budget `pow`'s hasher takes its permits from, in a loop from `start` to
+/// `finish` ([`Beside::Forming`]).
+struct FormingBeside {
+    stop: Arc<AtomicBool>,
+    task: tokio::task::JoinHandle<(Service<ProductionPow>, Vec<Duration>)>,
+    /// The directory the service's store lives in, kept for as long as the
+    /// service runs.
+    _dir: tempfile::TempDir,
+}
+
+impl FormingBeside {
+    /// Starts the service and forms the block once before returning, so its
+    /// seed's cache is built and what runs beside it meets forming, not a
+    /// cache build.
+    async fn start(pow: &ProductionPow) -> Self {
+        let (path, candidate) = BlockPath::replayed(DESIGN_LOAD);
+        let (store, _file, dir) = path.into_shared();
+        let service = Service::start(
+            store,
+            crate::bench_support::RULES,
+            Arc::new(pow.clone()),
+            ServiceConfig::default(),
+            Follow::default(),
+        )
+        .expect("the service starts");
+        let _warm = form_once(&service, &candidate, 0).await;
+        let stop = Arc::new(AtomicBool::new(false));
+        let task = {
+            let stop = Arc::clone(&stop);
+            tokio::spawn(async move {
+                let mut formed = Vec::new();
+                let mut tag = 1;
+                while !stop.load(Ordering::Relaxed) {
+                    formed.push(form_once(&service, &candidate, tag).await);
+                    tag += 1;
+                }
+                (service, formed)
+            })
+        };
+        Self {
+            stop,
+            task,
+            _dir: dir,
+        }
+    }
+
+    /// Stops forming once the block in hand has connected, stops the
+    /// service, and returns each connected block's time from its offer to
+    /// its connect.
+    async fn finish(self) -> Vec<Duration> {
+        self.stop.store(true, Ordering::Relaxed);
+        let (service, formed) = self.task.await.expect("the forming task ran");
+        service.stop().await.expect("the service stops");
+        formed
+    }
+}
+
 /// The design-load burst through an owner whose workers take their permits
 /// from one budget with a hasher on it, with `beside` on the same budget.
 /// `round` names the copies.
@@ -344,40 +403,12 @@ async fn budget_burst(
             hashes: 0,
         },
         Beside::Forming => {
-            let (path, candidate) = BlockPath::replayed(DESIGN_LOAD);
-            let (store, _file, _dir) = path.into_shared();
-            let service = Service::start(
-                store,
-                crate::bench_support::RULES,
-                Arc::new(own.pow.clone()),
-                ServiceConfig::default(),
-                Follow::default(),
-            )
-            .expect("the service starts");
-            // Once before the burst, so its seed's cache is built and the
-            // burst meets forming, not a cache build.
-            let _warm = form_once(&service, &candidate, 0).await;
-            let stop = Arc::new(AtomicBool::new(false));
-            let forming = {
-                let stop = Arc::clone(&stop);
-                tokio::spawn(async move {
-                    let mut formed = Vec::new();
-                    let mut tag = 1;
-                    while !stop.load(Ordering::Relaxed) {
-                        formed.push(form_once(&service, &candidate, tag).await);
-                        tag += 1;
-                    }
-                    (service, formed)
-                })
-            };
+            let forming = FormingBeside::start(&own.pow).await;
             let latencies = answered(&pool, spends);
-            stop.store(true, Ordering::Relaxed);
-            let (service, formed) = forming.await.expect("the forming task ran");
-            service.stop().await.expect("the service stops");
             UnderBudget {
                 beside,
                 latencies,
-                formed,
+                formed: forming.finish().await,
                 hashes: 0,
             }
         }
@@ -479,20 +510,201 @@ async fn budget_burst(
     }
 }
 
+/// The design rate: the design load is one block's spends, and a block is
+/// due every 120 s, so one offer every 4,285 ms.
+const DESIGN_GAP: Duration = Duration::from_millis(120_000 / DESIGN_SPENDS);
+
+/// An answer, with the offer it answers and when it came.
+struct TimedNth(usize, mpsc::Sender<(usize, Instant, Answer)>);
+
+impl OfferReply for TimedNth {
+    fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
+        let _gone = self.1.send((self.0, Instant::now(), answer));
+    }
+}
+
+/// Asserts `answer` admitted the offer: a refusal would measure the
+/// refusal path, not the proof.
+fn admitted(answer: &Answer) {
+    assert!(
+        matches!(answer, Answer::Settled(Admission::Admitted { .. })),
+        "the design load is admitted, or the run measures refusals: {answer:?}"
+    );
+}
+
+/// Each of `spends` through `pool`'s owner with nothing ahead of it: each is
+/// offered once the last is answered. The time from each offer to its answer
+/// is that spend's own time through the door and its proof.
+fn alone(pool: &OnCopy, spends: &[Transaction]) -> Vec<Duration> {
+    tokio::task::block_in_place(|| {
+        spends
+            .iter()
+            .enumerate()
+            .map(|(peer, tx)| {
+                let door = pool
+                    .owner
+                    .outside(Outside::Peer(u64::try_from(peer).expect("a few peers")));
+                let (told, answer) = mpsc::channel();
+                let offered = Instant::now();
+                door.offer(tx.clone(), Carriage::Stem, Box::new(Timed(told)));
+                let (at, answer) = answer
+                    .recv_timeout(DRAIN_LIMIT)
+                    .expect("the offer is answered within the drain limit");
+                admitted(&answer);
+                at.saturating_duration_since(offered)
+            })
+            .collect()
+    })
+}
+
+/// `spends` offered in order through `pool`'s owner at the design rate, one
+/// every [`DESIGN_GAP`], one peer door each. Returns, in offer order, the
+/// time from each offer to its answer.
+fn spaced(pool: &OnCopy, spends: &[Transaction]) -> Vec<Duration> {
+    let doors: Vec<_> = (0..spends.len())
+        .map(|peer| {
+            pool.owner
+                .outside(Outside::Peer(u64::try_from(peer).expect("a few peers")))
+        })
+        .collect();
+    let (told, answers) = mpsc::channel();
+    tokio::task::block_in_place(|| {
+        let start = Instant::now();
+        let mut offered = Vec::with_capacity(spends.len());
+        for (nth, (door, tx)) in doors.iter().zip(spends).enumerate() {
+            let due = start + DESIGN_GAP * u32::try_from(nth).expect("a few offers");
+            std::thread::sleep(due.saturating_duration_since(Instant::now()));
+            offered.push(Instant::now());
+            door.offer(
+                tx.clone(),
+                Carriage::Stem,
+                Box::new(TimedNth(nth, told.clone())),
+            );
+        }
+        drop(told);
+        let mut took = vec![None; spends.len()];
+        for _ in 0..spends.len() {
+            let (nth, at, answer) = answers
+                .recv_timeout(DRAIN_LIMIT)
+                .expect("each offer is answered within the drain limit");
+            admitted(&answer);
+            took[nth] = Some(at.saturating_duration_since(offered[nth]));
+        }
+        took.into_iter()
+            .map(|answered| answered.expect("each offer is answered once"))
+            .collect()
+    })
+}
+
+/// One run of the design load at the design rate under the budget.
+#[derive(Debug)]
+struct Spaced {
+    beside: Beside,
+    /// Each spend's own time, offered alone, in offer order.
+    proofs: Vec<Duration>,
+    /// Each spend's time from its offer to its answer at the design rate,
+    /// in offer order.
+    answers: Vec<Duration>,
+    /// Each design-load block the forming service connected meanwhile.
+    formed: Vec<Duration>,
+}
+
+impl Spaced {
+    /// Each offer's wait: its answer time less its own time alone.
+    fn waits(&self) -> Vec<Duration> {
+        self.answers
+            .iter()
+            .zip(&self.proofs)
+            .map(|(answer, proof)| answer.saturating_sub(*proof))
+            .collect()
+    }
+}
+
+/// The median and the highest of `waits`.
+fn median_and_highest(waits: &[Duration]) -> (Duration, Duration) {
+    let mut sorted = waits.to_vec();
+    sorted.sort();
+    (sorted[sorted.len() / 2], sorted[sorted.len() - 1])
+}
+
+/// The design load at the design rate through an owner whose workers take
+/// their permits from one budget with a hasher on it, with `beside` on the
+/// same budget. Each spend's own time is read first, offered alone through
+/// another copy on the same budget with nothing beside it. `round` names
+/// the copies.
+async fn spaced_arm(
+    scenario: &mut Scenario<FreeHash>,
+    spends: &[Transaction],
+    beside: Beside,
+    round: usize,
+) -> Spaced {
+    assert_ne!(
+        beside,
+        Beside::Mining,
+        "the spaced arrivals run no miner beside them (Rick, 2027-01-01)"
+    );
+    let budget = floor_budget();
+    let own = own_hasher_on(budget.clone());
+    let lone = OnCopy::under(
+        scenario,
+        &format!("floor-spaced-alone-{beside:?}-{round}"),
+        Under {
+            budget: budget.clone(),
+            ..Under::harness()
+        },
+    )
+    .await;
+    let proofs = alone(&lone, spends);
+    drop(lone);
+    let pool = OnCopy::under(
+        scenario,
+        &format!("floor-spaced-{beside:?}-{round}"),
+        Under {
+            budget,
+            ..Under::harness()
+        },
+    )
+    .await;
+    let forming = match beside {
+        Beside::Forming => Some(FormingBeside::start(&own.pow).await),
+        Beside::Nothing | Beside::Mining => None,
+    };
+    let answers = spaced(&pool, spends);
+    let formed = match forming {
+        Some(forming) => forming.finish().await,
+        None => Vec::new(),
+    };
+    Spaced {
+        beside,
+        proofs,
+        answers,
+        formed,
+    }
+}
+
 /// The relayed lane's wait at the design load under the processor budget
 /// (`OWNERSHIP_ROUND.md` `OW-R7` item 4; `POOL_OWNER_ROUND.md` `RV-Q1`,
 /// A6): the owner at the production worker count, its workers taking
-/// permits from the floor device's budget, with nothing else on it, with
-/// a block forming on it, and with the miner hashing on it. Each round runs
-/// the three in turn. Prints one line a burst, with every answer's time,
-/// for the run sheet.
+/// permits from the floor device's budget.
 ///
-/// Each line's subject is asserted (rule 47): a forming burst connected a
-/// design-load block, and a mining burst's miner hashed.
+/// Two arms. The bursts offer the design load at once, with nothing else
+/// on the budget, with a block forming on it, and with the miner hashing
+/// on it; each round runs the three in turn, one line a burst. The spaced
+/// arrivals offer it at the design rate, as a stem transaction meets a hop
+/// alone, with nothing beside and with a block forming, one line a run
+/// with every offer's wait (its answer time less its own time alone), then
+/// one summary line each. The spaced waits are `RV-Q1`'s lane-wait term
+/// (Rick, 2027-01-01); the burst figures are not.
+///
+/// Each line's subject is asserted (rule 47): a forming burst or run
+/// connected a design-load block, a mining burst's miner hashed, and every
+/// offer was admitted. Red edit: `FormingBeside::start` returns before its
+/// loop forms anything, and the forming assertions fail.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "floor device (rule 176): the relayed lane under the processor budget; the floor run sheet runs it and records the lines"]
 async fn the_relayed_lane_under_the_budget() {
     const ROUNDS: usize = 5;
+    const SPACED_ROUNDS: usize = 3;
     let (mut scenario, spends) = design_load("floor-budget-load").await;
     for round in 0..ROUNDS {
         for beside in [Beside::Nothing, Beside::Forming, Beside::Mining] {
@@ -520,6 +732,40 @@ async fn the_relayed_lane_under_the_budget() {
                 Beside::Mining => assert!(figures.hashes > 0, "the miner hashed during the burst"),
             }
         }
+    }
+    let mut every = [(Beside::Nothing, Vec::new()), (Beside::Forming, Vec::new())];
+    for round in 0..SPACED_ROUNDS {
+        for (beside, waits) in &mut every {
+            let figures = spaced_arm(&mut scenario, &spends, *beside, round).await;
+            let these = figures.waits();
+            let (median, highest) = median_and_highest(&these);
+            println!(
+                "pool-owner-spaced round={round} beside={:?} gap={DESIGN_GAP:?} offered={} \
+                 median_wait={median:?} highest_wait={highest:?} formed={} form_times={:?} \
+                 waits={these:?} answers={:?} alone={:?}",
+                figures.beside,
+                figures.answers.len(),
+                figures.formed.len(),
+                figures.formed,
+                figures.answers,
+                figures.proofs,
+            );
+            if *beside == Beside::Forming {
+                assert!(
+                    !figures.formed.is_empty(),
+                    "a design-load block formed during the spaced arrivals"
+                );
+            }
+            waits.extend(these);
+        }
+    }
+    for (beside, waits) in &every {
+        let (median, highest) = median_and_highest(waits);
+        println!(
+            "pool-owner-spaced-summary beside={beside:?} offers={} median_wait={median:?} \
+             highest_wait={highest:?}",
+            waits.len()
+        );
     }
     scenario.close().await;
 }

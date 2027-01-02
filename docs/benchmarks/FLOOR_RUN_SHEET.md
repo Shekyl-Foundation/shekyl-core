@@ -237,8 +237,14 @@ bench against it.
   committed design-load block on it (offered as a peer's block and popped
   again until the burst drains), and the built-in miner hashing on it at
   the host's thread count. Each line prints every answer's time. These are
-  item 4's two pool timings and the typical wait `RV-Q1`'s derivation reads
-  (Rick, 2027-01-01).
+  item 4's two pool timings. Then three rounds of spaced arrivals: the same
+  offers at the design rate, one every 4,285 ms, with nothing beside and
+  with a block forming. Each spend is first offered alone, and each offer's
+  wait is its answer time less that. One line a run, then one summary line
+  for each condition. The spaced waits are the lane wait `RV-Q1`'s
+  derivation reads. The burst figures are not: a burst is the back of a
+  whole block's traffic, and a stem transaction meets a hop alone (Rick,
+  2027-01-01).
 - `the_owners_threads` prints the threads an owner starts, the owner's part
   of the A7 thread table.
 - `a_relayed_flood_leaves_the_chain_and_reads_served` floods the relayed
