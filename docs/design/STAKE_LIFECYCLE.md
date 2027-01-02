@@ -240,9 +240,18 @@ the active persona, the funding in flight and the proof rounds. A separate
 pending-post actor would split the stage from its rounds again, the defect
 this package removes. Its handler steps stay short: saves are handed to a
 task (`OW-R6`), proofs run on the prover (`OW-R5` package 3), and the
-funding is built in a task of its own. The longest step is `step` itself
-plus a seal of the block: PR B measures it on a Pi 4 and states it in the
-rustdoc (`OW-R2`), against the receipt's 30 s and the inbox's 64.
+funding is built in a task of its own. The seal of the file is in no step:
+a step that saves copies the owner's state into the record, and the save's
+task encodes, seals and writes it. The longest step is therefore `step`
+over the whole state, which it copies once for each event it delivers and
+once more for a save it starts. Its cost follows what the wallet has saved:
+the personas with records in flight, their saved transactions and the
+endings kept. Two tests time it on the machine that runs them
+(`stake_engine/owner_step_time_tests.rs`): a read's wait behind the
+heaviest tick, and the file's seal, which an ask that needs its save
+confirmed waits for. Their figures on a Pi 4 are the stake engine's to
+state in its rustdoc (`OW-R2`), against the receipt's 30 s and the inbox's
+64.
 
 ### SLO-2. `step` lives in the owner's module (ruled 2026-12-27)
 
