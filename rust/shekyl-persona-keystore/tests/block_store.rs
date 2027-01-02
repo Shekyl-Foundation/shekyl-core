@@ -9,19 +9,85 @@
 use std::path::Path;
 
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
+use std::sync::OnceLock;
+
 use shekyl_crypto_pq::archival_p::{
-    derive_exit_keys, derive_persona_handoff, derive_slot_claim_anchors, PersonaBlockError,
-    PersonaBlockKind, PersonaBodyStoreKey, PersonaCustodyBlock, PersonaServingBlock,
-    PersonaWrappingKey,
+    derive_exit_keys, derive_persona_handoff, derive_slot_claim_anchors, InArena,
+    PersonaBlockError, PersonaBlockKind, PersonaBodyStoreKey, PersonaCustodyBlock,
+    PersonaServingBlock, PersonaWrappingKey,
 };
+use shekyl_locked_pages::{Need, OnRefusal, Plan, Reservation, Started};
 use shekyl_os_account::private_file::CREATING_SUFFIX;
 use shekyl_persona_keystore::{BlockStore, Removed, StoreError, StoredBlock};
 
 const NET: Network = Network::Testnet;
 const MASTER_SEED: [u8; MASTER_SEED_BYTES] = [0x5a; MASTER_SEED_BYTES];
 
+/// This test process's arena (Rick, 2027-01-02, the persona PR, item 12):
+/// the production start, then the arena's, once, run unlocked, with a plan
+/// summed from the `Need`s these tests draw. Step 3 folds the two calls.
+fn started() -> Started {
+    static STARTED: OnceLock<Started> = OnceLock::new();
+    *STARTED.get_or_init(|| {
+        shekyl_process::start("shekyl-persona-keystore-block-store-tests")
+            .expect("the test process hardens");
+        let plan = [
+            PersonaWrappingKey::NEED,
+            PersonaBodyStoreKey::NEED,
+            PersonaBodyStoreKey::PLAINTEXT_NEED,
+            PersonaCustodyBlock::<InArena>::NEED,
+            PersonaCustodyBlock::<InArena>::PLAINTEXT_NEED,
+            PersonaServingBlock::<InArena>::NEED,
+            PersonaServingBlock::<InArena>::PLAINTEXT_NEED,
+        ]
+        .iter()
+        .fold(Plan::new(), |plan, need| plan.need(need, 16));
+        shekyl_locked_pages::start(&plan, OnRefusal::RunUnlocked)
+            .expect("a start that may run unlocked is not refused")
+    })
+}
+
+/// One unit of `need`, in the arena or past it in ordinary memory.
+fn reserve(need: &Need) -> Reservation {
+    let started = started();
+    let unprotected = started
+        .unprotected()
+        .expect("a start that may run unlocked holds the capability");
+    started.arena().reserve_or_unprotected(need, unprotected)
+}
+
 fn wrapping_key() -> PersonaWrappingKey {
-    PersonaWrappingKey::from_bytes(&[0x11; 32])
+    PersonaWrappingKey::from_bytes_in(&mut reserve(&PersonaWrappingKey::NEED), &[0x11; 32])
+}
+
+fn open_custody(
+    bytes: &[u8],
+    key: &PersonaWrappingKey,
+    p_slot: u32,
+) -> Result<PersonaCustodyBlock<InArena>, PersonaBlockError> {
+    PersonaCustodyBlock::open(
+        bytes,
+        key,
+        NET,
+        p_slot,
+        &mut reserve(&PersonaCustodyBlock::<InArena>::PLAINTEXT_NEED),
+        &mut reserve(&PersonaCustodyBlock::<InArena>::NEED),
+    )
+}
+
+fn open_serving(
+    bytes: &[u8],
+    key: &PersonaWrappingKey,
+    p_slot: u32,
+) -> Result<PersonaServingBlock<InArena>, PersonaBlockError> {
+    PersonaServingBlock::open(
+        bytes,
+        key,
+        NET,
+        p_slot,
+        &mut reserve(&PersonaServingBlock::<InArena>::PLAINTEXT_NEED),
+        &mut reserve(&PersonaServingBlock::<InArena>::NEED),
+    )
 }
 
 /// A directory only this account can enter. `tempfile` asks for `0777`
@@ -45,7 +111,18 @@ fn sealed_custody(p_slot: u32) -> Vec<u8> {
         &derive_slot_claim_anchors(&MASTER_SEED, NET, p_slot),
     )
     .expect("derive");
-    custody.seal(&wrapping_key()).expect("seal")
+    PersonaCustodyBlock::from_handoff(
+        &custody.to_handoff().expect("handoff"),
+        NET,
+        p_slot,
+        &mut reserve(&PersonaCustodyBlock::<InArena>::NEED),
+    )
+    .expect("read")
+    .seal(
+        &wrapping_key(),
+        &mut reserve(&PersonaCustodyBlock::<InArena>::PLAINTEXT_NEED),
+    )
+    .expect("seal")
 }
 
 fn sealed_serving(p_slot: u32) -> Vec<u8> {
@@ -55,7 +132,18 @@ fn sealed_serving(p_slot: u32) -> Vec<u8> {
         &derive_slot_claim_anchors(&MASTER_SEED, NET, p_slot),
     )
     .expect("derive");
-    serving.seal(&wrapping_key()).expect("seal")
+    PersonaServingBlock::from_handoff(
+        &serving.to_handoff(),
+        NET,
+        p_slot,
+        &mut reserve(&PersonaServingBlock::<InArena>::NEED),
+    )
+    .expect("read")
+    .seal(
+        &wrapping_key(),
+        &mut reserve(&PersonaServingBlock::<InArena>::PLAINTEXT_NEED),
+    )
+    .expect("seal")
 }
 
 #[test]
@@ -70,11 +158,18 @@ fn each_kind_is_written_read_and_opened() {
     store
         .write(StoredBlock::Serving(3), &sealed_serving(3))
         .expect("write serving");
-    let body_key = PersonaBodyStoreKey::generate().expect("generate");
+    let body_key = PersonaBodyStoreKey::generate_in(&mut reserve(&PersonaBodyStoreKey::NEED))
+        .expect("generate");
     store
         .write(
             StoredBlock::BodyStore,
-            &body_key.seal(&key, NET).expect("seal"),
+            &body_key
+                .seal(
+                    &key,
+                    NET,
+                    &mut reserve(&PersonaBodyStoreKey::PLAINTEXT_NEED),
+                )
+                .expect("seal"),
         )
         .expect("write body store");
 
@@ -88,7 +183,7 @@ fn each_kind_is_written_read_and_opened() {
         .read(StoredBlock::Custody(3))
         .expect("read")
         .expect("stored");
-    let opened = PersonaCustodyBlock::open(&read, &key, NET, 3).expect("opens");
+    let opened = open_custody(&read, &key, 3).expect("opens");
     assert_eq!(
         opened.to_handoff().expect("handoff").as_bytes(),
         custody.to_handoff().expect("handoff").as_bytes()
@@ -97,7 +192,7 @@ fn each_kind_is_written_read_and_opened() {
         .read(StoredBlock::Serving(3))
         .expect("read")
         .expect("stored");
-    let opened = PersonaServingBlock::open(&read, &key, NET, 3).expect("opens");
+    let opened = open_serving(&read, &key, 3).expect("opens");
     assert_eq!(
         opened.to_handoff().as_bytes(),
         serving.to_handoff().as_bytes()
@@ -106,7 +201,9 @@ fn each_kind_is_written_read_and_opened() {
         .read(StoredBlock::BodyStore)
         .expect("read")
         .expect("stored");
-    let opened = PersonaBodyStoreKey::open(&read, &key, NET).expect("opens");
+    let opened =
+        PersonaBodyStoreKey::open(&read, &key, NET, &mut reserve(&PersonaBodyStoreKey::NEED))
+            .expect("opens");
     assert_eq!(opened.key_bytes(), body_key.key_bytes());
 }
 
@@ -156,7 +253,7 @@ fn a_block_copied_to_another_slot_is_refused_naming_both_slots() {
         .expect("read")
         .expect("slot 1's block is found under slot 2's name");
     assert_eq!(
-        PersonaCustodyBlock::open(&read, &wrapping_key(), NET, 2).expect_err("refused"),
+        open_custody(&read, &wrapping_key(), 2).expect_err("refused"),
         PersonaBlockError::Slot {
             expected: 2,
             found: 1
@@ -181,7 +278,7 @@ fn a_file_longer_than_its_kind_is_refused_by_length() {
     let sealed = PersonaBlockKind::Serving.sealed_bytes();
     assert_eq!(read.len(), sealed + 1);
     assert_eq!(
-        PersonaServingBlock::open(&read, &wrapping_key(), NET, 6).expect_err("refused"),
+        open_serving(&read, &wrapping_key(), 6).expect_err("refused"),
         PersonaBlockError::Length {
             expected: sealed,
             got: sealed + 1

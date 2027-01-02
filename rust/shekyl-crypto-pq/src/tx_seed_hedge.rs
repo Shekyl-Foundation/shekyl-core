@@ -179,6 +179,9 @@ impl<'a> TxSeedHedgeKeyRef<'a> {
     }
 }
 
+// Only the lent form is `Copy`; a derive would ask it of the owned forms
+// too.
+#[allow(clippy::expl_impl_clone_on_copy)]
 impl Clone for TxSeedHedgeKeyRef<'_> {
     fn clone(&self) -> Self {
         *self

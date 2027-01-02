@@ -29,6 +29,7 @@ use crate::archival_p::{
     ARCHIVAL_P_EXIT_CLAIM_SLH_DSA_INFO, ARCHIVAL_P_EXIT_KEM_INFO, ARCHIVAL_P_EXIT_SPEND_INFO,
     ARCHIVAL_P_EXIT_VIEW_INFO, ARCHIVAL_P_LABELS,
 };
+use shekyl_locked_pages::{Need, Reservation};
 
 const P_DERIVE_V2: &str =
     include_str!("../../../docs/test_vectors/ARCHIVAL_P_DERIVE_V2/vectors.json");
@@ -147,19 +148,64 @@ fn expected(v: &serde_json::Value, field: &str) -> Vec<u8> {
     hex::decode(v["expected"][field].as_str().expect(field)).expect("hex")
 }
 
+fn reserve(need: &Need) -> Reservation {
+    crate::test_arena::reserve(need)
+}
+
+/// The wallet's two blocks, read into the arena as the staking service
+/// reads their handoff.
+fn into_arena(
+    custody: &PersonaCustodyBlock,
+    serving: &PersonaServingBlock,
+) -> (PersonaCustodyBlock<InArena>, PersonaServingBlock<InArena>) {
+    (
+        PersonaCustodyBlock::from_handoff(
+            &custody.to_handoff().expect("handoff"),
+            custody.net(),
+            custody.p_slot(),
+            &mut reserve(&PersonaCustodyBlock::<InArena>::NEED),
+        )
+        .expect("custody"),
+        PersonaServingBlock::from_handoff(
+            &serving.to_handoff(),
+            serving.net(),
+            serving.p_slot(),
+            &mut reserve(&PersonaServingBlock::<InArena>::NEED),
+        )
+        .expect("serving"),
+    )
+}
+
+fn custody_keys_of(
+    block: &PersonaCustodyBlock<InArena>,
+) -> Result<PersonaCustodyKeys<InArena>, PersonaHalfError> {
+    PersonaCustodyKeys::from_seeds(block, &mut reserve(&PersonaCustodyKeys::<InArena>::NEED))
+}
+
+fn serving_keys_of(
+    block: &PersonaServingBlock<InArena>,
+) -> Result<PersonaServingKeys<InArena>, PersonaHalfError> {
+    PersonaServingKeys::from_seeds(block, &mut reserve(&PersonaServingKeys::<InArena>::NEED))
+}
+
 /// Each tuple's two halves, through the path a half takes at start: derive
-/// the handoff, then `from_seeds` on each block.
+/// the handoff, read it into the arena, then `from_seeds` on each block.
 fn halves_from_blocks(
     v: &serde_json::Value,
-) -> (PersonaCustodyKeys, PersonaServingKeys, PersonaCustodyBlock) {
+) -> (
+    PersonaCustodyKeys<InArena>,
+    PersonaServingKeys<InArena>,
+    PersonaCustodyBlock<InArena>,
+) {
     let (custody_block, serving_block) = derive_persona_handoff(
         &master(v),
         &derive_exit_keys(&master(v), net(v), slot(v)).expect("exit keys derive"),
         &derive_slot_claim_anchors(&master(v), net(v), slot(v)),
     )
     .expect("handoff");
-    let serving = PersonaServingKeys::from_seeds(&serving_block).expect("serving half");
-    let custody = PersonaCustodyKeys::from_seeds(&custody_block).expect("custody half");
+    let (custody_block, serving_block) = into_arena(&custody_block, &serving_block);
+    let serving = serving_keys_of(&serving_block).expect("serving half");
+    let custody = custody_keys_of(&custody_block).expect("custody half");
     (custody, serving, custody_block)
 }
 
@@ -234,7 +280,7 @@ fn from_seeds_rebuilds_exactly_the_pinned_public_keys() {
         let (custody, serving, _) = halves_from_blocks(v);
         let pinned = expected(v, "out_hex");
         assert_eq!(
-            serving.onion_keypair().public_key().to_vec(),
+            serving.onion_key().public_key().to_vec(),
             pinned,
             "{}",
             v["id"]
@@ -248,7 +294,9 @@ fn from_seeds_rebuilds_exactly_the_pinned_public_keys() {
     }
 }
 
-/// The halves are the wallet's bundle: the same keys, by the same builder.
+/// The halves the staking service builds in the arena from a block are the
+/// wallet's bundle: the same keys, by the same builder (Rick, 2027-01-02,
+/// the persona PR, item 8).
 #[test]
 fn the_halves_are_the_wallets_bundle() {
     let seed = [0x5a; MASTER_SEED_BYTES];
@@ -265,8 +313,33 @@ fn the_halves_are_the_wallets_bundle() {
             &derive_slot_claim_anchors(&seed, net, p_slot),
         )
         .expect("handoff");
-        let custody = PersonaCustodyKeys::from_seeds(&custody_block).expect("custody");
-        let serving = PersonaServingKeys::from_seeds(&serving_block).expect("serving");
+        let (custody_block, serving_block) = into_arena(&custody_block, &serving_block);
+        let custody = custody_keys_of(&custody_block).expect("custody");
+        let serving = serving_keys_of(&serving_block).expect("serving");
+        assert_eq!(custody.spend_pk, bundle.custody.spend_pk);
+        assert_eq!(custody.view_pk, bundle.custody.view_pk);
+        assert_eq!(custody.ml_kem_ek, bundle.custody.ml_kem_ek);
+        assert_eq!(custody.x25519_pk, bundle.custody.x25519_pk);
+        assert_eq!(
+            custody
+                .hybrid_sign_pk
+                .to_canonical_bytes()
+                .expect("encodes"),
+            bundle
+                .custody
+                .hybrid_sign_pk
+                .to_canonical_bytes()
+                .expect("encodes")
+        );
+        assert_eq!(
+            custody.bond_spend_pk.to_canonical_bytes().expect("encodes"),
+            bundle
+                .custody
+                .bond_spend_pk
+                .to_canonical_bytes()
+                .expect("encodes")
+        );
+        assert_eq!(serving.public(), bundle.serving.public());
         assert_eq!(
             custody.spend_sk.as_canonical_bytes(),
             bundle.custody.spend_sk.as_canonical_bytes()
@@ -280,24 +353,26 @@ fn the_halves_are_the_wallets_bundle() {
             bundle.custody.ml_kem_dk.as_canonical_bytes()
         );
         assert_eq!(
-            custody.hybrid_sign_sk.ed25519,
-            bundle.custody.hybrid_sign_sk.ed25519
+            custody.hybrid_sign_sk.lend().halves(),
+            bundle
+                .custody
+                .hybrid_sign_sk
+                .lend()
+                .expect("widths")
+                .halves()
         );
         assert_eq!(
-            custody.hybrid_sign_sk.ml_dsa,
-            bundle.custody.hybrid_sign_sk.ml_dsa
-        );
-        assert_eq!(
-            custody.bond_spend_sk.ed25519,
-            bundle.custody.bond_spend_sk.ed25519
-        );
-        assert_eq!(
-            custody.bond_spend_sk.ml_dsa,
-            bundle.custody.bond_spend_sk.ml_dsa
+            custody.bond_spend_sk.lend().halves(),
+            bundle
+                .custody
+                .bond_spend_sk
+                .lend()
+                .expect("widths")
+                .halves()
         );
         assert_eq!(serving.receipt_sign_pk, bundle.serving.receipt_sign_pk);
         assert_eq!(
-            serving.onion_keypair().expanded_secret(),
+            serving.onion_key().expanded_secret(),
             bundle.onion_keypair().expanded_secret()
         );
         assert_eq!(
@@ -310,8 +385,8 @@ fn the_halves_are_the_wallets_bundle() {
         // The hedge key the staking service holds from the block is the
         // one the wallet's own derivation builds (Rick, 2026-12-29).
         assert_eq!(
-            custody.hedge_key().lend().key().as_bytes(),
-            bundle.custody.hedge_key().lend().key().as_bytes()
+            custody.hedge_key().key().as_bytes(),
+            bundle.custody.hedge_key().key().as_bytes()
         );
     }
 }
@@ -323,16 +398,16 @@ fn each_persona_hedges_under_its_own_key() {
     let seed = [0x5a; MASTER_SEED_BYTES];
     let net = Network::Regtest;
     let key_of = |p_slot| {
-        let (custody_block, _) = derive_persona_handoff(
+        let (custody_block, serving_block) = derive_persona_handoff(
             &seed,
             &derive_exit_keys(&seed, net, p_slot).expect("exit keys derive"),
             &derive_slot_claim_anchors(&seed, net, p_slot),
         )
         .expect("handoff");
-        *PersonaCustodyKeys::from_seeds(&custody_block)
+        let (custody_block, _) = into_arena(&custody_block, &serving_block);
+        *custody_keys_of(&custody_block)
             .expect("custody")
             .hedge_key()
-            .lend()
             .key()
             .as_bytes()
     };
@@ -357,7 +432,7 @@ fn a_persona_hedge_key_matches_the_oracle() {
     for (n, v) in pinned.iter().enumerate() {
         let (custody, _, _) = halves_from_blocks(v);
         assert_eq!(
-            hex::encode(custody.hedge_key().lend().key().as_bytes()),
+            hex::encode(custody.hedge_key().key().as_bytes()),
             v["hedge_key_hex"].as_str().expect("hedge_key_hex"),
             "persona vector {n}"
         );
@@ -384,14 +459,15 @@ fn a_changed_public_key_is_refused_by_name() {
         }),
     ];
     for (key, change) in serving_cases {
-        let (_, mut block) = derive_persona_handoff(
+        let (custody, serving) = derive_persona_handoff(
             &seed,
             &derive_exit_keys(&seed, Network::Mainnet, 0).expect("exit keys derive"),
             &derive_slot_claim_anchors(&seed, Network::Mainnet, 0),
         )
         .expect("slot 0");
+        let (_, mut block) = into_arena(&custody, &serving);
         change(&mut block.public, &other_serving.public);
-        match PersonaServingKeys::from_seeds(&block) {
+        match serving_keys_of(&block) {
             Err(PersonaHalfError::Mismatch(named)) => assert_eq!(named, key),
             other => panic!("{key:?}: expected a mismatch, got {:?}", other.err()),
         }
@@ -412,14 +488,15 @@ fn a_changed_public_key_is_refused_by_name() {
         (PersonaKey::Release, |p, o| p.release_r = o.release_r),
     ];
     for (key, change) in custody_cases {
-        let (mut block, _) = derive_persona_handoff(
+        let (custody, serving) = derive_persona_handoff(
             &seed,
             &derive_exit_keys(&seed, Network::Mainnet, 0).expect("exit keys derive"),
             &derive_slot_claim_anchors(&seed, Network::Mainnet, 0),
         )
         .expect("slot 0");
+        let (mut block, _) = into_arena(&custody, &serving);
         change(&mut block.public, &other_custody.public);
-        match PersonaCustodyKeys::from_seeds(&block) {
+        match custody_keys_of(&block) {
             Err(PersonaHalfError::Mismatch(named)) => assert_eq!(named, key),
             other => panic!("{key:?}: expected a mismatch, got {:?}", other.err()),
         }

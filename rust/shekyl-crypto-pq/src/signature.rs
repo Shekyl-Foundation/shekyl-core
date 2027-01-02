@@ -211,6 +211,20 @@ pub struct HybridSecretKeyRef<'a> {
     ml_dsa: &'a [u8; ML_DSA_65_SECRET_KEY_LENGTH],
 }
 
+impl<'a> HybridSecretKeyRef<'a> {
+    /// Both halves, borrowed: the Ed25519 seed and the ML-DSA-65 secret.
+    /// The tests compare a key held two ways by them.
+    #[cfg(test)]
+    pub(crate) fn halves(
+        self,
+    ) -> (
+        &'a [u8; ED25519_SECRET_KEY_LENGTH],
+        &'a [u8; ML_DSA_65_SECRET_KEY_LENGTH],
+    ) {
+        (self.ed25519, self.ml_dsa)
+    }
+}
+
 impl std::fmt::Debug for HybridSecretKeyRef<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("HybridSecretKeyRef([REDACTED])")

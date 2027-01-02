@@ -136,7 +136,7 @@ use fips204::traits::SerDes as _;
 use zeroize::Zeroizing;
 
 use crate::account::{
-    ml_kem_keypair_from_d_z, wide_reduce_to_scalar, Lent, Network, SaltForKey, MASTER_SEED_BYTES,
+    ml_kem_keypair_into, wide_reduce_to_scalar, Lent, Network, SaltForKey, MASTER_SEED_BYTES,
 };
 use crate::claim_key::ClaimAnchor;
 use crate::derivation::keygen_from_seed;
@@ -218,7 +218,8 @@ pub fn derive_p_view_wide(
     p_expand_64(master_seed, net, ARCHIVAL_P_VIEW_INFO, p_slot)
 }
 
-/// `P` ML-KEM `d_z` 64-byte intermediate; feeds [`ml_kem_keypair_from_d_z`].
+/// `P` ML-KEM `d_z` 64-byte intermediate; feeds
+/// [`crate::account::ml_kem_keypair_from_d_z`].
 #[must_use]
 pub fn derive_p_kem_d_z(
     master_seed: &[u8; MASTER_SEED_BYTES],
@@ -456,48 +457,77 @@ fn build_hybrid_into(
 // --- payment-key assembly ----------------------------------------------------
 
 /// A spend key, a view key and an ML-KEM-768 key, with the X25519 image of
-/// the view key: what an output is paid to and scanned with.
-struct PaymentKeys {
+/// the view key: what an output is paid to and scanned with. `S` is where
+/// the three secrets live ([`PersonaHeld`]): the heap for the wallet's
+/// derivation, slots of the locked arena for the staking service's.
+struct PaymentKeys<S: PersonaHeld = Heap> {
     spend_pk: SpendPublicKey,
-    spend_sk: SpendSecret,
+    spend_sk: S::Spend,
     view_pk: ViewPublicKey,
-    view_sk: ViewSecret,
+    view_sk: S::View,
     ml_kem_ek: [u8; ML_KEM_768_EK_LEN],
-    ml_kem_dk: MlKem768DecapKey,
+    ml_kem_dk: S::Kem,
     x25519_pk: [u8; 32],
 }
 
-/// Build payment keys from their three 64-byte intermediates. The one body:
-/// a persona's payment keys and a slot's exit keys are built here, so the
-/// two cannot come to differ in construction, only in label.
+/// The public keys [`payment_keys_into`] returns beside the secrets it
+/// writes.
+struct PaymentPublic {
+    spend_pk: SpendPublicKey,
+    view_pk: ViewPublicKey,
+    ml_kem_ek: [u8; ML_KEM_768_EK_LEN],
+    x25519_pk: [u8; 32],
+}
+
+/// Build payment keys from their three 64-byte intermediates, on the heap.
+/// A persona's payment keys and a slot's exit keys are built through
+/// [`payment_keys_into`], so the two cannot come to differ in construction,
+/// only in label.
 fn payment_keys_from(
     spend_wide: &[u8; 64],
     view_wide: &[u8; 64],
     kem_d_z: SaltForKey<64, Lent<'_, 64>>,
 ) -> Result<PaymentKeys, CryptoError> {
+    Heap::payment(&mut (), spend_wide, view_wide, kem_d_z)
+}
+
+/// The one payment-key generation: each secret is written into the storage
+/// the caller hands it, and the public keys are returned.
+///
+/// Returned by value, and step 2b's to cover (`SECRET_STORAGE.md`): the
+/// reduced spend and view scalars ([`wide_reduce_to_scalar`] returns a
+/// `Scalar`), and the ML-KEM decapsulation key's encoding
+/// ([`crate::account::ml_kem_keypair_into`]).
+fn payment_keys_into(
+    spend_wide: &[u8; 64],
+    view_wide: &[u8; 64],
+    kem_d_z: SaltForKey<64, Lent<'_, 64>>,
+    spend_sk: &mut SpendSecret,
+    view_sk: &mut ViewSecret,
+    ml_kem_dk: &mut MlKem768DecapKey,
+) -> Result<PaymentPublic, CryptoError> {
     // --- Ed25519 spend (scalar consumer) ---
     let spend_scalar = Zeroizing::new(wide_reduce_to_scalar(spend_wide));
-    let spend_sk = SpendSecret::from_bytes(*spend_scalar.as_bytes());
+    spend_sk
+        .bytes_mut()
+        .copy_from_slice(spend_scalar.as_bytes());
     let spend_pub = ED25519_BASEPOINT_TABLE * &*spend_scalar;
     let spend_pk = SpendPublicKey::from_canonical_bytes(*spend_pub.compress().as_bytes());
 
     // --- Ed25519 view (scalar consumer) ---
     let view_scalar = Zeroizing::new(wide_reduce_to_scalar(view_wide));
-    let view_sk = ViewSecret::from_bytes(*view_scalar.as_bytes());
+    view_sk.bytes_mut().copy_from_slice(view_scalar.as_bytes());
     let view_pub = ED25519_BASEPOINT_TABLE * &*view_scalar;
     let view_pk = ViewPublicKey::from_canonical_bytes(*view_pub.compress().as_bytes());
     let x25519_pk = montgomery::ed25519_pk_to_x25519_pk(view_pk.as_canonical_bytes())?;
 
     // --- ML-KEM-768 (SHA3-ChaCha intermediary) ---
-    let (ml_kem_ek, ml_kem_dk) = ml_kem_keypair_from_d_z(kem_d_z)?;
+    let ml_kem_ek = ml_kem_keypair_into(kem_d_z, ml_kem_dk)?;
 
-    Ok(PaymentKeys {
+    Ok(PaymentPublic {
         spend_pk,
-        spend_sk,
         view_pk,
-        view_sk,
         ml_kem_ek,
-        ml_kem_dk,
         x25519_pk,
     })
 }
@@ -768,6 +798,11 @@ pub fn derive_slot_intermediate_for_tests<const N: usize>(
 ) -> Zeroizing<[u8; N]> {
     p_expand(master_seed, net, label, p_slot)
 }
+
+#[path = "archival_p_held.rs"]
+mod held;
+
+pub use held::{Heap, InArena, PersonaHeld};
 
 #[path = "archival_p_slot.rs"]
 mod slot;

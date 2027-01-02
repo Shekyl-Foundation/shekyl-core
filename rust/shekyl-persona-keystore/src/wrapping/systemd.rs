@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 
 use shekyl_crypto_pq::archival_p::{PersonaWrappingKey, PERSONA_WRAPPING_KEY_BYTES};
+use shekyl_locked_pages::Reservation;
 use zeroize::Zeroizing;
 
 use super::{
@@ -233,7 +234,7 @@ pub(super) fn encrypt(
 
 /// Decrypt the account credential `ciphertext` as this process's account.
 /// `ciphertext` was already read through the key-file reader.
-pub(super) fn decrypt(tools: &Tools, ciphertext: &[u8]) -> Fetched {
+pub(super) fn decrypt(tools: &Tools, ciphertext: &[u8], reservation: &mut Reservation) -> Fetched {
     let mut command = Command::new(&tools.systemd_creds);
     command
         .arg("--user")
@@ -242,7 +243,7 @@ pub(super) fn decrypt(tools: &Tools, ciphertext: &[u8]) -> Fetched {
         .arg("-")
         .arg("-");
     match filter(&mut command, ciphertext, PERSONA_WRAPPING_KEY_BYTES) {
-        Ok(bytes) => super::key_from(&bytes),
+        Ok(bytes) => super::key_from(&bytes, reservation),
         Err(FilterFault::TooLong { found }) => Fetched::Refused(Refusal::Length { found }),
         Err(FilterFault::Failed { status, said }) => {
             Fetched::Refused(Refusal::Decrypt { status, said })

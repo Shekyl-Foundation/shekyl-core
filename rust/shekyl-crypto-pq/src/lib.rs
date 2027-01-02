@@ -51,6 +51,13 @@ compile_error!(
      attempting to revert this gate."
 );
 
+#[cfg(test)]
+mod test_arena;
+
+#[cfg(test)]
+#[path = "arena_units_tests.rs"]
+mod arena_units_tests;
+
 pub mod account;
 pub mod address_derivation_freeze;
 pub mod archival_p;
