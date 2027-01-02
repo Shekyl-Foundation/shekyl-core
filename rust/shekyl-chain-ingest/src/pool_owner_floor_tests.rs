@@ -698,8 +698,9 @@ async fn spaced_arm(
 ///
 /// Each line's subject is asserted (rule 47): a forming burst or run
 /// connected a design-load block, a mining burst's miner hashed, and every
-/// offer was admitted. Red edit: `FormingBeside::start` returns before its
-/// loop forms anything, and the forming assertions fail.
+/// offer was admitted. Red edit for the spaced arm: `spaced_arm` starts no
+/// `FormingBeside` for `Beside::Forming`, and its forming assertion fails
+/// after the bursts pass.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "floor device (rule 176): the relayed lane under the processor budget; the floor run sheet runs it and records the lines"]
 async fn the_relayed_lane_under_the_budget() {
