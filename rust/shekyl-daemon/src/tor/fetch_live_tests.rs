@@ -402,6 +402,7 @@ fn a_challenge_read_recovers_after_the_holders_tor_is_replaced() {
         // descriptor has not reached; the warm read is the setup, so it is
         // read again until served.
         let mut warm_reads = 0;
+        let mut warm_misses = Vec::new();
         let warm = loop {
             warm_reads += 1;
             match challenge_read(
@@ -416,10 +417,13 @@ fn a_challenge_read_recovers_after_the_holders_tor_is_replaced() {
             {
                 Ok(read) => break read,
                 Err(error) if warm_reads < WARM_READS => {
-                    eprintln!("warm read {warm_reads} not served ({error}); again");
+                    warm_misses.push(error.to_string());
                     tokio::time::sleep(Duration::from_secs(30)).await;
                 }
-                Err(error) => panic!("the warm read was not served in {WARM_READS}: {error}"),
+                Err(error) => panic!(
+                    "the warm read was not served in {WARM_READS}: {error}; before it: \
+                     {warm_misses:#?}"
+                ),
             }
         };
         assert_eq!(warm.holder, holder.id);
@@ -449,28 +453,34 @@ fn a_challenge_read_recovers_after_the_holders_tor_is_replaced() {
         .await;
         let took = started.elapsed();
         let log = captured.text();
-        eprintln!("the read after the replacement took {took:?}:\n{log}");
+        // Every failure below carries the read's time and its log.
+        let seen = format!("the read took {took:?}; its log:\n{log}");
 
-        let first_dial = attempt_line(&log, 1).expect("the read logged its first attempt");
+        let first_dial = attempt_line(&log, 1)
+            .unwrap_or_else(|| panic!("the read logged no first attempt; {seen}"));
         assert!(
             first_dial.contains("an attempt failed") && first_dial.contains("dial timed out"),
             "the first dial after the replacement did not time out, so the test proved \
-             nothing: {first_dial}"
+             nothing; {seen}"
         );
         assert_eq!(
             *fetched.lock().expect("the answers"),
             [DescriptorFetched::Received],
-            "the managed Tor fetched the holder's descriptor once, before the redial"
+            "the managed Tor fetched the holder's descriptor once, before the redial; {seen}"
         );
-        let read = after.expect("the redial is served");
-        assert_eq!(read.holder, holder.id, "the same holder served the redial");
+        let read =
+            after.unwrap_or_else(|error| panic!("the redial was not served: {error}; {seen}"));
+        assert_eq!(
+            read.holder, holder.id,
+            "the same holder served the redial; {seen}"
+        );
         assert!(
             attempt_line(&log, 2).is_some_and(|line| line.contains("served the shard")),
-            "the redial served the shard"
+            "the redial served the shard; {seen}"
         );
         assert!(
             took <= budget,
-            "the read took {took:?}, past the challenge budget's {budget:?}"
+            "past the challenge budget's {budget:?}; {seen}"
         );
 
         drop(frozen);
