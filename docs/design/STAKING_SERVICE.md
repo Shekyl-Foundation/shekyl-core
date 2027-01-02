@@ -1820,7 +1820,13 @@ first:
 ## 8. Build order — PROPOSED, not ruled
 
 Slices in order, each bundled by what validates it (rule 119). Slices 1
-and 3 are built, and of slice 4 the onion-key test (STS-Q7). The first
+and 3 are built; of slice 4, the onion-key test (STS-Q7) and its first PR,
+the block store with the Linux stores and the key file (its Windows and
+macOS stores are its second and third PRs); and of slice 5, the two
+processes: each half's binary with the rows its process, key and log take,
+its data directory checked and never created, its lock, the plan step and
+the arena's start, and the root that starts and stops it, held apart from
+the other half by `scripts/ci/check_staking_halves_apart.py`. The first
 four slices touch none of the wallet's owners and go ahead of the
 owners packages (STS-Q1; slice 4 by Rick's ruling of 2026-12-25). Every
 later slice waits for them. STS-Q7's three measurements are done and its

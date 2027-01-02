@@ -3,7 +3,7 @@ name: ct-gate
 # The constant-time branch gate on the shipped binaries, per pull request (CA-2,
 # docs/design/CRYPTO_AUDIT.md §2.2). The field's carry masks became branches only
 # where LLVM inlined them into callers, so the check reads the release binaries
-# themselves: a line-table twin of the four binaries the release plan builds
+# themselves: a line-table twin of the six binaries the release plan builds
 # together, every conditional jump attributed to source through its inline frames
 # (scripts/ci/ct_branch_gate.py). The release set is that script's default
 # (CRYPTO_AUDIT.md §2.2): a run that names no --subject enforces it: the two fields
@@ -87,17 +87,17 @@ jobs:
         run: |
           python3 scripts/ci/ct_branch_gate.py --selftest
           python3 scripts/ci/ct_gate_scope.py --selftest
-      - name: build the release binaries with line tables (the plan's four, together)
+      - name: build the release binaries with line tables (the release matrix's six, together)
         working-directory: rust
         env:
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
-        run: cargo build --locked --release -p shekyld -p shekyl-cli -p shekyl-wallet-rpc -p shekyl-rpc-tunnel
+        run: cargo build --locked --release -p shekyld -p shekyl-cli -p shekyl-wallet-rpc -p shekyl-rpc-tunnel -p shekyl-stakerd -p shekyl-shardd
       - name: the branch gate on each binary
         run: |
           set -u
           allow="--allow scripts/ci/ct-branch-gate/allowlist.tsv --allow scripts/ci/ct-branch-gate/allowlist-divisors.tsv --allow scripts/ci/ct-branch-gate/allowlist-prover.tsv --allow scripts/ci/ct-branch-gate/allowlist-fips204.tsv --allow scripts/ci/ct-branch-gate/allowlist-multiexp.tsv --allow scripts/ci/ct-branch-gate/allowlist-field25519.tsv --allow scripts/ci/ct-branch-gate/allowlist-ca7.tsv"
           status=0
-          for bin in shekyld shekyl-cli shekyl-wallet-rpc shekyl-rpc-tunnel; do
+          for bin in shekyld shekyl-cli shekyl-wallet-rpc shekyl-rpc-tunnel shekyl-stakerd shekyl-shardd; do
             # No --subject: the script's release set, one owner; a subject is gated in every
             # binary that contains its region, required in the binaries it names.
             python3 scripts/ci/ct_branch_gate.py rust/target/release/$bin x86_64 $allow || status=1

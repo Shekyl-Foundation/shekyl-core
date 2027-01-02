@@ -4943,6 +4943,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-shardd"
+version = "3.1.0"
+dependencies = [
+ "shekyl-daemon-config",
+ "shekyl-logging",
+ "shekyl-options",
+ "shekyl-os-account",
+ "shekyl-process",
+ "shekyl-staking-shell",
+]
+
+[[package]]
 name = "shekyl-socks"
 version = "3.1.0"
 dependencies = [
@@ -4979,6 +4991,34 @@ version = "3.1.0"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "shekyl-stakerd"
+version = "3.1.0"
+dependencies = [
+ "shekyl-daemon-config",
+ "shekyl-logging",
+ "shekyl-options",
+ "shekyl-os-account",
+ "shekyl-process",
+ "shekyl-staking-shell",
+]
+
+[[package]]
+name = "shekyl-staking-shell"
+version = "3.1.0"
+dependencies = [
+ "shekyl-daemon-config",
+ "shekyl-locked-pages",
+ "shekyl-logging",
+ "shekyl-options",
+ "shekyl-os-account",
+ "shekyl-process",
+ "shekyl-rpc-transport",
+ "shekyl-version",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

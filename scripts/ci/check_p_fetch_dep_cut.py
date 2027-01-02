@@ -432,7 +432,9 @@ def selftest() -> int:
                 print(f"FAIL selftest [{label}]: expected detected={expect}, got {got}")
     # The roots are the matrix's: a binary planted on one host joins them.
     planted = BUILD_RUST.read_text().replace(
-        'binaries = ["shekyld", "shekyl-rpc-tunnel"]', 'binaries = ["shekyld", "shekyl-tool"]', 1
+        'binaries = ["shekyld", "shekyl-rpc-tunnel", "shekyl-stakerd", "shekyl-shardd"]',
+        'binaries = ["shekyld", "shekyl-tool"]',
+        1,
     )
     if "shekyl-tool" not in shipped_roots(planted) or "shekyld" not in shipped_roots(planted):
         bad = 1

@@ -236,10 +236,10 @@ jobs:
       - name: build
         run: cd rust && cargo xtask build --out ../build/bin
       # The Mach-O half of the hardening gate (MH_PIE, no executable stack,
-      # no LC_RPATH) on the four staged Rust binaries; otool is Xcode's. The
+      # no LC_RPATH) on the six staged Rust binaries; otool is Xcode's. The
       # gate fails on a path that is not a file.
       - name: binary hardening on the staged binaries (otool)
-        run: scripts/ci/check_binary_hardening.sh build/bin/shekyld build/bin/shekyl-cli build/bin/shekyl-wallet-rpc build/bin/shekyl-rpc-tunnel
+        run: scripts/ci/check_binary_hardening.sh build/bin/shekyld build/bin/shekyl-cli build/bin/shekyl-wallet-rpc build/bin/shekyl-rpc-tunnel build/bin/shekyl-stakerd build/bin/shekyl-shardd
 
   # Windows MSYS2 and Arch Linux moved to `.github/workflows/weekly-os.yml`.
   # PR Windows coverage is the MSVC daemon job below (the only runner that
@@ -330,7 +330,7 @@ jobs:
       # no C flag list, so the result is what is asserted. readelf is binutils.
       - name: binary hardening on the staged binaries (readelf)
         shell: bash
-        run: scripts/ci/check_binary_hardening.sh build/bin/shekyld build/bin/shekyl-cli build/bin/shekyl-wallet-rpc build/bin/shekyl-rpc-tunnel
+        run: scripts/ci/check_binary_hardening.sh build/bin/shekyld build/bin/shekyl-cli build/bin/shekyl-wallet-rpc build/bin/shekyl-rpc-tunnel build/bin/shekyl-stakerd build/bin/shekyl-shardd
       # The C++ removal's end state (Rick, 2026-11-06), on what this job
       # built: the staged shekyld needs no C++ runtime and holds no C++
       # symbol. The tree half (no first-party C or C++ tracked, no build

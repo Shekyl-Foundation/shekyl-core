@@ -325,6 +325,13 @@ jobs:
             python3 scripts/ci/check_p_fetch_dep_cut.py --selftest
           run_one "SF-D4: shard-fetch dependency cut" \
             python3 scripts/ci/check_p_fetch_dep_cut.py
+          # STS-Q17: the staking service's serving half links no transaction
+          # builder or proof crate, and its custody half no Tor control
+          # client or shard server. Manifests, as SF-D4's; selftest first.
+          run_one "STS-Q17: staking halves apart selftest" \
+            python3 scripts/ci/check_staking_halves_apart.py --selftest
+          run_one "STS-Q17: staking halves apart" \
+            python3 scripts/ci/check_staking_halves_apart.py
           # ARW-Q16 (c): a block index and a block count are both `u64` and
           # differ by one everywhere they meet; HEIGHT_SEMANTICS.md C2/C7
           # was review-borne on the daemon-store and archival surface, and

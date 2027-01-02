@@ -135,6 +135,9 @@ pub enum Code {
     /// The service run mode's machine-wide root is missing, mis-owned, or
     /// writable outside its permitted principals.
     ServiceRoot,
+    /// Another run of the same service holds its data directory's lock: a
+    /// staking half started twice for one network.
+    ServiceLocked,
     /// A service daemon's rendezvous directory is missing, a link, not the
     /// daemon's account's, writable by its group or by others, or the daemon
     /// runs as root (`RPC_CHANNEL.md` §7.1).
@@ -269,6 +272,7 @@ impl Code {
             Self::ServicePlatform => "config.service.platform",
             Self::ServiceNoManager => "config.service.no-manager",
             Self::ServiceRoot => "config.service.root",
+            Self::ServiceLocked => "config.service.locked",
             Self::ServiceRendezvous => "config.service.rendezvous",
             Self::ConsoleKeyResetAccount => "config.console-key-reset.account",
             Self::ConsoleKeyResetService => "config.console-key-reset.service",
@@ -585,6 +589,11 @@ impl Diagnostic {
             Code::ServiceNoManager => format!(
                 "`{opt}` is for the Windows service manager, which starts the installed service; to run the program in this window, leave `{opt}` out"
             ),
+            Code::ServiceLocked => format!(
+                "{} is already running for this network: it holds {}; stop it before starting another",
+                p("program"),
+                p("path")
+            ),
             Code::ServiceRoot => format!(
                 "the service root {} cannot be used: {}; the installer creates it with the right owner and access",
                 p("path"),
@@ -820,6 +829,7 @@ mod tests {
             Code::ServicePlatform,
             Code::ServiceNoManager,
             Code::ServiceRoot,
+            Code::ServiceLocked,
             Code::ServiceRendezvous,
             Code::ConsoleKeyResetAccount,
             Code::ConsoleKeyResetService,

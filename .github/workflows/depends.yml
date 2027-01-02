@@ -173,7 +173,7 @@ jobs:
     # hosts (the host readelf parses any ELF), PE through the mingw
     # toolchain's objdump, Mach-O through the depends-built cctools otool,
     # named by the prefix `contrib/depends/<host>/native/bin/<host>-`. Every
-    # leg stages the same four binaries (rust/xtask/matrix.toml).
+    # leg stages the same six binaries (rust/xtask/matrix.toml).
     - name: binary hardening on the staged binaries
       shell: bash
       run: |
@@ -182,7 +182,7 @@ jobs:
         ext=""
         case "$host" in *-w64-mingw32) ext=".exe" ;; esac
         bins=""
-        for bin in shekyld shekyl-cli shekyl-wallet-rpc shekyl-rpc-tunnel; do bins="$bins $bindir/$bin$ext"; done
+        for bin in shekyld shekyl-cli shekyl-wallet-rpc shekyl-rpc-tunnel shekyl-stakerd shekyl-shardd; do bins="$bins $bindir/$bin$ext"; done
         # shellcheck disable=SC2086
         scripts/ci/check_binary_hardening.sh --tool-prefix "contrib/depends/$host/native/bin/$host-" $bins
     # The Windows binaries' import-library symbols name no build folder: rustc's
@@ -199,7 +199,8 @@ jobs:
         python3 scripts/ci/check_import_library_names.py \
           --tool-prefix x86_64-w64-mingw32- \
           --target-dir rust/target "$bindir/shekyld.exe" "$bindir/shekyl-cli.exe" \
-          "$bindir/shekyl-wallet-rpc.exe" "$bindir/shekyl-rpc-tunnel.exe"
+          "$bindir/shekyl-wallet-rpc.exe" "$bindir/shekyl-rpc-tunnel.exe" \
+          "$bindir/shekyl-stakerd.exe" "$bindir/shekyl-shardd.exe"
     # The shipped-binary branch gate on this leg's binaries (CA-2, CRYPTO_AUDIT.md §2.2), the
     # cross-target tier of the ct-gate workflow's per-PR Linux x86_64 check. It runs on the
     # Monday run of the daily schedule (weekly, without a second matrix run) and on a dispatch

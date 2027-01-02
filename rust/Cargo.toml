@@ -414,6 +414,13 @@ members = [
     # (STAKING_SERVICE.md section 8, slice 4). shekyl-crypto-pq seals and
     # opens every block; this crate reads no seed.
     "shekyl-persona-keystore",
+    # The staking service's two halves, each its own binary under its own
+    # account (STAKING_SERVICE.md STS-Q17), and the process frame they
+    # share. A gate holds their two dependency trees apart
+    # (scripts/ci/check_staking_halves_apart.py).
+    "shekyl-staking-shell",
+    "shekyl-stakerd",
+    "shekyl-shardd",
     # The RPC channel's stream adapter: AsyncRead and AsyncWrite over
     # ClassedRecord, for hyper and axum (RPC_CHANNEL.md section 4.4, RT-W9
     # step 5b). Depends on shekyl-noise, never on the handshake.
