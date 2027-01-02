@@ -74,6 +74,8 @@ pub(crate) struct TestWorld {
     claims: Option<tokio::sync::Mutex<mpsc::UnboundedReceiver<ClaimRound>>>,
     /// When set, the services an open stake's gather and funding ask.
     services: Option<Arc<dyn StakeServices>>,
+    /// While set, the node gives no tip: no round's reference is read.
+    no_tip: std::sync::atomic::AtomicBool,
     pub(crate) asked: Mutex<Asked>,
 }
 
@@ -86,6 +88,7 @@ impl TestWorld {
             scan: None,
             claims: None,
             services: None,
+            no_tip: std::sync::atomic::AtomicBool::new(false),
             asked: Mutex::default(),
         })
     }
@@ -100,6 +103,7 @@ impl TestWorld {
             scan: None,
             claims: None,
             services: Some(services),
+            no_tip: std::sync::atomic::AtomicBool::new(false),
             asked: Mutex::default(),
         })
     }
@@ -116,9 +120,16 @@ impl TestWorld {
             scan: None,
             claims: Some(tokio::sync::Mutex::new(rounds)),
             services: None,
+            no_tip: std::sync::atomic::AtomicBool::new(false),
             asked: Mutex::default(),
         });
         (world, answers)
+    }
+
+    /// Whether the node gives a tip: while it gives none, a claiming
+    /// world's rounds read no reference.
+    pub(crate) fn node_has_tip(&self, has: bool) {
+        self.no_tip.store(!has, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// A world whose ledger answers `true` once the returned gate is
@@ -142,6 +153,7 @@ impl TestWorld {
             scan,
             claims: None,
             services: None,
+            no_tip: std::sync::atomic::AtomicBool::new(false),
             asked: Mutex::default(),
         });
         (world, gate)
@@ -191,6 +203,13 @@ impl OwnerWorld for TestWorld {
     fn reference(&self, _rule: ReferenceRule) -> Boxed<'_, Result<ReferenceBlock, NoReference>> {
         if self.claims.is_none() {
             return never();
+        }
+        if self.no_tip.load(std::sync::atomic::Ordering::SeqCst) {
+            return Box::pin(async {
+                Err(NoReference::Tip(
+                    crate::engine::pscan::block_source::BlockSourceError::DaemonSyncing,
+                ))
+            });
         }
         Box::pin(async {
             Ok(ReferenceBlock {

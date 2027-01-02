@@ -364,6 +364,51 @@ async fn only_a_round_that_read_the_chain_checks_the_claim_rows() {
     assert_eq!(forfeited(&world), None);
 }
 
+/// A claim round whose reference cannot be read makes no claim, and while
+/// the node gives no tip none is made: each such round counts toward the
+/// claims row as a faulted round does, and at the threshold the row is
+/// raised. The first round that reads the chain clears it.
+///
+/// Red edit: answer a claim round's unread reference with
+/// `RoundDone::of(ProofResult::Failed)` in `Owner::start_round`, and the
+/// claims row is never raised.
+#[tokio::test]
+async fn a_claim_round_with_no_reference_counts_toward_the_claims_row() {
+    let read_in = claim_window() + 10;
+    let (world, rounds) = TestWorld::claiming();
+    world.node_has_tip(false);
+    let stake = hosted_bonded(&world, read_in, false).await;
+    let tick = claim_tick(tip_in(read_in), &[7, 8]);
+    let behind = || {
+        world
+            .alarms()
+            .board()
+            .condition(AlarmCondition::EpochClaim)
+            .live()
+            .is_some()
+    };
+    until(
+        &stake,
+        &tick,
+        "the rounds with no reference raise the claims row",
+        behind,
+    )
+    .await;
+
+    world.node_has_tip(true);
+    rounds
+        .send(nothing_owed(read_in, &[]))
+        .expect("the world takes the round");
+    until(
+        &stake,
+        &tick,
+        "a round that read clears the claims row",
+        || !behind(),
+    )
+    .await;
+    assert_eq!(arming(&world, AlarmCondition::EpochClaim), Arming::Armed);
+}
+
 /// A sleep while serving stands until the epoch the machine woke in has
 /// settled, and the owner's tick is what tells the alarm the epoch the
 /// chain is in: a tick in the wake's own epoch leaves it standing, and the

@@ -317,7 +317,7 @@ fn start_owner_round(
             (ReferenceRule::TwoSided, work)
         }
     };
-    owner.start_round(answers, round, rule, work);
+    owner.start_round(answers, round, rule, work, None);
     Vec::new()
 }
 

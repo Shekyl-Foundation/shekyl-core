@@ -31,7 +31,7 @@ use tokio::task::JoinHandle;
 
 use super::super::emission_source::BondReading;
 use super::super::owner_world::claim::ClaimRound;
-use super::super::owner_world::reference::ReferenceRule;
+use super::super::owner_world::reference::{NoReference, ReferenceRule};
 use super::super::owner_world::OwnerWorld;
 use super::super::stake_lifecycle::{
     Effect, FundingId, Host, LedgerAsk, NodeAnswer, ProofResult, ReferenceBlock, RoundId,
@@ -109,6 +109,25 @@ impl RoundDone {
             claim: None,
             reading: None,
         }
+    }
+}
+
+/// A round whose reference could not be read. For a claim round that is a
+/// fault the claims-behind alarm counts: the node gave no tip, or the
+/// wallet holds no anchor for it, and while that lasts no claim is made
+/// (the claim leg counted both). A closing wallet's is not a fault.
+fn no_reference(error: &NoReference, claimant: Option<PSlot>) -> RoundDone {
+    let claim = claimant
+        .filter(|_| !matches!(error, NoReference::LedgerStopped))
+        .map(|slot| ClaimRoundRead {
+            slot,
+            faulted: true,
+            epochs: None,
+        });
+    RoundDone {
+        result: ProofResult::Failed,
+        claim,
+        reading: None,
     }
 }
 
@@ -246,7 +265,7 @@ impl Owner {
         reserved: Vec<shekyl_types::GlobalOutputIndex>,
     ) {
         let work = self.claim_work(stake, slot, persona, reserved);
-        self.start_round(actor, round, ReferenceRule::TwoSided, work);
+        self.start_round(actor, round, ReferenceRule::TwoSided, work, Some(slot));
     }
 
     /// `S1`, `S2`: write the owner's record in a task; the report comes
@@ -359,13 +378,15 @@ impl Owner {
     /// reference, gives it to the host, waits to be handed it
     /// ([`Self::hand_reference`]), then does `work` and answers
     /// [`WorldEvent::Proved`]. A reference that cannot be read fails the
-    /// round.
+    /// round, and `claimant`, the persona a claim round is for, is told so
+    /// ([`no_reference`]).
     pub(super) fn start_round(
         &mut self,
         actor: &Answers,
         round: RoundId,
         rule: ReferenceRule,
         work: RoundWork,
+        claimant: Option<PSlot>,
     ) {
         let world = Arc::clone(&self.world);
         let (hand, handed) = oneshot::channel();
@@ -383,7 +404,7 @@ impl Owner {
                         tracing::warn!(%error, "staking: a proof round's reference could not be read");
                         return OwnerMsg::Round {
                             round,
-                            done: RoundDone::of(ProofResult::Failed),
+                            done: no_reference(&error, claimant),
                         };
                     }
                 };
