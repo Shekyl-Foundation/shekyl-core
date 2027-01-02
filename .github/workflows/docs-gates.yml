@@ -330,7 +330,9 @@ jobs:
         # LS-Q9 (SECRET_STORAGE.md §8; Rick, 2027-01-01): under the tunnel's
         # real SystemCallFilter, read from its unit file, a process locks a
         # page and reads it back as locked, and without @memlock it cannot.
-        # Runs only when contrib/packaging/ or the check changes; the real
+        # The probe makes every libc call the arena makes on Linux, and the
+        # check fails when shekyl-locked-pages/src/os/unix.rs's differ.
+        # Runs only when contrib/packaging/, unix.rs or the check changes; the real
         # systemd 251 run is the install run owed on #2111. A push to dev is
         # measured from the last commit this workflow passed on, not from
         # `before` (scripts/ci/push_scope_base.sh): a newer push replaces a
@@ -350,6 +352,13 @@ jobs:
             base=$(scripts/ci/push_scope_base.sh docs-gates.yml "${{ github.ref_name }}" "$head")
           fi
           python3 scripts/ci/check_unit_filter_locks.py --base "$base" --head "$head"
+
+      - name: Run unit filter lock selftest
+        # Plants a Linux call in unix.rs the probe lacks, a macOS-only one,
+        # a dropped one and each form the check cannot judge; needs no root,
+        # so it runs on every change.
+        if: '!cancelled()'
+        run: python3 scripts/ci/check_unit_filter_locks.py --selftest
 
       - name: Run code-citation resolver
         # Every code citation in the pinned review documents must resolve to
