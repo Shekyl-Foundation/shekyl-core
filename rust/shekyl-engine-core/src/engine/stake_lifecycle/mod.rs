@@ -50,6 +50,8 @@ mod judgment_gate_tests;
 #[cfg(test)]
 mod load_tests;
 #[cfg(test)]
+mod open_tests;
+#[cfg(test)]
 mod post_tests;
 #[cfg(test)]
 mod record_tests;
