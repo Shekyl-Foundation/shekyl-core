@@ -42,30 +42,32 @@ fn lifetime_claim(byte: u8, spent_gindexes: &[u64]) -> shekyl_engine_state::Pend
 /// Red edit: drop the filter in `PendingPostBlock::with_endings`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_save_that_stopped_between_the_two_files_reports_the_record_once() {
-    use shekyl_engine_state::pending_post_block::SealAdmission;
+    use crate::engine::test_support::PendingFixtureBlock as _;
+    use shekyl_engine_state::pending_post_block::{OutcomeKind, RecordKind, StakingOutcome};
     use shekyl_types::ChainCount;
 
     let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 44).await;
     let key = *engine.state_wrap_key().as_bytes();
+    // The ending the stake lifecycle's owner writes for a claim that
+    // reached its end date unconfirmed: the claim leaves and its outcome
+    // is written, in one save.
     let end = |block: &mut PendingPostBlock| {
-        block
-            .release_ended(
-                &crate::engine::pscan::end_date::test_scan::scan_of(
-                    1_100,
-                    &std::collections::BTreeSet::new(),
-                    &std::collections::BTreeSet::new(),
-                ),
-                BlockHeight::from_raw(1_100),
-            )
-            .released
-            .len()
+        block.parts(|parts| {
+            let ended: Vec<_> = parts.claims.drain(..).collect();
+            for claim in &ended {
+                parts.outcomes.push(StakingOutcome {
+                    kind: RecordKind::Claim,
+                    persona: claim.persona,
+                    outcome: OutcomeKind::EndedUnconfirmed(None),
+                    at_height: BlockHeight::from_raw(1_100),
+                    sent: true,
+                });
+            }
+            ended.len()
+        })
     };
     let mut ended = edit_pending(&engine, |block| {
-        let g = block.generation();
-        assert_eq!(
-            block.seal_claim(lifetime_claim(2, &[]), ChainCount::from_raw(1_006), g),
-            SealAdmission::Admit
-        );
+        block.put_claim(lifetime_claim(2, &[]), ChainCount::from_raw(1_006));
         block.clone()
     })
     .await;

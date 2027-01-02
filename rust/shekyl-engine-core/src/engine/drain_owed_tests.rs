@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use shekyl_engine_state::pending_post_block::{PendingDrain, SealAdmission};
+use shekyl_engine_state::pending_post_block::PendingDrain;
 use shekyl_engine_state::pscan_cursor::{ArchivalFold, PScanCursor};
 use shekyl_engine_state::pscan_state::{
     BondPostRecord, MintLineageOutput, PFundingOutputRecord, PScanState,
@@ -20,7 +20,9 @@ use shekyl_types::{
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
-use super::super::test_support::{edit_pending, staker_engine, start_staking};
+use super::super::test_support::{
+    edit_pending, staker_engine, start_staking, PendingFixtureBlock as _,
+};
 use super::super::{Engine, SoloSigner, StakeError, StakeRequest};
 use super::*;
 
@@ -104,28 +106,23 @@ fn finding(slot: u32, persona: PCanonicalId) -> SlashedExit {
 fn slashed(found: &[(u32, PCanonicalId)]) -> PendingPostBlock {
     let mut block = PendingPostBlock::empty();
     for &(slot, persona) in found {
-        assert!(block.note_slashed_exit(finding(slot, persona)));
+        block.put_slashed_exit(finding(slot, persona));
     }
     block
 }
 
 /// Put a drain of `id`'s coins, sent and not yet settled, on `block`.
 fn sent_drain(id: PCanonicalId, block: &mut PendingPostBlock) {
-    let g = block.generation();
-    assert_eq!(
-        block.seal_drain(
-            PendingDrain {
-                persona: id,
-                tx_bytes: vec![0xDE; 4],
-                funding_gindexes: vec![GlobalOutputIndex::from_raw(900)],
-                state: PendingPostState::Pending,
-                reference_height: BlockHeight::from_raw(1_000_000),
-                terminal: None,
-            },
-            ChainCount::from_raw(5_000),
-            g,
-        ),
-        SealAdmission::Admit
+    block.put_drain(
+        PendingDrain {
+            persona: id,
+            tx_bytes: vec![0xDE; 4],
+            funding_gindexes: vec![GlobalOutputIndex::from_raw(900)],
+            state: PendingPostState::Pending,
+            reference_height: BlockHeight::from_raw(1_000_000),
+            terminal: None,
+        },
+        ChainCount::from_raw(5_000),
     );
 }
 
@@ -273,12 +270,10 @@ async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
     };
 
     let (_tmp, arc, id) = stopped_staker(3, 61, |id| pooled(&[id], &[], &[3])).await;
-    assert!(
-        edit_pending(&*arc.read().await, |block| block
-            .note_slashed_exit(finding(3, id)))
-        .await,
-        "the finding is saved"
-    );
+    edit_pending(&*arc.read().await, |block| {
+        block.put_slashed_exit(finding(3, id));
+    })
+    .await;
     // The request judges by the record the wallet's staking published,
     // never by the file: the fixture's file is read at the staking's start.
     let _scan = start_staking(&arc).await;

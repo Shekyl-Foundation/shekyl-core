@@ -6522,19 +6522,23 @@ async fn replay_or_log_plan_draw(
         plan.draw = BlockCount::from_raw(draw);
         let replayed = plan.clone();
         edit_pending_closed(arc, move |block| {
-            // Back to unfunded and funded again: the one way a plan enters
-            // the block.
-            let unfunded = shekyl_engine_state::UnfundedStake {
-                p_slot: replayed.p_slot,
-                persona: replayed.persona,
-                posture: replayed.posture.clone(),
-                amount: shekyl_units::AtomicUnits::from_raw(1),
-                admissible_from: replayed.admission.map(|wait| wait.from),
-            };
-            assert!(
-                block.unfund(unfunded).is_some() && block.fund(replayed).is_some(),
-                "the replayed plan is recorded again"
-            );
+            // The fixture's own edit of the closed wallet's file: the
+            // plan with the replayed draw takes the drawn one's place.
+            use super::test_support::PendingFixtureBlock as _;
+            let replaced = block.parts(|parts| {
+                let held = parts
+                    .plans
+                    .iter_mut()
+                    .find(|held| held.persona == replayed.persona);
+                match held {
+                    Some(held) => {
+                        *held = replayed;
+                        true
+                    }
+                    None => false,
+                }
+            });
+            assert!(replaced, "the replayed plan is recorded again");
         })
         .await;
     }

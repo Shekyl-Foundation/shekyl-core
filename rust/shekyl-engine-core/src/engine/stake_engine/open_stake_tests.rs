@@ -31,7 +31,7 @@ use crate::engine::pscan::cadence::ScanSchedule;
 use crate::engine::pscan::start::DEFAULT_PSCAN_CADENCE;
 use crate::engine::pscan::task::{run_pscan_task, PScanConfig, PScanSlot, PScanStore};
 use crate::engine::stake_services::{Boxed, FundingTerms, StakeServices, StoppedRecords};
-use crate::engine::test_support::wire_tx_bytes;
+use crate::engine::test_support::{wire_tx_bytes, PendingFixtureBlock as _};
 
 const SLOT: PSlot = PSlot::from_raw(0);
 const AMOUNT: u64 = 1_000;
@@ -487,7 +487,7 @@ async fn a_gathering_stake_waits_for_a_slashed_personas_coins_by_the_owners_reco
     // The file an earlier session left: a stake not yet funded, and the
     // finding that the persona at the other slot was slashed to zero.
     let mut pending = PendingPostBlock::empty();
-    assert!(pending.save_unfunded(UnfundedStake {
+    pending.put_unfunded(UnfundedStake {
         p_slot: SLOT,
         persona: id(SLOT).await,
         posture: PlannedPosture::Market {
@@ -495,12 +495,12 @@ async fn a_gathering_stake_waits_for_a_slashed_personas_coins_by_the_owners_reco
         },
         amount: AtomicUnits::from_raw(AMOUNT),
         admissible_from: None,
-    }));
-    assert!(pending.note_slashed_exit(SlashedExit {
+    });
+    pending.put_slashed_exit(SlashedExit {
         p_slot: SLASHED,
         persona: id(SLASHED).await,
         noted_at: BlockHeight::from_raw(TIP),
-    }));
+    });
     let sources = TestSources {
         pending: Some(pending),
         snapshot: Tick {

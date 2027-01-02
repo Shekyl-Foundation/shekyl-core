@@ -1315,7 +1315,7 @@ mod tests {
     /// Red edit: map the open's refusal to `-29530`.
     #[tokio::test(flavor = "multi_thread")]
     async fn stakes_in_progress_from_another_version_refuse_the_open_and_stay() {
-        use shekyl_engine_state::pending_post_block::SealAdmission;
+        use shekyl_engine_state::pending_post_block::PendingPostParts;
         use shekyl_engine_state::{
             PendingEmissionClaim, PendingPostBlock, PendingPostState, PENDING_POST_VERSION,
         };
@@ -1329,17 +1329,21 @@ mod tests {
             .expect("create");
         close_wallet(&tenants, &json!({})).await.expect("close");
 
-        let mut block = PendingPostBlock::empty();
         let claim = PendingEmissionClaim {
             persona: PCanonicalId::from_bytes([7; 32]),
             tx_bytes: vec![7; 4],
             spent_gindexes: Vec::new(),
-            state: PendingPostState::Pending,
+            state: PendingPostState::Dispatched {
+                at: ChainCount::from_raw(1_006),
+                attempts: 1,
+            },
             reference_height: BlockHeight::from_raw(1_000),
             terminal: None,
         };
-        let admitted = block.seal_claim(claim, ChainCount::from_raw(1_006), 0);
-        assert_eq!(admitted, SealAdmission::Admit);
+        let block = PendingPostBlock::from_parts(PendingPostParts {
+            claims: vec![claim],
+            ..PendingPostParts::default()
+        });
         let mut body = block.to_postcard_bytes().expect("encode");
         // The format version is the body's first varint, one byte long.
         assert_eq!(u32::from(body[0]), PENDING_POST_VERSION);

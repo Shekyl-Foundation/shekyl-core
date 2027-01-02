@@ -1676,7 +1676,7 @@ fn for_test_full_helper_produces_creatable_params() {
 /// Red edit: answer `None` from `unfunded_stake_intent`.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unfunded_stake_is_taken_up_at_the_next_open() {
-    use crate::engine::test_support::edit_pending;
+    use crate::engine::test_support::{edit_pending, PendingFixtureBlock as _};
     use shekyl_engine_state::{PlannedPosture, UnfundedStake};
 
     let fix = make_create_fixture();
@@ -1715,17 +1715,16 @@ async fn an_unfunded_stake_is_taken_up_at_the_next_open() {
     let (stake, services) = first.stake_parts().await.expect("a stake engine");
     let persona = stake.persona_canonical_id(slot).await.expect("held");
     drop((stake, services));
-    let saved = edit_pending(&first, |block| {
-        block.save_unfunded(UnfundedStake {
+    edit_pending(&first, |block| {
+        block.put_unfunded(UnfundedStake {
             p_slot: slot,
             persona,
             posture: PlannedPosture::Market { shard_ids: vec![4] },
             amount: shekyl_units::AtomicUnits::from_raw(9),
             admissible_from: None,
-        })
+        });
     })
     .await;
-    assert!(saved, "the stake is saved");
     first.close(&creds).await.expect("close with a stake open");
 
     let next = open();
@@ -1739,14 +1738,26 @@ async fn an_unfunded_stake_is_taken_up_at_the_next_open() {
         persona
     );
     drop((stake, services));
+    // The cancel, as the stake lifecycle's owner writes it: the stake
+    // leaves and its ending is written.
     let ended = edit_pending(&next, |block| {
-        block
-            .end_unfunded(
-                &persona,
-                shekyl_engine_state::UnfundedEnding::Cancelled,
-                shekyl_types::BlockHeight::from_raw(1),
-            )
-            .is_some()
+        use shekyl_engine_state::pending_post_block::{OutcomeKind, RecordKind, StakingOutcome};
+        block.parts(|parts| {
+            let taken = parts
+                .unfunded
+                .take_if(|stake| stake.persona == persona)
+                .is_some();
+            if taken {
+                parts.outcomes.push(StakingOutcome {
+                    kind: RecordKind::Post,
+                    persona,
+                    outcome: OutcomeKind::Cancelled,
+                    at_height: shekyl_types::BlockHeight::from_raw(1),
+                    sent: false,
+                });
+            }
+            taken
+        })
     })
     .await;
     assert!(ended, "the taken-up stake is the one saved");

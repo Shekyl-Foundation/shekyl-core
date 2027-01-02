@@ -516,7 +516,7 @@ mod tests {
 
     use std::collections::BTreeMap;
 
-    use shekyl_engine_state::pending_post_block::SealAdmission;
+    use crate::engine::test_support::PendingFixtureBlock as _;
     use shekyl_engine_state::pscan_cursor::PScanCursor;
     use shekyl_engine_state::pscan_state::{
         BondPostRecord, PFundingOutputRecord, RetiredPersonaRecord,
@@ -646,9 +646,8 @@ mod tests {
     #[test]
     fn pending_principal_counts_inflight_posts() {
         let mut block = PendingPostBlock::empty();
-        let g = block.generation();
-        assert_eq!(block.seal_post(pending_post(1), g), SealAdmission::Admit);
-        assert_eq!(block.seal_post(pending_post(2), g), SealAdmission::Admit);
+        block.put_post(pending_post(1));
+        block.put_post(pending_post(2));
         let b = staked_balance_from_records(None, Some(&block)).expect("balance");
         assert_eq!(
             b.bonded_principal_pending,
@@ -669,12 +668,11 @@ mod tests {
         let s = state(vec![on_chain], BTreeMap::new(), Vec::new(), Vec::new());
 
         let mut block = PendingPostBlock::empty();
-        let g = block.generation();
         let mut post = pending_post(2);
         post.posture = PlannedPosture::Market {
             shard_ids: vec![4, 7],
         };
-        assert_eq!(block.seal_post(post, g), SealAdmission::Admit);
+        block.put_post(post);
 
         let b = staked_balance_from_records(Some(&s), Some(&block)).expect("balance");
         assert_eq!(b.bonded_principal_confirmed, three);
@@ -690,10 +688,9 @@ mod tests {
     #[test]
     fn a_complete_tree_s_pending_principal_is_the_tree_bond() {
         let mut block = PendingPostBlock::empty();
-        let g = block.generation();
         let mut post = pending_post(1);
         post.posture = PlannedPosture::SupportCompleteTree;
-        assert_eq!(block.seal_post(post, g), SealAdmission::Admit);
+        block.put_post(post);
         let b = staked_balance_from_records(None, Some(&block)).expect("balance");
         assert_eq!(
             b.bonded_principal_pending,
@@ -718,9 +715,8 @@ mod tests {
         // pending block: persona 1's record is still live (GC bridge) and
         // persona 2 has a genuinely unconfirmed in-flight post.
         let mut block = PendingPostBlock::empty();
-        let g = block.generation();
-        assert_eq!(block.seal_post(pending_post(1), g), SealAdmission::Admit);
-        assert_eq!(block.seal_post(pending_post(2), g), SealAdmission::Admit);
+        block.put_post(pending_post(1));
+        block.put_post(pending_post(2));
 
         let b = staked_balance_from_records(Some(&s), Some(&block)).expect("balance");
         let floor = AtomicUnits::from_raw(ARCHIVAL_BOND_FLOOR_ATOMIC);
@@ -755,8 +751,7 @@ mod tests {
             )
         };
         let mut block = PendingPostBlock::empty();
-        let g = block.generation();
-        assert_eq!(block.seal_post(pending_post(1), g), SealAdmission::Admit);
+        block.put_post(pending_post(1));
 
         assert_eq!(JOIN, 5);
         let s = of_kind(JOIN);
@@ -789,8 +784,7 @@ mod tests {
         releases.insert(persona(1), SettlementEpoch::from_raw(9));
         let s = state(vec![bond_match(1, JOIN)], releases, Vec::new(), Vec::new());
         let mut block = PendingPostBlock::empty();
-        let g = block.generation();
-        assert_eq!(block.seal_post(pending_post(1), g), SealAdmission::Admit);
+        block.put_post(pending_post(1));
 
         let b = staked_balance_from_records(Some(&s), Some(&block)).expect("balance");
         assert_eq!(

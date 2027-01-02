@@ -18,13 +18,11 @@
 use std::time::Duration;
 
 use shekyl_engine_state::pending_post_block::OutcomeKind;
-use shekyl_engine_state::{
-    PendingBondPost, PendingPostState, PlanEnding, PlannedPosture, SignAdmission,
-};
+use shekyl_engine_state::{PendingBondPost, PendingPostState, PlanEnding, PlannedPosture};
 use shekyl_types::{BlockHeight, ChainCount};
 use shekyl_wire::Transaction;
 
-use super::super::test_support::sealed_scan;
+use super::super::test_support::{sealed_scan, PendingFixtureBlock as _};
 use super::{
     pending_block, plan_persona_stake, refresh, start_driving_pscan, FixtureStake, PersonaFunding,
     PlannedPersonaStake, RegtestDaemon,
@@ -82,7 +80,6 @@ async fn a_sent_post_that_never_lands_returns_its_coin_to_the_principal() {
             .map(|(.., at)| *at)
             .max()
             .expect("the plan's funding is found");
-        let generation = block.generation();
         let post = PendingBondPost {
             p_slot: plan.p_slot,
             persona,
@@ -99,7 +96,15 @@ async fn a_sent_post_that_never_lands_returns_its_coin_to_the_principal() {
             terminal: None,
             wait: None,
         };
-        assert_eq!(block.sign_plan(post, generation), SignAdmission::Signed);
+        // The signing, as the stake lifecycle's owner writes it: the plan
+        // leaves for its signed post.
+        let signed = block.parts(|parts| {
+            let held = parts.plans.len();
+            parts.plans.retain(|plan| plan.persona != persona);
+            parts.posts.push(post);
+            held - parts.plans.len()
+        });
+        assert_eq!(signed, 1, "the plan was there to sign");
         coins
     })
     .await;

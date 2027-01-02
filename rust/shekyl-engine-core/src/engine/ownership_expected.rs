@@ -73,11 +73,12 @@ async fn mutate_pending<R>(
 /// Seal `tx` as the persona's one pending drain, as the stake lifecycle's
 /// owner saves it before the first send.
 async fn seal_pending_drain(engine: &SharedEngine, tx: &shekyl_wire::Transaction) {
-    use shekyl_engine_state::pending_post_block::{PendingDrain, PendingPostState, SealAdmission};
+    use crate::engine::test_support::PendingFixtureBlock as _;
+    use shekyl_engine_state::pending_post_block::{PendingDrain, PendingPostState};
 
     let tx_bytes = crate::engine::test_support::whole_tx_wire_bytes(tx);
     mutate_pending(engine, |block| {
-        let admission = block.seal_drain(
+        block.put_drain(
             PendingDrain {
                 persona: PERSONA,
                 tx_bytes,
@@ -87,9 +88,7 @@ async fn seal_pending_drain(engine: &SharedEngine, tx: &shekyl_wire::Transaction
                 terminal: None,
             },
             shekyl_types::ChainCount::from_raw(1),
-            block.generation(),
         );
-        assert!(matches!(admission, SealAdmission::Admit), "{admission:?}");
         (true, ())
     })
     .await;
@@ -199,7 +198,13 @@ async fn a_retired_pending_record_withdraws_its_expectations() {
     );
 
     mutate_pending(&shared, |block| {
-        (block.remove_drain(&PERSONA).is_some(), ())
+        use crate::engine::test_support::PendingFixtureBlock as _;
+        let removed = block.parts(|parts| {
+            let held = parts.drains.len();
+            parts.drains.retain(|drain| drain.persona != PERSONA);
+            parts.drains.len() != held
+        });
+        (removed, ())
     })
     .await;
 

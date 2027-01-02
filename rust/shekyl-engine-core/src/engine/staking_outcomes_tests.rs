@@ -33,7 +33,7 @@ use crate::engine::pscan::end_date::test_scan::{scan_of, scanned_nothing, scanne
 
 use std::collections::BTreeSet;
 
-use shekyl_engine_state::pending_post_block::SealAdmission;
+use crate::engine::test_support::PendingFixtureBlock as _;
 use shekyl_engine_state::{
     PendingBondPost, PendingDrain, PendingEmissionClaim, PendingRelease, PlanWait,
 };
@@ -92,18 +92,17 @@ fn at(tip: u64) -> BlockHeight {
     BlockHeight::from_raw(tip)
 }
 
-/// Seal through the production admission path. A post seals `Pending`;
-/// the reservation kinds seal `Dispatched` (seal-before-send).
+/// Put `record` on the block as the owner's save leaves it: a post as it
+/// is given, and a claim, a drain or a release sent once (a record of
+/// those kinds is saved before it is sent).
 fn seal(block: &mut PendingPostBlock, record: Record) {
-    let g = block.generation();
     let sent_at = ChainCount::from_raw(5_007);
-    let admitted = match record {
-        Record::Post(r) => block.seal_post(r, g),
-        Record::Claim(r) => block.seal_claim(r, sent_at, g),
-        Record::Drain(r) => block.seal_drain(r, sent_at, g),
-        Record::Release(r) => block.seal_release(r, sent_at, g),
-    };
-    assert_eq!(admitted, SealAdmission::Admit);
+    match record {
+        Record::Post(r) => block.put_post(r),
+        Record::Claim(r) => block.put_claim(r, sent_at),
+        Record::Drain(r) => block.put_drain(r, sent_at),
+        Record::Release(r) => block.put_release(r, sent_at),
+    }
 }
 
 enum Record {
@@ -212,7 +211,7 @@ fn a_post_waiting_on_its_onion_says_so() {
     // A re-sign that is blocked says why, not the onion.
     let mut waiting = PendingPostBlock::empty();
     seal(&mut waiting, Record::Post(post(1, &[1])));
-    assert!(waiting.set_sign_wait(&persona(1), Some(PlanWait::NodeSyncing)));
+    waiting.put_wait(&persona(1), Some(PlanWait::NodeSyncing));
     assert_eq!(
         down(&waiting)[0].state,
         InFlightState::Planned {
@@ -221,9 +220,7 @@ fn a_post_waiting_on_its_onion_says_so() {
     );
 
     // Sent: dispatched, whatever the lane says now.
-    assert!(block
-        .mark_offered(RecordKind::Post, &persona(1), tip)
-        .is_some());
+    block.offer_post(&persona(1), tip);
     assert_eq!(down(&block)[0].state, InFlightState::Dispatched);
 }
 
@@ -241,12 +238,8 @@ fn a_sealed_record_reads_pending_then_dispatched_with_its_height() {
         }]
     );
 
-    assert!(block
-        .mark_offered(RecordKind::Post, &persona(1), ChainCount::from_raw(5_011))
-        .is_some());
-    assert!(block
-        .mark_offered(RecordKind::Post, &persona(1), ChainCount::from_raw(5_012))
-        .is_some());
+    block.offer_post(&persona(1), ChainCount::from_raw(5_011));
+    block.offer_post(&persona(1), ChainCount::from_raw(5_012));
     let dispatched = in_flight(&block, at(5_020), &unscanned())[0];
     assert_eq!(dispatched.state, InFlightState::Dispatched);
     assert_eq!(
@@ -266,7 +259,7 @@ fn a_sealed_record_reads_pending_then_dispatched_with_its_height() {
 fn an_unsent_post_shows_why_its_re_sign_is_blocked() {
     let mut block = PendingPostBlock::empty();
     seal(&mut block, Record::Post(post(1, &[1])));
-    assert!(block.set_sign_wait(&persona(1), Some(PlanWait::FeeAboveFunding)));
+    block.put_wait(&persona(1), Some(PlanWait::FeeAboveFunding));
     let waiting = in_flight(&block, at(5_010), &unscanned());
     assert_eq!(
         waiting[0].state,
@@ -279,9 +272,7 @@ fn an_unsent_post_shows_why_its_re_sign_is_blocked() {
         "the reason is the user's sentence"
     );
 
-    assert!(block
-        .mark_offered(RecordKind::Post, &persona(1), ChainCount::from_raw(5_011))
-        .is_some());
+    block.offer_post(&persona(1), ChainCount::from_raw(5_011));
     let sent = in_flight(&block, at(5_020), &unscanned())[0];
     assert_eq!(sent.state, InFlightState::Dispatched);
     assert_eq!(sent.reason(), None);
@@ -498,33 +489,32 @@ async fn an_acknowledgement_clears_every_personas_outcome_through_the_height_sho
     ledger_verified_through(&engine, END.to_raw());
     let engine = Arc::new(RwLock::new(engine));
 
-    // Two personas' ended claims and one ended drain, written by the
-    // release itself at END, and a third claim ending after the height
-    // the owner was shown.
+    // Two personas' ended claims and one ended drain, at END, and a third
+    // claim that ended after the height the owner was shown: the endings
+    // as the stake lifecycle's owner wrote them.
     let mut block = PendingPostBlock::empty();
+    let ended = |kind, b: u8, outcome, at_height| StakingOutcome {
+        kind,
+        persona: persona(b),
+        outcome,
+        at_height,
+        sent: true,
+    };
     for b in [0x71, 0x72] {
-        seal(&mut block, Record::Claim(claim(b, &[])));
+        block.put_ending(ended(
+            RecordKind::Claim,
+            b,
+            OutcomeKind::EndedUnconfirmed(None),
+            END,
+        ));
     }
-    seal(&mut block, Record::Drain(drain(0x73, &[9])));
-    let live: BTreeSet<_> = gindexes(&[9]).into_iter().collect();
-    assert_eq!(
-        block
-            .release_ended(&scan_of(END.to_raw(), &live, &BTreeSet::new()), END)
-            .released
-            .len(),
-        3
-    );
-    let mut late = claim(0x74, &[]);
-    late.reference_height = at(5_050);
-    seal(&mut block, Record::Claim(late));
-    let after = at(END.to_raw() + 1);
-    assert_eq!(
-        block
-            .release_ended(&scan_of(5_150, &live, &BTreeSet::new()), after)
-            .released
-            .len(),
-        1
-    );
+    block.put_ending(ended(RecordKind::Drain, 0x73, OutcomeKind::Expired, END));
+    block.put_ending(ended(
+        RecordKind::Claim,
+        0x74,
+        OutcomeKind::EndedUnconfirmed(None),
+        at(END.to_raw() + 1),
+    ));
     // The file as an earlier session left it, written before the wallet's
     // staking starts: the owner reads it at its load, and is its one
     // writer after.
@@ -921,9 +911,7 @@ fn an_expired_record_says_what_happens_next_for_its_kind() {
 fn a_record_past_its_end_date_reads_the_same_after_a_reload() {
     let mut block = PendingPostBlock::empty();
     seal(&mut block, Record::Post(post(8, &[8])));
-    assert!(block
-        .mark_offered(RecordKind::Post, &persona(8), ChainCount::from_raw(5_011))
-        .is_some());
+    block.offer_post(&persona(8), ChainCount::from_raw(5_011));
     let reloaded =
         PendingPostBlock::from_postcard_bytes(&block.to_postcard_bytes().expect("encode"))
             .expect("decode");
@@ -962,13 +950,13 @@ fn an_unfunded_stake_shows_how_far_it_is() {
     use crate::engine::stake_services::ShardProgress;
 
     let mut block = PendingPostBlock::empty();
-    assert!(block.save_unfunded(shekyl_engine_state::UnfundedStake {
+    block.put_unfunded(shekyl_engine_state::UnfundedStake {
         p_slot: PSlot::from_raw(1),
         persona: persona(1),
         posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
         amount: shekyl_units::AtomicUnits::from_raw(9),
         admissible_from: None,
-    }));
+    });
     let state = |open| {
         let listed = super::in_flight(&block, None, &unscanned(), open, None, |_| true)
             .expect("a fixture's amounts fit u64");

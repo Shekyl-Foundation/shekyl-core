@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc as StdArc;
 
 use shekyl_engine_file::SafetyOverrides;
-use shekyl_engine_state::pending_post_block::{PendingRelease, SealAdmission};
+use shekyl_engine_state::pending_post_block::PendingRelease;
 use shekyl_engine_state::pscan_cursor::PScanCursor;
 use shekyl_engine_state::pscan_state::{
     BondPostRecord, MintLineageOutput, PFundingOutputRecord, RetiredPersonaRecord,
@@ -23,7 +23,7 @@ use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, SettlementEpoch};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock as TokioRwLock;
 
-use crate::engine::test_support::{dummy_daemon, fixed_seed};
+use crate::engine::test_support::{dummy_daemon, fixed_seed, PendingFixtureBlock as _};
 use crate::engine::{Credentials, EngineCreateParams, SoloSigner};
 use crate::StakeFacade;
 
@@ -148,21 +148,16 @@ fn in_progress_states_are_named_before_nothing_staked() {
     // pending block's release seal is the evidence.
     let state = pscan(vec![bond_match(1, JOIN)], exited(1), Vec::new(), Vec::new());
     let mut block = PendingPostBlock::empty();
-    let g = block.generation();
-    assert_eq!(
-        block.seal_release(
-            PendingRelease {
-                persona: persona(1),
-                tx_bytes: vec![0xEE; 4],
-                funding_gindexes: Vec::new(),
-                state: PendingPostState::Pending,
-                reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
-                terminal: None,
-            },
-            ChainCount::from_raw(5_000),
-            g,
-        ),
-        SealAdmission::Admit
+    block.put_release(
+        PendingRelease {
+            persona: persona(1),
+            tx_bytes: vec![0xEE; 4],
+            funding_gindexes: Vec::new(),
+            state: PendingPostState::Pending,
+            reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
+            terminal: None,
+        },
+        ChainCount::from_raw(5_000),
     );
     let ev = evidence(Some(state), Some(block), &[(1, 1)]);
     assert_eq!(
@@ -172,26 +167,19 @@ fn in_progress_states_are_named_before_nothing_staked() {
 
     // In-flight bond post only: BondConfirming, not NothingStaked.
     let mut block = PendingPostBlock::empty();
-    let g = block.generation();
-    assert_eq!(
-        block.seal_post(
-            PendingBondPost {
-                wait: None,
-                p_slot: PSlot::from_raw(0),
-                persona: persona(9),
-                tx_bytes: vec![0xAB; 4],
-                posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
-                due: ChainCount::from_raw(1),
-                funded_through: shekyl_types::BlockHeight::from_raw(0),
-                funding_gindexes: Vec::new(),
-                state: PendingPostState::Pending,
-                reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
-                terminal: None,
-            },
-            g,
-        ),
-        SealAdmission::Admit
-    );
+    block.put_post(PendingBondPost {
+        wait: None,
+        p_slot: PSlot::from_raw(0),
+        persona: persona(9),
+        tx_bytes: vec![0xAB; 4],
+        posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
+        due: ChainCount::from_raw(1),
+        funded_through: shekyl_types::BlockHeight::from_raw(0),
+        funding_gindexes: Vec::new(),
+        state: PendingPostState::Pending,
+        reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
+        terminal: None,
+    });
     let ev = evidence(
         Some(pscan(Vec::new(), BTreeMap::new(), Vec::new(), Vec::new())),
         Some(block),
@@ -497,21 +485,16 @@ fn a_sealed_exit_is_excluded_so_the_next_live_bond_can_exit() {
         Vec::new(),
     );
     let mut block = PendingPostBlock::empty();
-    let g = block.generation();
-    assert_eq!(
-        block.seal_release(
-            PendingRelease {
-                persona: persona(1),
-                tx_bytes: vec![0xEE; 4],
-                funding_gindexes: Vec::new(),
-                state: PendingPostState::Pending,
-                reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
-                terminal: None,
-            },
-            ChainCount::from_raw(5_000),
-            g,
-        ),
-        SealAdmission::Admit
+    block.put_release(
+        PendingRelease {
+            persona: persona(1),
+            tx_bytes: vec![0xEE; 4],
+            funding_gindexes: Vec::new(),
+            state: PendingPostState::Pending,
+            reference_height: shekyl_types::BlockHeight::from_raw(1_000_000),
+            terminal: None,
+        },
+        ChainCount::from_raw(5_000),
     );
     let ev = evidence(Some(state), Some(block), &[(1, 1), (2, 2)]);
     assert_eq!(
@@ -573,13 +556,13 @@ fn a_builder_error_cannot_be_stringified_at_the_assembly_boundary() {
 #[test]
 fn an_unfunded_stake_is_not_unstakes_to_withdraw() {
     let mut block = PendingPostBlock::empty();
-    assert!(block.save_unfunded(shekyl_engine_state::UnfundedStake {
+    block.put_unfunded(shekyl_engine_state::UnfundedStake {
         p_slot: PSlot::from_raw(1),
         persona: persona(1),
         posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
         amount: AtomicUnits::from_raw(9),
         admissible_from: None,
-    }));
+    });
     let ev = evidence(None, Some(block), &[(1, 1)]);
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),
@@ -594,13 +577,13 @@ fn an_unfunded_stake_is_not_unstakes_to_withdraw() {
 fn an_exit_in_progress_still_names_an_unfunded_stake() {
     let state = pscan(vec![bond_match(1, JOIN)], exited(1), Vec::new(), Vec::new());
     let mut block = PendingPostBlock::empty();
-    assert!(block.save_unfunded(shekyl_engine_state::UnfundedStake {
+    block.put_unfunded(shekyl_engine_state::UnfundedStake {
         p_slot: PSlot::from_raw(2),
         persona: persona(2),
         posture: shekyl_engine_state::PlannedPosture::SupportCompleteTree,
         amount: AtomicUnits::from_raw(9),
         admissible_from: None,
-    }));
+    });
     let ev = evidence(Some(state), Some(block), &[(1, 1)]);
     assert_eq!(
         resolve_unstake_target(&ev).expect("resolvable"),

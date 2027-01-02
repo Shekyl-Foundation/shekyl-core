@@ -1564,6 +1564,129 @@ impl PendingFixture {
     }
 }
 
+/// A fixture's writes of a pending block, through its parts
+/// ([`PendingPostParts`](shekyl_engine_state::pending_post_block::PendingPostParts)):
+/// the file as an earlier session left it. A fixture decides nothing. It
+/// puts each record where the stake lifecycle's owner would have left it,
+/// and the owner is the only writer that admits, refuses or ends one.
+pub(crate) trait PendingFixtureBlock {
+    /// Edit the block's parts.
+    fn parts<T>(
+        &mut self,
+        edit: impl FnOnce(&mut shekyl_engine_state::pending_post_block::PendingPostParts) -> T,
+    ) -> T;
+
+    /// A stake not yet funded.
+    fn put_unfunded(&mut self, stake: shekyl_engine_state::UnfundedStake) {
+        self.parts(|parts| parts.unfunded = Some(stake));
+    }
+
+    /// A signed post, in the state it is given in.
+    fn put_post(&mut self, post: shekyl_engine_state::PendingBondPost) {
+        self.parts(|parts| parts.posts.push(post));
+    }
+
+    /// A claim sent once, at `at`.
+    fn put_claim(
+        &mut self,
+        mut claim: shekyl_engine_state::PendingEmissionClaim,
+        at: shekyl_types::ChainCount,
+    ) {
+        claim.state = sent_once(at);
+        self.parts(|parts| parts.claims.push(claim));
+    }
+
+    /// A drain sent once, at `at`.
+    fn put_drain(
+        &mut self,
+        mut drain: shekyl_engine_state::PendingDrain,
+        at: shekyl_types::ChainCount,
+    ) {
+        drain.state = sent_once(at);
+        self.parts(|parts| parts.drains.push(drain));
+    }
+
+    /// A release sent once, at `at`.
+    fn put_release(
+        &mut self,
+        mut release: shekyl_engine_state::PendingRelease,
+        at: shekyl_types::ChainCount,
+    ) {
+        release.state = sent_once(at);
+        self.parts(|parts| parts.releases.push(release));
+    }
+
+    /// The finding that a persona was slashed to zero.
+    fn put_slashed_exit(&mut self, exit: shekyl_engine_state::SlashedExit) {
+        self.parts(|parts| parts.slashed_exits.push(exit));
+    }
+
+    /// How a record ended, as the owner wrote it.
+    fn put_ending(&mut self, ending: shekyl_engine_state::pending_post_block::StakingOutcome) {
+        self.parts(|parts| parts.outcomes.push(ending));
+    }
+
+    /// One more offer of `persona`'s post to the node at `at`: a post never
+    /// sent becomes sent once, and a sent one counts an attempt more and
+    /// keeps the count it first left at. Panics when the block holds no
+    /// such post.
+    fn offer_post(&mut self, persona: &shekyl_types::PCanonicalId, at: shekyl_types::ChainCount) {
+        use shekyl_engine_state::PendingPostState;
+        self.parts(|parts| {
+            let post = parts
+                .posts
+                .iter_mut()
+                .find(|post| &post.persona == persona)
+                .expect("the fixture holds the post it offers");
+            post.state = match post.state {
+                PendingPostState::Pending => sent_once(at),
+                PendingPostState::Dispatched { at, attempts } => PendingPostState::Dispatched {
+                    at,
+                    attempts: attempts.saturating_add(1),
+                },
+            };
+        });
+    }
+
+    /// What `persona`'s plan, or its post, waits for. Panics when the block
+    /// holds neither.
+    fn put_wait(
+        &mut self,
+        persona: &shekyl_types::PCanonicalId,
+        wait: Option<shekyl_engine_state::PlanWait>,
+    ) {
+        self.parts(|parts| {
+            if let Some(plan) = parts.plans.iter_mut().find(|plan| &plan.persona == persona) {
+                plan.wait = wait;
+            } else {
+                parts
+                    .posts
+                    .iter_mut()
+                    .find(|post| &post.persona == persona)
+                    .expect("the fixture holds the stake whose wait it sets")
+                    .wait = wait;
+            }
+        });
+    }
+}
+
+/// A record sent once, at `at`.
+fn sent_once(at: shekyl_types::ChainCount) -> shekyl_engine_state::PendingPostState {
+    shekyl_engine_state::PendingPostState::Dispatched { at, attempts: 1 }
+}
+
+impl PendingFixtureBlock for shekyl_engine_state::PendingPostBlock {
+    fn parts<T>(
+        &mut self,
+        edit: impl FnOnce(&mut shekyl_engine_state::pending_post_block::PendingPostParts) -> T,
+    ) -> T {
+        let mut parts = std::mem::take(self).into_parts();
+        let out = edit(&mut parts);
+        *self = Self::from_parts(parts);
+        out
+    }
+}
+
 /// [`PendingFixture::mutate`] for an edit that always saves.
 pub(crate) async fn edit_pending<T>(
     engine: &Engine<SoloSigner>,
@@ -1586,21 +1709,21 @@ pub(crate) async fn read_pending<T>(
         .expect("the pending file loads")
 }
 
-/// Put `plan` on `block` the way a stake does: saved unfunded at its request,
-/// then funded. `false` when a stake of this persona, or another unfunded
-/// one, is already there.
+/// Put `plan` on `block` as a funded stake. `false`, with nothing put, when
+/// the block already holds a stake of this persona.
 pub(crate) fn plan_stake(
     block: &mut shekyl_engine_state::PendingPostBlock,
     plan: shekyl_engine_state::PendingBondPlan,
 ) -> bool {
-    let saved = block.save_unfunded(shekyl_engine_state::UnfundedStake {
-        p_slot: plan.p_slot,
-        persona: plan.persona,
-        posture: plan.posture.clone(),
-        amount: shekyl_units::AtomicUnits::from_raw(1),
-        admissible_from: plan.admission.map(|wait| wait.from),
-    });
-    saved && block.fund(plan).is_some()
+    block.parts(|parts| {
+        let held = parts.plans.iter().any(|held| held.persona == plan.persona)
+            || parts.posts.iter().any(|held| held.persona == plan.persona)
+            || parts.unfunded.is_some();
+        if !held {
+            parts.plans.push(plan);
+        }
+        !held
+    })
 }
 
 /// Begin serving persona `slot` on a staker engine.

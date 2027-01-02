@@ -212,8 +212,9 @@ mod tests {
     /// fresh board reads armed and quiet.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_pending_outcomes_leg_re_derives_the_integrity_alarm_from_the_seal() {
+        use crate::engine::test_support::PendingFixtureBlock as _;
         use shekyl_engine_state::pending_post_block::{
-            PendingDrain, PendingPostState, RecordKind, SealAdmission,
+            OutcomeKind, PendingDrain, PendingPostState, RecordKind, StakingOutcome,
         };
         use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId};
 
@@ -252,7 +253,6 @@ mod tests {
         let who = PCanonicalId::from_bytes([0x09; 32]);
         let released =
             crate::engine::test_support::edit_pending(&*arc.read().await, move |block| {
-                let g = block.generation();
                 let drain = PendingDrain {
                     persona: who,
                     tx_bytes: vec![0x09],
@@ -264,17 +264,23 @@ mod tests {
                     reference_height: BlockHeight::from_raw(94),
                     terminal: None,
                 };
-                assert_eq!(
-                    block.seal_drain(drain, ChainCount::from_raw(100), g),
-                    SealAdmission::Admit
-                );
-                let scan = crate::engine::pscan::end_date::test_scan::scan_of(
-                    194,
-                    &[GlobalOutputIndex::from_raw(2)].into(),
-                    &std::collections::BTreeSet::new(),
-                );
-                let out = block.release_ended(&scan, BlockHeight::from_raw(194));
-                out.released.len()
+                block.put_drain(drain, ChainCount::from_raw(100));
+                // The ending the stake lifecycle's owner writes for it at
+                // 194: the drain leaves, and its outcome says an input was
+                // spent elsewhere.
+                block.parts(|parts| {
+                    let ended: Vec<_> = parts.drains.drain(..).collect();
+                    for drain in &ended {
+                        parts.outcomes.push(StakingOutcome {
+                            kind: RecordKind::Drain,
+                            persona: drain.persona,
+                            outcome: OutcomeKind::SpentElsewhere,
+                            at_height: BlockHeight::from_raw(194),
+                            sent: true,
+                        });
+                    }
+                    ended.len()
+                })
             })
             .await;
         assert_eq!(released, 1);
@@ -308,12 +314,12 @@ mod tests {
             "a fresh board re-derives the alarm from the durable outcome"
         );
 
-        // A new drain sealed for the same persona does not clear it: a
-        // `spent_elsewhere` outcome clears only on acknowledgement.
+        // A new drain saved for the same persona beside the outcome leaves
+        // the alarm: a `spent_elsewhere` outcome clears only on
+        // acknowledgement.
         let store = crate::engine::test_support::PendingFixture::of(&*arc.read().await);
         store
             .mutate(move |block| {
-                let g = block.generation();
                 let next = PendingDrain {
                     persona: who,
                     tx_bytes: vec![0x0B],
@@ -322,13 +328,11 @@ mod tests {
                     reference_height: BlockHeight::from_raw(200),
                     terminal: None,
                 };
-                let admitted =
-                    block.seal_drain(next, ChainCount::from_raw(206), g) == SealAdmission::Admit;
-                (admitted, admitted)
+                block.put_drain(next, ChainCount::from_raw(206));
+                (true, ())
             })
             .await
-            .map(|admitted| assert!(admitted))
-            .expect("seal a new drain");
+            .expect("save a new drain");
         let resealed = Arc::new(OperatorAlarms::new());
         leg_on(&resealed)
             .fire(crate::engine::test_support::chain_with_tip(3))
@@ -339,13 +343,21 @@ mod tests {
                 records: 1,
                 held_stakes: 0
             }),
-            "a new seal of the kind leaves the outcome and its alarm"
+            "a live record of the kind beside the outcome leaves its alarm"
         );
 
         store
             .mutate(move |block| {
-                let acked =
-                    block.acknowledge_outcomes(RecordKind::Drain, BlockHeight::from_raw(194));
+                // The acknowledgement, as the owner writes it: every drain
+                // outcome through the height shown leaves.
+                let acked = block.parts(|parts| {
+                    let held = parts.outcomes.len();
+                    parts.outcomes.retain(|outcome| {
+                        !(outcome.kind == RecordKind::Drain
+                            && outcome.at_height <= BlockHeight::from_raw(194))
+                    });
+                    held - parts.outcomes.len()
+                });
                 (acked > 0, acked)
             })
             .await
@@ -371,7 +383,6 @@ mod tests {
         let staker = PCanonicalId::from_bytes([0x0A; 32]);
         store
             .mutate(move |block| {
-                let g = block.generation();
                 let post = shekyl_engine_state::PendingBondPost {
                     wait: None,
                     p_slot: shekyl_types::PSlot::from_raw(3),
@@ -385,12 +396,11 @@ mod tests {
                     reference_height: BlockHeight::from_raw(94),
                     terminal: None,
                 };
-                let admitted = block.seal_post(post, g) == SealAdmission::Admit;
-                (admitted, admitted)
+                block.put_post(post);
+                (true, ())
             })
             .await
-            .map(|admitted| assert!(admitted))
-            .expect("seal the stake");
+            .expect("save the stake");
         let seal_scan = |matches: Vec<shekyl_engine_state::pscan_state::BondPostRecord>| {
             let state = shekyl_engine_state::pscan_state::PScanState::new(
                 shekyl_engine_state::pscan_cursor::PScanCursor::at(

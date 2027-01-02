@@ -18,7 +18,11 @@ use shekyl_types::BlockHeight;
 /// Red edit: answer an ended plan with `BondInFlight`.
 #[test]
 fn an_owed_drain_refuses_a_new_stake_with_its_own_reason() {
-    use shekyl_engine_state::{PendingBondPlan, PendingPostBlock, PlannedPosture, UnsentEnding};
+    use crate::engine::test_support::PendingFixtureBlock as _;
+    use shekyl_engine_state::pending_post_block::{OutcomeKind, RecordKind, StakingOutcome};
+    use shekyl_engine_state::{
+        EndedPlan, PendingBondPlan, PendingPostBlock, PlanEnding, PlannedPosture,
+    };
     use shekyl_types::{BlockCount, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
 
     let plan = |byte: u8| PendingBondPlan {
@@ -48,11 +52,31 @@ fn an_owed_drain_refuses_a_new_stake_with_its_own_reason() {
         Some(StakeError::BondInFlight)
     ));
 
-    let ended = block.end_plan(
-        &PCanonicalId::from_bytes([1; 32]),
-        UnsentEnding::Withdrawn,
-        BlockHeight::from_raw(1_010),
-    );
+    // The withdrawal, as the stake lifecycle's owner writes it: the plan
+    // leaves for an ended plan, and its ending is written.
+    let ended = block.parts(|parts| {
+        let idx = parts
+            .plans
+            .iter()
+            .position(|plan| plan.persona == PCanonicalId::from_bytes([1; 32]))?;
+        let plan = parts.plans.remove(idx);
+        parts.outcomes.push(StakingOutcome {
+            kind: RecordKind::Post,
+            persona: plan.persona,
+            outcome: OutcomeKind::Withdrawn,
+            at_height: BlockHeight::from_raw(1_010),
+            sent: false,
+        });
+        parts.ended_plans.push(EndedPlan {
+            p_slot: plan.p_slot,
+            persona: plan.persona,
+            ending: PlanEnding::Withdrawn,
+            funding_gindexes: plan.funding_gindexes,
+            funded_through: plan.funded_through,
+            awaiting_funding: None,
+        });
+        Some(())
+    });
     assert!(ended.is_some(), "the plan ended");
     assert!(matches!(
         super::in_flight_refusal(&block),
