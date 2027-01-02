@@ -35,10 +35,10 @@ pub use engine::{
     ReportedOutcome, ReservationId, ScannableBlock, SendError, ShardAlarm, ShardAlarmCause,
     ShardAlarmReport, ShardCheck, ShardChoice, ShardNotReady, ShardProgress, ShardRefill,
     SignerFault, SoloSigner, StageMismatch, StageNow, StageVerb, StakeError, StakeOutcome,
-    StakeQuote, StakeRequest, StakedBalance, StakedOutput, StakingFacts, StakingReadError,
-    StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass, SweepPass,
-    TracingDiagnosticSink, TransferRecords, TxDestination, TxHash, TxRecipient, TxRecipientSummary,
-    TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome, DAEMON_METHODS,
+    StakeQuote, StakeRecordsFault, StakeRequest, StakedBalance, StakedOutput, StakingFacts,
+    StakingReadError, StakingReadView, StateWrapKey, SubmitOutcome, SubmitReceipt, SuppressedClass,
+    SweepPass, TracingDiagnosticSink, TransferRecords, TxDestination, TxHash, TxRecipient,
+    TxRecipientSummary, TxRequest, TxShapeEstimate, UnstakeError, UnstakeOutcome, DAEMON_METHODS,
 };
 /// The MS-5 multisig signer marker — only present under `--features multisig`.
 #[cfg(feature = "multisig")]
@@ -205,6 +205,7 @@ pub mod __test_helpers {
             // made under this network's id.
             net,
             crate::engine::prover_owner::ProverHandle::spawn(),
+            &crate::engine::PendingAtOpen::empty(),
         );
         let key = ResidentReceiptKey::new(&stake, p_slot);
         (ReceiptKeyHolder(stake), key)

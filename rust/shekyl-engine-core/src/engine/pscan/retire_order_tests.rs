@@ -149,6 +149,7 @@ fn run(
         crate::engine::stake_engine::test_fixtures::ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
+        &crate::engine::stake_lifecycle::PendingAtOpen::empty(),
     );
     let join = tokio::spawn(run_pscan_task(
         crate::engine::pscan::block_source::DaemonBlockSource::new(

@@ -44,8 +44,8 @@ use crate::engine::pscan::end_date::test_scan::{final_ledger, scanned_through};
 use crate::engine::pscan::retire_order::order_retirement;
 use crate::engine::pscan::task::PScanSlot;
 use crate::engine::stake_lifecycle::{
-    spawn, Done, FundingFateSeen, LedgerAsk, LoadSources, NodeAnswer, ProofResult, ReferenceBlock,
-    Reply, SaveOutcome, SaveReport, SaveSeq, SpawnError, Tick, WorldEvent,
+    spawn, Done, FundingFateSeen, LedgerAsk, LoadSources, NodeAnswer, PendingAtOpen, ProofResult,
+    ReferenceBlock, Reply, SaveOutcome, SaveReport, SaveSeq, SpawnError, Tick, WorldEvent,
 };
 use crate::engine::stake_services::{Boxed, FundingSent, StakeServices};
 
@@ -334,8 +334,8 @@ pub(crate) struct TestSources {
 }
 
 impl LoadSources for TestSources {
-    async fn pending(&self) -> Result<Option<PendingPostBlock>, SpawnError> {
-        Ok(self.pending.clone())
+    async fn pending(&self) -> Result<Arc<PendingPostBlock>, SpawnError> {
+        Ok(Arc::new(self.pending.clone().unwrap_or_default()))
     }
 
     async fn bonded_slots(&self) -> Result<Vec<PSlot>, SpawnError> {
@@ -368,16 +368,22 @@ impl LoadSources for TestSources {
 }
 
 /// Load an owner from `sources` and host it in `stake`'s actor, over
-/// `world`, as the persona scan's feed does.
+/// `world`, as the persona scan's feed does. The records the owner loads
+/// from are first the stake engine's, as the wallet's open would have left
+/// them.
 pub(crate) async fn host(stake: &StakeEngineHandle, sources: &TestSources, world: Arc<TestWorld>) {
-    let (host, effects, read) = spawn(sources).await.expect("the owner loads");
+    let records = PendingAtOpen::holding(sources.pending.clone().unwrap_or_default());
+    assert!(
+        stake.reopened(records).await,
+        "no open owner was hosted before"
+    );
+    let (host, effects) = spawn(sources).await.expect("the owner loads");
     assert!(
         stake
             .host_owner(HostOwner {
                 host,
                 effects,
                 world,
-                read,
             })
             .await,
         "no owner was hosted before"

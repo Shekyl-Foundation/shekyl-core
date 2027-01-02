@@ -230,8 +230,8 @@ async fn gather_round(
 /// returning. A stopped persona the owner does not hold is a refusal, not a
 /// drained one: absence is not "drained" (`funds_still_returning`). The
 /// slashed exits are read from the record the owner last wrote (`written`),
-/// never from the file; a record not yet published is a wait, not "nothing
-/// is returning".
+/// never from the file; records that did not load are a refusal with
+/// their fault, not "nothing is returning".
 async fn held(
     services: &dyn super::super::stake_services::StakeServices,
     stake: &UnfundedStake,
@@ -258,7 +258,10 @@ async fn held(
                 }
             }
             // The guard is dropped before anything is awaited.
-            let pending = written.borrow().clone().ok_or(StakeError::NotSynced)?;
+            let pending = written
+                .borrow()
+                .clone()
+                .map_err(StakeError::RecordsNotLoaded)?;
             funds_still_returning(&stopped, unread.as_ref(), &records.pscan, &pending)?
         }
     };

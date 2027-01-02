@@ -277,13 +277,20 @@ Rust's privacy, not a script:
   decodes or encodes the pending file. Any other caller of the decode or
   the encode, in any crate, fails it. The gate pins every caller of the
   file's open, of the decode and of the store by file and count.
-  - Proposed and not yet ruled: six reads decode the file before the owner
-    is hosted, and the gate lists them by file and count instead of failing
-    on them. They are the open's three (another version's stakes refused, an
-    unfunded stake's intent, a phantom bonded slot), the ownership round's
-    seal of the personas at load, the staking read before the owner loads,
-    and the persona scan's publish at its start. The other way is to load
-    the owner inside the open, which removes all six.
+  - The file is decoded once, by the owner's module, in the wallet's open
+    (Rick, 2027-01-02; `stake_lifecycle/opened.rs`). The open's order
+    forces the read before any owner can be hosted: what the file holds
+    decides whether the wallet has a stake engine and which slots the open
+    derives keys for, and the owner's world needs the engine the open has
+    not built yet. So the owner's module reads the file and checks what the
+    file alone shows, and that one value answers the open's four questions
+    (another version's stakes refused, the slots the phantom reconcile
+    keeps, an unfunded stake's intent, and the records the curve tree's
+    load reads), then moves into the hosting: the stake engine publishes it
+    from its spawn, and the owner's load reads it there. There is no second
+    read, and the gate pins the one decode site with no list of exempt
+    readers. The saves still read `.wallet.outcomes`, the endings' file, to
+    decide whether to rewrite it.
 - A `compile_fail` test (on `Lifecycle`) shows another crate cannot name
   the private state. A doctest is another crate, so for a module inside
   `shekyl-engine-core` the same gate pins the state's visibility: `State`
@@ -315,10 +322,12 @@ the write. `saved(n)` and `save failed(n)` come back as events, `n` the
 sequence of the save; a failed save is answered with its own cause, which
 the owner holds while it runs that undo. One file save is in flight (§6.0). A save that finds
 no live entry removes the file (`PendingPostBlock::has_live_entry`).
-Nothing else reads or writes `.wallet.pending` or `.wallet.outcomes`. The
-spawn task puts both, plus the ledger's bonded slots and stops and the
-scan's pending releases, into the handler's first event, `L1`, and the
-handler does not ask for them. The open's one save (§6.3) comes before
+Nothing else writes `.wallet.pending` or `.wallet.outcomes`, and the
+wallet's open reads them once (`SLO-3`). The spawn task puts what the
+stake engine publishes of them (the open's read, then each record the
+owner wrote), plus the ledger's bonded slots and stops and the scan's
+pending releases, into the handler's first event, `L1`, and the handler
+does not ask for them. The open's one save (§6.3) comes before
 any offer.
 
 ### SLO-6. What other owners are asked, and how their answers come back
@@ -881,7 +890,19 @@ persona the scan holds a record of.
 The handler's first event is `L1`. The task that spawns the owner asks
 the ledger owner for its bonded slots and stops, and the persona scan for
 its pending releases and its retired records, and puts those answers into
-`L1` before any user message is queued. The handler does not ask (`OW-R4`). `step` then:
+`L1` before any user message is queued. The handler does not ask (`OW-R4`).
+
+The pending records in `L1` are the ones the wallet's open read
+(`SLO-3`), or the last the owner wrote in this session. A pending file
+that did not read, or that is not one the owner wrote, leaves the wallet
+open with no records, and a load the facts refuse leaves it with no owner.
+Either way the stake engine keeps the cause, and stake, the open stake's
+quote, agreement and cancel, unstake, the acknowledgement and the staking
+reads are refused with it (`-29559`, `unreadable` or `conflicting`) until
+a load holds, never as a wallet that is not synced (Rick, 2027-01-02). The
+balance is answered with its staking fields absent, and `collect_unstaked`
+reads no record and is not refused. A file that did not read is read
+again only by the next open. `step` then:
 
 1. Decodes the pending file and the outcomes into the saved stages of
    §5.2. An in-flight stage resumes as the saved stage that row names.

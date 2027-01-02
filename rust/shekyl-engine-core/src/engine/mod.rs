@@ -357,6 +357,10 @@ pub(crate) mod bond_due;
 // BD-Q3: `unstake` withdraws a stake that is still a plan.
 #[cfg(all(test, unix))]
 mod plan_withdraw_tests;
+// `SLO-2`: the pending file is decoded once, at the open, and records that
+// did not load refuse staking asks with their cause.
+#[cfg(test)]
+mod stake_records_tests;
 pub mod submit;
 // Transfer / pending-tx workflow (extracted from the former monofile
 // `local_pending_tx.rs` — see `docs/design/ENGINE_COMPOSITION_DECOMPOSITION.md`).
@@ -476,6 +480,9 @@ pub use signer::{
     EngineSignerKind, LocalSigner, SignedTransfer, Signer, SoloSigner, TransferSigningContext,
 };
 pub use stake_engine::{GatherWait, OpenStakeError};
+#[cfg(any(test, feature = "test-helpers"))]
+pub(crate) use stake_lifecycle::PendingAtOpen;
+pub use stake_lifecycle::StakeRecordsFault;
 pub use stake_services::ShardProgress;
 pub use stake_stage::{StageMismatch, StageNow, StageVerb};
 pub use staking_outcomes::{
@@ -819,6 +826,14 @@ pub struct Engine<
     // Ownership: spawn-at-open / wipe-at-close.
     pub(crate) stake: Option<StakeEngineHandle>,
 
+    /// The open's one read of the pending file
+    /// (`stake_lifecycle/opened.rs`). A wallet with a stake engine reads
+    /// its records from the engine, which publishes this value and then
+    /// each record the owner writes; a wallet with none reads them here,
+    /// where they stay what the file holds, since only the owner writes it
+    /// ([`Self::pending_records`]).
+    pub(crate) pending_at_open: stake_lifecycle::PendingAtOpen,
+
     /// Compile-time signer-kind dispatch. The actual key material lives
     /// behind [`Engine::key`] (for `SoloSigner`); this marker exists so
     /// the V3.1 multisig type can name distinct method signatures via
@@ -995,6 +1010,18 @@ impl<
         self.stake.clone()
     }
 
+    /// Why the wallet's staking records are not loaded, when they are not
+    /// (`stake_lifecycle/opened.rs`): the open's read of the pending file
+    /// failed, or the owner's load did. Every staking ask is refused with
+    /// it. A wallet with no stake engine has no owner to load, and holds
+    /// only the open's fault.
+    pub(crate) fn staking_unloaded(&self) -> Option<StakeRecordsFault> {
+        match &self.stake {
+            Some(stake) => stake.unloaded(),
+            None => self.pending_at_open.fault().cloned(),
+        }
+    }
+
     /// Test-only constructor: rebuild the engine with `refresh`
     /// substituted in place of the existing
     /// [`RefreshEngine`](super::traits::RefreshEngine) implementor,
@@ -1079,6 +1106,7 @@ impl<
             refresh: _old,
             economics,
             stake,
+            pending_at_open,
             _signer,
         } = self;
         Engine {
@@ -1098,6 +1126,7 @@ impl<
             refresh: std::sync::Arc::new(refresh),
             economics,
             stake,
+            pending_at_open,
             _signer,
         }
     }
@@ -1132,6 +1161,7 @@ impl<
             refresh,
             economics,
             stake,
+            pending_at_open,
             _signer,
         } = self;
         Engine {
@@ -1151,6 +1181,7 @@ impl<
             refresh,
             economics,
             stake,
+            pending_at_open,
             _signer,
         }
     }

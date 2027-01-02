@@ -1472,6 +1472,30 @@ pub(crate) async fn staker_engine(slot: u32, seed_multiplier: u8) -> (TempDir, E
     (tmp, engine)
 }
 
+/// Close `engine` and open its wallet at `base` again, as the next session
+/// does. `between` is given the closed wallet's pending file, to leave it
+/// as a fault of the disk or of another program would.
+pub(crate) async fn reopen_after(
+    engine: Engine<SoloSigner>,
+    base: &std::path::Path,
+    between: impl FnOnce(&std::path::Path),
+) -> Engine<SoloSigner> {
+    let network = engine.network();
+    let pending = engine.persistence.pending_path().to_path_buf();
+    let creds = test_creds();
+    engine.close(&creds).await.expect("the wallet closes");
+    between(&pending);
+    Engine::<SoloSigner>::open_full(
+        base,
+        &creds,
+        network,
+        dummy_daemon(),
+        SafetyOverrides::none(),
+    )
+    .expect("the wallet opens again")
+    .into_wallet()
+}
+
 /// Record the wallet's ledger as having verified through `height`: the
 /// state a refresh leaves, written in memory.
 pub(crate) fn ledger_verified_through(engine: &Engine<SoloSigner>, height: u64) {
@@ -1511,56 +1535,86 @@ pub(crate) async fn sealed_scan(
 }
 
 /// A fixture's hold on the wallet's saved staking records: the pending
-/// file with its endings, read and written through the store the stake
-/// lifecycle's owner writes with
+/// file with its endings, read as the wallet's open reads it
+/// ([`PendingAtOpen::read`](crate::engine::stake_lifecycle::PendingAtOpen))
+/// and written through the store the stake lifecycle's owner writes with
 /// ([`WalletFilePendingSealStore`](crate::engine::pscan::pending_file::WalletFilePendingSealStore)).
-/// A fixture writes before the wallet's staking starts: the owner reads the
-/// file at its load and is its one writer after.
-pub(crate) struct PendingFixture(crate::engine::pscan::pending_file::WalletFilePendingSealStore);
+///
+/// A session reads the file once, at its open. A fixture that writes it
+/// on an open wallet is an earlier session's file put in place late, so
+/// [`Self::mutate`] then gives the wallet's stake engine what a reopen
+/// would read. A fixture writes before the wallet's staking starts: the
+/// owner is the file's one writer after, and a stake engine that hosts an
+/// open owner keeps the owner's records.
+pub(crate) struct PendingFixture {
+    file: Arc<shekyl_engine_file::WalletFile>,
+    key: Arc<crate::engine::sealing_keys::StateWrapKey>,
+    store: crate::engine::pscan::pending_file::WalletFilePendingSealStore,
+    stake: Option<crate::engine::stake_engine::StakeEngineHandle>,
+}
 
 impl PendingFixture {
     /// The records of `engine`'s wallet.
     pub(crate) fn of(engine: &Engine<SoloSigner>) -> Self {
-        Self(
-            crate::engine::pscan::pending_file::WalletFilePendingSealStore::new(
+        Self {
+            file: Arc::clone(&engine.persistence),
+            key: Arc::clone(&engine.state_wrap_key),
+            store: crate::engine::pscan::pending_file::WalletFilePendingSealStore::new(
                 engine.sealed_files(),
             ),
-        )
+            stake: engine.stake_handle(),
+        }
     }
 
-    /// What the records read as. An absent file reads as the empty block.
-    pub(crate) async fn read<T>(
+    /// The file as a wallet's open reads it now.
+    fn on_disk(&self) -> crate::engine::stake_lifecycle::PendingAtOpen {
+        crate::engine::stake_lifecycle::PendingAtOpen::read(&self.file, self.key.as_bytes())
+            .expect("the pending file is this version's")
+    }
+
+    /// What the file reads as. An absent file reads as the empty block.
+    pub(crate) fn read<T>(
         &self,
         read: impl FnOnce(&shekyl_engine_state::PendingPostBlock) -> T,
-    ) -> Result<T, crate::engine::pscan::pending_file::PendingFileError> {
-        use crate::engine::pscan::pending_store::PendingSealStore as _;
-
-        let block = self
-            .0
-            .load()
-            .await?
-            .unwrap_or_else(shekyl_engine_state::PendingPostBlock::empty);
-        Ok(read(&block))
+    ) -> Result<T, crate::engine::StakeRecordsFault> {
+        self.on_disk().published().map(|block| read(&block))
     }
 
-    /// Load the records, apply `edit`, and save them when it answers
-    /// `true` beside its result.
-    pub(crate) async fn mutate<T>(
+    /// Read the file, apply `edit`, and save it when `edit` answers `true`
+    /// beside its result. The file only: the session holds what it held.
+    pub(crate) async fn mutate_file<T>(
         &self,
         edit: impl FnOnce(&mut shekyl_engine_state::PendingPostBlock) -> (bool, T),
-    ) -> Result<T, crate::engine::pscan::pending_file::PendingFileError> {
+    ) -> T {
         use crate::engine::pscan::pending_store::PendingSealStore as _;
 
         let mut block = self
-            .0
-            .load()
-            .await?
-            .unwrap_or_else(shekyl_engine_state::PendingPostBlock::empty);
+            .on_disk()
+            .published()
+            .map(|block| shekyl_engine_state::PendingPostBlock::clone(&block))
+            .expect("the pending file reads");
         let (changed, out) = edit(&mut block);
         if changed {
-            self.0.save(&block).await?;
+            self.store
+                .save(&block)
+                .await
+                .expect("the pending file saves");
         }
-        Ok(out)
+        out
+    }
+
+    /// [`Self::mutate_file`], and the wallet's stake engine then holds the
+    /// file as a reopen would read it (type docs). A wallet with no stake
+    /// engine keeps the records its open read: reopen it to read the file.
+    pub(crate) async fn mutate<T>(
+        &self,
+        edit: impl FnOnce(&mut shekyl_engine_state::PendingPostBlock) -> (bool, T),
+    ) -> T {
+        let out = self.mutate_file(edit).await;
+        if let Some(stake) = &self.stake {
+            stake.reopened(self.on_disk()).await;
+        }
+        out
     }
 }
 
@@ -1731,17 +1785,27 @@ pub(crate) async fn edit_pending<T>(
     PendingFixture::of(engine)
         .mutate(|block| (true, edit(block)))
         .await
-        .expect("the pending file loads and saves")
+}
+
+/// [`PendingFixture::mutate_file`] for an edit that always saves: the file
+/// changes under a session that does not read it again.
+pub(crate) async fn edit_pending_file<T>(
+    engine: &Engine<SoloSigner>,
+    edit: impl FnOnce(&mut shekyl_engine_state::PendingPostBlock) -> T,
+) -> T {
+    PendingFixture::of(engine)
+        .mutate_file(|block| (true, edit(block)))
+        .await
 }
 
 /// [`PendingFixture::read`], for a file that reads.
+#[allow(clippy::unused_async)] // its callers await it beside the fixture's writes
 pub(crate) async fn read_pending<T>(
     engine: &Engine<SoloSigner>,
     read: impl FnOnce(&shekyl_engine_state::PendingPostBlock) -> T,
 ) -> T {
     PendingFixture::of(engine)
         .read(read)
-        .await
         .expect("the pending file loads")
 }
 

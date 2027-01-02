@@ -1178,6 +1178,13 @@ info:
   # 2026-12-31). A client that does not know the word shows the reason.
   # Every expired entry now has a reason: what happens next for its kind,
   # after a node's refusal when there was one (Rick, 2027-01-01).
+  # -29559 STAKE_RECORDS_UNLOADED is new (data.cause): the wallet's staking
+  # records did not load, at its open or when its staking started. stake,
+  # stake_confirm, stake_cancel, stake_quote with no parameters, unstake,
+  # staking_info, get_staked_balance, get_staked_outputs and
+  # acknowledge_staking_outcome answer it, and none of them answers -29110
+  # WALLET_UNSYNCED or -32603 for that (Rick, 2027-01-02). The wallet still opens, and collect_unstaked is not
+  # refused by it.
   # api_version stays 1.
   version: 0.71.0
   description: >
@@ -1672,6 +1679,7 @@ components:
         - -29555   # STAKE_STAGE_MISMATCH
         - -29556   # STAKE_PENDING_VERSION_UNSUPPORTED
         - -29558   # SHARD_NODE_TOR_DOWN
+        - -29559   # STAKE_RECORDS_UNLOADED
         - -29800   # MSG_SIG_VERIFY_FAILED
         - -29801   # MSG_SIG_CORRUPTED
         - -29802   # MSG_SIG_UNSUPPORTED_SCHEME
@@ -2784,6 +2792,32 @@ components:
                                           about the shard or its holders.
                                           Transient — retry once the node's
                                           Tor is running. data is {detail}
+          -29559 STAKE_RECORDS_UNLOADED   stake, stake_confirm, stake_cancel,
+                                          stake_quote with no parameters,
+                                          unstake, staking_info,
+                                          get_staked_balance,
+                                          get_staked_outputs and
+                                          acknowledge_staking_outcome: the
+                                          wallet's staking records did not
+                                          load, so nothing can be said or
+                                          done about its stakes in this
+                                          session. Not a readiness state:
+                                          waiting for the wallet to sync does
+                                          not lift it, and it is never
+                                          answered as -29110. data is
+                                          {cause}: "unreadable", a saved
+                                          staking file could not be read
+                                          (close the wallet and open it
+                                          again; a file that still does not
+                                          read is damaged, and must not be
+                                          moved or deleted), or
+                                          "conflicting", the saved files
+                                          disagree with each other (a fault
+                                          of the wallet software, to report).
+                                          The wallet's other funds are
+                                          reached as before, and
+                                          collect_unstaked still collects
+                                          what the exit keys hold
           -29800 MSG_SIG_VERIFY_FAILED    verify_message: well-formed,
                                           checksum-intact, and NOT a valid
                                           signature by that address over

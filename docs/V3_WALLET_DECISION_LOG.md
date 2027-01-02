@@ -8438,5 +8438,48 @@ reorg depth, so the wait ends with the ledger's catch-up wherever that
 depth is at least the session's; a session whose reorg depth is raised
 above it retires no persona (`STAKE_LIFECYCLE.md` §6.0, "Retirement").
 
+## 2027-01-02 — The pending file is decoded once, in the open; records that did not load refuse with their own cause
+
+**Decision** (Rick, 2027-01-02; `STAKE_LIFECYCLE.md` `SLO-3`, §6.0
+"Spawn"). No reader of `.wallet.pending` is exempt from the owner: the
+file is decoded once, by the owner's module, in the wallet's open. If the
+open's order allowed it the owner would be hosted there and the other
+readers would ask it; otherwise the owner's module reads and validates in
+the open and returns a value that answers the open's questions and moves
+into the hosting, with no second read. A load that fails refuses staking
+asks with its own cause, never as a wallet that is not synced. The gate
+pins one decode site and lists no exempt reader.
+
+**Which shape the open's order forces.** The second. The file decides
+whether the wallet has a stake engine at all (a stake saved and not
+funded opens one) and which slots the open derives keys for, and the
+owner's world holds the engine, which the open has not built when it
+needs those answers. `stake_lifecycle::opened::PendingAtOpen::read` is
+the one decode. Its value refuses another version's stakes, gives the
+phantom reconcile its slots, the open its unfunded stake's slot and the
+curve tree's load its records, and seeds what the stake engine publishes,
+which the owner's load reads.
+
+**The refusal.** `STAKE_RECORDS_UNLOADED` (`-29559`), with `data.cause`
+`unreadable` (a saved file could not be read) or `conflicting` (the file
+is not one the owner wrote, or it names what the ledger and the wallet's
+keys do not hold). The wallet opens either way: reaching its funds does
+not wait on its staking records. `collect_unstaked` reads no record and
+is not refused, and `get_balance` answers with its staking fields
+absent.
+
+**Why.** Six readers decoded the file before the owner was hosted, each
+with its own reading of a file the owner would refuse, and a failed load
+read as "not synced", which sent the user to wait for a sync that could
+not help.
+
+**What moved.** `PendingSealStore::load`, the persona scan's publish at
+its start and the open's own three reads are deleted. The stake engine
+publishes the records or their fault (`owner_host::Written`), and holds
+why no owner is loaded (`owner_host::Unloaded`), cleared only by a load
+that holds. A pending file that reads and fails the file-alone checks
+(two stakes for a slot, two records of a kind for a persona, an output
+reserved twice) is now unread for the open's other three questions too.
+
 **Reopen** if a persona must be retired on evidence the wallet's own
 chain does not yet hold final, with the case named.

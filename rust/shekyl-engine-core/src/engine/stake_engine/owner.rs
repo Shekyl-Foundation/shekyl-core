@@ -298,7 +298,7 @@ impl Owner {
                 let kept = Arc::new((*record).clone());
                 let report = world.save(seq, record).await;
                 if report.outcome != SaveOutcome::Failed {
-                    written.send_replace(Some(kept));
+                    written.send_modify(|held| *held = Ok(kept));
                 }
                 OwnerMsg::Saved(report)
             },

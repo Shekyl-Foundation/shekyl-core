@@ -236,6 +236,7 @@ impl<
             refresh,
             economics,
             stake,
+            pending_at_open,
             _signer,
         } = self;
         Engine {
@@ -255,6 +256,7 @@ impl<
             refresh,
             economics,
             stake,
+            pending_at_open,
             _signer,
         }
     }

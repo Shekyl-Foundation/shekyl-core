@@ -59,8 +59,10 @@ use super::bond_orchestrator::planned_holdings;
 use super::ledger_owner::{LedgerHandle, LedgerStopped, StakingFacts};
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::end_date::StakeScan;
-use super::pscan::pending_file::{open_pending_records, PendingFileError};
+use super::pscan::pending_file::PendingFileError;
 use super::signer::EngineSignerKind;
+use super::stake_engine::StakeEngineHandle;
+use super::stake_lifecycle::StakeRecordsFault;
 use super::staking_outcomes::{self, InFlightRecord, ReportedOutcome};
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
@@ -198,6 +200,10 @@ pub enum StakingReadError {
     /// nothing was read.
     #[error("staking read: {0}")]
     LedgerStopped(#[from] LedgerStopped),
+    /// The wallet's staking records did not load at its open, so there is
+    /// nothing to read: the fault names why.
+    #[error("staking read: {0}")]
+    RecordsNotLoaded(StakeRecordsFault),
 }
 
 impl From<PendingFileError> for StakingReadError {
@@ -375,19 +381,24 @@ impl<
         }
     }
 
-    /// The pending records as the stake lifecycle's owner last wrote them,
-    /// never the file it writes (`STAKE_LIFECYCLE.md` `SLO-5`). A wallet
-    /// whose persona scan has not started has published nothing yet; the
-    /// file is read for it, as the scan's start would read it. `None` when
-    /// there is no record and no file.
-    pub(crate) fn pending_records(
-        &self,
-    ) -> Result<Option<Arc<PendingPostBlock>>, StakingReadError> {
-        if let Some(written) = self.stake_handle().and_then(|stake| stake.written()) {
-            return Ok(Some(written));
-        }
-        let wrap_key = self.state_wrap_key().as_bytes();
-        Ok(open_pending_records(&self.persistence, wrap_key)?.map(Arc::new))
+    /// The pending records: what the wallet's open read of the pending
+    /// file, then each record the stake lifecycle's owner wrote, never the
+    /// file again (`STAKE_LIFECYCLE.md` `SLO-2`, `SLO-5`). A wallet with a
+    /// stake engine reads what the engine publishes. One with none has no
+    /// owner, so nothing writes the file while it is open, and it reads
+    /// the open's value. A wallet with no file holds the empty block.
+    ///
+    /// # Errors
+    /// [`StakingReadError::RecordsNotLoaded`] when the open could not load
+    /// them.
+    pub(crate) fn pending_records(&self) -> Result<Arc<PendingPostBlock>, StakingReadError> {
+        self.stake
+            .as_ref()
+            .map_or_else(
+                || self.pending_at_open.published(),
+                StakeEngineHandle::records,
+            )
+            .map_err(StakingReadError::RecordsNotLoaded)
     }
 }
 
@@ -464,30 +475,23 @@ impl<
         let pscan = self.saved_scan()?;
         let pending = self.pending_records()?;
 
-        let balance = staked_balance_from_records(pscan.as_ref(), pending.as_deref())?;
+        let balance = staked_balance_from_records(pscan.as_ref(), Some(&pending))?;
         let outputs = pscan
             .as_ref()
             .map(staked_outputs_from_state)
             .unwrap_or_default();
         let pscan_synced_height = pscan.as_ref().map(PScanState::synced_height);
-        let (in_flight, outcomes) = match pending.as_deref() {
-            None => (Vec::new(), Vec::new()),
-            Some(block) => {
-                let scan = StakeScan::from_saved(pscan.as_ref());
-                (
-                    staking_outcomes::in_flight(
-                        block,
-                        ledger_tip,
-                        &scan,
-                        self.stake_handle().and_then(|stake| stake.stake_progress()),
-                        chain_tip,
-                        |slot| self.open_slots.serving.onion_confirmed(slot),
-                    )
-                    .map_err(|_| StakingReadError::Overflow)?,
-                    staking_outcomes::outcomes(block),
-                )
-            }
-        };
+        let scan = StakeScan::from_saved(pscan.as_ref());
+        let in_flight = staking_outcomes::in_flight(
+            &pending,
+            ledger_tip,
+            &scan,
+            self.stake_handle().and_then(|stake| stake.stake_progress()),
+            chain_tip,
+            |slot| self.open_slots.serving.onion_confirmed(slot),
+        )
+        .map_err(|_| StakingReadError::Overflow)?;
+        let outcomes = staking_outcomes::outcomes(&pending);
 
         Ok(StakingReadView {
             staking_enabled,

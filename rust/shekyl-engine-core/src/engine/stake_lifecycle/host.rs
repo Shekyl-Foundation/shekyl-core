@@ -17,6 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
+use std::sync::Arc;
 
 use shekyl_engine_file::Durability;
 use shekyl_engine_state::pending_post_block::{EntryGap, PendingPostBlock};
@@ -28,8 +29,8 @@ use crate::engine::pscan::pending_store::PendingSealStore;
 
 use super::state::Stage;
 use super::{
-    AskId, Done, Effect, Lifecycle, LoadError, LoadFacts, Refusal, SaveOutcome, SaveSeq, Tick,
-    WorldEvent,
+    AskId, Done, Effect, Lifecycle, LoadError, LoadFacts, Refusal, SaveOutcome, SaveSeq,
+    StakeRecordsFault, Tick, WorldEvent,
 };
 
 /// The answer a user's ask receives.
@@ -98,13 +99,14 @@ pub(crate) async fn write<S: PendingSealStore>(
 
 /// What the spawn task reads before the owner's first event (§6.0,
 /// "Spawn"): each answer goes into `L1`, and the handler asks for none.
-/// The stake engine's spawn answers from the pending file's
-/// [`PendingSealStore`], the ledger owner, its own held keys and the
-/// persona scan.
+/// The persona scan's feed answers from the records the stake engine
+/// publishes (the open's read of the pending file, then each save), the
+/// ledger owner, the stake engine's held keys and the persona scan.
 pub(crate) trait LoadSources {
-    /// The pending file's sealed block, or `None` for a wallet with none
-    /// ([`PendingSealStore::load`]).
-    fn pending(&self) -> impl Future<Output = Result<Option<PendingPostBlock>, SpawnError>> + Send;
+    /// The wallet's pending records: what the open read of the pending
+    /// file (`opened.rs`), or what the owner last wrote since. The file is
+    /// not read again.
+    fn pending(&self) -> impl Future<Output = Result<Arc<PendingPostBlock>, SpawnError>> + Send;
     /// The ledger's bonded slots, after the open's reconcile.
     fn bonded_slots(&self) -> impl Future<Output = Result<Vec<PSlot>, SpawnError>> + Send;
     /// The ledger's stopped slots.
@@ -122,16 +124,16 @@ pub(crate) trait LoadSources {
     ) -> impl Future<Output = Result<BTreeSet<PCanonicalId>, SpawnError>> + Send;
     /// The persona scan's reading of the chain at open, applied as one tick.
     fn snapshot(&self) -> impl Future<Output = Result<Tick, SpawnError>> + Send;
-    /// The session's reorg depth (`max(17, depth)`).
+    /// The session's reorg depth.
     fn reorg_depth(&self) -> BlockCount;
 }
 
 /// Why the owner did not start.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SpawnError {
-    /// The pending file did not load.
-    #[error("the pending file did not load: {0}")]
-    Pending(String),
+    /// The open read no pending records: the file did not read there.
+    #[error(transparent)]
+    Pending(StakeRecordsFault),
     /// The ledger owner has stopped: the wallet is closing.
     #[error("the ledger owner has stopped")]
     LedgerStopped,
@@ -146,18 +148,27 @@ pub(crate) enum SpawnError {
     Load(#[from] LoadError),
 }
 
+impl SpawnError {
+    /// The fault staking asks are refused with while the owner is not
+    /// loaded for this cause. A stopped ledger owner is the wallet closing,
+    /// and is no fault of the records.
+    pub(crate) fn fault(&self) -> Option<StakeRecordsFault> {
+        match self {
+            Self::Pending(fault) => Some(fault.clone()),
+            Self::Scan(detail) => Some(StakeRecordsFault::Unreadable(format!(
+                "the staking scan's saved state: {detail}"
+            ))),
+            Self::UnheldSlot(_) => Some(StakeRecordsFault::Disagree(self.to_string())),
+            Self::Load(error) => Some(StakeRecordsFault::from(*error)),
+            Self::LedgerStopped => None,
+        }
+    }
+}
+
 /// The spawn: read every source, then load the lifecycle from them, its
-/// first event (`L1`). The effects are those the load returned. The block
-/// is what the pending file held, for the host to publish until the
-/// owner's own saves do.
-pub(crate) async fn spawn(
-    sources: &impl LoadSources,
-) -> Result<(Host, Vec<Effect>, PendingPostBlock), SpawnError> {
-    let block = sources
-        .pending()
-        .await?
-        .unwrap_or_else(PendingPostBlock::empty);
-    let read = block.clone();
+/// first event (`L1`). The effects are those the load returned.
+pub(crate) async fn spawn(sources: &impl LoadSources) -> Result<(Host, Vec<Effect>), SpawnError> {
+    let block = PendingPostBlock::clone(&*sources.pending().await?);
     let bonded = sources
         .bonded_slots()
         .await?
@@ -178,8 +189,7 @@ pub(crate) async fn spawn(
     };
     let snapshot = sources.snapshot().await?;
     let (lifecycle, effects) = Lifecycle::load(block, &facts, snapshot)?;
-    let (host, effects) = Host::new(lifecycle, effects);
-    Ok((host, effects, read))
+    Ok(Host::new(lifecycle, effects))
 }
 
 /// The lifecycle, and the asks waiting for its answers.

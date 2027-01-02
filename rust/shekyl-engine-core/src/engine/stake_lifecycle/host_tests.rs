@@ -7,6 +7,7 @@
 //! answer of an ask whose save did not hold.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 use std::sync::Mutex;
 
 use shekyl_engine_file::{Durability, Unconfirmed};
@@ -60,10 +61,6 @@ enum Fault {
 
 impl PendingSealStore for Store {
     type Error = Fault;
-
-    async fn load(&self) -> Result<Option<PendingPostBlock>, Self::Error> {
-        Ok(self.written.lock().expect("the store").clone())
-    }
 
     async fn save(&self, block: &PendingPostBlock) -> Result<Durability, Self::Error> {
         let applied = match self.next {
@@ -223,8 +220,8 @@ struct Sources {
 }
 
 impl LoadSources for Sources {
-    async fn pending(&self) -> Result<Option<PendingPostBlock>, SpawnError> {
-        Ok(self.pending.clone())
+    async fn pending(&self) -> Result<Arc<PendingPostBlock>, SpawnError> {
+        Ok(Arc::new(self.pending.clone().unwrap_or_default()))
     }
 
     async fn bonded_slots(&self) -> Result<Vec<PSlot>, SpawnError> {
@@ -262,7 +259,7 @@ impl LoadSources for Sources {
 /// persona it cannot sign for.
 #[tokio::test]
 async fn the_spawn_reads_every_source_into_its_first_event() {
-    let (host, effects, _) = spawn(&Sources::default()).await.expect("an empty wallet");
+    let (host, effects) = spawn(&Sources::default()).await.expect("an empty wallet");
     assert_eq!(effects, [Effect::ReportServing(ServingAtLoad::Idle)]);
     assert!(host.lifecycle.state.personas.is_empty());
 
@@ -272,7 +269,7 @@ async fn the_spawn_reads_every_source_into_its_first_event() {
         held: BTreeMap::from([(SLOT, persona(3)), (PSlot::from_raw(4), persona(4))]),
         ..Sources::default()
     };
-    let (host, _, _) = spawn(&bonded).await.expect("both bonds are held");
+    let (host, _) = spawn(&bonded).await.expect("both bonds are held");
     let stages = &host.lifecycle.state.personas;
     assert!(matches!(stages[&SLOT].stage, Stage::Bonded));
     assert!(matches!(stages[&PSlot::from_raw(4)].stage, Stage::Stopped));

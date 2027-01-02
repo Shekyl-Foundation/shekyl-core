@@ -44,10 +44,12 @@ fn save_failed(cause: SaveCause) -> StakeError {
 }
 
 /// An ask with no answer, as a stake refuses it: staking is not ready
-/// until the wallet has caught up, or the wallet is closing.
+/// until the wallet has caught up, its staking records did not load, or
+/// the wallet is closing.
 pub(crate) fn stake_unasked(error: OwnerAskError) -> StakeError {
     match error {
         OwnerAskError::NotHosted => StakeError::NotSynced,
+        OwnerAskError::NotLoaded(fault) => StakeError::RecordsNotLoaded(fault),
         OwnerAskError::Closed => StakeError::LedgerStopped(LedgerStopped),
     }
 }
@@ -125,6 +127,7 @@ pub(crate) fn unstake_refused(
 pub(crate) fn unstake_unasked(error: OwnerAskError) -> UnstakeError {
     match error {
         OwnerAskError::NotHosted => UnstakeError::NotSynced,
+        OwnerAskError::NotLoaded(fault) => UnstakeError::RecordsNotLoaded(fault),
         OwnerAskError::Closed => UnstakeError::LedgerStopped(LedgerStopped),
     }
 }

@@ -101,6 +101,7 @@ use super::signer::EngineSignerKind;
 use super::stake_engine::serving::lane::ServingLane;
 use super::stake_engine::StakeEngineHandle;
 use super::stake_facade::StakeFacade;
+use super::stake_lifecycle::StakeRecordsFault;
 use super::stake_lifecycle::{Done, Reply, WorldEvent};
 use super::stake_stage::StageMismatch;
 use super::staking_read::live_bonded_personas;
@@ -178,6 +179,11 @@ pub enum UnstakeError {
     /// unstake again. Nothing was written.
     #[error("the wallet has not synced a block yet")]
     NotSynced,
+    /// The wallet's staking records did not load: the pending file did not
+    /// read at the open, or the saved files disagree. Not a readiness
+    /// state: waiting does not lift it. Nothing was written.
+    #[error(transparent)]
+    RecordsNotLoaded(StakeRecordsFault),
     /// A save of the staking records was not confirmed on disk, so nothing
     /// was sent (Rick, 2026-11-19). For a stop (`SINGLE_STAKE_ENTRY.md`
     /// SV-Q5), the persona was not stopped and still serves; unstaking again
@@ -490,6 +496,11 @@ where
         // reason.
         let (stake, lane) = {
             let g = engine.read().await;
+            // Records that did not load say nothing of what is staked,
+            // with a stake engine or without one.
+            if let Some(fault) = g.staking_unloaded() {
+                return Err(UnstakeError::RecordsNotLoaded(fault));
+            }
             let Some(stake) = g.stake_handle() else {
                 return Err(UnstakeError::NotStaker);
             };
@@ -562,8 +573,7 @@ where
 /// Read the evidence the resolution consumes: the scan's seal, what the
 /// stake lifecycle's owner last wrote of the pending records, and the
 /// persisted slot↔id cache and the stopped slots, from one question to the
-/// ledger. Pending records not read yet refuse as not synced: the persona
-/// scan has not started.
+/// ledger. Pending records that did not load refuse with their fault.
 #[allow(clippy::type_complexity)] // the Engine generic set, the facade impls' own allow
 async fn read_exit_evidence<S, D, E, R, P>(
     engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
@@ -578,12 +588,13 @@ where
 {
     let evidence_failed = |e: StakingReadError| match e {
         StakingReadError::LedgerStopped(stopped) => UnstakeError::LedgerStopped(stopped),
+        StakingReadError::RecordsNotLoaded(fault) => UnstakeError::RecordsNotLoaded(fault),
         e => UnstakeError::Engine {
             context: "exit evidence",
             detail: e.to_string(),
         },
     };
-    let pending = stake.written().ok_or(UnstakeError::NotSynced)?;
+    let pending = stake.records().map_err(UnstakeError::RecordsNotLoaded)?;
     let g = engine.read().await;
     let facts = g
         .ledger

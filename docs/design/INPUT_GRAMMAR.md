@@ -888,6 +888,7 @@ A stake is saved, gathers its shards, and is funded once it holds them (`MARKET_
 | `unstake`, `stake_confirm`, `stake_cancel`, `stake_quote` | — | refusal `-29555 STAKE_STAGE_MISMATCH` | `data`: `stage`, one keyword: `idle`, `gathering`, `ready`, `pending`, `dispatched`, `refused`; `verb`, the method that applies, or null. `-29551`, `-29552` and `-29553` are retired, never reused: one fact, the stage, had three codes (Rick, 2026-12-19) |
 | `stake_confirm` | — | refusal `-29554 STAKE_SUPERSEDED` | a replaced stake is shown again |
 | `open_wallet` | — | refusal `-29556 STAKE_PENDING_VERSION_UNSUPPORTED` | `data`: `file`, `found`, `expected`, `-29530`'s names. Another version wrote the wallet's stakes in progress; the file is kept where it is (Rick, 2026-12-19) |
+| `stake`, `stake_confirm`, `stake_cancel`, `stake_quote`, `unstake`, `staking_info`, `get_staked_balance`, `get_staked_outputs`, `acknowledge_staking_outcome` | — | refusal `-29559 STAKE_RECORDS_UNLOADED` | `data`: `cause`, one keyword: `unreadable`, `conflicting`. The wallet's staking records did not load; never answered as `-29110 WALLET_UNSYNCED` (Rick, 2027-01-02) |
 | `stake` | — | `-29538`, `-29540`, `-29542`, `-29543`, `-29547` retired, never reused | `stake` neither fetches a shard nor sends the funding. Each is now a reason or an outcome in `staking_info` |
 
 The new keywords of two parts join them with `-` (IG-Q86; Rick, 2026-12-19). On the console, `stake cancel` and `stake confirm` (§12.3).

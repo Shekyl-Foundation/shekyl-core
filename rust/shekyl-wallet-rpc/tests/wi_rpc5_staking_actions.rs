@@ -186,6 +186,83 @@ async fn a_non_stakers_exit_is_29513() {
 }
 
 // ---------------------------------------------------------------------------
+// Staking records that did not load (-29559)
+// ---------------------------------------------------------------------------
+
+/// A wallet whose pending file does not read still opens, and every staking
+/// call that reads or changes its stakes answers `-29559`
+/// (`STAKE_RECORDS_UNLOADED`) with `data.cause` `unreadable`, never
+/// `-29110`, `-29513` or `-32603`, and never the file's path. `get_balance`
+/// answers with its staking fields absent, and `collect_unstaked`, which
+/// reads no record, answers as it does on any wallet that never staked.
+///
+/// Red edit: drop the `RecordsNotLoaded` arm from `map_staking_read`, and
+/// the three staking reads answer `-32603`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unread_staking_records_answer_29559_and_the_wallet_still_opens() {
+    let dir = TempDir::new().expect("tempdir");
+    let node = node();
+    let state = state(&dir, &node);
+    wallet_at_the_tip(&state, "damaged").await;
+    let closed = rpc(state.clone(), "close_wallet", json!({})).await;
+    assert!(closed.get("error").is_none(), "{closed}");
+
+    // The pending file, as a fault of the disk or another program leaves it.
+    let base = shekyl_engine_file::paths::wallet_base_in(dir.path(), "damaged");
+    let pending = shekyl_engine_file::paths::pending_post_path_from(&base);
+    std::fs::write(&pending, b"not a file this wallet sealed").expect("the file is written");
+
+    let opened = rpc(
+        state.clone(),
+        "open_wallet",
+        json!({ "name": "damaged", "password": "pw" }),
+    )
+    .await;
+    assert!(
+        opened.get("error").is_none(),
+        "the wallet opens over staking records it cannot read: {opened}"
+    );
+
+    for (method, params) in [
+        ("unstake", json!({})),
+        ("staking_info", json!({})),
+        ("get_staked_balance", json!({})),
+        ("get_staked_outputs", json!({})),
+        (
+            "acknowledge_staking_outcome",
+            json!({ "kind": "claim", "through_height": NODE_COUNT }),
+        ),
+        ("stake_cancel", json!({})),
+        ("stake_confirm", json!({ "amount": "1" })),
+        ("stake_quote", json!({})),
+    ] {
+        let r = rpc(state.clone(), method, params).await;
+        assert_eq!(r["error"]["code"], -29559, "{method}: {r}");
+        assert_eq!(r["error"]["data"]["cause"], "unreadable", "{method}: {r}");
+        let said = r["error"]["message"].as_str().expect("a message");
+        assert!(
+            !said.contains(&*dir.path().to_string_lossy()),
+            "{method}: the refusal names no path: {said}"
+        );
+    }
+
+    let bal = rpc(state.clone(), "get_balance", json!({})).await;
+    assert!(
+        bal.get("error").is_none(),
+        "the wallet's other funds are read: {bal}"
+    );
+    for field in ["staked", "claimable_rewards"] {
+        assert!(
+            bal["result"].get(field).is_none_or(Value::is_null),
+            "{field} is absent, never a zero: {bal}"
+        );
+    }
+
+    let collect = rpc(state.clone(), "collect_unstaked", json!({})).await;
+    assert_eq!(collect["error"]["code"], -29513, "{collect}");
+}
+
+// ---------------------------------------------------------------------------
 // get_balance staking-field semantics (WI-RPC-5: live values, never "0" hint)
 // ---------------------------------------------------------------------------
 

@@ -28,6 +28,7 @@ mod effect;
 mod event;
 mod host;
 mod open;
+mod opened;
 mod persona;
 mod record;
 mod records;
@@ -97,6 +98,8 @@ pub(crate) use self::event::{
 pub(crate) use self::host::{
     spawn, write, Host, LoadSources, Reply, SaveCause, SaveReport, SpawnError,
 };
+pub use self::opened::StakeRecordsFault;
+pub(crate) use self::opened::{AnotherVersion, PendingAtOpen};
 pub(crate) use self::record::{LoadError, LoadFacts};
 pub(crate) use self::serving::ServingAtLoad;
 pub(crate) use self::state::Kind;

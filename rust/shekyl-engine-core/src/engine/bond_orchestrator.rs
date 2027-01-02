@@ -321,6 +321,11 @@ pub enum StakeError {
     /// wallet sync, then stake again. Nothing was built.
     #[error("the wallet has not synced a block yet")]
     NotSynced,
+    /// The wallet's staking records did not load: the pending file did not
+    /// read at the open, or the saved files disagree. Not a readiness
+    /// state: waiting does not lift it. Nothing was built.
+    #[error(transparent)]
+    RecordsNotLoaded(StakeRecordsFault),
     /// The node names more closed shards than this wallet's scans allow
     /// it: the node is ahead of the wallet (Rick, 2026-12-26). Its shard
     /// list is not read past the bound the wallet's own scan sets, so the
@@ -419,6 +424,7 @@ use super::drain_owed::stopped_drain_owed;
 use super::owner_asks::{stake_not_saved, stake_refused, stake_unasked};
 use super::signer::EngineSignerKind;
 use super::stake_engine::{OpenStakeError, StakeEngineError, StakeEngineHandle};
+use super::stake_lifecycle::StakeRecordsFault;
 use super::stake_lifecycle::{Reply, WorldEvent};
 use super::stake_services::{EngineStakeServices, StakeServices as _};
 use super::stake_stage::{stake_stages, StageMismatch, StakeStage};
@@ -600,25 +606,30 @@ where
         request: StakeRequest,
     ) -> Result<StakeOutcome, StakeError> {
         let slot = PSlot::from_raw(slot);
-        let (stake, services) = self_arc.read().await.stake_parts().await?;
+        // Records that did not load refuse with their fault before anything
+        // else is read, with a stake engine or without one: a wallet whose
+        // pending file did not read cannot say whether it has a stake open.
+        let (stake, services) = {
+            let engine = self_arc.read().await;
+            if let Some(fault) = engine.staking_unloaded() {
+                return Err(StakeError::RecordsNotLoaded(fault));
+            }
+            engine.stake_parts().await?
+        };
         let cursor = services.ledger.staking_facts().await?.cursor;
 
         // An unfunded stake, a plan, a signed post, or an ended or stopped
         // stake whose funds are returning refuses (SV-Q6: a serving stake
         // does not). The owner asks the first of these again when it takes
         // the stake; this read of what it last wrote answers before the
-        // node is asked anything. Before that record is published nothing
-        // is refused here, and the owner answers: it refuses a stake while
-        // an earlier one's funds return, and no owner hosted is
+        // node is asked anything. An owner not hosted yet is the owner's
         // `NotSynced`.
-        let written = stake.written();
-        if let Some(refusal) = written.as_deref().and_then(in_flight_refusal) {
+        let written = stake.records().map_err(StakeError::RecordsNotLoaded)?;
+        if let Some(refusal) = in_flight_refusal(&written) {
             return Err(refusal);
         }
-        if let Some(written) = written.as_deref() {
-            if Self::returning_funds(&services, &stake, written).await? {
-                return Err(StakeError::EndedStakeReturning);
-            }
+        if Self::returning_funds(&services, &stake, &written).await? {
+            return Err(StakeError::EndedStakeReturning);
         }
         // A stake funds only the monotone cursor: a lower slot would
         // re-activate a rotated-past persona (the no-reuse privacy invariant

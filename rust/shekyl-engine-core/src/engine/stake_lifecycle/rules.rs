@@ -70,9 +70,11 @@ pub(super) fn reserved(state: &State) -> BTreeSet<GlobalOutputIndex> {
 
 /// Each reservation, one item for each output it holds: an output two of
 /// them hold comes twice, which the load refuses
-/// ([`super::record::LoadError::ReservedTwice`]).
-pub(super) fn reservations<'a>(
-    records: &'a BTreeMap<(PSlot, Kind), Record>,
+/// ([`super::record::LoadError::ReservedTwice`]). The records are keyed by
+/// slot in the state, and by persona in a file not yet matched to the
+/// ledger's slots (`record::decode_file`).
+pub(super) fn reservations<'a, K>(
+    records: &'a BTreeMap<K, Record>,
     personas: &'a BTreeMap<PSlot, Persona>,
 ) -> impl Iterator<Item = GlobalOutputIndex> + 'a {
     let of_records = records.values().flat_map(|record| match record {

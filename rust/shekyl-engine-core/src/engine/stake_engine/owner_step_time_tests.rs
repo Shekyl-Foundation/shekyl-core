@@ -177,12 +177,11 @@ async fn a_reads_wait_behind_the_owners_heaviest_tick_on_this_machine() {
         let (mut saves, mut asks) = (0, 0_u64);
         for _ in 0..ROUNDS {
             let world = TestWorld::new(true);
-            let (host, effects, read) = spawn(&sources).await.expect("the owner loads");
+            let (host, effects) = spawn(&sources).await.expect("the owner loads");
             let hosted = HostOwner {
                 host,
                 effects,
                 world: Arc::clone(&world) as _,
-                read,
             };
             let started = Instant::now();
             assert!(stake.host_owner(hosted).await, "the owner is hosted");

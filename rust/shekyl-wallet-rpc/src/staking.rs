@@ -210,9 +210,10 @@ pub(crate) fn serving_cuts_wire(status: Option<ServingStatus>) -> Option<Serving
 /// to the ledger owner (`get_wallet_info` is the exemplar).
 ///
 /// `staking_read_view` asks the ledger owner for the staking facts, then
-/// opens and decrypts the sealed `.wallet.pscan` / `.wallet.pending` files
-/// inline (envelope KDF + AEAD + postcard decode), so it runs through
-/// [`off_the_worker`].
+/// opens and decrypts the sealed `.wallet.pscan` file inline (envelope
+/// KDF, AEAD and postcard decode), so it runs through [`off_the_worker`].
+/// The pending records are the ones the wallet's open read, and no file
+/// is read for them here.
 ///
 /// A corrupt or version-mismatched seal fails closed as `InternalError` with
 /// a stable, detail-free client message (the cause can carry filesystem
@@ -240,7 +241,8 @@ pub(crate) fn off_the_worker<T>(read: impl std::future::Future<Output = T>) -> T
 
 /// Map a staking read's refusal. A stopped ledger owner is the wallet
 /// closing under the read: its session ended (`-29006`), the code every
-/// method that asks the owner answers. Every other refusal is unreadable
+/// method that asks the owner answers. Staking records that did not load
+/// answer their own code (`-29559`). Every other refusal is unreadable
 /// staking state (`-32603`), logged here.
 fn map_staking_read(
     result: Result<StakingReadView, shekyl_engine_core::StakingReadError>,
@@ -248,6 +250,7 @@ fn map_staking_read(
     use shekyl_engine_core::StakingReadError;
     result.map_err(|e| match e {
         StakingReadError::LedgerStopped(_) => WalletRpcError::WalletSessionEnded,
+        StakingReadError::RecordsNotLoaded(fault) => fault.into(),
         e => {
             tracing::warn!(error = %e, "staking read view failed");
             WalletRpcError::InternalError("staking state failed to load".into())

@@ -577,7 +577,6 @@ where
             reorg_depth,
             cadence,
         );
-        feed.publish_pending().await;
         feed.load_at_start(initial.as_ref()).await;
 
         let join = tokio::spawn(run_pscan_task(

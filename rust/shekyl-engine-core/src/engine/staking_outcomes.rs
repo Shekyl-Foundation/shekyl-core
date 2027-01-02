@@ -25,6 +25,8 @@
 //! stands, and a wallet acts on the active persona.
 
 use super::owner_asks::cause_sentence;
+use super::stake_engine::OwnerAskError;
+use super::stake_lifecycle::StakeRecordsFault;
 use super::stake_lifecycle::{Done, Reply, WorldEvent};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -852,6 +854,10 @@ pub enum AcknowledgeOutcomeError {
         /// The underlying error, rendered.
         detail: String,
     },
+    /// The wallet's staking records did not load: the pending file did not
+    /// read at the open, or the saved files disagree. Nothing was cleared.
+    #[error(transparent)]
+    RecordsNotLoaded(StakeRecordsFault),
 }
 
 #[allow(private_bounds, clippy::type_complexity)]
@@ -884,9 +890,16 @@ where
         kind: RecordKind,
         through_height: BlockHeight,
     ) -> Result<usize, AcknowledgeOutcomeError> {
-        // A wallet that does not stake holds no outcomes.
-        let Some(stake) = engine.read().await.stake_handle() else {
-            return Ok(0);
+        let stake = {
+            let engine = engine.read().await;
+            if let Some(fault) = engine.staking_unloaded() {
+                return Err(AcknowledgeOutcomeError::RecordsNotLoaded(fault));
+            }
+            // A wallet that does not stake holds no outcomes.
+            let Some(stake) = engine.stake_handle() else {
+                return Ok(0);
+            };
+            stake
         };
         let failed = |detail: String| AcknowledgeOutcomeError::State {
             context: "staking outcomes",
@@ -899,8 +912,10 @@ where
                 through: through_height,
             })
             .await
-            .map_err(|e| failed(e.to_string()))?
-        {
+            .map_err(|e| match e {
+                OwnerAskError::NotLoaded(fault) => AcknowledgeOutcomeError::RecordsNotLoaded(fault),
+                e @ (OwnerAskError::NotHosted | OwnerAskError::Closed) => failed(e.to_string()),
+            })? {
             Reply::Done(Done::Acknowledged(cleared)) => Ok(cleared),
             Reply::Done(other) => Err(failed(format!("the staking owner answered {other:?}"))),
             Reply::Refused(refusal) => {

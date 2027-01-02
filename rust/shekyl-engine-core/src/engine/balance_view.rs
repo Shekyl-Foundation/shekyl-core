@@ -161,7 +161,11 @@ fn degrade_or_loud(
 ) -> Result<Option<StakingReadView>, BalanceViewError> {
     match result {
         Ok(view) => Ok(Some(view)),
-        Err(e @ (StakingReadError::File(_) | StakingReadError::Codec(_))) => {
+        Err(
+            e @ (StakingReadError::File(_)
+            | StakingReadError::Codec(_)
+            | StakingReadError::RecordsNotLoaded(_)),
+        ) => {
             tracing::warn!(error = %e, "staking read failed; balance degrades its staking fields");
             Ok(None)
         }

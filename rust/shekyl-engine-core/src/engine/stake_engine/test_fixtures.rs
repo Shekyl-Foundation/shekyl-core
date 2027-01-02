@@ -76,6 +76,7 @@ pub(crate) fn spawn_over_on(
         ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         prover,
+        &crate::engine::stake_lifecycle::PendingAtOpen::empty(),
     )
 }
 
@@ -143,4 +144,51 @@ pub(crate) fn constructed_record_with_entry(
             .0,
     };
     (record, leaf, constructed.pqc_leaf.entry_bytes())
+}
+
+/// A reopen's read of the pending file, given to a stake engine that is
+/// already running: a test that puts an earlier session's file in place
+/// on an open wallet, or loads an owner from records it made, has no open
+/// to read them. `false`, with nothing replaced, when an open owner is
+/// hosted: the session's records are then the owner's. A fault the read
+/// holds is kept as the open keeps it; a read that holds none clears
+/// nothing, since only a load that holds ends a load's fault.
+pub(crate) struct Reopened(pub(crate) crate::engine::stake_lifecycle::PendingAtOpen);
+
+impl kameo::message::Message<Reopened> for super::StakeEngine {
+    type Reply = bool;
+
+    async fn handle(
+        &mut self,
+        msg: Reopened,
+        _ctx: &mut kameo::message::Context<Self, Self::Reply>,
+    ) -> bool {
+        if self
+            .owner
+            .as_ref()
+            .is_some_and(|owner| !owner.host.closed())
+        {
+            return false;
+        }
+        self.written.send_modify(|held| *held = msg.0.published());
+        // A fault is kept as the open keeps it. None is cleared here: only
+        // a load that holds clears one (`HostOwner`).
+        if let Some(fault) = msg.0.fault() {
+            self.unloaded.send_replace(Some(fault.clone()));
+        }
+        true
+    }
+}
+
+impl StakeEngineHandle {
+    /// Give the engine `opened` as its open's read ([`Reopened`]).
+    pub(crate) async fn reopened(
+        &self,
+        opened: crate::engine::stake_lifecycle::PendingAtOpen,
+    ) -> bool {
+        self.actor
+            .ask(Reopened(opened))
+            .await
+            .expect("the stake engine runs")
+    }
 }

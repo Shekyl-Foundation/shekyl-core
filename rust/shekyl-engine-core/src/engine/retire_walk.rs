@@ -63,6 +63,7 @@ fn spawn_walk_actor() -> (StakeEngineHandle, PCanonicalId) {
         ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
+        &crate::engine::stake_lifecycle::PendingAtOpen::empty(),
     );
     (handle, id)
 }

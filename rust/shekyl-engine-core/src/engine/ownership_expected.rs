@@ -222,8 +222,8 @@ async fn a_retired_pending_record_withdraws_its_expectations() {
 /// A drain in the file when staking starts is in the published record and
 /// its outputs are expected. One put in the file after the start, behind
 /// the owner, is in no published record and expects nothing.
-/// Red edit: read the pending file in `owned_outputs`
-/// (`PersonaSeals::at_load` in place of the published records).
+/// Red edit: read the pending file in `owned_outputs`, in place of the
+/// published records.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refresh_expects_by_the_owners_record_once_staking_runs() {
     use crate::engine::test_support::{staker_engine, start_staking};

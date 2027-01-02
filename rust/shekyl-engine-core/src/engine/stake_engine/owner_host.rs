@@ -6,19 +6,24 @@
 //! The stake engine hosts the stake lifecycle's owner (`STAKE_LIFECYCLE.md`
 //! §3, §6.0 "Spawn").
 //!
-//! The persona scan's feed (`pscan/owner_feed.rs`) builds the owner's
-//! first event from the end of the scan's first sweep and hands the loaded
-//! host here ([`HostOwner`]); every later sweep is a tick ([`OwnerTick`]).
-//! A user's ask reaches the owner through [`OwnerAsk`] and is answered by
-//! it once. The close is `L2` ([`OwnerClose`]); a closed owner takes no
-//! more events, so the next scan start after a close that did not finish
-//! hosts a new one, loaded from the file again.
+//! The persona scan's feed (`pscan/owner_feed.rs`) loads the owner at the
+//! scan's start and hands the loaded host here ([`HostOwner`]); every
+//! sweep is a tick ([`OwnerTick`]). A user's ask reaches the owner through
+//! [`OwnerAsk`] and is answered by it once. The close is `L2`
+//! ([`OwnerClose`]); a closed owner takes no more events, so the next scan
+//! start after a close that did not finish hosts a new one, loaded from
+//! the records the closed one last wrote.
 //!
 //! What the pending file holds is published on the engine's watch
-//! ([`StakeEngine::written`]): the file's block as the scan's start read
-//! it, or as the owner's load did when that start's read failed, then each
-//! record the owner's saves wrote. The staking read, the stake request and
-//! an open stake's gather take it from there, never from the file.
+//! ([`StakeEngine::written`]) from the engine's spawn: the records the
+//! wallet's open read (`stake_lifecycle/opened.rs`), then each record the
+//! owner's saves wrote. The owner's load, the staking read, the stake
+//! request and an open stake's gather take it from there. Nothing reads
+//! the file after the open.
+//!
+//! A load that fails is kept with its cause ([`OwnerLoadFailed`]) until an
+//! owner is hosted, and an ask with no owner to answer it is refused with
+//! that cause, never as a wallet not yet synced.
 
 use std::sync::Arc;
 
@@ -28,22 +33,28 @@ use shekyl_types::BlockCount;
 use tokio::sync::oneshot;
 
 use super::super::owner_world::OwnerWorld;
-use super::super::stake_lifecycle::{AskId, Effect, Host, Reply, Tick, WorldEvent};
+use super::super::stake_lifecycle::{
+    AskId, Effect, Host, Reply, StakeRecordsFault, Tick, WorldEvent,
+};
 use super::owner::Owner;
 use super::StakeEngine;
 
-/// What the pending file holds, as the staking read sees it: `None` until
-/// the persona scan's start has read the file or an owner is hosted,
-/// whichever is first. It is never `None` while an owner is hosted.
-pub(crate) type Written = Option<Arc<PendingPostBlock>>;
+/// What the pending file holds, as the staking read sees it: the records
+/// the wallet's open read, then each the owner's saves wrote. The open's
+/// fault when it read none: no owner loads in that session, so no save
+/// replaces it.
+pub(crate) type Written = Result<Arc<PendingPostBlock>, StakeRecordsFault>;
 
-/// Host the owner the feed loaded. `effects` are those its load returned,
-/// and `read` is what the pending file held at that load.
+/// Why no owner is loaded, when a load failed: the open's read of the
+/// pending file, or the last load at a scan start or a sweep. `None` while
+/// an owner is hosted, and before any load has been tried.
+pub(crate) type Unloaded = Option<StakeRecordsFault>;
+
+/// Host the owner the feed loaded. `effects` are those its load returned.
 pub(crate) struct HostOwner {
     pub(crate) host: Host,
     pub(crate) effects: Vec<Effect>,
     pub(crate) world: Arc<dyn OwnerWorld>,
-    pub(crate) read: PendingPostBlock,
 }
 
 impl Message<HostOwner> for StakeEngine {
@@ -58,27 +69,18 @@ impl Message<HostOwner> for StakeEngine {
                 return false;
             }
             // A close that did not finish left its owner closed; the one
-            // loaded from the file since replaces it, once its saves are
-            // written.
+            // loaded since replaces it, once its saves are written.
             closed.stop().await;
         }
         let HostOwner {
             host,
             effects,
             world,
-            read,
         } = msg;
-        // A hosted owner's record is always published, before any of its
-        // rounds can look: the gather and the stake request read it there
-        // and never read the file. An earlier owner's saves, or the scan's
-        // start, may have published already, and what they wrote stands.
-        self.written.send_if_modified(|written| {
-            let unpublished = written.is_none();
-            if unpublished {
-                *written = Some(Arc::new(read));
-            }
-            unpublished
-        });
+        // The owner loaded from the published records, so they are there
+        // before any of its rounds can look. The load held: its fault, if
+        // an earlier one failed, is over.
+        self.unloaded.send_replace(None);
         let mut owner = Box::new(Owner::new(host, world, self.written.clone()));
         self.carry(&mut owner, ctx.actor_ref(), effects);
         self.owner = Some(owner);
@@ -215,17 +217,17 @@ impl Message<OwnerClose> for StakeEngine {
     }
 }
 
-/// What the pending file held when the persona scan started: published for
-/// the staking read until the owner's saves publish what they write.
-pub(crate) struct PendingRead(pub(crate) PendingPostBlock);
+/// A load of the owner failed for this cause. Kept until an owner is
+/// hosted, so an ask meanwhile is refused with it.
+pub(crate) struct OwnerLoadFailed(pub(crate) StakeRecordsFault);
 
-impl Message<PendingRead> for StakeEngine {
+impl Message<OwnerLoadFailed> for StakeEngine {
     type Reply = ();
 
-    async fn handle(&mut self, msg: PendingRead, _ctx: &mut Context<Self, Self::Reply>) {
-        // An owner already hosted publishes its own writes.
-        if self.owner.is_none() {
-            self.written.send_replace(Some(Arc::new(msg.0)));
+    async fn handle(&mut self, msg: OwnerLoadFailed, _ctx: &mut Context<Self, Self::Reply>) {
+        // An owner hosted since the load failed answers its own asks.
+        if self.owner.as_ref().is_none_or(|owner| owner.host.closed()) {
+            self.unloaded.send_replace(Some(msg.0));
         }
     }
 }

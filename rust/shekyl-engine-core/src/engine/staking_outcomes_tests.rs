@@ -601,6 +601,17 @@ async fn an_acknowledgement_clears_every_personas_outcome_through_the_height_sho
         vec![(RecordKind::Drain, 0x73), (RecordKind::Claim, 0x74)],
         "the drain, and the claim written after the height shown, stay"
     );
+
+    // The session reads no file for its records: what the owner publishes
+    // is what it saved, as an open would read it back.
+    let engine = engine.read().await;
+    let published = engine
+        .stake_handle()
+        .expect("a staker's stake engine")
+        .written()
+        .expect("the records loaded");
+    let saved = crate::engine::test_support::read_pending(&engine, PendingPostBlock::clone).await;
+    assert_eq!(*published, saved, "the published records are the file's");
 }
 
 /// WR-Q6: an entry says what it still holds, the amounts of its

@@ -673,6 +673,15 @@ wallet_rpc_error_codes! {
     /// down, so it could not fetch the shard (`shard.tor-down`). It says nothing about the shard
     /// or its holders. Transient; retry once the node's Tor is back.
     ShardNodeTorDown = -29558 => "SHARD_NODE_TOR_DOWN",
+    /// `stake`, `stake_confirm`, `stake_cancel`, `stake_quote` with no
+    /// parameters, `unstake`, `staking_info` and
+    /// `acknowledge_staking_outcome`: the wallet's staking records did not
+    /// load, so nothing can be said or done about its stakes (Rick,
+    /// 2027-01-02). `data.cause` says why: a saved file did not read
+    /// (`unreadable`), or the saved files disagree (`conflicting`). Never
+    /// the not-synced answer: waiting for the wallet to sync does not lift
+    /// it. The wallet's other funds are reached as before.
+    StakeRecordsUnloaded = -29559 => "STAKE_RECORDS_UNLOADED",
     /// `verify_message`: well-formed, intact, and **not** a valid signature
     /// by the claimed address over this message on this network. An answer,
     /// not a fault (SM-R-6).
@@ -1516,6 +1525,14 @@ pub enum WalletRpcError {
     /// `collect_unstaked` (`-29526`): a drain is already in flight.
     #[error("a sweep pass is already in flight for this stake; wait for it to settle")]
     CollectPassInFlight,
+    /// `-29559`: the wallet's staking records did not load at its open, or
+    /// when its staking started (Rick, 2027-01-02). The detail, which can
+    /// name a file, stays in the server's log.
+    #[error("{}", stake_records_unloaded(*.cause))]
+    StakeRecordsUnloaded {
+        /// Why they did not load.
+        cause: StakeRecordsCause,
+    },
     /// `-29530`: a staker's sealed scan state would not load, and a staker
     /// does not open without its scan (privacy is not a degraded mode).
     #[error(
@@ -1832,6 +1849,7 @@ impl WalletRpcError {
             Self::StakePendingVersionUnsupported { .. } => {
                 WalletRpcErrorCode::StakePendingVersionUnsupported
             }
+            Self::StakeRecordsUnloaded { .. } => WalletRpcErrorCode::StakeRecordsUnloaded,
             Self::StakeSuperseded => WalletRpcErrorCode::StakeSuperseded,
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
             Self::ShardViewUnserved { .. } => WalletRpcErrorCode::ShardViewUnserved,
@@ -1941,6 +1959,7 @@ impl WalletRpcError {
             // `-29526`'s structured cause (F-2): one cause remains, `pending`;
             // `raced` is retired with the persona-key drain.
             Self::CollectPassInFlight => Some(json!({ "cause": CollectRefusal::Pending })),
+            Self::StakeRecordsUnloaded { cause } => Some(json!({ "cause": cause })),
             Self::MessageSigUnsupportedScheme { scheme } => Some(json!({ "scheme": scheme })),
             Self::WalletNetworkMismatch { wallet, expected } => {
                 Some(json!({ "wallet": wallet, "expected": expected }))
@@ -3312,6 +3331,9 @@ impl From<shekyl_engine_core::UnstakeError> for WalletRpcError {
             // The wallet's ledger owner stopped: its session ended (`-29006`).
             E::LedgerStopped(_) => Self::WalletSessionEnded,
             E::NotStaker => Self::StakeEngineAbsent,
+            // The staking records did not load: its own code, never the
+            // not-synced one (Rick, 2027-01-02).
+            E::RecordsNotLoaded(fault) => fault.into(),
             E::NothingStaked => Self::UnstakeNothingStaked,
             E::BondConfirming => Self::UnstakeBondConfirming,
             E::ExitInProgress => Self::UnstakeExitInProgress,
@@ -3646,6 +3668,9 @@ impl From<StakeError> for WalletRpcError {
             // bound): the same readiness state, and the same remedy, as a
             // send's (rule 82), never -32603.
             E::NotSynced | E::BehindTheNode => WalletRpcError::WalletUnsynced,
+            // The staking records did not load: waiting for a sync does
+            // not lift it, so it is never the code above (Rick, 2027-01-02).
+            E::RecordsNotLoaded(fault) => fault.into(),
             // W1-clean internal failures: state file / persona-id reads.
             E::State(d) => WalletRpcError::InternalError(format!(
                 "stake preflight failed ({d}); nothing durable was written"
@@ -3749,6 +3774,51 @@ crate::keyword_set! {
 }
 
 crate::keyword_set! {
+    /// Why the wallet's staking records are not loaded (`-29559`'s
+    /// `data.cause`).
+    pub enum StakeRecordsCause {
+        /// A saved file could not be read or decoded.
+        Unreadable = "unreadable",
+        /// The saved files disagree: one names what another does not hold.
+        Conflicting = "conflicting",
+    }
+}
+
+/// `-29559`'s sentence: what is wrong, and what to do (rule 82).
+fn stake_records_unloaded(cause: StakeRecordsCause) -> &'static str {
+    match cause {
+        StakeRecordsCause::Unreadable => {
+            "the wallet's staking records could not be read, so nothing can be done with its \
+             stakes in this session. The wallet's other funds are not affected. Close the \
+             wallet and open it again; if this repeats, one of the wallet's staking files \
+             is damaged: do not move or delete any of the wallet's files, since nothing \
+             else records those stakes"
+        }
+        StakeRecordsCause::Conflicting => {
+            "the wallet's saved staking records disagree with each other, so nothing can be \
+             done with its stakes in this session. The wallet's other funds are not \
+             affected. Do not move or delete the wallet's files, and report this: it is a \
+             fault of the wallet software"
+        }
+    }
+}
+
+impl From<shekyl_engine_core::StakeRecordsFault> for WalletRpcError {
+    /// The fault's kind is the wire's cause. Its detail can name a file,
+    /// so it goes to the server's log and never to the client.
+    fn from(fault: shekyl_engine_core::StakeRecordsFault) -> Self {
+        use shekyl_engine_core::StakeRecordsFault as F;
+        tracing::warn!(%fault, "a staking call was refused: the wallet's staking records are not loaded");
+        Self::StakeRecordsUnloaded {
+            cause: match fault {
+                F::Unreadable(_) => StakeRecordsCause::Unreadable,
+                F::Disagree(_) => StakeRecordsCause::Conflicting,
+            },
+        }
+    }
+}
+
+crate::keyword_set! {
     /// A refused send's `data.verdict` (`-29106`), the one failure arm of
     /// the submit verdict.
     pub enum RefusedVerdict {
@@ -3780,6 +3850,7 @@ impl WalletRpcError {
         );
         ShardViewUnservedCause::collect(names);
         CollectRefusal::collect(names);
+        StakeRecordsCause::collect(names);
         Network::collect(names);
         CurveTreeStoreCause::collect(names);
         WalletFileWord::collect(names);
@@ -4600,6 +4671,20 @@ mod tests {
                 -29555,
             ),
             (E::NotSynced.into(), -29110),
+            (
+                E::RecordsNotLoaded(shekyl_engine_core::StakeRecordsFault::Unreadable(
+                    "a path".into(),
+                ))
+                .into(),
+                -29559,
+            ),
+            (
+                E::RecordsNotLoaded(shekyl_engine_core::StakeRecordsFault::Disagree(
+                    "a slot".into(),
+                ))
+                .into(),
+                -29559,
+            ),
         ];
         for (err, code) in &cases {
             assert_eq!(err.code().as_i32(), *code, "{err}");
@@ -5869,6 +5954,52 @@ mod tests {
             let stake: WalletRpcError = stake.into();
             assert_eq!(stake.code(), WalletRpcErrorCode::WalletUnsynced);
             assert_eq!(stake.code(), send.code());
+        }
+    }
+
+    /// Staking records that did not load answer their own code on every
+    /// staking path, `-29559`, with the kind of the fault as `data.cause`
+    /// and never the fault's detail, which can name a file. Red edit: map
+    /// `StakeError::RecordsNotLoaded` to `WalletUnsynced`, and the stake
+    /// answers `-29110`.
+    #[test]
+    fn records_that_did_not_load_answer_their_own_code_and_cause() {
+        use shekyl_engine_core::{OpenStakeError, StakeRecordsFault, UnstakeError};
+        let detail = "/a/path/to/the.wallet.pending";
+        for (fault, cause) in [
+            (StakeRecordsFault::Unreadable(detail.into()), "unreadable"),
+            (StakeRecordsFault::Disagree(detail.into()), "conflicting"),
+        ] {
+            let lanes: [(&str, WalletRpcError); 4] = [
+                ("stake", StakeError::RecordsNotLoaded(fault.clone()).into()),
+                (
+                    "the open stake",
+                    OpenStakeError::Stake(StakeError::RecordsNotLoaded(fault.clone())).into(),
+                ),
+                (
+                    "unstake",
+                    UnstakeError::RecordsNotLoaded(fault.clone()).into(),
+                ),
+                ("a read", fault.clone().into()),
+            ];
+            for (lane, err) in lanes {
+                assert_eq!(
+                    err.code(),
+                    WalletRpcErrorCode::StakeRecordsUnloaded,
+                    "{lane}: {err}"
+                );
+                assert_eq!(err.code().as_i32(), -29559, "{lane}");
+                assert_eq!(
+                    err.data(),
+                    Some(serde_json::json!({ "cause": cause })),
+                    "{lane}"
+                );
+                assert!(
+                    !err.message().contains(detail),
+                    "{lane}: the detail stays in the server's log: {}",
+                    err.message()
+                );
+            }
         }
     }
 

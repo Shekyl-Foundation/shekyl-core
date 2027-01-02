@@ -142,9 +142,11 @@ where
                 .saved_scan()
                 .and_then(|pscan| Ok((pscan, guard.pending_records()?)));
             match read {
-                Ok((_, None)) if guard.stake_handle().is_none() => {}
+                // A wallet that holds no record and has no stake engine
+                // has nothing to count.
+                Ok((_, block))
+                    if guard.stake_handle().is_none() && *block == PendingPostBlock::empty() => {}
                 Ok((pscan, block)) => {
-                    let block = block.unwrap_or_default();
                     let now = IntegrityCounts {
                         spent_elsewhere: spent_elsewhere_count(&block),
                         held_stakes: u64::try_from(held_spent_stakes(&block, pscan.as_ref()).len())
@@ -225,12 +227,13 @@ mod tests {
     /// is in the published record and raises the alarm. One put in the file
     /// after the start, behind the owner, is in no published record and
     /// raises nothing.
-    /// Red edit: read the pending file in the leg
-    /// (`open_pending_records` in place of `pending_records`).
+    /// Red edit: read the pending file in the leg, in place of
+    /// `pending_records`.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_pending_outcomes_leg_reports_by_the_owners_record_once_staking_runs() {
         use crate::engine::test_support::{
-            chain_with_tip, edit_pending, staker_engine, start_staking, PendingFixtureBlock as _,
+            chain_with_tip, edit_pending, edit_pending_file, staker_engine, start_staking,
+            PendingFixtureBlock as _,
         };
         use shekyl_engine_state::pending_post_block::{OutcomeKind, RecordKind, StakingOutcome};
         use shekyl_types::{BlockHeight, PCanonicalId};
@@ -271,7 +274,7 @@ mod tests {
         let (_tmp, engine) = staker_engine(3, 12).await;
         let after = Arc::new(RwLock::new(engine));
         let _scan = start_staking(&after).await;
-        edit_pending(&*after.read().await, |block| block.put_ending(spent())).await;
+        edit_pending_file(&*after.read().await, |block| block.put_ending(spent())).await;
         let board = Arc::new(OperatorAlarms::new());
         PendingOutcomeLeg {
             engine: Arc::downgrade(&after),
@@ -404,8 +407,7 @@ mod tests {
                 block.put_drain(next, ChainCount::from_raw(206));
                 (true, ())
             })
-            .await
-            .expect("save a new drain");
+            .await;
         let resealed = Arc::new(OperatorAlarms::new());
         leg_on(&resealed)
             .fire(crate::engine::test_support::chain_with_tip(3))
@@ -433,8 +435,7 @@ mod tests {
                 });
                 (acked > 0, acked)
             })
-            .await
-            .expect("acknowledge");
+            .await;
         let after = Arc::new(OperatorAlarms::new());
         leg_on(&after)
             .fire(crate::engine::test_support::chain_with_tip(4))
@@ -472,8 +473,7 @@ mod tests {
                 block.put_post(post);
                 (true, ())
             })
-            .await
-            .expect("save the stake");
+            .await;
         let seal_scan = |matches: Vec<shekyl_engine_state::pscan_state::BondPostRecord>| {
             let state = shekyl_engine_state::pscan_state::PScanState::new(
                 shekyl_engine_state::pscan_cursor::PScanCursor::at(

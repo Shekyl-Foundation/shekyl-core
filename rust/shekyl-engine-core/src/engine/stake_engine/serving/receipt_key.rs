@@ -452,6 +452,7 @@ mod tests {
             ephemeral_body_store(),
             shekyl_network::ChainNetwork::HARNESS,
             crate::engine::prover_owner::ProverHandle::spawn(),
+            &crate::engine::stake_lifecycle::PendingAtOpen::empty(),
         );
         let key = ResidentReceiptKey::new(&stake, slot(SLOT));
         // Not decoded yet, so the pre-flight has nothing to refuse on.

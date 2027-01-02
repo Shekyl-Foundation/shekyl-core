@@ -33,10 +33,10 @@
 # The endings' file, `.wallet.outcomes`, is the other half of the same save
 # and is pinned the same way.
 #
-# The read half (`STAKE_LIFECYCLE.md` §1, `SLO-2`): only the owner decodes
-# the pending file. Invariant 4 pins every caller of the open, the decode
-# and the store by file and count; invariant 5 pins the decoded state's
-# visibility.
+# The read half (`STAKE_LIFECYCLE.md` §1, `SLO-2`): the pending file is
+# decoded once, by the owner's module, in the wallet's open. Invariant 4
+# pins every caller of the open, the decode, the read and the store by file
+# and count; invariant 5 pins the decoded state's visibility.
 #
 # Escape hatch: a line carrying the marker `pending-post-write-allow` is
 # exempt (for a genuinely-benign, reviewed use). The marker forces the
@@ -157,34 +157,29 @@ fi
 
 # -- Invariant 4: who decodes the pending file --------------------------------
 #
-# `STAKE_LIFECYCLE.md` §1 (`SLO-2`, `SLO-Q2`): only the stake lifecycle's
-# owner decodes or encodes the pending file. The decode can be reached at
-# three levels, and each is pinned by exact file and exact count, so a new
-# caller fails here whichever level it enters at, and a renamed choke fails
-# too (its pinned count is no longer found):
+# `STAKE_LIFECYCLE.md` §1 (`SLO-2`, `SLO-Q2`; Rick, 2027-01-02): the pending
+# file is decoded once, by the stake lifecycle owner's module, in the
+# wallet's open (`stake_lifecycle/opened.rs`, `PendingAtOpen::read`). Every
+# other reader takes that value, or the records the stake engine publishes
+# from it. There is no second read and no list of exempt readers. The
+# decode can be reached at four levels, and each is pinned by exact file
+# and exact count, so a new caller fails here whichever level it enters at,
+# and a renamed choke fails too (its pinned count is no longer found):
 #
 #   a. `WalletFile::open_pending_posts` and `open_staking_outcomes`, which
 #      open the two files, and the two `from_postcard_bytes`, which decode
-#      them: the store's module alone (`$SEAL_STORE`).
-#   b. `open_pending_records`, the store's one read: the store, and the
-#      readers listed under "before the owner is hosted" below.
-#   c. `WalletFilePendingSealStore::new`, which hands out the store: the
-#      owner's load and the owner's save.
-#
-# Before the owner is hosted. Six production reads decode the file while no
-# owner is hosted yet: the open refuses another version's stakes, reads an
-# unfunded stake's intent and reconciles a phantom bonded slot (three in
-# `lifecycle/assemble.rs`); the ownership round seals the personas at load
-# (`ownership.rs`); the staking read answers before the owner loads
-# (`staking_read.rs`); and the persona scan's start publishes what the file
-# held (`pscan/owner_feed.rs`, one of its two). They are as built and not
-# yet ruled: either they stay, or the owner loads inside the open and they
-# go. Each is listed by its file and count, never by a marker, so a seventh
-# cannot join them unseen.
+#      them: the store's module alone (`$SEAL_STORE`). The store's save
+#      opens the endings' file, never the pending file, to write the
+#      endings only when the disk's differ.
+#   b. `open_pending_records`, the one read of the pending file: its
+#      definition, and the owner's module (`$OPENED`).
+#   c. `PendingAtOpen::read`, the owner's read: the wallet's open
+#      (`$ASSEMBLE`), and the test fixture that reads the file as an open
+#      would.
+#   d. `WalletFilePendingSealStore::new`, which hands out the store: the
+#      owner's save, and the test fixture. The store reads nothing back.
 ASSEMBLE="rust/shekyl-engine-core/src/engine/lifecycle/assemble.rs"
-OWNERSHIP="rust/shekyl-engine-core/src/engine/ownership.rs"
-STAKING_READ="rust/shekyl-engine-core/src/engine/staking_read.rs"
-OWNER_FEED="rust/shekyl-engine-core/src/engine/pscan/owner_feed.rs"
+OPENED="rust/shekyl-engine-core/src/engine/stake_lifecycle/opened.rs"
 OWNER_WORLD="rust/shekyl-engine-core/src/engine/owner_world/engine.rs"
 TEST_SUPPORT="rust/shekyl-engine-core/src/engine/test_support.rs"
 
@@ -198,7 +193,7 @@ pin_callers() {
   got="$(rg -c "$pattern" rust/ --glob '*.rs' | sort || true)"
   if [[ "$got" != "$want" ]]; then
     echo "FAIL: ${what}: the callers are not the pinned ones" >&2
-    echo "  (only the stake lifecycle's owner decodes the pending file; see Invariant 4)" >&2
+    echo "  (the pending file is decoded once, in the wallet's open; see Invariant 4)" >&2
     diff <(echo "$want") <(echo "$got") | sed 's/^</  pinned:/; s/^>/  found: /' | rg '^  (pinned|found)' >&2 || true
     FAIL=1
   fi
@@ -226,17 +221,19 @@ for DECODE in 'PendingPostBlock::from_postcard_bytes\(' 'StakingOutcomes::from_p
   fi
 done
 
-# b. The store's read: its definition, and the six reads before the owner
-# is hosted that go to it directly (five here; the sixth is the store's own
-# `load`, called by the scan's start, under c).
+# b. The one read: its definition, and the owner's module.
 pin_callers "open_pending_records" '\bopen_pending_records\(' \
-  "${SEAL_STORE}:1" "${ASSEMBLE}:3" "${OWNERSHIP}:1" "${STAKING_READ}:1"
+  "${SEAL_STORE}:1" "${OPENED}:1"
 
-# c. The store: the owner's load and the scan start's publish (owner_feed.rs),
-# the owner's save (owner_world/engine.rs), and the test fixture that edits
-# the file as an earlier session would have left it.
+# c. The owner's read: the wallet's open, and the test fixture that reads
+# the file as an open would.
+pin_callers "PendingAtOpen::read" 'PendingAtOpen::read\(' \
+  "${ASSEMBLE}:1" "${TEST_SUPPORT}:1"
+
+# d. The store: the owner's save (owner_world/engine.rs), and the test
+# fixture that edits the file as an earlier session would have left it.
 pin_callers "WalletFilePendingSealStore::new" 'WalletFilePendingSealStore::new\(' \
-  "${OWNER_FEED}:2" "${OWNER_WORLD}:1" "${TEST_SUPPORT}:1"
+  "${OWNER_WORLD}:1" "${TEST_SUPPORT}:1"
 
 # -- Invariant 5: the decoded state stays the owner's -------------------------
 #

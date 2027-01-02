@@ -487,6 +487,7 @@ fn spawn_without_ambient_runtime_panics() {
         ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
+        &crate::engine::stake_lifecycle::PendingAtOpen::empty(),
     );
 }
 
@@ -793,7 +794,8 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
         .into_iter()
         .collect();
     let (progress, reading) = tokio::sync::watch::channel(None);
-    let (written, published) = tokio::sync::watch::channel(None);
+    let (written, published) = tokio::sync::watch::channel(Ok(Arc::default()));
+    let (unloaded, fault) = tokio::sync::watch::channel(None);
     let handle = StakeEngineHandle {
         actor: StakeEngine::spawn(StakeEngineArgs {
             bundles,
@@ -801,12 +803,14 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
             network: shekyl_network::ChainNetwork::HARNESS,
             progress,
             written,
+            unloaded,
             prover: crate::engine::prover_owner::ProverHandle::spawn(),
             observer: Box::new(Recorder(Arc::clone(&recorded))),
         }),
         bodies: super::body_store_actor::BodyStoreHandle::spawn(ephemeral_body_store()),
         progress: reading,
         written: published,
+        unloaded: fault,
     };
 
     let PlannedDelay { draw, admission } = handle

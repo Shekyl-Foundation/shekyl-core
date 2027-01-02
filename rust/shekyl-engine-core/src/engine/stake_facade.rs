@@ -40,7 +40,7 @@ use super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, PersistenceEngine, RefreshEngine,
 };
 use super::{Engine, EngineSignerKind, LedgerHandle, LedgerStopped, LocalRefresh};
-use shekyl_engine_state::{PendingPostBlock, UnfundedStake};
+use shekyl_engine_state::UnfundedStake;
 
 /// Borrow of an [`Engine`] for the staking product surface.
 ///
@@ -169,10 +169,11 @@ where
     }
 
     /// Start P-scan iff this wallet is a staker. The stake lifecycle's owner
-    /// is loaded at the end of the scan's first sweep: a stake an earlier
-    /// session left unfunded gathers its shards again from there, and is
-    /// funded only once its owner agrees in this session
-    /// ([`Self::confirm_stake`]).
+    /// is loaded at the scan's start, from the records the wallet's open
+    /// read, or at the first sweep when the wallet had verified no block:
+    /// a stake an earlier session left unfunded gathers its shards again
+    /// from there, and is funded only once its owner agrees in this
+    /// session ([`Self::confirm_stake`]).
     pub async fn start_pscan_if_staker(
         engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) -> Result<Option<PScanHandle>, PScanStartError> {
@@ -246,10 +247,10 @@ where
 
     /// The unfunded stake the owner last wrote, or where the stake stands.
     fn saved_unfunded(stake: &StakeEngineHandle) -> Result<UnfundedStake, OpenStakeError> {
-        let written = stake.written();
-        match written.as_deref().and_then(PendingPostBlock::unfunded) {
+        let written = stake.records().map_err(StakeError::RecordsNotLoaded)?;
+        match written.unfunded() {
             Some(saved) => Ok(saved.clone()),
-            None => Err(stage_of(written.as_deref(), stake.stake_progress()).into()),
+            None => Err(stage_of(Some(&written), stake.stake_progress()).into()),
         }
     }
 
@@ -299,11 +300,17 @@ where
     }
 
     /// The stake engine and what it works on. A wallet that has none has no
-    /// stake open: one that had would have been opened with it.
+    /// stake open: one that had would have been opened with it. A wallet
+    /// whose staking records did not load cannot say, and refuses with
+    /// their fault.
     async fn open_stake_parts(
         engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) -> Result<(StakeEngineHandle, Arc<EngineStakeServices<D, P>>), OpenStakeError> {
-        match engine.read().await.stake_parts().await {
+        let engine = engine.read().await;
+        if let Some(fault) = engine.staking_unloaded() {
+            return Err(StakeError::RecordsNotLoaded(fault).into());
+        }
+        match engine.stake_parts().await {
             Ok(parts) => Ok(parts),
             Err(StakeError::NoStakeEngine) => Err(StageMismatch::IDLE.into()),
             Err(e) => Err(e.into()),

@@ -79,7 +79,7 @@
 //! remains the fallback — for an output the wallet did not build, and for a
 //! restart between a transaction's mining and the scan's confirmation.
 
-use super::pscan::pending_file::open_pending_records;
+use super::stake_lifecycle::PendingAtOpen;
 use crate::engine::{
     curve_tree_actor::{CurveTreeHandle, OfferOwned, OfferReply},
     diagnostics::{DiagnosticSink, RefreshDiagnostic},
@@ -386,22 +386,27 @@ struct PersonaSeals<'a> {
     file: &'a shekyl_engine_file::WalletFile,
     wrap: &'a StateWrapKey,
     /// The persona's pending records as the caller read them, or what that
-    /// read said when it failed. The load reads the file
-    /// ([`PersonaSeals::at_load`]). A refresh reads the records the stake
-    /// lifecycle's owner published ([`Engine::pending_records`]): the
-    /// owner publishes each save before it hears the save is done, and it
-    /// sends a transaction only after that, so a record is here before its
-    /// transaction can reach a block.
-    pending: Result<Option<Arc<PendingPostBlock>>, String>,
+    /// read said when it failed. The load takes the open's one read of the
+    /// file ([`PersonaSeals::at_load`]). A refresh reads the records the
+    /// stake lifecycle's owner published ([`Engine::pending_records`]):
+    /// the owner publishes each save before it hears the save is done, and
+    /// it sends a transaction only after that, so a record is here before
+    /// its transaction can reach a block.
+    pending: Result<Arc<PendingPostBlock>, String>,
 }
 
 impl<'a> PersonaSeals<'a> {
     /// The seals as the load reads them, before any stake lifecycle owner
-    /// exists: the pending records are the file's.
-    fn at_load(file: &'a shekyl_engine_file::WalletFile, wrap: &'a StateWrapKey) -> Self {
-        let pending = open_pending_records(file, wrap.as_bytes())
-            .map(|block| block.map(Arc::new))
-            .map_err(|error| error.to_string());
+    /// exists: the pending records are those the open read
+    /// (`stake_lifecycle/opened.rs`).
+    fn at_load(
+        file: &'a shekyl_engine_file::WalletFile,
+        wrap: &'a StateWrapKey,
+        pending_at_open: &PendingAtOpen,
+    ) -> Self {
+        let pending = pending_at_open
+            .published()
+            .map_err(|fault| fault.to_string());
         Self {
             file,
             wrap,
@@ -431,8 +436,7 @@ impl<'a> PersonaSeals<'a> {
     /// that could not be read are `None`, as for [`Self::funding_outputs`].
     fn expected_outputs(&self) -> Option<Vec<ExpectedOutput>> {
         let block = match &self.pending {
-            Ok(Some(block)) => block,
-            Ok(None) => return Some(Vec::new()),
+            Ok(block) => block,
             Err(error) => {
                 tracing::warn!(
                     %error,
@@ -599,8 +603,9 @@ pub(crate) fn load_ownership(
     ledger: &shekyl_engine_state::WalletLedger,
     file: &shekyl_engine_file::WalletFile,
     wrap: &StateWrapKey,
+    pending_at_open: &PendingAtOpen,
 ) -> Result<OfferReply, shekyl_curve_tree::ClientError> {
-    let set = held_at_load(ledger, &PersonaSeals::at_load(file, wrap));
+    let set = held_at_load(ledger, &PersonaSeals::at_load(file, wrap, pending_at_open));
     // A tree that ingested a block the ledger never scanned is ahead.
     let synced = ledger.ledger.height();
     let tree_within_ledger = client

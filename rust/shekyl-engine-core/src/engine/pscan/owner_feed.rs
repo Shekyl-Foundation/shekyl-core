@@ -24,6 +24,13 @@
 //! engine hosts the loaded owner in one message
 //! (`stake_engine/owner_host.rs`). An owner that is closed, or whose load
 //! failed, is loaded again at the next sweep, with that sweep's tick.
+//!
+//! The pending records are not read from the file here: the wallet's open
+//! read it once (`stake_lifecycle/opened.rs`), and the feed loads from
+//! what the stake engine publishes, the open's records and then each
+//! record the owner wrote. A load that fails is told to the stake engine
+//! with its cause, and staking asks are refused with that cause until a
+//! load holds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -44,8 +51,6 @@ use super::super::stake_lifecycle::{spawn, LoadSources, SpawnError, Tick};
 use super::super::stake_timing::OsRngGapAdapter;
 use super::dispatch::{DispatchError, DispatchTick, TickEvidence};
 use super::end_date::StakeScan;
-use super::pending_file::WalletFilePendingSealStore;
-use super::pending_store::PendingSealStore;
 use super::start::{load_pscan_state, SealedFiles};
 
 /// Builds the owner's world once the feed has loaded its host: the world
@@ -59,8 +64,7 @@ pub(crate) struct OwnerFeed {
     serving: ServingLane,
     files: SealedFiles,
     world: MakeWorld,
-    /// The session's reorg depth (`max(17, depth)`), the one the owner's
-    /// rounds read.
+    /// The session's reorg depth, the one the owner's rounds read.
     reorg_depth: BlockCount,
     /// The tick interval: a tick's one send is dispersed below it.
     dispersal_bound: Duration,
@@ -92,28 +96,10 @@ impl OwnerFeed {
         }
     }
 
-    /// Publish what the pending file holds for the staking read, before the
-    /// owner is loaded (`owner_host.rs`). A file that does not load is the
-    /// load's to report; the read shows nothing loaded meanwhile.
-    pub(crate) async fn publish_pending(&self) {
-        match WalletFilePendingSealStore::new(self.files.clone())
-            .load()
-            .await
-        {
-            Ok(block) => {
-                self.stake
-                    .pending_read(block.unwrap_or_else(PendingPostBlock::empty))
-                    .await;
-            }
-            Err(error) => {
-                tracing::warn!(%error, "staking: the pending records did not load at the scan's start");
-            }
-        }
-    }
-
     /// Load the owner at the scan's start from the saved scan `saved`
     /// (module docs). A wallet that has verified no block is not loaded. A
-    /// load that fails is logged, and the first sweep loads again.
+    /// load that fails is kept by the stake engine, and the first sweep
+    /// loads again.
     pub(crate) async fn load_at_start(&mut self, saved: Option<&PScanState>) {
         let scan = StakeScan::from_saved(saved);
         let retired: BTreeSet<PCanonicalId> = saved
@@ -230,14 +216,14 @@ impl OwnerFeed {
         let sources = match Sources::read(self, snapshot).await {
             Ok(sources) => sources,
             Err(error) => {
-                self.load_failed(&error);
+                self.load_failed(&error).await;
                 return Ok(());
             }
         };
-        let (host, effects, read) = match spawn(&sources).await {
+        let (host, effects) = match spawn(&sources).await {
             Ok(loaded) => loaded,
             Err(error) => {
-                self.load_failed(&error);
+                self.load_failed(&error).await;
                 return Ok(());
             }
         };
@@ -249,7 +235,6 @@ impl OwnerFeed {
                 host,
                 effects,
                 world,
-                read,
             })
             .await
         {
@@ -258,18 +243,23 @@ impl OwnerFeed {
         Ok(())
     }
 
-    /// Log a failed load once until its cause changes; the next sweep loads
-    /// again.
-    fn load_failed(&mut self, error: &SpawnError) {
+    /// A load failed: the stake engine keeps its cause, which staking asks
+    /// are refused with until a load holds, and it is logged once until it
+    /// changes. The next sweep loads again.
+    async fn load_failed(&mut self, error: &SpawnError) {
         let cause = error.to_string();
-        if self.failed.as_ref() != Some(&cause) {
-            tracing::error!(
-                %error,
-                "staking: the stake lifecycle's owner did not load; staking asks are refused \
-                 until it does, and the next sweep loads it again"
-            );
-            self.failed = Some(cause);
+        if self.failed.as_ref() == Some(&cause) {
+            return;
         }
+        if let Some(fault) = error.fault() {
+            self.stake.owner_load_failed(fault).await;
+        }
+        tracing::error!(
+            %error,
+            "staking: the stake lifecycle's owner did not load; staking asks are refused \
+             with this cause until it does, and the next sweep loads it again"
+        );
+        self.failed = Some(cause);
     }
 }
 
@@ -295,7 +285,7 @@ impl DispatchTick for OwnerFeed {
 
 /// Every load source, read before the owner's first event (§6.0).
 struct Sources {
-    pending: Option<PendingPostBlock>,
+    pending: Arc<PendingPostBlock>,
     bonded: Vec<PSlot>,
     stopped: BTreeSet<PSlot>,
     ids: BTreeMap<PSlot, PCanonicalId>,
@@ -306,15 +296,14 @@ struct Sources {
 }
 
 impl Sources {
-    /// Read each source once: the pending file, the ledger's bonded and
-    /// stopped slots, the personas the stake engine holds at them, and the
-    /// saved scan's matched releases and retired records. Who serves is
-    /// the owner's to read from them (`stake_lifecycle/serving.rs`).
+    /// Read each source once: the pending records the stake engine
+    /// publishes (the open's read of the file, then each save; never the
+    /// file), the ledger's bonded and stopped slots, the personas the stake
+    /// engine holds at them, and the saved scan's matched releases and
+    /// retired records. Who serves is the owner's to read from them
+    /// (`stake_lifecycle/serving.rs`).
     async fn read(feed: &OwnerFeed, snapshot: Tick) -> Result<Self, SpawnError> {
-        let pending = WalletFilePendingSealStore::new(feed.files.clone())
-            .load()
-            .await
-            .map_err(|e| SpawnError::Pending(e.to_string()))?;
+        let pending = feed.stake.records().map_err(SpawnError::Pending)?;
         let bonded: Vec<PSlot> = feed
             .ledger
             .bonded_slots()
@@ -363,8 +352,8 @@ impl Sources {
 }
 
 impl LoadSources for Sources {
-    async fn pending(&self) -> Result<Option<PendingPostBlock>, SpawnError> {
-        Ok(self.pending.clone())
+    async fn pending(&self) -> Result<Arc<PendingPostBlock>, SpawnError> {
+        Ok(Arc::clone(&self.pending))
     }
 
     async fn bonded_slots(&self) -> Result<Vec<PSlot>, SpawnError> {

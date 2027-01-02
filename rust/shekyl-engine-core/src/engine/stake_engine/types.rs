@@ -788,6 +788,9 @@ pub(crate) struct StakeEngineArgs {
     /// Where the actor publishes what the pending file holds. The handle
     /// holds the reading end.
     pub written: tokio::sync::watch::Sender<super::owner_host::Written>,
+    /// Where the actor publishes why no owner is loaded. The handle holds
+    /// the reading end.
+    pub unloaded: tokio::sync::watch::Sender<super::owner_host::Unloaded>,
     /// The wallet's prover: the spends the engine assembles are proved on it,
     /// never in a handler (`OWNERSHIP_ROUND.md` `OW-R5`, package 3).
     pub prover: crate::engine::prover_owner::ProverHandle,

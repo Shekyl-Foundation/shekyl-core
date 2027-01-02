@@ -90,11 +90,14 @@ pub(crate) struct StakeEngine {
     /// engine would carry it inline (a debug build's test thread overflowed
     /// its stack when it was not).
     pub(super) owner: Option<Box<super::owner::Owner>>,
-    /// What the pending file holds, for the staking read: the file as the
-    /// persona scan's start read it, then each record the owner's saves
-    /// wrote (`owner_host.rs`). Readers hold the receiver
+    /// What the pending file holds: the records the wallet's open read,
+    /// then each record the owner's saves wrote (`owner_host.rs`). The
+    /// owner's load and every staking read hold the receiver
     /// (`StakeEngineHandle::written`).
     pub(super) written: tokio::sync::watch::Sender<super::owner_host::Written>,
+    /// Why no owner is loaded, when a load failed (`owner_host.rs`). Asks
+    /// read the receiver (`StakeEngineHandle::unloaded`).
+    pub(super) unloaded: tokio::sync::watch::Sender<super::owner_host::Unloaded>,
 }
 
 impl StakeEngine {
@@ -547,6 +550,7 @@ impl Actor for StakeEngine {
             progress: args.progress,
             owner: None,
             written: args.written,
+            unloaded: args.unloaded,
         })
     }
 

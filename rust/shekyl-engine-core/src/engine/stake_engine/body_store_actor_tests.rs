@@ -119,6 +119,7 @@ async fn the_stake_engine_shutdown_closes_the_body_store_too() {
         BodyStore::open(&path, key()).expect("create"),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
+        &crate::engine::stake_lifecycle::PendingAtOpen::empty(),
     );
     stake
         .bodies

@@ -119,6 +119,7 @@ async fn an_undecodable_receipt_key_costs_one_response_then_refuses_at_pre_fligh
         ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
+        &crate::engine::stake_lifecycle::PendingAtOpen::empty(),
     );
     let (endpoint, client) = receipt_endpoint(&stake, SLOT).await;
 

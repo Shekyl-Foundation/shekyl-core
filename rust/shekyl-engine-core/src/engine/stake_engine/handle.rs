@@ -32,7 +32,8 @@ use super::claim::AssembleEmissionClaimKeyed;
 use super::claim::AssembledEmissionClaim;
 use super::open_stake::StakeProgress;
 use super::owner_host::{
-    HostOwner, OwnerAsk, OwnerClose, OwnerEvent, OwnerTick, PendingRead, ServingLaneDown, Written,
+    HostOwner, OwnerAsk, OwnerClose, OwnerEvent, OwnerLoadFailed, OwnerTick, ServingLaneDown,
+    Unloaded, Written,
 };
 use super::persona::{
     ActivePersona, PersonaOnionIdentityOf, SignReceiptTranscript, SubscribeServing,
@@ -42,7 +43,9 @@ use super::persona::{NoteBondRecorded, PersonaPaymentDestination, PlanBondPost};
 use super::retire::ProjectPersonaCanonicalId;
 use super::types::*;
 use crate::engine::pscan::scan_step::{BlockRange, FundingOutputMatch, ScanStep, ScanStepResult};
-use crate::engine::stake_lifecycle::{AskId, Reply, Tick, WorldEvent};
+use crate::engine::stake_lifecycle::{
+    AskId, PendingAtOpen, Reply, StakeRecordsFault, Tick, WorldEvent,
+};
 #[cfg(test)]
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 use shekyl_engine_state::PendingPostBlock;
@@ -67,6 +70,8 @@ pub(crate) struct StakeEngineHandle {
     pub(crate) progress: watch::Receiver<Option<StakeProgress>>,
     /// What the pending file holds, as the actor last published it.
     pub(crate) written: watch::Receiver<Written>,
+    /// Why no owner is loaded, as the actor last published it.
+    pub(crate) unloaded: watch::Receiver<Unloaded>,
 }
 
 /// A non-owning [`StakeEngineHandle`]: reaches the actor while the engine
@@ -80,6 +85,7 @@ pub(crate) struct WeakStakeEngineHandle {
     bodies: WeakBodyStoreHandle,
     progress: watch::Receiver<Option<StakeProgress>>,
     written: watch::Receiver<Written>,
+    unloaded: watch::Receiver<Unloaded>,
 }
 
 impl WeakStakeEngineHandle {
@@ -97,6 +103,7 @@ impl WeakStakeEngineHandle {
             bodies,
             progress: self.progress.clone(),
             written: self.written.clone(),
+            unloaded: self.unloaded.clone(),
         })
     }
 }
@@ -121,6 +128,11 @@ impl StakeEngineHandle {
     /// (scanned, and retirable on a witness). No persona serves by the
     /// spawn: the stake lifecycle's owner says who serves once it is hosted.
     ///
+    /// `opened` is the open's one read of the pending file
+    /// (`stake_lifecycle/opened.rs`): its records are what the engine
+    /// publishes from here on, and its fault, if it has one, is why no
+    /// owner is loaded.
+    ///
     /// **Runtime hosting — require-ambient.** A [`StakeEngine`] is an async
     /// task; spawning one *requires* a Tokio runtime. `spawn` asserts an ambient
     /// runtime is present rather than hosting an engine-owned nested runtime
@@ -136,6 +148,7 @@ impl StakeEngineHandle {
         bodies: shekyl_p_store::BodyStore,
         network: shekyl_network::ChainNetwork,
         prover: crate::engine::prover_owner::ProverHandle,
+        opened: &PendingAtOpen,
     ) -> Self {
         assert!(
             tokio::runtime::Handle::try_current().is_ok(),
@@ -147,13 +160,15 @@ impl StakeEngineHandle {
 
         let bodies = BodyStoreHandle::spawn(bodies);
         let (progress, reading) = watch::channel(None);
-        let (written, published) = watch::channel(None);
+        let (written, published) = watch::channel(opened.published());
+        let (unloaded, fault) = watch::channel(opened.fault().cloned());
         let actor = StakeEngine::spawn(StakeEngineArgs {
             bundles,
             bonded,
             network,
             progress,
             written,
+            unloaded,
             prover,
             // GF-7 hooks-spec §6.1: production construction injects the no-op.
             // A recording observer enters only via a direct `StakeEngineArgs`
@@ -166,6 +181,7 @@ impl StakeEngineHandle {
             bodies,
             progress: reading,
             written: published,
+            unloaded: fault,
         }
     }
 
@@ -281,6 +297,7 @@ impl StakeEngineHandle {
             bodies: self.bodies.downgrade(),
             progress: self.progress.clone(),
             written: self.written.clone(),
+            unloaded: self.unloaded.clone(),
         }
     }
 
@@ -402,10 +419,32 @@ impl StakeEngineHandle {
         }
     }
 
-    /// What the pending file holds, without asking the actor: `None` until
-    /// the persona scan's start has read it (`owner_host.rs`).
-    pub(crate) fn written(&self) -> Written {
+    /// What the pending file holds, without asking the actor: `None` only
+    /// when the open's read of it failed (`owner_host.rs`), which
+    /// [`Self::records`] answers with its fault.
+    pub(crate) fn written(&self) -> Option<Arc<PendingPostBlock>> {
+        self.records().ok()
+    }
+
+    /// Why no owner is loaded, without asking the actor: `None` while one
+    /// is hosted, and before any load failed.
+    pub(crate) fn unloaded(&self) -> Unloaded {
+        self.unloaded.borrow().clone()
+    }
+
+    /// The staking records, or why the wallet holds none to read.
+    ///
+    /// # Errors
+    /// The fault of the open's read of the pending file.
+    pub(crate) fn records(&self) -> Written {
         self.written.borrow().clone()
+    }
+
+    /// Why an ask finds no owner: the fault of a load that failed, or that
+    /// none has been tried yet.
+    fn no_owner(&self) -> OwnerAskError {
+        self.unloaded()
+            .map_or(OwnerAskError::NotHosted, OwnerAskError::NotLoaded)
     }
 
     /// Host the owner the persona scan's feed loaded ([`HostOwner`]).
@@ -424,8 +463,8 @@ impl StakeEngineHandle {
     ///
     /// # Errors
     ///
-    /// [`OwnerAskError`]: no open owner is hosted yet, or the wallet closed
-    /// before the owner answered.
+    /// [`OwnerAskError`]: no open owner is hosted yet, its load failed, or
+    /// the wallet closed before the owner answered.
     pub(crate) async fn ask_owner(
         &self,
         ask: impl FnOnce(AskId) -> WorldEvent + Send + 'static,
@@ -435,7 +474,7 @@ impl StakeEngineHandle {
             .ask(OwnerAsk(Box::new(ask)))
             .await
             .map_err(|_| OwnerAskError::Closed)?
-            .ok_or(OwnerAskError::NotHosted)?;
+            .ok_or_else(|| self.no_owner())?;
         answer.await.map_err(|_| OwnerAskError::Closed)
     }
 
@@ -446,11 +485,11 @@ impl StakeEngineHandle {
         }
     }
 
-    /// Publish what the pending file held at the persona scan's start
-    /// ([`PendingRead`]).
-    pub(crate) async fn pending_read(&self, block: PendingPostBlock) {
-        if let Err(not_running) = self.actor.ask(PendingRead(block)).await {
-            tracing::debug!(%not_running, "stake actor already stopped; nothing to publish");
+    /// A load of the owner failed with `fault` ([`OwnerLoadFailed`]): asks
+    /// are refused with it until a load holds.
+    pub(crate) async fn owner_load_failed(&self, fault: StakeRecordsFault) {
+        if let Err(not_running) = self.actor.ask(OwnerLoadFailed(fault)).await {
+            tracing::debug!(%not_running, "stake actor already stopped; no fault to keep");
         }
     }
 
@@ -488,12 +527,16 @@ pub(crate) fn collapse_send_error<M>(err: SendError<M, StakeEngineError>) -> Sta
 }
 
 /// Why an ask of the owner has no answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum OwnerAskError {
-    /// The owner is not hosted yet: the persona scan has not finished its
-    /// first sweep since the wallet opened.
+    /// The owner is not hosted yet: the persona scan has not started since
+    /// the wallet opened, and no load has failed.
     #[error("staking is not ready yet: the wallet has not caught up with the chain")]
     NotHosted,
+    /// The owner's load failed: the wallet's staking records are not
+    /// loaded, and no ask is answered until they are.
+    #[error(transparent)]
+    NotLoaded(StakeRecordsFault),
     /// The wallet closed before the owner answered.
     #[error("the wallet is closing")]
     Closed,

@@ -192,6 +192,7 @@ fn on_an_actor_with_stack<W, F>(
                     ephemeral_body_store(),
                     shekyl_network::ChainNetwork::HARNESS,
                     crate::engine::prover_owner::ProverHandle::spawn(),
+                    &crate::engine::stake_lifecycle::PendingAtOpen::empty(),
                 );
                 work(stake).await;
             }));

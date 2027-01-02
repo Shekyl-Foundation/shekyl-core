@@ -814,7 +814,11 @@ async fn the_load_holds_a_spend_until_it_is_below_every_reorg() {
             ));
         });
         let state = engine.ledger.state_copy();
-        let seals = super::PersonaSeals::at_load(&engine.persistence, engine.state_wrap_key());
+        let seals = super::PersonaSeals::at_load(
+            &engine.persistence,
+            engine.state_wrap_key(),
+            &engine.pending_at_open,
+        );
         super::held_at_load(&state.ledger, &seals).outputs
     };
     assert_eq!(

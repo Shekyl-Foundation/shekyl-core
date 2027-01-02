@@ -109,13 +109,49 @@ fn bond_live(
         && !ended
 }
 
-/// Decode `block` and `facts` into the state, before the snapshot pass,
-/// and read who serves (`serving.rs`).
-pub(super) fn decode(
-    block: PendingPostBlock,
-    facts: &LoadFacts,
-    snapshot: &Tick,
-) -> Result<(State, ServingAtLoad), LoadError> {
+/// Put the persona `id` at `slot`, in `stage`; a slot holds one.
+fn put(
+    personas: &mut BTreeMap<PSlot, Persona>,
+    slot: PSlot,
+    id: PCanonicalId,
+    stage: Stage,
+) -> Result<(), LoadError> {
+    if personas.contains_key(&slot) {
+        return Err(LoadError::SlotTwice);
+    }
+    personas.insert(
+        slot,
+        Persona {
+            id,
+            stage,
+            park: None,
+            claims_read: None,
+            reading: None,
+            zero_kept: None,
+            release_wait: None,
+        },
+    );
+    Ok(())
+}
+
+/// What the pending file alone decodes to, before the ledger's and the
+/// scan's facts: the open stake, each stake the file holds as a persona,
+/// and each sealed record under the persona it names.
+pub(super) struct FromFile {
+    open: Open,
+    next: Counters,
+    personas: BTreeMap<PSlot, Persona>,
+    sealed: BTreeMap<(PCanonicalId, Kind), Record>,
+    outcomes: Vec<shekyl_engine_state::pending_post_block::StakingOutcome>,
+}
+
+/// Decode `block` alone, and refuse what the file alone shows: two stakes
+/// for one slot, two records of one kind for one persona, and one output
+/// reserved twice. The open runs this on the file it read
+/// (`super::opened`), and every load runs it first ([`decode`]), so a rule
+/// of the file has this one copy. A record whose persona only the ledger
+/// can name is the load's to judge.
+pub(super) fn decode_file(block: PendingPostBlock) -> Result<FromFile, LoadError> {
     let PendingPostParts {
         unfunded,
         plans,
@@ -140,29 +176,6 @@ pub(super) fn decode(
     };
 
     let mut personas: BTreeMap<PSlot, Persona> = BTreeMap::new();
-    fn put(
-        personas: &mut BTreeMap<PSlot, Persona>,
-        slot: PSlot,
-        id: PCanonicalId,
-        stage: Stage,
-    ) -> Result<(), LoadError> {
-        if personas.contains_key(&slot) {
-            return Err(LoadError::SlotTwice);
-        }
-        personas.insert(
-            slot,
-            Persona {
-                id,
-                stage,
-                park: None,
-                claims_read: None,
-                reading: None,
-                zero_kept: None,
-                release_wait: None,
-            },
-        );
-        Ok(())
-    }
     for plan in plans {
         let (slot, id) = (plan.p_slot, plan.persona);
         let stage = if plan.funding_gindexes.is_empty() {
@@ -195,6 +208,56 @@ pub(super) fn decode(
         let (slot, id) = (exit.p_slot, exit.persona);
         put(&mut personas, slot, id, Stage::Slashed(exit))?;
     }
+    let mut records = BTreeMap::new();
+    let sealed = claims
+        .into_iter()
+        .map(|c| (Kind::Claim, sealed_claim(c)))
+        .chain(drains.into_iter().map(|d| (Kind::Drain, sealed_drain(d))))
+        .chain(
+            releases
+                .into_iter()
+                .map(|r| (Kind::Release, sealed_release(r))),
+        );
+    for (kind, sealed) in sealed {
+        if records
+            .insert((sealed.persona, kind), Record::Sealed(sealed))
+            .is_some()
+        {
+            return Err(LoadError::RecordTwice);
+        }
+    }
+
+    // The owner reserves an output once, and every round's start rests on
+    // that: a file that reserves one twice is not one it wrote.
+    let mut held = BTreeSet::new();
+    if !super::rules::reservations(&records, &personas).all(|gindex| held.insert(gindex)) {
+        return Err(LoadError::ReservedTwice);
+    }
+
+    Ok(FromFile {
+        open,
+        next,
+        personas,
+        sealed: records,
+        outcomes,
+    })
+}
+
+/// Decode `block` and `facts` into the state, before the snapshot pass,
+/// and read who serves (`serving.rs`).
+pub(super) fn decode(
+    block: PendingPostBlock,
+    facts: &LoadFacts,
+    snapshot: &Tick,
+) -> Result<(State, ServingAtLoad), LoadError> {
+    let FromFile {
+        open,
+        next,
+        mut personas,
+        sealed,
+        outcomes,
+    } = decode_file(block)?;
+
     let mut after_post = BTreeMap::new();
     for (slot, id) in &facts.bonded {
         // The scan holds a retired record for it: the owner ordered its
@@ -255,33 +318,12 @@ pub(super) fn decode(
 
     let slot_of: BTreeMap<PCanonicalId, PSlot> =
         personas.iter().map(|(slot, p)| (p.id, *slot)).collect();
+    // Each record goes under its persona's slot. The file holds one of a
+    // kind for a persona ([`decode_file`]), and a persona has one slot.
     let mut records = BTreeMap::new();
-    let sealed = claims
-        .into_iter()
-        .map(|c| (Kind::Claim, sealed_claim(c)))
-        .chain(drains.into_iter().map(|d| (Kind::Drain, sealed_drain(d))))
-        .chain(
-            releases
-                .into_iter()
-                .map(|r| (Kind::Release, sealed_release(r))),
-        );
-    for (kind, sealed) in sealed {
-        let slot = *slot_of
-            .get(&sealed.persona)
-            .ok_or(LoadError::UnknownPersona)?;
-        if records
-            .insert((slot, kind), Record::Sealed(sealed))
-            .is_some()
-        {
-            return Err(LoadError::RecordTwice);
-        }
-    }
-
-    // The owner reserves an output once, and every round's start rests on
-    // that: a file that reserves one twice is not one it wrote.
-    let mut held = BTreeSet::new();
-    if !super::rules::reservations(&records, &personas).all(|gindex| held.insert(gindex)) {
-        return Err(LoadError::ReservedTwice);
+    for ((persona, kind), record) in sealed {
+        let slot = *slot_of.get(&persona).ok_or(LoadError::UnknownPersona)?;
+        records.insert((slot, kind), record);
     }
 
     let state = State {

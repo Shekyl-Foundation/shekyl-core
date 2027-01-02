@@ -164,6 +164,7 @@ fn spawn_stake(bonded: &[u32]) -> StakeEngineHandle {
         ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
+        &crate::engine::stake_lifecycle::PendingAtOpen::empty(),
     )
 }
 
