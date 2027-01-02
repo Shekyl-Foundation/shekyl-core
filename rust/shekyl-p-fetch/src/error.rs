@@ -135,6 +135,24 @@ impl FetchError {
         matches!(self, Self::Stall(_))
     }
 
+    /// Whether this failure is a dial that did not reach the holder
+    /// ([`Stall::failed_dial`]). [`Self::next_move`] does not read it: every
+    /// stall retries the same way. A view read asks for the descriptor when
+    /// the attempt that leaves the holder is one (`SF-D14`).
+    #[must_use]
+    pub fn failed_dial(&self) -> bool {
+        match self {
+            Self::Stall(stall) => stall.failed_dial(),
+            Self::Miss
+            | Self::Rejected
+            | Self::Unavailable
+            | Self::Unsigned
+            | Self::Malformed(_)
+            | Self::BadCountersignature
+            | Self::ContentRefused(_) => false,
+        }
+    }
+
     /// The scheduler's next move for this `P`.
     ///
     /// `rejected_before` is whether an earlier attempt of this same read
@@ -187,8 +205,12 @@ impl std::error::Error for FetchError {
     }
 }
 
-/// Where a [`FetchError::Stall`] stopped. Diagnostic detail only: every
-/// arm has the same disposition.
+/// Where a [`FetchError::Stall`] stopped.
+///
+/// [`FetchError::next_move`] retries every arm the same way: the same
+/// holder, the same header. [`Self::failed_dial`] is the one distinction
+/// among arms. A new arm chooses there, because a stall the match does not
+/// name does not compile.
 #[derive(Clone, Debug)]
 pub enum Stall {
     /// The SOCKS dial did not complete within the connect bound — the
@@ -238,6 +260,28 @@ pub enum Stall {
     /// hands one refusal to every waiter. The [`Arc`] keeps
     /// [`Error::source`](std::error::Error::source) pointed at this error.
     Io(Arc<io::Error>),
+}
+
+impl Stall {
+    /// The dial did not reach the holder through this descriptor.
+    ///
+    /// [`Self::DialTimeout`] and [`Self::Dial`] only. A stall after the
+    /// proxy connected did reach the holder, and [`Self::NoRoute`] never
+    /// dialled: this node's own Tor is down. A view read asks for the
+    /// descriptor when it leaves a holder on a failed dial (`SF-D14`).
+    #[must_use]
+    pub fn failed_dial(&self) -> bool {
+        match self {
+            Self::DialTimeout | Self::Dial(_) => true,
+            Self::NoRoute(_)
+            | Self::HeadTimeout
+            | Self::ClosedBeforeHead
+            | Self::BodyTimeout
+            | Self::Truncated { .. }
+            | Self::NoClose
+            | Self::Io(_) => false,
+        }
+    }
 }
 
 impl From<io::Error> for Stall {
