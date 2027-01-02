@@ -19083,10 +19083,12 @@ equaliser is not in this change.
 
 - `a_stranger_an_own_and_a_relayed_transaction_go_to_the_same_peers`;
 - `a_broadcast_from_the_successor_broadcasts_nothing` (F-10);
-- `an_own_transaction_never_sent_is_broadcast_when_a_broadcast_shows_it`.
+- `an_own_transaction_never_sent_is_broadcast_when_a_broadcast_shows_it`;
+- `a_stem_that_loops_back_ends_nothing_and_a_later_broadcast_is_relayed`
+  (§103.3).
 
-The red edit for the first and third is the relay as it was: a held
-transaction shown on a broadcast and not broadcast. The red edit for the
+The red edit for the first, third and fourth is the relay as it was: a
+held transaction shown on any arrival and not broadcast. The red edit for the
 second is dropping the handed-peer check in `release_held`. The graph's
 tests (`embargo_tests.rs`, `lane_tests.rs`) return the node's bytes from
 each held state: in flight, waiting for a lane, and sent.

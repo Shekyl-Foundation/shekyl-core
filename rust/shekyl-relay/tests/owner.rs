@@ -758,6 +758,73 @@ fn an_own_transaction_never_sent_is_broadcast_when_a_broadcast_shows_it() {
     );
 }
 
+/// **A stem that loops back ends nothing** (Rick, 2027-01-02, item 4): a
+/// stem is not circulation. This node's own transaction, stemmed and under
+/// its embargo, comes back to it as a stem from an inbound peer. It stays
+/// held and unshown, its embargo still runs, and nothing is sent. A later
+/// broadcast from another peer then shows it, and the node broadcasts it
+/// once, to every peer but that broadcast's source.
+///
+/// What edit reds this: the relay as it was, where a stem arrival ended
+/// the embargo and marked the transaction shown. The transaction is then
+/// shown at the stem's return, and the later broadcast finds nothing held.
+#[test]
+fn a_stem_that_loops_back_ends_nothing_and_a_later_broadcast_is_relayed() {
+    let rig = Rig::build(Build {
+        draws: Draws::Fixed(FIXED_WORD),
+        ..Build::default()
+    });
+    let mut one = rig.outbound(1);
+    let mut two = rig.outbound(2);
+    let mut looped = rig.inbound(1);
+    let mut broadcaster = rig.inbound(2);
+    thread::sleep(SETTLE);
+    rig.freeze();
+    rig.advance(Duration::from_secs(1));
+    let tx = id_of(&blob(6));
+    assert!(rig.relay.relay_local(tx, blob(6)), "the owner took it");
+    support::wait_until("the stem was recorded", || {
+        rig.snapshot().stem_in_flight == 1
+    });
+    let read = rig.batches_after_one(&mut [&mut one, &mut two], "the stem");
+    assert_eq!(
+        read.iter().flatten().count(),
+        1,
+        "one stem to one successor"
+    );
+    rig.pool.script(&blob(6), Admit::Held(tx));
+
+    looped.inject_blocking(new_transactions(vec![blob(6)], false));
+    support::wait_until("the looped stem reached the pool", || {
+        rig.pool.admits().len() == 1
+    });
+    thread::sleep(SETTLE);
+    assert!(rig.pool.shown().is_empty(), "a stem shows nothing");
+    assert_eq!(rig.snapshot().stem_in_flight, 1, "the embargo still runs");
+    for (name, wire) in [("outbound 1", &mut one), ("outbound 2", &mut two)] {
+        assert!(
+            rig.quiet(wire),
+            "{name}: nothing is sent at the stem's return"
+        );
+    }
+
+    broadcaster.inject_blocking(new_transactions(vec![blob(6)], true));
+    support::wait_until("the broadcast showed it", || rig.pool.shown() == vec![tx]);
+    for (name, wire) in [
+        ("outbound 1", &mut one),
+        ("outbound 2", &mut two),
+        ("the stem's sender", &mut looped),
+    ] {
+        let batch = rig.read_batch_within(wire, 10);
+        assert!(batch.fluff, "{name} reads a broadcast");
+        assert_eq!(batch.txs, vec![blob(6)], "to {name}");
+    }
+    assert!(
+        rig.quiet(&mut broadcaster),
+        "the broadcast's source does not get it back"
+    );
+}
+
 #[test]
 fn stopping_the_owner_refuses_a_local_origin() {
     let rig = Rig::build(Build::default());
