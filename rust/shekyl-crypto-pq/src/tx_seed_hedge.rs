@@ -52,7 +52,9 @@ use shekyl_network::envelope::{Framed32, IdDomain};
 use shekyl_network::NetworkId;
 use zeroize::Zeroizing;
 
-use crate::account::{Network, SaltForKey, MASTER_SEED_BYTES};
+use shekyl_heap_secret::HeapSecret;
+
+use crate::account::{KeyBytes, Lent, Network, SaltForKey, MASTER_SEED_BYTES};
 use crate::tx_key::TX_KEY_LEN;
 
 /// HKDF-SHA-512 info for the hedge key, under `salt_for(network)` with
@@ -83,9 +85,24 @@ pub const SPEND_INTENT_OUTPUT: IdDomain<2> = IdDomain::new(b"shekyl/tx-spend-int
 /// The key owner's hedge key (module docs). Moved, never copied: no
 /// `Clone`, no `Debug` bytes. [`TxSeedHedgeKey::wipe`] clears it in place,
 /// and drop clears it again.
-pub struct TxSeedHedgeKey(SaltForKey<32>);
+///
+/// `B` is where the key lives, as for [`SaltForKey`]: the heap (the
+/// default; the wallet's key, and a persona's the wallet derives),
+/// [`TxSeedHedgeKeyInArena`] (a persona's the staking service holds), or
+/// [`TxSeedHedgeKeyRef`], either of them lent to [`crate::tx_key::TxKey::hedged`].
+/// Each is a key made by a `salt_for` derivation: the lent form comes only
+/// from [`TxSeedHedgeKey::lend`].
+pub struct TxSeedHedgeKey<B: KeyBytes<32> = HeapSecret<32>>(SaltForKey<32, B>);
 
-impl core::fmt::Debug for TxSeedHedgeKey {
+/// A persona's hedge key in a slot of the locked arena (`SECRET_STORAGE.md`):
+/// the staking service's form, drawn from its reservation.
+pub type TxSeedHedgeKeyInArena = TxSeedHedgeKey<shekyl_locked_pages::HeapSecret<32>>;
+
+/// A hedge key lent from the heap or from an arena slot
+/// ([`TxSeedHedgeKey::lend`]).
+pub type TxSeedHedgeKeyRef<'a> = TxSeedHedgeKey<Lent<'a, 32>>;
+
+impl<B: KeyBytes<32>> core::fmt::Debug for TxSeedHedgeKey<B> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("TxSeedHedgeKey([REDACTED])")
     }
@@ -114,17 +131,61 @@ impl TxSeedHedgeKey {
         ))
     }
 
-    /// The key, for [`hedged_seed`].
-    pub(crate) fn key(&self) -> &SaltForKey<32> {
-        &self.0
-    }
-
     /// Wipe the key in place. The key owner's stop calls this; drop wipes
     /// the same bytes again.
     pub fn wipe(&mut self) {
         self.0.wipe();
     }
 }
+
+impl TxSeedHedgeKeyInArena {
+    /// The arena's unit: one 32-byte slot.
+    pub const NEED: shekyl_locked_pages::Need =
+        shekyl_locked_pages::Need::new("TxSeedHedgeKeyInArena").bytes::<32>(1);
+
+    /// [`TxSeedHedgeKey::of_persona_spend_seed`] into a slot drawn from
+    /// `reservation`: the staking service's custody keys.
+    pub(crate) fn of_persona_spend_seed_in(
+        reservation: &mut shekyl_locked_pages::Reservation,
+        spend_wide: &[u8; 64],
+        network: Network,
+    ) -> Self {
+        Self(SaltForKey::derive_in(
+            reservation,
+            spend_wide,
+            network,
+            LABEL_PERSONA_TX_SEED_HEDGE_KEY,
+        ))
+    }
+
+    /// Wipe the key in place. Drop wipes the slot again.
+    pub fn wipe(&mut self) {
+        self.0.wipe();
+    }
+}
+
+impl<B: KeyBytes<32>> TxSeedHedgeKey<B> {
+    /// The key, lent to [`crate::tx_key::TxKey::hedged`].
+    #[must_use]
+    pub fn lend(&self) -> TxSeedHedgeKeyRef<'_> {
+        TxSeedHedgeKey(self.0.lend())
+    }
+}
+
+impl<'a> TxSeedHedgeKeyRef<'a> {
+    /// The key, for [`hedged_seed`].
+    pub(crate) fn key(self) -> SaltForKey<32, Lent<'a, 32>> {
+        self.0
+    }
+}
+
+impl Clone for TxSeedHedgeKeyRef<'_> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl Copy for TxSeedHedgeKeyRef<'_> {}
 
 /// One output as a spend's intent names it: the builder's encoding of its
 /// payee, and its amount.
@@ -174,7 +235,7 @@ impl SpendIntent {
 /// The hedged seed of `intent` under `key` from the OS's draw `fresh`
 /// (module docs). Pure, so the vectors pin it.
 pub(crate) fn hedged_seed(
-    key: &SaltForKey<32>,
+    key: SaltForKey<32, Lent<'_, 32>>,
     fresh: &[u8; 32],
     intent: &[u8; 32],
 ) -> Zeroizing<[u8; TX_KEY_LEN]> {

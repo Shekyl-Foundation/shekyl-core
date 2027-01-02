@@ -81,7 +81,7 @@ use crate::error::CryptoError;
 use crate::kem::SharedSecret;
 use crate::multisig_intent::IntentSeed;
 use crate::schnorr;
-use crate::tx_seed_hedge::{hedged_seed, SpendIntent, TxSeedHedgeKey};
+use crate::tx_seed_hedge::{hedged_seed, SpendIntent, TxSeedHedgeKeyRef};
 
 /// The length of a transaction's seed, and of its stored and disclosed
 /// forms.
@@ -207,7 +207,7 @@ impl TxKey {
     /// [`RandomnessUnavailable`] when the OS's random source fails; no key
     /// is made without a fresh draw.
     pub fn hedged(
-        hedge: &TxSeedHedgeKey,
+        hedge: TxSeedHedgeKeyRef<'_>,
         intent: &SpendIntent,
     ) -> Result<Self, RandomnessUnavailable> {
         let fresh =

@@ -136,7 +136,7 @@ use fips204::traits::SerDes as _;
 use zeroize::Zeroizing;
 
 use crate::account::{
-    ml_kem_keypair_from_d_z, wide_reduce_to_scalar, Network, SaltForKey, MASTER_SEED_BYTES,
+    ml_kem_keypair_from_d_z, wide_reduce_to_scalar, Lent, Network, SaltForKey, MASTER_SEED_BYTES,
 };
 use crate::claim_key::ClaimAnchor;
 use crate::derivation::keygen_from_seed;
@@ -144,8 +144,11 @@ use crate::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use crate::kem::ML_KEM_768_EK_LEN;
 use crate::keys::{MlKem768DecapKey, SpendPublicKey, SpendSecret, ViewPublicKey, ViewSecret};
 use crate::montgomery;
-use crate::signature::{HybridPublicKey, HybridSecretKey, ML_DSA_65_SECRET_KEY_LENGTH};
+use crate::signature::{
+    HybridPublicKey, HybridSecretKey, HybridSecretKeyInArena, ML_DSA_65_SECRET_KEY_LENGTH,
+};
 use crate::CryptoError;
+use ed25519_dalek::SECRET_KEY_LENGTH as ED25519_SECRET_KEY_LENGTH;
 use shekyl_onion_key::OnionKeypair;
 
 // The slot-label family is `label`: one macro, every row, the prefix check.
@@ -379,35 +382,75 @@ pub fn derive_p_receipt_fn_dsa_seed(
 /// Build a seed-keyed hybrid `(public, secret)` pair from a 32-byte Ed25519 RFC
 /// 8032 seed and a 32-byte ML-DSA-65 keygen seed. Matches the per-output
 /// construction in [`crate::derivation`] exactly so the wire encoding is shared.
+/// The secret is on the heap: the wallet's form. [`build_hybrid_in`] is the
+/// same derivation into arena slots; both write through [`build_hybrid_into`].
 fn build_hybrid(
     ed_seed: &[u8; 32],
     ml_dsa_seed: &[u8; 32],
 ) -> Result<(HybridPublicKey, HybridSecretKey), CryptoError> {
+    let mut secret = HybridSecretKey {
+        ed25519: vec![0u8; ED25519_SECRET_KEY_LENGTH],
+        ml_dsa: vec![0u8; ML_DSA_65_SECRET_KEY_LENGTH],
+    };
+    let public = build_hybrid_into(
+        ed_seed,
+        ml_dsa_seed,
+        secret
+            .ed25519
+            .as_mut_slice()
+            .try_into()
+            .expect("allocated at the Ed25519 width"),
+        secret
+            .ml_dsa
+            .as_mut_slice()
+            .try_into()
+            .expect("allocated at the ML-DSA-65 width"),
+    )?;
+    secret.validate()?;
+    Ok((public, secret))
+}
+
+/// [`build_hybrid`] into two slots drawn from `reservation`
+/// ([`HybridSecretKeyInArena::NEED`]): the staking service's form.
+pub(crate) fn build_hybrid_in(
+    reservation: &mut shekyl_locked_pages::Reservation,
+    ed_seed: &[u8; 32],
+    ml_dsa_seed: &[u8; 32],
+) -> Result<(HybridPublicKey, HybridSecretKeyInArena), CryptoError> {
+    let mut secret = HybridSecretKeyInArena::zeroed_in(reservation);
+    let (ed_out, ml_out) = secret.halves_mut();
+    let public = build_hybrid_into(ed_seed, ml_dsa_seed, ed_out, ml_out)?;
+    Ok((public, secret))
+}
+
+/// The one hybrid key generation: each secret half is written into the
+/// storage the caller hands it, and the public key is returned.
+///
+/// `ml_sk.into_bytes()` returns the ML-DSA-65 secret by value (the upstream
+/// `fips204` API has no encode-into); that stack copy is step 2b's to cover
+/// (`SECRET_STORAGE.md`). It is moved into `ml_dsa_out` and its temporary is
+/// wiped here.
+fn build_hybrid_into(
+    ed_seed: &[u8; 32],
+    ml_dsa_seed: &[u8; 32],
+    ed25519_out: &mut [u8; ED25519_SECRET_KEY_LENGTH],
+    ml_dsa_out: &mut [u8; ML_DSA_65_SECRET_KEY_LENGTH],
+) -> Result<HybridPublicKey, CryptoError> {
     let ed_signing = SigningKey::from_bytes(ed_seed);
     let ed_verifying = ed_signing.verifying_key();
 
     let (ml_pk, ml_sk) = keygen_from_seed(ml_dsa_seed)?;
-
-    // `ml_sk.into_bytes()` briefly materializes a stack-resident
-    // `[u8; ML_DSA_65_SECRET_KEY_LENGTH]` by value (upstream `fips204` API);
-    // wrap it in `Zeroizing` so the temporary is wiped after the move into the
-    // `ZeroizeOnDrop` `HybridSecretKey` Vec (same discipline as
-    // `account.rs::ml_kem_keypair_from_d_z`'s decap-key temporary).
     let ml_sk_bytes: Zeroizing<[u8; ML_DSA_65_SECRET_KEY_LENGTH]> =
         Zeroizing::new(ml_sk.into_bytes());
+    ml_dsa_out.copy_from_slice(&*ml_sk_bytes);
+    ed25519_out.copy_from_slice(ed_seed);
 
     let public = HybridPublicKey {
         ed25519: ed_verifying.to_bytes(),
         ml_dsa: ml_pk.into_bytes().to_vec(),
     };
-    let secret = HybridSecretKey {
-        ed25519: ed_seed.to_vec(),
-        ml_dsa: ml_sk_bytes.to_vec(),
-    };
-
     public.validate()?;
-    secret.validate()?;
-    Ok((public, secret))
+    Ok(public)
 }
 
 // --- payment-key assembly ----------------------------------------------------
@@ -430,7 +473,7 @@ struct PaymentKeys {
 fn payment_keys_from(
     spend_wide: &[u8; 64],
     view_wide: &[u8; 64],
-    kem_d_z: &SaltForKey<64>,
+    kem_d_z: SaltForKey<64, Lent<'_, 64>>,
 ) -> Result<PaymentKeys, CryptoError> {
     // --- Ed25519 spend (scalar consumer) ---
     let spend_scalar = Zeroizing::new(wide_reduce_to_scalar(spend_wide));

@@ -557,7 +557,10 @@ impl BuiltSpend {
         }) {
             return Err(BuildSpendError::GroupNetwork.into());
         }
-        let tx_key = TxKey::hedged(hedge, &spend_intent(network, key_images, recipients, fee))?;
+        let tx_key = TxKey::hedged(
+            hedge.lend(),
+            &spend_intent(network, key_images, recipients, fee),
+        )?;
         let built = Self::build(&tx_key, recipients)?;
         Ok((tx_key, built))
     }

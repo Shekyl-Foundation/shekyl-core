@@ -49,7 +49,7 @@ use fips204::traits::{SerDes as _, Signer as _, Verifier as _};
 use serde::{Deserialize, Serialize};
 use shekyl_network::envelope::Framed64;
 use shekyl_types::SigningPayloadHash;
-use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 pub const HYBRID_KEY_VERSION: u8 = 1;
 /// Signature layout version. **2** = the nested combiner (SA-R-1): PQ-inner /
@@ -199,7 +199,103 @@ impl HybridPublicKey {
     }
 }
 
+/// A hybrid Ed25519 + ML-DSA-65 secret key, lent: each half borrowed at
+/// the width the scheme signs with. Signing takes this form
+/// ([`HybridEd25519MlDsa::sign_lent`]), so the owned heap key
+/// ([`HybridSecretKey::lend`]) and the arena-held key
+/// ([`HybridSecretKeyInArena::lend`]) sign through one path, and no owned
+/// key is ever built from a slot to sign.
+#[derive(Clone, Copy)]
+pub struct HybridSecretKeyRef<'a> {
+    ed25519: &'a [u8; ED25519_SECRET_KEY_LENGTH],
+    ml_dsa: &'a [u8; ML_DSA_65_SECRET_KEY_LENGTH],
+}
+
+impl std::fmt::Debug for HybridSecretKeyRef<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HybridSecretKeyRef([REDACTED])")
+    }
+}
+
+/// A hybrid Ed25519 + ML-DSA-65 secret key held in two slots of the locked
+/// arena (`SECRET_STORAGE.md`): the staking service's form of
+/// [`HybridSecretKey`]. Built only by a derivation that writes into it, from
+/// a reservation ([`Self::NEED`]). It lends itself to sign
+/// ([`Self::lend`]); neither half leaves its slot. Step 4 moves the other
+/// holders of [`HybridSecretKey`] onto this form and deletes the heap form.
+pub struct HybridSecretKeyInArena {
+    ed25519: shekyl_locked_pages::HeapSecret<ED25519_SECRET_KEY_LENGTH>,
+    ml_dsa: shekyl_locked_pages::HeapSecret<ML_DSA_65_SECRET_KEY_LENGTH>,
+}
+
+impl HybridSecretKeyInArena {
+    /// The slots one key draws: each half.
+    pub const NEED: shekyl_locked_pages::Need =
+        shekyl_locked_pages::Need::new("HybridSecretKeyInArena")
+            .bytes::<ED25519_SECRET_KEY_LENGTH>(1)
+            .bytes::<ML_DSA_65_SECRET_KEY_LENGTH>(1);
+
+    /// Both halves zero, drawn from `reservation`, for a derivation to
+    /// write into ([`Self::halves_mut`]).
+    pub(crate) fn zeroed_in(reservation: &mut shekyl_locked_pages::Reservation) -> Self {
+        Self {
+            ed25519: shekyl_locked_pages::HeapSecret::zeroed_in(reservation),
+            ml_dsa: shekyl_locked_pages::HeapSecret::zeroed_in(reservation),
+        }
+    }
+
+    /// Both halves, to be written in place.
+    pub(crate) fn halves_mut(
+        &mut self,
+    ) -> (
+        &mut [u8; ED25519_SECRET_KEY_LENGTH],
+        &mut [u8; ML_DSA_65_SECRET_KEY_LENGTH],
+    ) {
+        (self.ed25519.as_array_mut(), self.ml_dsa.as_array_mut())
+    }
+
+    /// The key, lent to sign.
+    #[must_use]
+    pub fn lend(&self) -> HybridSecretKeyRef<'_> {
+        HybridSecretKeyRef {
+            ed25519: self.ed25519.as_array(),
+            ml_dsa: self.ml_dsa.as_array(),
+        }
+    }
+}
+
+impl std::fmt::Debug for HybridSecretKeyInArena {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HybridSecretKeyInArena([REDACTED])")
+    }
+}
+
+// A marker: each half is an arena slot's handle, which wipes its slot when
+// it drops.
+impl ZeroizeOnDrop for HybridSecretKeyInArena {}
+
 impl HybridSecretKey {
+    /// The key, lent to sign: each half borrowed at its width, with no copy.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::InvalidKeyMaterial`] when a half is not its width, as
+    /// [`Self::validate`].
+    pub fn lend(&self) -> Result<HybridSecretKeyRef<'_>, CryptoError> {
+        Ok(HybridSecretKeyRef {
+            ed25519: self
+                .ed25519
+                .as_slice()
+                .try_into()
+                .map_err(|_| CryptoError::InvalidKeyMaterial)?,
+            ml_dsa: self
+                .ml_dsa
+                .as_slice()
+                .try_into()
+                .map_err(|_| CryptoError::InvalidKeyMaterial)?,
+        })
+    }
+
     pub fn validate(&self) -> Result<(), CryptoError> {
         if self.ed25519.len() != ED25519_SECRET_KEY_LENGTH
             || self.ml_dsa.len() != ML_DSA_65_SECRET_KEY_LENGTH
@@ -327,7 +423,7 @@ impl HybridEd25519MlDsa {
     /// this; the only free parameter is how the ML-DSA half is drawn (hedged
     /// `OsRng` or a fixed seed).
     fn sign_nested(
-        secret_key: &HybridSecretKey,
+        secret_key: HybridSecretKeyRef<'_>,
         domain: &[u8],
         message: &[u8],
         sign_pq: impl FnOnce(
@@ -335,28 +431,15 @@ impl HybridEd25519MlDsa {
             &[u8; 64],
         ) -> Result<[u8; ML_DSA_65_SIGNATURE_LENGTH], CryptoError>,
     ) -> Result<HybridSignature, CryptoError> {
-        secret_key.validate()?;
-
-        let ed25519_secret: Zeroizing<[u8; ED25519_SECRET_KEY_LENGTH]> = Zeroizing::new(
-            secret_key
-                .ed25519
-                .clone()
-                .try_into()
-                .map_err(|_| CryptoError::InvalidKeyMaterial)?,
-        );
-        let ml_dsa_secret: Zeroizing<[u8; ML_DSA_65_SECRET_KEY_LENGTH]> = Zeroizing::new(
-            secret_key
-                .ml_dsa
-                .clone()
-                .try_into()
-                .map_err(|_| CryptoError::InvalidKeyMaterial)?,
-        );
-        let ml_dsa_private = ml_dsa_65::PrivateKey::try_from_bytes(*ml_dsa_secret)
+        // fips204 takes the encoded key by value: the argument is a stack
+        // copy of the ML-DSA half that this crate cannot wipe (the owned
+        // stack, step 2b, covers it). The decoded key wipes itself.
+        let ml_dsa_private = ml_dsa_65::PrivateKey::try_from_bytes(*secret_key.ml_dsa)
             .map_err(|e| CryptoError::MalformedSigningKey(e.into()))?;
 
         let (ed25519_signature, ml_dsa_signature) = hybrid_combiner::sign_nested(
             HYBRID_SCHEME_ID_ED25519_ML_DSA_65,
-            &ed25519_secret,
+            secret_key.ed25519,
             domain,
             message,
             |inner| sign_pq(&ml_dsa_private, inner),
@@ -435,9 +518,30 @@ impl HybridEd25519MlDsa {
         message: &[u8],
         ml_dsa_seed: &[u8; ML_DSA_SIGNING_SEED_LEN],
     ) -> Result<HybridSignature, CryptoError> {
-        Self::sign_nested(secret_key, domain, message, |pk, inner| {
+        Self::sign_nested(secret_key.lend()?, domain, message, |pk, inner| {
             pk.try_sign_with_seed(ml_dsa_seed, inner, &[])
                 .map_err(ml_dsa_sign_error)
+        })
+    }
+}
+
+impl HybridEd25519MlDsa {
+    /// Sign `message` under scheme-level `domain` with a lent key: the one
+    /// signing path both the owned key ([`SignatureScheme::sign`]) and the
+    /// arena-held key take.
+    ///
+    /// # Errors
+    ///
+    /// As [`SignatureScheme::sign`].
+    pub fn sign_lent(
+        &self,
+        secret_key: HybridSecretKeyRef<'_>,
+        domain: &[u8],
+        message: &[u8],
+    ) -> Result<HybridSignature, CryptoError> {
+        // PQ half: hedged OsRng, empty ML-DSA ctx (SA-R-3, KAT-pinned).
+        Self::sign_nested(secret_key, domain, message, |pk, inner| {
+            pk.try_sign(inner, &[]).map_err(ml_dsa_sign_error)
         })
     }
 }
@@ -453,10 +557,7 @@ impl SignatureScheme for HybridEd25519MlDsa {
         domain: &[u8],
         message: &[u8],
     ) -> Result<HybridSignature, CryptoError> {
-        // PQ half: hedged OsRng, empty ML-DSA ctx (SA-R-3, KAT-pinned).
-        Self::sign_nested(secret_key, domain, message, |pk, inner| {
-            pk.try_sign(inner, &[]).map_err(ml_dsa_sign_error)
-        })
+        self.sign_lent(secret_key.lend()?, domain, message)
     }
 
     fn verify(

@@ -183,22 +183,19 @@ impl OnionKeypair {
     #[must_use]
     pub fn from_seed(seed: &[u8; ONION_SEED_BYTES]) -> Self {
         let mut expanded = HeapSecret::<ONION_EXPANDED_SECRET_BYTES>::zeroed();
-        // The digest is written only into the heap buffer. `Sha512::digest`
-        // would also return an unwiped `GenericArray`. sha2 0.10 has no
-        // `zeroize` feature, so this hasher drops with its state still
-        // resident; what the call removes is that second copy, the returned
-        // digest. (sha3's hasher wipes itself. sha2's does not.)
-        let mut hasher = Sha512::new();
-        hasher.update(seed);
-        hasher.finalize_into(expanded.as_array_mut().into());
-        let secret = expanded.as_array_mut();
-        secret[CLAMP_FIRST_BYTE] &= CLAMP_CLEAR_LOW_THREE_BITS;
-        secret[CLAMP_LAST_SCALAR_BYTE] &= CLAMP_CLEAR_HIGH_BIT;
-        secret[CLAMP_LAST_SCALAR_BYTE] |= CLAMP_SET_SECOND_HIGH_BIT;
-        let public_key = public_key_of(expanded.as_array());
+        let public_key = expand_into(seed, expanded.as_array_mut());
         Self {
             expanded,
             public_key,
+        }
+    }
+
+    /// The keypair, lent: the expanded secret borrowed, with its public key.
+    #[must_use]
+    pub fn lend(&self) -> OnionKeyRef<'_> {
+        OnionKeyRef {
+            expanded: self.expanded.as_array(),
+            public_key: self.public_key,
         }
     }
 
@@ -267,6 +264,101 @@ impl OnionKeypair {
             public_key: self.public_key,
         }
     }
+}
+
+/// An onion keypair, lent: the expanded secret borrowed, with its public
+/// key. What a keypair is used for takes this form, so the owned heap
+/// keypair ([`OnionKeypair::lend`]) and the arena-held keypair
+/// ([`OnionKeypairInArena::lend`]) are used through one path.
+#[derive(Clone, Copy)]
+pub struct OnionKeyRef<'a> {
+    expanded: &'a [u8; ONION_EXPANDED_SECRET_BYTES],
+    public_key: [u8; ONION_PUBLIC_KEY_BYTES],
+}
+
+impl OnionKeyRef<'_> {
+    /// The Ed25519 public key, which the v3 `.onion` address encodes.
+    #[must_use]
+    pub fn public_key(&self) -> [u8; ONION_PUBLIC_KEY_BYTES] {
+        self.public_key
+    }
+
+    /// The expanded secret, borrowed: the bytes Tor's `ED25519-V3` key blob
+    /// carries, as [`OnionKeypair::expanded_secret`].
+    #[must_use]
+    pub fn expanded_secret(&self) -> &[u8; ONION_EXPANDED_SECRET_BYTES] {
+        self.expanded
+    }
+}
+
+/// An onion keypair whose expanded secret is held in a slot of the locked
+/// arena (`SECRET_STORAGE.md`): the staking service's form of
+/// [`OnionKeypair`], for a persona's serving half. Built only by
+/// [`Self::from_seed_in`], from a reservation ([`Self::NEED`]), by the same
+/// expansion as [`OnionKeypair::from_seed`]; lent to be used
+/// ([`Self::lend`]). Step 4 moves the other holders of [`OnionKeypair`] onto
+/// this form and deletes the heap form.
+pub struct OnionKeypairInArena {
+    expanded: shekyl_locked_pages::HeapSecret<ONION_EXPANDED_SECRET_BYTES>,
+    public_key: [u8; ONION_PUBLIC_KEY_BYTES],
+}
+
+impl OnionKeypairInArena {
+    /// The slot one keypair draws: its expanded secret.
+    pub const NEED: shekyl_locked_pages::Need =
+        shekyl_locked_pages::Need::new("OnionKeypairInArena")
+            .bytes::<ONION_EXPANDED_SECRET_BYTES>(1);
+
+    /// The keypair for a seed, as [`OnionKeypair::from_seed`], its expanded
+    /// secret written into a slot drawn from `reservation`.
+    #[must_use]
+    pub fn from_seed_in(
+        reservation: &mut shekyl_locked_pages::Reservation,
+        seed: &[u8; ONION_SEED_BYTES],
+    ) -> Self {
+        let mut expanded = shekyl_locked_pages::HeapSecret::zeroed_in(reservation);
+        let public_key = expand_into(seed, expanded.as_array_mut());
+        Self {
+            expanded,
+            public_key,
+        }
+    }
+
+    /// The Ed25519 public key, which the v3 `.onion` address encodes.
+    #[must_use]
+    pub fn public_key(&self) -> [u8; ONION_PUBLIC_KEY_BYTES] {
+        self.public_key
+    }
+
+    /// The keypair, lent.
+    #[must_use]
+    pub fn lend(&self) -> OnionKeyRef<'_> {
+        OnionKeyRef {
+            expanded: self.expanded.as_array(),
+            public_key: self.public_key,
+        }
+    }
+}
+
+/// RFC 8032 §5.1.5 expansion of `seed`, written into `expanded`, the
+/// caller's storage; returns the public key. The one expansion both forms
+/// of the keypair come from.
+fn expand_into(
+    seed: &[u8; ONION_SEED_BYTES],
+    expanded: &mut [u8; ONION_EXPANDED_SECRET_BYTES],
+) -> [u8; ONION_PUBLIC_KEY_BYTES] {
+    // The digest is written only into the caller's buffer. `Sha512::digest`
+    // would also return an unwiped `GenericArray`. sha2 0.10 has no
+    // `zeroize` feature, so this hasher drops with its state still
+    // resident; what the call removes is that second copy, the returned
+    // digest. (sha3's hasher wipes itself. sha2's does not.)
+    let mut hasher = Sha512::new();
+    hasher.update(seed);
+    hasher.finalize_into(expanded.into());
+    expanded[CLAMP_FIRST_BYTE] &= CLAMP_CLEAR_LOW_THREE_BITS;
+    expanded[CLAMP_LAST_SCALAR_BYTE] &= CLAMP_CLEAR_HIGH_BIT;
+    expanded[CLAMP_LAST_SCALAR_BYTE] |= CLAMP_SET_SECOND_HIGH_BIT;
+    public_key_of(expanded)
 }
 
 /// The public key for an expanded secret: the base point times the clamped

@@ -40,12 +40,12 @@ fn base() -> SpendIntent {
 fn wiping_the_hedge_key_clears_it() {
     let mut hedge = TxSeedHedgeKey::derive(&[0x11; MASTER_SEED_BYTES], Network::Regtest);
     assert_ne!(
-        hedge.key().as_bytes(),
+        hedge.lend().key().as_bytes(),
         &[0; 32],
         "a derived key is not zero"
     );
     hedge.wipe();
-    assert_eq!(hedge.key().as_bytes(), &[0; 32]);
+    assert_eq!(hedge.lend().key().as_bytes(), &[0; 32]);
 }
 
 /// A repeated draw: each intent still gets its own seed.
@@ -53,8 +53,8 @@ fn wiping_the_hedge_key_clears_it() {
 fn a_repeated_draw_gives_each_spend_its_own_seed() {
     let other = intent(&NET, &[[1; 32], [3; 32]], &[(PAYEE_A, 5), (PAYEE_B, 6)], 9);
     assert_ne!(
-        *hedged_seed(&key(0x42), &FRESH, base().as_bytes()),
-        *hedged_seed(&key(0x42), &FRESH, other.as_bytes())
+        *hedged_seed(key(0x42).lend(), &FRESH, base().as_bytes()),
+        *hedged_seed(key(0x42).lend(), &FRESH, other.as_bytes())
     );
 }
 
@@ -63,8 +63,8 @@ fn a_repeated_draw_gives_each_spend_its_own_seed() {
 fn a_known_draw_gives_no_seed_without_the_key() {
     let intent = base();
     assert_ne!(
-        *hedged_seed(&key(0x42), &FRESH, intent.as_bytes()),
-        *hedged_seed(&key(0x43), &FRESH, intent.as_bytes())
+        *hedged_seed(key(0x42).lend(), &FRESH, intent.as_bytes()),
+        *hedged_seed(key(0x43).lend(), &FRESH, intent.as_bytes())
     );
 }
 
@@ -97,8 +97,8 @@ fn the_intent_binds_every_field_and_its_order() {
 fn each_key_draws_fresh() {
     let hedge = TxSeedHedgeKey::derive(&[0x5a; MASTER_SEED_BYTES], Network::Regtest);
     let intent = base();
-    let first = TxKey::hedged(&hedge, &intent).expect("the OS draws");
-    let second = TxKey::hedged(&hedge, &intent).expect("the OS draws");
+    let first = TxKey::hedged(hedge.lend(), &intent).expect("the OS draws");
+    let second = TxKey::hedged(hedge.lend(), &intent).expect("the OS draws");
     assert_ne!(first.public_bytes(), second.public_bytes());
 }
 
@@ -108,14 +108,16 @@ fn the_hedge_key_is_one_wallets_on_one_network() {
     let seed = [0x5a; MASTER_SEED_BYTES];
     let key = TxSeedHedgeKey::derive(&seed, Network::Regtest);
     assert_ne!(
-        key.key().as_bytes(),
+        key.lend().key().as_bytes(),
         TxSeedHedgeKey::derive(&seed, Network::Testnet)
+            .lend()
             .key()
             .as_bytes()
     );
     assert_ne!(
-        key.key().as_bytes(),
+        key.lend().key().as_bytes(),
         TxSeedHedgeKey::derive(&[0x5b; MASTER_SEED_BYTES], Network::Regtest)
+            .lend()
             .key()
             .as_bytes()
     );
@@ -182,7 +184,7 @@ fn the_hedge_matches_the_oracle() {
         let master: [u8; MASTER_SEED_BYTES] = array(&v.master_seed_hex);
         let key = TxSeedHedgeKey::derive(&master, network(&v.network));
         assert_eq!(
-            hex::encode(key.key().as_bytes()),
+            hex::encode(key.lend().key().as_bytes()),
             v.hedge_key_hex,
             "vector {n}: hedge key"
         );
@@ -206,7 +208,7 @@ fn the_hedge_matches_the_oracle() {
             v.intent_hex,
             "vector {n}: intent"
         );
-        let seed = hedged_seed(key.key(), &array(&v.fresh_hex), intent.as_bytes());
+        let seed = hedged_seed(key.lend().key(), &array(&v.fresh_hex), intent.as_bytes());
         assert_eq!(hex::encode(*seed), v.seed_hex, "vector {n}: seed");
     }
 }

@@ -900,7 +900,11 @@ fn build_custody(
         ml_kem_ek,
         ml_kem_dk,
         x25519_pk,
-    } = payment_keys_from(seeds.spend.as_array(), seeds.view.as_array(), &seeds.kem)?;
+    } = payment_keys_from(
+        seeds.spend.as_array(),
+        seeds.view.as_array(),
+        seeds.kem.lend(),
+    )?;
     let (hybrid_sign_pk, hybrid_sign_sk) =
         build_hybrid(seeds.account_sign.as_array(), seeds.ml_dsa.as_array())?;
     let (bond_spend_pk, bond_spend_sk) = build_hybrid(

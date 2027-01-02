@@ -310,8 +310,8 @@ fn the_halves_are_the_wallets_bundle() {
         // The hedge key the staking service holds from the block is the
         // one the wallet's own derivation builds (Rick, 2026-12-29).
         assert_eq!(
-            custody.hedge_key().key().as_bytes(),
-            bundle.custody.hedge_key().key().as_bytes()
+            custody.hedge_key().lend().key().as_bytes(),
+            bundle.custody.hedge_key().lend().key().as_bytes()
         );
     }
 }
@@ -332,10 +332,12 @@ fn each_persona_hedges_under_its_own_key() {
         *PersonaCustodyKeys::from_seeds(&custody_block)
             .expect("custody")
             .hedge_key()
+            .lend()
             .key()
             .as_bytes()
     };
     let wallet = *crate::tx_seed_hedge::TxSeedHedgeKey::derive(&seed, net)
+        .lend()
         .key()
         .as_bytes();
     assert_ne!(key_of(0), key_of(1));
@@ -355,7 +357,7 @@ fn a_persona_hedge_key_matches_the_oracle() {
     for (n, v) in pinned.iter().enumerate() {
         let (custody, _, _) = halves_from_blocks(v);
         assert_eq!(
-            hex::encode(custody.hedge_key().key().as_bytes()),
+            hex::encode(custody.hedge_key().lend().key().as_bytes()),
             v["hedge_key_hex"].as_str().expect("hedge_key_hex"),
             "persona vector {n}"
         );

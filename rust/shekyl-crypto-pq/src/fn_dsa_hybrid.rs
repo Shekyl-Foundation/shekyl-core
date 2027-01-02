@@ -238,6 +238,73 @@ impl std::fmt::Debug for FnDsaHybridSecretKey {
     }
 }
 
+/// An Ed25519 + FN-DSA-1024 secret key, lent: each half borrowed at its
+/// width. Signing takes this form ([`HybridEd25519FnDsa::sign_lent`]), so
+/// the owned heap key ([`FnDsaHybridSecretKey::lend`]) and the arena-held
+/// key ([`FnDsaHybridSecretKeyInArena::lend`]) sign through one path, and
+/// no owned key is ever built from a slot to sign.
+#[derive(Clone, Copy)]
+pub struct FnDsaHybridSecretKeyRef<'a> {
+    ed25519: &'a [u8; ED25519_SECRET_KEY_LENGTH],
+    fn_dsa: &'a [u8; FN_DSA_1024_SECRET_KEY_LENGTH],
+}
+
+impl std::fmt::Debug for FnDsaHybridSecretKeyRef<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FnDsaHybridSecretKeyRef([REDACTED])")
+    }
+}
+
+impl FnDsaHybridSecretKey {
+    /// The key, lent to sign.
+    #[must_use]
+    pub fn lend(&self) -> FnDsaHybridSecretKeyRef<'_> {
+        FnDsaHybridSecretKeyRef {
+            ed25519: self.ed25519.as_array(),
+            fn_dsa: self.fn_dsa.as_array(),
+        }
+    }
+}
+
+/// An Ed25519 + FN-DSA-1024 secret key held in two slots of the locked
+/// arena (`SECRET_STORAGE.md`): the staking service's form of
+/// [`FnDsaHybridSecretKey`], for the serving half's receipt key. Built only
+/// by [`HybridEd25519FnDsa::keypair_from_seeds_in`], from a reservation
+/// ([`Self::NEED`]), and lent to sign ([`Self::lend`]). Step 4 moves the
+/// other holders of [`FnDsaHybridSecretKey`] onto this form and deletes the
+/// heap form.
+pub struct FnDsaHybridSecretKeyInArena {
+    ed25519: shekyl_locked_pages::HeapSecret<ED25519_SECRET_KEY_LENGTH>,
+    fn_dsa: shekyl_locked_pages::HeapSecret<FN_DSA_1024_SECRET_KEY_LENGTH>,
+}
+
+impl FnDsaHybridSecretKeyInArena {
+    /// The slots one key draws: each half.
+    pub const NEED: shekyl_locked_pages::Need =
+        shekyl_locked_pages::Need::new("FnDsaHybridSecretKeyInArena")
+            .bytes::<ED25519_SECRET_KEY_LENGTH>(1)
+            .bytes::<FN_DSA_1024_SECRET_KEY_LENGTH>(1);
+
+    /// The key, lent to sign.
+    #[must_use]
+    pub fn lend(&self) -> FnDsaHybridSecretKeyRef<'_> {
+        FnDsaHybridSecretKeyRef {
+            ed25519: self.ed25519.as_array(),
+            fn_dsa: self.fn_dsa.as_array(),
+        }
+    }
+}
+
+impl std::fmt::Debug for FnDsaHybridSecretKeyInArena {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FnDsaHybridSecretKeyInArena([REDACTED])")
+    }
+}
+
+// A marker: each half is an arena slot's handle, which wipes its slot when
+// it drops.
+impl zeroize::ZeroizeOnDrop for FnDsaHybridSecretKeyInArena {}
+
 // A marker, and it wipes nothing: each half is a `HeapSecret`, which wipes
 // itself in its heap slot when it drops. This impl states that to the type
 // system, so a holder of the key (the block producer's witness ring) can
@@ -341,26 +408,43 @@ impl HybridEd25519FnDsa {
         ed25519_seed: &[u8; 32],
         fn_dsa_seed: &[u8; 32],
     ) -> Result<(FnDsaHybridPublicKey, FnDsaHybridSecretKey), CryptoError> {
-        let ed25519_signing = Ed25519SigningKey::from_bytes(ed25519_seed);
-        let (fn_dsa_public, fn_dsa_secret) = fn_dsa_keygen(fn_dsa_seed);
-        VerifyingKey1024::decode(&fn_dsa_public).ok_or_else(|| {
-            CryptoError::KeyGenerationFailed(
-                "FN-DSA-1024 keygen produced an undecodable key".into(),
-            )
-        })?;
-        Ok((
-            FnDsaHybridPublicKey {
-                ed25519: ed25519_signing.verifying_key().to_bytes(),
-                fn_dsa: fn_dsa_public,
-            },
-            FnDsaHybridSecretKey {
-                // The RFC 8032 secret key is the seed. Copied from the
-                // caller's borrow straight to the heap, so it is never a
-                // by-value array on this stack.
-                ed25519: HeapSecret::copied_from(ed25519_seed),
-                fn_dsa: fn_dsa_secret,
-            },
-        ))
+        let mut secret = FnDsaHybridSecretKey {
+            ed25519: HeapSecret::zeroed(),
+            fn_dsa: HeapSecret::zeroed(),
+        };
+        let public = keypair_into(
+            ed25519_seed,
+            fn_dsa_seed,
+            secret.ed25519.as_array_mut(),
+            secret.fn_dsa.as_array_mut(),
+        )?;
+        Ok((public, secret))
+    }
+
+    /// The key pair two seeds determine, as [`Self::keypair_from_seeds`],
+    /// with the secret halves written into two slots drawn from
+    /// `reservation`: the staking service's receipt key. The same
+    /// derivation writes both forms.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::keypair_from_seeds`].
+    pub fn keypair_from_seeds_in(
+        reservation: &mut shekyl_locked_pages::Reservation,
+        ed25519_seed: &[u8; 32],
+        fn_dsa_seed: &[u8; 32],
+    ) -> Result<(FnDsaHybridPublicKey, FnDsaHybridSecretKeyInArena), CryptoError> {
+        let mut secret = FnDsaHybridSecretKeyInArena {
+            ed25519: shekyl_locked_pages::HeapSecret::zeroed_in(reservation),
+            fn_dsa: shekyl_locked_pages::HeapSecret::zeroed_in(reservation),
+        };
+        let public = keypair_into(
+            ed25519_seed,
+            fn_dsa_seed,
+            secret.ed25519.as_array_mut(),
+            secret.fn_dsa.as_array_mut(),
+        )?;
+        Ok((public, secret))
     }
 
     /// A fresh key pair from OS randomness — for a key that is never
@@ -380,15 +464,58 @@ impl HybridEd25519FnDsa {
     /// parameter is where FN-DSA's signer draws its seed. The body is
     /// [`nest_fn_dsa_signature`], which the held signer signs through too.
     fn sign_with_rng(
-        secret_key: &FnDsaHybridSecretKey,
+        secret_key: FnDsaHybridSecretKeyRef<'_>,
         domain: &[u8],
         message: &[u8],
         rng: &mut (impl RngCore + CryptoRng),
     ) -> Result<FnDsaHybridSignature, CryptoError> {
-        nest_fn_dsa_signature(secret_key.ed25519.as_array(), domain, message, |inner| {
-            fn_dsa_sign(secret_key.fn_dsa.as_array(), rng, inner)
+        nest_fn_dsa_signature(secret_key.ed25519, domain, message, |inner| {
+            fn_dsa_sign(secret_key.fn_dsa, rng, inner)
         })
     }
+
+    /// Sign `message` under scheme-level `domain` with a lent key: the one
+    /// signing path both the owned key ([`SignatureScheme::sign`]) and the
+    /// arena-held key take.
+    ///
+    /// # Errors
+    ///
+    /// As [`SignatureScheme::sign`].
+    pub fn sign_lent(
+        &self,
+        secret_key: FnDsaHybridSecretKeyRef<'_>,
+        domain: &[u8],
+        message: &[u8],
+    ) -> Result<FnDsaHybridSignature, CryptoError> {
+        Self::sign_with_rng(secret_key, domain, message, &mut HedgedOsRng)
+    }
+}
+
+/// The key pair two seeds determine, written into the caller's storage: the
+/// one derivation both forms of the secret key come from. Returns the
+/// public key.
+///
+/// `Ed25519SigningKey::from_bytes` builds the expanded Ed25519 key by value
+/// on this stack; ed25519-dalek wipes it when it drops. The FN-DSA secret
+/// is generated straight into `fn_dsa_out`.
+fn keypair_into(
+    ed25519_seed: &[u8; 32],
+    fn_dsa_seed: &[u8; 32],
+    ed25519_out: &mut [u8; ED25519_SECRET_KEY_LENGTH],
+    fn_dsa_out: &mut [u8; FN_DSA_1024_SECRET_KEY_LENGTH],
+) -> Result<FnDsaHybridPublicKey, CryptoError> {
+    let ed25519_signing = Ed25519SigningKey::from_bytes(ed25519_seed);
+    let fn_dsa_public = fn_dsa_keygen(fn_dsa_seed, fn_dsa_out);
+    VerifyingKey1024::decode(&fn_dsa_public).ok_or_else(|| {
+        CryptoError::KeyGenerationFailed("FN-DSA-1024 keygen produced an undecodable key".into())
+    })?;
+    // The RFC 8032 secret key is the seed. Copied from the caller's borrow
+    // straight into the storage, so it is never a by-value array here.
+    ed25519_out.copy_from_slice(ed25519_seed);
+    Ok(FnDsaHybridPublicKey {
+        ed25519: ed25519_signing.verifying_key().to_bytes(),
+        fn_dsa: fn_dsa_public,
+    })
 }
 
 // Deterministic signing, behind `seeded-rng` like its ML-DSA counterpart.
@@ -404,7 +531,7 @@ impl HybridEd25519FnDsa {
         rng_seed: &[u8; 32],
     ) -> Result<FnDsaHybridSignature, CryptoError> {
         let mut rng = SeededRng::from_seed(rng_seed);
-        Self::sign_with_rng(secret_key, domain, message, &mut rng)
+        Self::sign_with_rng(secret_key.lend(), domain, message, &mut rng)
     }
 }
 
@@ -419,7 +546,7 @@ impl SignatureScheme for HybridEd25519FnDsa {
         domain: &[u8],
         message: &[u8],
     ) -> Result<FnDsaHybridSignature, CryptoError> {
-        Self::sign_with_rng(secret_key, domain, message, &mut HedgedOsRng)
+        self.sign_lent(secret_key.lend(), domain, message)
     }
 
     fn verify(
@@ -453,11 +580,11 @@ impl SignatureScheme for HybridEd25519FnDsa {
 mod signer;
 pub use signer::FnDsaHybridSigner;
 
-/// FN-DSA-1024 key generation from `seed`.
+/// FN-DSA-1024 key generation from `seed`, the secret written into
+/// `secret`, the caller's storage.
 ///
-/// Returns the encoded public key and the encoded secret. The secret is
-/// wrapped so it wipes on drop. The generator's scratch is a local of this
-/// function and is wiped by the crate when it drops.
+/// Returns the encoded public key. The generator's scratch is a local of
+/// this function and is wiped by the crate when it drops.
 ///
 /// `#[inline(never)]` keeps that scratch in this frame. Inlining it stacks
 /// the scratch on the caller, and `the_scheme_runs_on_a_small_stack` fails
@@ -465,25 +592,17 @@ pub use signer::FnDsaHybridSigner;
 #[inline(never)]
 fn fn_dsa_keygen(
     seed: &[u8; 32],
-) -> (
-    [u8; FN_DSA_1024_PUBLIC_KEY_LENGTH],
-    HeapSecret<FN_DSA_1024_SECRET_KEY_LENGTH>,
-) {
+    secret: &mut [u8; FN_DSA_1024_SECRET_KEY_LENGTH],
+) -> [u8; FN_DSA_1024_PUBLIC_KEY_LENGTH] {
     // The stream every seeded key in this crate is generated from. The
     // cipher is on the heap and is wiped there when this function returns.
     let mut rng = SeededRng::from_seed(seed);
     let mut generator = KeyPairGenerator1024::default();
-    // Allocated at its final address and written there: the secret key is
-    // never an array on this stack.
-    let mut secret = HeapSecret::<FN_DSA_1024_SECRET_KEY_LENGTH>::zeroed();
+    // Written at its final address: the secret key is never an array on
+    // this stack.
     let mut public = [0u8; FN_DSA_1024_PUBLIC_KEY_LENGTH];
-    generator.keygen(
-        FN_DSA_LOGN_1024,
-        &mut rng,
-        secret.as_array_mut(),
-        &mut public,
-    );
-    (public, secret)
+    generator.keygen(FN_DSA_LOGN_1024, &mut rng, secret, &mut public);
+    public
 }
 
 /// The nested sign both scheme-3 signers share: the per-call path and the
