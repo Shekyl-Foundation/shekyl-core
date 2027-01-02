@@ -1,9 +1,13 @@
 # Cover traffic restoration — audit, plan, and status
 
-**Status: steps 1–4 landed (#498, #508, #513, #515).** Step 5 is **blocked**
-on a daemon/p2p cutover this series excludes (§2.9a). The C++ covert
-restructure (§2.1 stages 1–3) is not being pursued; stage 4 enablement is
-not startable. See §2.9 for the series, §3 for what has landed.
+**Status: RETIRED (`BA-T58`).** The stem carrier this plan restored is
+deleted whole: `noise_queue`, the window lane, the rebind grace,
+`RelayCarrier`, `dev-relay-cover` and the carrier parameters in
+`shekyl-relay-privacy` with their tests. Cover by shape is
+[`COVER_BY_SHAPE.md`](../design/COVER_BY_SHAPE.md)'s. What follows is
+the record of the plan; every code path it names is gone unless another
+document owns it. *Records-was:* steps 1–4 landed (#498, #508, #513,
+#515), step 5 blocked on a cutover this series excluded (§2.9a).
 
 > **UPDATE 2026-12-23 — the executor keeps no backlog.** With the session on
 > cells a lane holds the one stem notice in flight and takes the next from
@@ -16,7 +20,7 @@ not startable. See §2.9 for the series, §3 for what has landed.
 
 > **REOPENED 2026-11-15 — Tor-zone cover is this document's subject again.**
 > The 2026-09-12 update that took the Tor zone out of this carrier's scope
-> rested on [`TOR_COVER_POSTURE.md`](TOR_COVER_POSTURE.md) (TRC): operator
+> rested on [`TOR_COVER_POSTURE.md`](../design/TOR_COVER_POSTURE.md) (TRC): operator
 > relay volume as Tor's cover. TRC-1 measured it and found no cover
 > ([`trc1_guard_connection_20261112.md`](../benchmarks/trc1_guard_connection_20261112.md);
 > TRC banner), so TRC §8 step 3 is met and the carrier's scope is open again
@@ -197,7 +201,7 @@ it*, because a replacement exists and is tested.
 ### 1.6 The ONLY conditions under which deletion is correct
 
 **Not triggered by TRC (2026-09-12), nor by its reopening (2026-11-15).**
-[`TOR_COVER_POSTURE.md`](TOR_COVER_POSTURE.md) removes the Tor zone from this
+[`TOR_COVER_POSTURE.md`](../design/TOR_COVER_POSTURE.md) removes the Tor zone from this
 carrier's cover-mechanism role and **retains the mechanism** for other
 encrypted layers. That is a scope restatement. Deletion still requires
 abandoning §42 as a design for those remaining layers. **REOPENED
@@ -211,7 +215,7 @@ re-opening, in writing:
   file's 2026-08-23 reading** — cover traffic is what defends the node↔proxy
   wire; without it the wire-observer row of §32.6 is undefended — is
   **SUPERSEDED for Tor 2026-09-12**
-  ([`TOR_COVER_POSTURE.md`](TOR_COVER_POSTURE.md)). Design A is not re-ruled
+  ([`TOR_COVER_POSTURE.md`](../design/TOR_COVER_POSTURE.md)). Design A is not re-ruled
   here. On Tor that row is posture-conditional, not undefended-without-carrier. **REOPENED 2026-11-15 (banner).**
   **On encrypted zones other than Tor** cover traffic remains what defends it.
 - **§42.4** — the carrier's narrowed job (deny the count of *originations*).
@@ -257,7 +261,7 @@ shape in which sunk work wins.
 The carrier buys **§20.9's charter: wire-observer recall goes to zero for
 originations** — §32.6's top-left cell, held as a **structural** property rather
 than a statistical one. **On the Tor zone this charter is SUPERSEDED 2026-09-12**
-([`TOR_COVER_POSTURE.md`](TOR_COVER_POSTURE.md) §6): that cell is
+([`TOR_COVER_POSTURE.md`](../design/TOR_COVER_POSTURE.md) §6): that cell is
 posture-conditional, not a protocol default. **REOPENED 2026-11-15 (banner).** **On encrypted zones other than
 Tor the charter still holds**, and the carrier remains the only mechanism
 addressing that cell there (§1.6). At a window sized to the maximum
@@ -391,7 +395,7 @@ ruled (2026-11-15), not yet built.
 
 Ruled 2026-08-23 rather than measured later, because after the build it becomes
 an argument about sunk work. **Tor-zone substitution is SUPERSEDED 2026-09-12**
-by [`TOR_COVER_POSTURE.md`](TOR_COVER_POSTURE.md) §2.1: on Tor, volume cover
+by [`TOR_COVER_POSTURE.md`](../design/TOR_COVER_POSTURE.md) §2.1: on Tor, volume cover
 replaces this carrier as the zone's cover mechanism. The mission-2 objection
 below is real and is the cost that document's §6 names, not a silent deletion
 of this reasoning. **What survives:** no protocol constant may be derived
@@ -427,12 +431,12 @@ still covers. Held, co-location benefit is a bonus nothing depends on.
 is relay cover **licensing a weaker carrier constant** on zones the carrier
 still covers. What is **withdrawn for the Tor zone** is relay cover being
 unable to *substitute* for the carrier there —
-[`TOR_COVER_POSTURE.md`](TOR_COVER_POSTURE.md) is that substitution, with
+[`TOR_COVER_POSTURE.md`](../design/TOR_COVER_POSTURE.md) is that substitution, with
 §6 as the named reduction in who the guarantee covers.
 
 #### Relay contribution as an operator posture — the four constraints
 
-**SoT:** [`TOR_COVER_POSTURE.md`](TOR_COVER_POSTURE.md) §§4–5
+**SoT:** [`TOR_COVER_POSTURE.md`](../design/TOR_COVER_POSTURE.md) §§4–5
 and [`docs/TOR_RELAY.md`](../TOR_RELAY.md). The four constraints below are
 the 2026-08-23 wording; they are preserved (path selection, non-exit, opt-in,
 separate process) and are not a second authority. "Separate process" means
@@ -909,7 +913,7 @@ flood-suite reconciliation, stage-4 cover *enablement* (§2.3 / §92.5).
 | **§2.9 step 2 — covert executor** | **LANDED 2026-08-29 — the producer is wired and a real transaction rides the carrier** | `NoiseQueues` is a real port: constant window, CV-1 restart, epoch-bound `CovertSend`, enqueue refuses a non-multiple. CV-4 still threads distinct queues through the cadence. **Corrected 2026-08-25:** the "no production caller" line attributed the gap to an in-process path step 5 must provide. That inference was wrong — the work does not wait on the cutover, and C++ performs the transport for stem and fluff today and can do the same here. **Corrected again 2026-08-26: it is also not one call, and this row said so while being cited as the authority.** The caller is FOUR pieces. (1) An OWNER — nothing constructs or holds `NoiseQueues` outside its own tests. (2) An ENQUEUE path — no production caller ever puts a real fragment in. (3) The JOIN, for BOTH noise effects rather than one — `Driver::poll` emits `Effect::NoiseSend { channel, peer }` and `Effect::NoiseUnbind { channel }`, and neither reaches `NoiseQueues::take_for_send` / `::unbind`; `unbind` is what invalidates outstanding tokens, so omitting it is not a lesser half. (4) A WIDENED `NoiseSendCb` — today `fn(ctx, channel, peer)`, carrying no bytes out and no status back, so the deliberately non-destructive token cannot be resolved (advance on a successful send, leave the queue alone on failure); `on_noise` correspondingly only logs. Three are Rust-internal; the fourth is a boundary change, which widening OUTWARD does not make a CV-4 breach — CV-4 forbids feeding the scheduler traffic-dependent input, and bytes chosen by Rust after the cadence has already picked when and to whom tell it nothing. The caller also inherits §2.9b's one-transaction-per-notification requirement. **PARTLY BUILT 2026-08-26/27, and the remainder is named at §3.1a.** Three of the four, plus the enqueue CROSSING but not its caller: `RelayZoneHandle` owns the queue beside `Driver` (never inside — CV-4's barrier as a field); `shekyl_relay_zone_noise_enqueue` takes **one transaction blob** and Rust frames and pads it to a whole window, so §2.9b is structural rather than documented and a batch is *unsayable* at the crossing; `dispatch` joins both effects; and `ShekylRelayNoiseSendCb` carries bytes out and a send status back. `ShekylRelayNoiseUnbindCb` is **deleted** — unbind is consumed in Rust now, and C++ has held no channel state since #515, so it was a callback with no job. Reachable only after `cryptonote::levin::set_carrier_development(true)`, a RUNTIME opt-in defaulting off — the compile-time `SHEKYL_CARRIER_DEVELOPMENT` macro an earlier draft used is gone, because a gate CI never builds cannot test the only configuration that runs the carrier. §3.1 is why the opt-in is a ruling and not caution. **CLOSED 2026-08-29 by the producer.** `dandelionpp_notify` consumes `plan_dispatch_with_refresh` and enqueues on `SHEKYL_RELAY_CARRIER_NOISE`, so the carrier carries real transactions rather than dummies alone. The swap was the small half: an enqueue is NOT a send, so `record_relayed` and the stem observation could not stay where #573 put them, and the queue gained a terminal verdict — `CarrierOutcome::{Sent,Discarded}` against a caller-minted opaque token, reported through `ShekylRelayCarrierResolvedCb`. Both arms are load-bearing: `unbind` clears a channel, so a completion-only signal would leave the pool waiting forever on a record that never fires, and a discard must read as NOT RELAYED so the origin retries on the short grid instead of waiting out 1148 s for a transaction that was never sent (§92.5c item 3, now conditional on the send having happened). §3.1a's reopening criterion is MET: `a_real_transaction_rides_the_carrier_and_records_on_arrival` drives one through the queue onto the wire and asserts both that nothing is recorded at send time and that a relay IS recorded once the carrier drains it. |
 | **§2.9 step 3 — zone fan-out in Rust** | **satisfied by step 1 — reinterpreted, not skipped** | The step asked that Rust "name the zone set" and C++ reduce to "send these bytes on this zone". `ZoneRouteDecision::BroadcastAllZones` **is** that naming: Rust decides, and `net_node.inl` enumerates its own configured map without deciding anything. Under Design A the fan-out is *every* configured zone, so a Rust `fanout(configured) -> configured` behind the FFI would be an **identity function** — machinery with no content, and rule 21's shape. The loop's literal deletion belongs to step 5, where it goes with the rest of the file. **The step's real constraint holds: the loop did not grow another arm.** |
 | **§2.9 step 4 — the inherited covert branch is deleted** | **deletion landed; skip DISCHARGED 2026-08-29 — after two successive grounds expired** | The branch is **gone, not repaired**, per the step's own wording. `queue_covert_notify` went with it, and #515 then deleted the rest of the C++ carrier, and C++ could not enable noise at all until the default-off development opt-in restored a path (§3.1). **Corrected 2026-08-25.** The shim was recorded as *skipped* under the step's escape clause ("*or* skip if step 5 lands first"). **Step 5 did not land** — §2.9a ruled it blocked — so that clause never fired, and reading the skip as discharged left the carrier looking blocked on a row whose subject is *deleting the C++ relay path*, which is a different thing. The skip is nonetheless still **correct, and as of 2026-08-29 discharged** — though not on the ground this row last gave. That ground (#515 removed the C++ carrier entirely, so there is no `levin_notify.cpp` consumer for `plan_dispatch` to feed and the shim would be plumbing to nowhere) has **itself expired**: `dandelionpp_notify` consumes `plan_dispatch_with_refresh` today, so a consumer exists. What keeps the skip right is that the consumer which exists is **the Rust crossing this row prescribed, not the C++ shim it declined** — the enqueue hands one blob across, and Rust frames it, paces it, and hands the bytes back out for C++ to transport — as C++ already does for stem and fluff — per `RULE_20_RUST_VS_CPP`. And the item this row named as owed (the step-2 caller above, **in Rust**) is the step-2 row's **CLOSED 2026-08-29**. Two successive grounds expiring under a skip that was correct both times is the argument for recording a skip's GROUND and not just its verdict — a verdict outlives the reason that earned it, and reads as still-load-bearing once that reason is gone. See `.cursor/rules/22-no-lazy-deferral.mdc`, "A deferral's CONDITION can expire". |
-| §2.9 step 5 — C++ relay path deleted | **BLOCKED, not pending** | §2.9a — it needs Rust to own the levin codec and the connection registry, i.e. the **p2p layer this series excludes**, and no daemon/p2p cutover design doc exists. Found by trying to start it. **Not Tor-zone cover enablement** — that subject moved 2026-09-12 ([`TOR_COVER_POSTURE.md`](TOR_COVER_POSTURE.md)); this row's subject remains deleting the C++ relay path. |
+| §2.9 step 5 — C++ relay path deleted | **BLOCKED, not pending** | §2.9a — it needs Rust to own the levin codec and the connection registry, i.e. the **p2p layer this series excludes**, and no daemon/p2p cutover design doc exists. Found by trying to start it. **Not Tor-zone cover enablement** — that subject moved 2026-09-12 ([`TOR_COVER_POSTURE.md`](../design/TOR_COVER_POSTURE.md)); this row's subject remains deleting the C++ relay path. |
 | **superseded C++ noise machinery deleted** | **landed** | `noise_channel`, `queue_covert_notify`, `clear_channel`, `send_noise`, the `channels` deque, `covert_payload` and `noise_zone_params` are gone. `make_relay_zone` no longer takes a noise flag, so C++ cannot construct a noise zone at all — `get_status().has_noise` reads the Rust-owned fact and is false everywhere. The two noise effect callbacks remain as **loud failures**, not no-ops: a silent drop would lose a real carrier effect the moment the cutover builds the path that can reach them. **Superseded 2026-08-27 on all three counts, by the change that built the executor's caller:** `make_relay_zone` sets the flag again for an ENCRYPTED zone behind `set_carrier_development` (off by default, so `has_noise` is still false in a shipped build); the send callback transports rather than failing loudly; and its unbind sibling is **deleted**, since unbind is consumed inside Rust and C++ has no channel state to clear. |
 | §2.8 α rule | **pre-registered** | no number yet; the rule is the artifact |
 

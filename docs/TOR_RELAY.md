@@ -110,5 +110,5 @@ quota.
   [`design/TOR_COVER_POSTURE.md`](design/TOR_COVER_POSTURE.md)
 - Tor / I2P P2P usage: [`ANONYMITY_NETWORKS.md`](ANONYMITY_NETWORKS.md),
   [`USER_GUIDE.md`](USER_GUIDE.md) § Anonymity Networks
-- The protocol carrier:
-  [`design/COVER_TRAFFIC_RESTORATION.md`](design/COVER_TRAFFIC_RESTORATION.md)
+- The protocol carrier, now deleted:
+  [`design/COVER_TRAFFIC_RESTORATION.md`](completed/COVER_TRAFFIC_RESTORATION.md)
