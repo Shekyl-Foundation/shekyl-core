@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 
 use shekyl_engine_file::Durability;
-use shekyl_engine_state::pending_post_block::PendingPostBlock;
+use shekyl_engine_state::pending_post_block::{EntryGap, PendingPostBlock};
 use shekyl_types::{BlockCount, PCanonicalId, PSlot};
 
 use crate::engine::drain_orchestrator::DrainCoins;
@@ -263,6 +263,14 @@ impl Host {
             Stage::Exited | Stage::Slashed(_) => Some(DrainCoins::PersonasOwn),
             _ => None,
         }
+    }
+
+    /// Whether a plan waits for the serving lane's drop to be given its
+    /// entry gap (`SINGLE_STAKE_ENTRY.md` SV-Q7).
+    pub(crate) fn awaits_the_drop(&self) -> bool {
+        self.lifecycle.state.personas.values().any(|p| {
+            matches!(&p.stage, Stage::Planned(plan) if plan.entry_gap == Some(EntryGap::AwaitingDrop))
+        })
     }
 
     /// Whether the persona at `slot` still gets claim rounds (`C8`): it is

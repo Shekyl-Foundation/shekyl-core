@@ -157,7 +157,18 @@ impl Message<ServingLaneDown> for StakeEngine {
         match super::actor::draw_gap_from_os() {
             Ok(gap) => {
                 let gap = BlockCount::from_raw(gap);
+                let awaited = owner.host.awaits_the_drop();
                 let effects = owner.host.event(WorldEvent::ServingDown { gap });
+                // The owner gave the gap: the plan that waited for the drop
+                // waits for it no more. The acceptance walk reads this line
+                // for the draw (`regtest_e2e_sv_walk.rs`).
+                if awaited && !owner.host.awaits_the_drop() {
+                    tracing::info!(
+                        gap = gap.to_raw(),
+                        "staking: the persona that served has stopped; a due stake begins \
+                         after its gap"
+                    );
+                }
                 self.carry(&mut owner, ctx.actor_ref(), effects);
             }
             Err(error) => {

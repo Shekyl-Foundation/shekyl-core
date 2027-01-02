@@ -91,18 +91,30 @@ async fn awaiting_the_drop() -> StakeEngineHandle {
 /// is stopped, so that none serves, the drop gives the plan its gap from
 /// the tip.
 ///
-/// Red edit: remove the serving check from the plan's `ServingDown` step
+/// The stake engine says so in the log when the gap is given, with the
+/// draw, and not before: the acceptance walk reads that line for the gap
+/// its second stake waits (`regtest_e2e_sv_walk.rs`, `GAP_LINE`).
+///
+/// Red edits: remove the serving check from the plan's `ServingDown` step
 /// (`persona/bonding.rs`), and the plan takes a gap while the predecessor
-/// serves.
+/// serves; remove the line from the lane-down handler
+/// (`stake_engine/owner_host.rs`), and no gap is said.
 #[tokio::test]
 async fn the_lane_down_at_open_starts_no_gap_while_a_persona_serves() {
+    const GAP_LINE: &str = "the persona that served has stopped; a due stake begins after";
     let stake = awaiting_the_drop().await;
+    let log = shekyl_test_log::capture(tracing::Level::INFO);
     stake.serving_lane_down();
     settle().await;
     assert_eq!(
         written_gap(&stake),
         Some(EntryGap::AwaitingDrop),
         "a persona still serves"
+    );
+    assert!(
+        !log.text().contains(GAP_LINE),
+        "no gap is said while a persona serves: {}",
+        log.text()
     );
 
     let stopped = stake
@@ -124,6 +136,21 @@ async fn the_lane_down_at_open_starts_no_gap_while_a_persona_serves() {
     assert!(
         end.to_raw() >= DUE,
         "the gap counts from the tip the drop was seen at: {end:?}"
+    );
+    let said = log.text();
+    let drawn: u64 = said
+        .lines()
+        .find(|line| line.contains(GAP_LINE))
+        .and_then(|line| {
+            line.split_whitespace()
+                .find_map(|word| word.strip_prefix("gap="))
+        })
+        .and_then(|count| count.parse().ok())
+        .unwrap_or_else(|| panic!("the gap given is said with its draw: {said}"));
+    assert_eq!(
+        end.to_raw(),
+        DUE + drawn,
+        "the line carries the draw the plan was given"
     );
 }
 

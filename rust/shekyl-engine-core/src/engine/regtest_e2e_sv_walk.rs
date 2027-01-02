@@ -59,7 +59,8 @@ const PREDECESSOR_SERVING: &str = "Your stake is due, but another of your stakes
      being served from this wallet. Only one is served at a time, so this one starts when that \
      one stops.";
 /// The server's line when a plan that waited on another persona is given
-/// its gap, and the field that carries the draw.
+/// its gap (`stake_engine/owner_host.rs`, the lane-down handler), and the
+/// field that carries the draw.
 const GAP_LINE: &str = "the persona that served has stopped; a due stake begins after";
 const GAP_FIELD: &str = "gap=";
 /// The prefix of every line the persona's own Tor says through the server's
