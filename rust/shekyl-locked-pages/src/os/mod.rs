@@ -250,7 +250,7 @@ fn offset_by(body: NonNull<u8>, by: usize) -> NonNull<u8> {
 
 /// `len` rounded up to a multiple of `step`, or `None` past `usize`.
 /// `None` when `step` is zero: there is no multiple to round to.
-pub(crate) fn round_up(len: usize, step: usize) -> Option<usize> {
+pub(crate) const fn round_up(len: usize, step: usize) -> Option<usize> {
     if step == 0 {
         return None;
     }
