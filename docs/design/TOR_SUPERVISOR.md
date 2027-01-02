@@ -1761,6 +1761,73 @@ four `shekyl_daemon_tor_*` exports, their header declarations and the blocking
 facade they wrapped are deleted (Rick, 2026-10-17; §9). The Rust `main()` starts
 and stops the managed Tor (#1088).
 
+### 4.13 A host's descriptor fetch (`SF-D14`)
+
+Rick ruled the rule (2027-01-01, `ARCHIVAL_SHARD_FETCH.md` `SF-D14`):
+after a failed dial or a stall, the requester's Tor fetches the holder's
+descriptor, under the requester's own time limit, and the redial goes
+ahead whatever the fetch returns. An ask that ends `Failed` is asked
+again within that limit, which counts every ask (amended the same day).
+What follows is how this supervisor
+carries it out, built by the Tor and Shard lanes; it is not part of the
+ruling. The host asks
+through `InstancePoster::fetch_descriptor(onion, done)`. This is not one of
+the core's host inputs (LIFT_ROUND §3.4): the core does not see it, and it
+is answered beside the status read. The driver sends `HSFETCH <onion>` off
+the loop and answers `done` with one of four ends:
+
+- `Received`: that fetch's `HS_DESC RECEIVED`.
+- `Failed`: that fetch's `HS_DESC FAILED`.
+- `NotLaunched`: Tor launched no fetch. An `HSFETCH` with no `SERVER=`
+  launches at most one fetch, to one directory (tor 0.4.9.18
+  `hs_client.c:499-510`). Tor launches none, and says nothing, when every
+  directory it would ask was asked for this onion in the last 15 minutes,
+  or when it holds no consensus (`hs_client.c:486-490`).
+- `NotAsked`: no Tor is running, Tor refused the `HSFETCH`, or the
+  incarnation ended before the answer. A closed `done` is the instance
+  stopped.
+
+Tor's own fetches of the same onion (a dial that found no descriptor)
+write the same `HS_DESC` events, and one may be under way when the host
+asks. Read as this fetch's end, its `FAILED` would end the ask early and
+spend one of the requester's asks. The next ask may then launch nothing,
+every responsible directory having been asked lately by this fetch and
+Tor's own, and the redial would go on the old descriptor before its
+limit. This fetch's events are told from another's by where the stream
+carries them. Once the `HSFETCH` reply is read, the
+task asks a fence, `GETINFO version`. Tor sends the `HSFETCH` reply before
+it launches (`control_cmd.c:1496-1499`) and flushes the `REQUESTED` from
+its main loop before it reads the next command (`control_events.c:449-492`),
+so this fetch's `REQUESTED` falls after the `HSFETCH` reply and before the
+fence's. The control read loop stamps every event and every command reply
+with the number of events it routed before it (`ControlReply::events_before`),
+and the task posts both replies' stamps: the window is the stream's own
+order, not the order the arrivals reach the loop. The fetch's end is the
+first `RECEIVED` or `FAILED` after its `REQUESTED` from the directory that
+`REQUESTED` names. A `REQUESTED` outside the window, an end before it, and
+an end from another directory are another fetch's. No `REQUESTED` in the
+window is `NotLaunched`. A fetch Tor itself launched inside the window
+cannot be told from this one, and its end is as good an answer: a fetch of
+that onion, by this Tor, after the host asked. Tor chains such fetches
+after a failure: when a fetch's directory connection closes, it launches
+one at another directory unless one is pending or a usable descriptor is
+cached (`dirclient.c:2889`, `hs_client_refetch_hsdesc`), and when no
+directory is left it clears its record of the directories asked for that
+onion (`hs_client.c:2265`, `purge_hid_serv_request`). So for an onion no
+directory holds, asks after the first read `Failed` or `NotLaunched` by
+timing alone. The fence is never pipelined
+with the `HSFETCH`, since Tor answers both before it flushes the event. A
+second ask for an onion whose fetch is open waits on that fetch.
+
+The driver keeps no clock for a fetch. The host bounds its own wait, and
+the redial does not depend on the answer. An ask whose host stopped
+waiting is dropped at the next ask. A `REQUESTED` or an end dropped by the
+full event queue (`TSR-F2`), or held past the fetch's own event cap, leaves
+the fetch open until the host gives up or the incarnation ends.
+`NotLaunched` is a window whose every event was delivered and whose hold
+did not fill, with no `REQUESTED`. The other onion's events are not said in this
+node's log: the holder's address stays out of it.
+
 ## 5. Rule-82 states
 
 Each row is one typed cause the Status read carries (`TSR-Q12`). The cause's

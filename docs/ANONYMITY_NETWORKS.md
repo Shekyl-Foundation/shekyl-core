@@ -174,6 +174,14 @@ gone dead leaves the daemon's peer list more slowly than it does with the
 managed Tor: each failed dial to it is set aside, not held against it, until
 the daemon sees the network working again.
 
+A mining node's challenge reads of a serving holder have a limit on your own
+Tor that they do not have on the managed one. After a holder's Tor dies, this
+node's reads of that holder can fail until the old introduction points stop
+acknowledging. This is after a crash only, not a clean stop: about a minute in
+one crash, at least 8 minutes in another, upper bound not known. The managed
+Tor fetches the holder's new descriptor before it redials, so it does not have
+this limit; your own Tor, reached by SOCKS alone, cannot be asked to.
+
 Peers can be named. Repeat the option for more than one:
 
 ```
