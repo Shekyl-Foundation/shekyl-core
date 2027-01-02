@@ -405,9 +405,7 @@ pub(super) async fn fill_shard(
         shard_ids: shekyl_archival_retention::ShardSet::new(vec![shard.to_raw()])
             .expect("one-shard holdings"),
     };
-    if let Err(e) =
-        super::super::Engine::fill_market(arc.clone(), holdings, daemon.chain_count().await).await
-    {
+    if let Err(e) = super::fill_market(arc, holdings).await {
         daemon.panic_with_log("fill the closed shard inside its freeze window", e);
     }
     eprintln!(

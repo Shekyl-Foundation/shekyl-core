@@ -194,8 +194,7 @@ For the protocol specification of these properties, see
        account's KEM keys from the seed) and `:588`
        (`check_pqc_public_key_matches_view`, which the address-derivation
        vectors call)
-     - `rust/shekyl-engine-core/src/engine/drain_dispatch.rs:318`
-     - `rust/shekyl-engine-core/src/engine/proofs.rs:367`
+     - `rust/shekyl-engine-core/src/engine/proofs.rs:395`
      - `rust/shekyl-genesis-tool/src/builder.rs:88`
    - Secret: the view secret is the X25519 secret.
      `rust/shekyl-engine-core/src/engine/local_keys.rs:186` takes it from

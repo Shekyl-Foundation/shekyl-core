@@ -203,21 +203,14 @@ pub(crate) mod bond_orchestrator;
 pub(crate) mod bond_watch;
 // The engine cadence driver (`ENGINE_CADENCE_DRIVER.md`): the one
 // engine-owned loop scheduling the non-interactive maintenance legs
-// (submit lifecycle, serving liveness, per-epoch claim, a stopped persona's
-// exit, sync). Chain-progress tick base + wall-clock watchdog;
+// (submit lifecycle, serving liveness, sync). Chain-progress tick base + wall-clock watchdog;
 // `Weak` upgrade per tick so close is never blocked.
 pub(crate) mod cadence;
-// PR-4's CB-3 dispatch seam (`EMISSION_CLAIM_BUILDER.md` §8): the Engine-side
-// emission-claim **request path** — activate the claimant slot, assemble via
-// `claim_orchestrator`, dispatch through the audited posture→submitter choke
-// point. Scheduling policy is the cadence driver's epoch-claim leg
-// (`ENGINE_CADENCE_DRIVER.md` §4).
-pub(crate) mod claim_dispatch;
 // PR-3's Engine-side emission-claim orchestration (`EMISSION_CLAIM_BUILDER.md`
 // §8): the fetch → designate → fee-sweep → path-assembly →
 // `AssembleEmissionClaim` pipeline that prepares the operands the
 // `StakeEngine` handler validates and signs against. Returns the reply
-// unbroadcast (CB-3: dispatch is the `claim_dispatch` seam).
+// unbroadcast (CB-3: the owner's claim round sends it).
 pub(crate) mod claim_orchestrator;
 pub mod daemon;
 pub(crate) mod diagnostics;
@@ -230,12 +223,8 @@ pub(crate) mod dispatch_durability;
 // spend leg (`stake_engine::prepare_funding_inputs`), and the plain-transfer
 // prefix/prove/PQC-auth calls with empty `extra_inputs` and spend-only auths.
 pub(crate) mod drain_assembly;
-// DS-PR-2's CB-3 dispatch seam (`ARCHIVAL_DRAIN_SEND_FD2.md` §6, the
-// `claim_dispatch` sibling): the Engine-side drain **request path** — resolve
-// the principal destination, assemble via `drain_orchestrator`, persist the
-// `PendingDrain` before any send, dispatch through the persona-transport
-// choke point (T-DS-2). Scheduling stays external.
-pub(crate) mod drain_dispatch;
+// What a stopped persona is still owed back to the principal.
+pub(crate) mod drain_owed;
 // The drain pipeline and its trust boundary (`MARKET_STAKE_ENTRY.md` SL-D13):
 // the witness that a persona owes no exit, the coins it covers, and the
 // anchor → price → paths → actor steps of the one drain a persona has.
@@ -280,9 +269,6 @@ pub mod fee_query;
 pub(crate) mod fee_snapshot;
 // The ladder fee a leftover pays, and the change that fee leaves.
 pub(crate) mod fee_variant;
-// The GF-7 sealing re-run harness; its module docs say what it runs and how.
-#[cfg(all(test, feature = "gf7-hooks"))]
-mod gf7_sealing_run;
 pub(crate) mod group_destination;
 #[cfg(feature = "multisig")]
 mod group_wallet;
@@ -308,6 +294,9 @@ pub mod message_signing;
 pub mod network;
 pub mod output_selector;
 pub(crate) mod owner_home;
+// What the stake lifecycle's owner reaches outside the stake engine.
+mod owner_asks;
+mod owner_world;
 pub(crate) mod ownership;
 pub(crate) mod prover_owner;
 // The `P` lane's fees: one tier's rate on a transaction's own weight and each
@@ -315,9 +304,6 @@ pub(crate) mod prover_owner;
 pub(crate) mod p_lane_fee;
 pub mod payment_requests;
 pub mod pending;
-// Pending-post family coordination: the seal write lock + the foreground
-// gauge the epoch-claim leg yields to (`ENGINE_CADENCE_DRIVER.md` §3).
-pub(crate) mod pending_post_gate;
 // WI-RPC-3 proof-generation bridge: the crypto bodies behind the
 // [`key_actor::KeyActor`]'s inbound-tx-proof and reserve-proof messages.
 pub(crate) mod proof_bridge;
@@ -349,6 +335,7 @@ mod selector_replay;
 pub(crate) mod sign_bridge;
 pub mod signer;
 pub(crate) mod signing_assembly;
+mod stake_lifecycle;
 pub mod sync;
 // The archival staking actor (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2): owns the
 // pre-derived personas `P`, not the seed, and the open stake.
@@ -367,8 +354,15 @@ pub(crate) mod stake_timing;
 pub(crate) mod bond_plan;
 // BD-Q3: signing a stake at its due block, and draining an ended persona.
 pub(crate) mod bond_due;
-// BD-Q3: the owner withdraws a stake that is still a plan.
-pub(crate) mod plan_withdraw;
+// BD-Q3: `unstake` withdraws a stake that is still a plan.
+#[cfg(all(test, unix))]
+mod plan_withdraw_tests;
+// `SLO-2`: the pending file is decoded once, at the open, and records that
+// did not load refuse staking asks with their cause.
+#[cfg(test)]
+mod stake_records_tests;
+#[cfg(test)]
+mod stake_start_tests;
 pub mod submit;
 // Transfer / pending-tx workflow (extracted from the former monofile
 // `local_pending_tx.rs` — see `docs/design/ENGINE_COMPOSITION_DECOMPOSITION.md`).
@@ -377,8 +371,7 @@ pub mod transfer;
 pub mod unstake_facade;
 // WI-RPC-1: read-only staked-balance/staked-output aggregation over the
 // authoritative sealed pscan/pending records, for the wallet-RPC surface.
-// The `submit_release` dispatch seam (PR-P4): seal a `PendingRelease`, then
-// the persona-transport choke point; driven by `StakeFacade::unstake` (PR-C).
+// The `Release` exit's build, for the stake lifecycle owner's release round.
 pub(crate) mod release_dispatch;
 pub mod staking_outcomes;
 pub mod staking_read;
@@ -489,6 +482,9 @@ pub use signer::{
     EngineSignerKind, LocalSigner, SignedTransfer, Signer, SoloSigner, TransferSigningContext,
 };
 pub use stake_engine::{GatherWait, OpenStakeError};
+#[cfg(any(test, feature = "test-helpers"))]
+pub(crate) use stake_lifecycle::PendingAtOpen;
+pub use stake_lifecycle::StakeRecordsFault;
 pub use stake_services::ShardProgress;
 pub use stake_stage::{StageMismatch, StageNow, StageVerb};
 pub use staking_outcomes::{
@@ -733,18 +729,6 @@ pub struct Engine<
     /// raised it. Read through [`Engine::operator_alarms`].
     operator_alarms: std::sync::Arc<shekyl_operator_alarm::OperatorAlarms>,
 
-    /// Per-wallet coordination gate for the pending-post family
-    /// ([`pending_post_gate::PendingPostGate`]): the write lock over the
-    /// `.wallet.pending` sibling seal (WI-3 §3.3 writer discipline — the
-    /// WI-2 assemble path and the WI-3 dispatch driver serialize their
-    /// load→modify→seal cycles on the one mutex per wallet) **plus** the
-    /// foreground-operation gauge the cadence driver's epoch-claim leg
-    /// yields to (`ENGINE_CADENCE_DRIVER.md` §3, "user work always wins").
-    /// Every store and facade takes a clone of this one `Arc`. No
-    /// back-reference to the engine, so — unlike the running task's
-    /// engine-arc — it introduces no ownership cycle.
-    pending_gate: std::sync::Arc<pending_post_gate::PendingPostGate>,
-
     /// Producer-side [`RefreshEngine`] implementor.
     ///
     /// Per [`docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md`] §7.X C5,
@@ -843,6 +827,14 @@ pub struct Engine<
     /// wipes the held bundles (`ZeroizeOnDrop`), mirroring `key`.
     // Ownership: spawn-at-open / wipe-at-close.
     pub(crate) stake: Option<StakeEngineHandle>,
+
+    /// The open's one read of the pending file
+    /// (`stake_lifecycle/opened.rs`). A wallet with a stake engine reads
+    /// its records from the engine, which publishes this value and then
+    /// each record the owner writes; a wallet with none reads them here,
+    /// where they stay what the file holds, since only the owner writes it
+    /// ([`Self::pending_records`]).
+    pub(crate) pending_at_open: stake_lifecycle::PendingAtOpen,
 
     /// Compile-time signer-kind dispatch. The actual key material lives
     /// behind [`Engine::key`] (for `SoloSigner`); this marker exists so
@@ -1020,6 +1012,18 @@ impl<
         self.stake.clone()
     }
 
+    /// Why the wallet's staking records are not loaded, when they are not
+    /// (`stake_lifecycle/opened.rs`): the open's read of the pending file
+    /// failed, or the owner's load did. Every staking ask is refused with
+    /// it. A wallet with no stake engine has no owner to load, and holds
+    /// only the open's fault.
+    pub(crate) fn staking_unloaded(&self) -> Option<StakeRecordsFault> {
+        match &self.stake {
+            Some(stake) => stake.unloaded(),
+            None => self.pending_at_open.fault().cloned(),
+        }
+    }
+
     /// Test-only constructor: rebuild the engine with `refresh`
     /// substituted in place of the existing
     /// [`RefreshEngine`](super::traits::RefreshEngine) implementor,
@@ -1101,10 +1105,10 @@ impl<
             scanner,
             open_slots,
             operator_alarms,
-            pending_gate,
             refresh: _old,
             economics,
             stake,
+            pending_at_open,
             _signer,
         } = self;
         Engine {
@@ -1121,10 +1125,10 @@ impl<
             scanner,
             open_slots,
             operator_alarms,
-            pending_gate,
             refresh: std::sync::Arc::new(refresh),
             economics,
             stake,
+            pending_at_open,
             _signer,
         }
     }
@@ -1156,10 +1160,10 @@ impl<
             scanner,
             open_slots,
             operator_alarms,
-            pending_gate,
             refresh,
             economics,
             stake,
+            pending_at_open,
             _signer,
         } = self;
         Engine {
@@ -1176,10 +1180,10 @@ impl<
             scanner,
             open_slots,
             operator_alarms,
-            pending_gate,
             refresh,
             economics,
             stake,
+            pending_at_open,
             _signer,
         }
     }

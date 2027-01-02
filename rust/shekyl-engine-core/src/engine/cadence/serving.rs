@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::signer::EngineSignerKind;
 use super::super::stake_engine::serving::ServingStartError;
-use super::super::stake_engine::PSlot;
+use super::super::stake_engine::{PSlot, ServingNow};
 use super::super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine,
 };
@@ -274,9 +274,13 @@ async fn reconcile<S, D, L, E, R, P>(
             let Some(stake) = stake else {
                 return;
             };
+            // With no owner hosted, who serves is not known, and that is
+            // no reason to stop a host either: the owner's loading wakes
+            // this leg again.
             let serving = match stake.active_persona().await {
-                Ok(serving) => serving.map(|identity| identity.p_slot),
-                Err(_) => return,
+                Ok(ServingNow::Persona(identity)) => Some(identity.p_slot),
+                Ok(ServingNow::NoPersona) => None,
+                Ok(ServingNow::NotKnown) | Err(_) => return,
             };
             if serving == Some(live_slot) {
                 return;

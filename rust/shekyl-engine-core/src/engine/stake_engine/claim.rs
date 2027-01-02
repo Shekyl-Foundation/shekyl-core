@@ -63,10 +63,9 @@ use super::types::*;
 /// the emission sibling of [`AssembleBond`](crate::engine::stake_engine::bond::AssembleBond).
 ///
 /// No saved bond record is asked for and no entry-seam plan: the claim consumes no funding-entry seam (the bond is
-/// already on-chain), and claim-broadcast timing belongs to the cadence
-/// driver's epoch-claim leg (through the `claim_dispatch` seam,
-/// `ENGINE_CADENCE_DRIVER.md` §4), deliberately outside this builder (same
-/// return-bytes-only posture as the bond path).
+/// already on-chain), and when a claim is sent belongs to the stake lifecycle
+/// owner's claim round (`owner_world/claim.rs`), deliberately outside this
+/// builder (same return-bytes-only posture as the bond path).
 ///
 /// The claim's shape is SL-D13's (`MARKET_STAKE_ENTRY.md`, `CEN-H22`): it
 /// spends the persona's two coins, the backing among them, and issues two
@@ -110,11 +109,9 @@ pub(crate) struct AssembleEmissionClaim {
 /// at the single P-1 site, [`finalize_bond_tx`]), plus the public facts the
 /// caller's reservation and dedup records need. Secrets never cross the
 /// boundary.
-// Staging (not tolerated dead code, `15-deletion-and-debt.mdc`): the receipt
-// (`claim_dispatch::EmissionClaimReceipt`) embeds this reply whole, so the
-// lib-target field readers arrive with the RPC stake entry (rule-21, the same
-// retirement condition as the seam's allow); the orchestrator e2e KAT reads
-// every field today.
+// Staging (not tolerated dead code, `15-deletion-and-debt.mdc`): the
+// lib-target field readers arrive with the RPC stake entry (rule-21); the
+// orchestrator e2e KAT reads every field today.
 #[derive(Debug)]
 #[allow(dead_code)] // 2c: the field readers land with the RPC stake entry (rule-21) / the wallet-side emission-claim builder (EMISSION_CLAIM_BUILDER.md).
 pub(crate) struct AssembledEmissionClaim {
@@ -665,7 +662,7 @@ impl StakeEngine {
         // The round: the backing proof, its check by the landed consensus
         // verifier over the assembled vin (the self-check's backing leg,
         // cause-blind on refusal, CB-5), then the spend's proofs.
-        let (prover, asking) = self.prover.for_round();
+        let (prover, asking) = self.prover.for_claim_round();
         let tree_root = tree.tree_root;
         let tree_depth = tree.tree_depth;
         let proving: Proving<Box<ClaimProofs>> = Box::pin(async move {

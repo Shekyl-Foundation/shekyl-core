@@ -58,7 +58,7 @@ These rows of the plan are merged, with their schema and contract bumps:
 - **Challenge reads after a holder’s Tor restarts (`SF-D14`), #2193.** After a failed dial or a stall, a challenge read asks the node’s managed Tor for the holder’s descriptor, for at most 60 seconds, then redials with a new SOCKS password. The stake rehearsal walks it end to end.
 - **The serve pace and pause (`SH-15`), #2189.** A holder cuts a response that pauses or falls behind its pace line. The acceptance run (`BA-T68`) is accepted with no rerun, which closes its gate (Rick, 2027-01-01). One line was missed and accepted as missed: on the Linux holder at 7,000 bytes a second of link, one fetch of twelve was cut for slowness. Its requester was receiving 4,686 bytes a second, under the 5,000 that a whole shard in 600 seconds needs.
 
-The last numbers taken on `dev` are pending-post v26 and wallet RPC contract 0.67.0; each change below takes the next free number when it lands (rule 142, SL-D16).
+The last numbers taken on `dev` are pending-post v27 and wallet RPC contract 0.71.0; each change below takes the next free number when it lands (rule 142, SL-D16).
 
 ## Ruled and waiting to be built
 

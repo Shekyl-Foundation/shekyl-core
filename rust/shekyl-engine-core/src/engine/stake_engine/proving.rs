@@ -17,8 +17,8 @@
 //! leave the actor; the requests carry none (`SpendProofRequest`).
 //!
 //! The owner ends a slot's rounds in the handler that changes the slot
-//! ([`StakeEngine::end_rounds_of`]): a retire, a serving change, an ended
-//! persona, or the stake engine's stop. It aborts the
+//! ([`StakeEngine::end_rounds_of`]): a retire, the end of a persona's
+//! serving, or the stake engine's stop. It aborts the
 //! task, answers the ask with the reason ([`RoundEnd`]) and forgets the
 //! round, so nothing is compared when the proofs come back: a [`Proved`] for
 //! a round that is no longer there is dropped, and the mailbox's order
@@ -30,9 +30,9 @@
 //!
 //! **A bond post's input.** Nothing else selects it while the post is
 //! proved. The post spends the one output its plan's funding send paid, and
-//! the plan reserves it (`PendingPostBlock::reserved_gindexes`) until the
-//! signed post takes the plan's place in one mutation
-//! (`PendingPostBlock::sign_plan`); a post signed again keeps its own
+//! the plan reserves it (the owner's `rules::reserved`) until the signed
+//! post takes the plan's place in one step of the owner; a post signed
+//! again keeps its own
 //! reservation. Every other spend of a persona's outputs, a drain, a claim
 //! and a release, selects only unreserved ones. The owner's withdrawal of
 //! the plan frees the output while the post is proved, and the post then

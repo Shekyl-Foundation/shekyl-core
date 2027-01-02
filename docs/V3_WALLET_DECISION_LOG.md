@@ -8279,6 +8279,74 @@ move to stop halfway, for a method with no caller (rule 15).
 **Reopen** if a wallet program offers moving a wallet: the move then takes
 every name in `COMPANIONS`, as its own design.
 
+## 2026-12-31 — A staking record's end date is judged by one judge against the staking scan; `confirming`
+
+Rick ruled that a stake, claim, drain or exit whose end date the wallet
+ledger has passed, and the staking scan has not, reads `confirming`, and
+that one judge decides every record's end date from the scan's evidence,
+never the ledger's clock. This replaces the 2026-12-30 amendment's
+sentence keeping claims, drains and exits on `expired` from the ledger
+clock (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q1, §7.4).
+
+**Why.** alpha.13 showed a drain mined at 10,927 with its end date at
+11,011 reading `expired` while the staking scan was about 720 blocks
+behind: the ledger's clock said the end date had passed, and nothing
+yet said whether the drain had landed. The dispatch, the read and the
+held alarm each judged the end date with their own clock and evidence,
+so they could disagree.
+
+**What moved.** One evidence type, `pscan::end_date::StakeScan`, built
+only from the saved scan: the frontier (the last block it verified),
+the live coins with slot and amount, and the confirmed stakes. One
+judge, `impl Judge for StakeScan`, answers `Open`, `Landed`, `Held` or
+`Ended(outcome)`; the precedence table is private to it. engine-state
+keeps the verdict types and applies them (`release_ended` takes the
+judge; no function takes a separate clock); the judge lives in
+engine-core because recognising a JoinMarket stake needs the wire crate.
+The dispatch retires and releases through `pscan::dispatch::settle`, the
+owner's `C1` to `C3` and the held alarm use the judge, and the owner's
+end-date events carry the outcome. `FundingScan`, `ScanEvidence`,
+`end_date_disposition` as public and `confirmed_join_market_personas`
+are gone. Wallet RPC 0.71.0 adds the state `confirming`.
+
+**Reopen** if a record's end date must be decided before the staking
+scan reaches it, with the evidence that decides it named.
+
+## 2027-01-01 — The staking tick carries observations; the lifecycle's owner makes every judgment
+
+Rick ruled that the persona scan's tick carries observations, not
+conclusions. The tick carries the daemon tip, the scan's evidence, the
+ledger's verified height and reorg window, the onions up and the
+dispersal draw. The owner of the stake lifecycle judges a plan's time, a
+final zero and a release's readiness from these and from the records its
+rounds read (`STAKE_LIFECYCLE.md` §6.0).
+
+**Why.** The tick had carried the sweep's conclusions (`plan_times`,
+`funding_found`, `final_zero`, `release_ready`). A conclusion drawn
+outside the owner, against state the owner was changing, could disagree
+with the owner's own state, and a table test of the owner could not show
+the judgment.
+
+**What moved.**
+- A plan's due, gap, wait and age are judged in `step` from the live plan
+  and the tip. Funding is matched to its plan from the scan's coins.
+- The claim and release rounds hand the owner the bond record they read,
+  with the block it rests on (`emission_source::BondReading`).
+- A zero reading is kept from its earliest block and is final at the
+  session's reorg depth. A reorg that replaced its block drops it. The
+  judgment moved from the stopped release leg into the owner
+  (`stake_lifecycle::zero`).
+- A release's not-ready answer names its wait (`ReleaseWait`). No round
+  starts before that wait lifts: the cooldown's epoch, or the block by
+  which the last passes are recorded.
+- The readings live in memory only. After a load, the first round reads
+  the record again.
+- A test refuses a lifecycle judgment computed elsewhere in the crate.
+  Its allowlist empties of legacy callers when the deletions land.
+
+**Reopen** if a lifecycle judgment must be made where the owner's state
+cannot be read, with the fact that forces it named.
+
 ## 2027-01-01 — Locked secret storage is mandatory: reserved at admission, one handle, an owned stack for work on secrets
 
 **Decision** (Rick, 2027-01-01; `SECRET_STORAGE.md` §16, `LS-Q10` to
@@ -8331,3 +8399,95 @@ reservation and the `Unprotected` capability (`SECRET_STORAGE.md` §3,
 §5, §9, §15). Alternatives rejected: a separate arena start held in
 place by a gate, and a lazily started test arena (a path production
 never takes); a fixed-size scrub after each job, and a thread per job.
+
+## 2027-01-02 — Retirement waits for finality; a late refusal keeps its cause; an output reserved twice does not load
+
+Rick ruled three things of the stake lifecycle's owner before #2135
+merges.
+
+1. **Retirement waits for finality, for every kind.** The scan's evidence
+   carries its last verified block as a height and a hash. The owner
+   retires a drained persona, and finishes a retirement a crash
+   interrupted, only when that block reads final against the wallet's own
+   chain at the session's reorg depth, by the function that judges a zero
+   reading (`stake_lifecycle::zero::slash_depth`). Not reached or not
+   buried is a wait. Another block at that height retires nothing and
+   raises the beyond-finality alarm.
+2. **A refusal that arrives after the node admitted a record keeps its
+   cause.** The admission stands and the record is not offered again; the
+   cause is saved once and is the ending's should the record not land.
+3. **A pending file in which two reservations hold one output does not
+   load** (`LoadError::ReservedTwice`), the fourth load refusal.
+
+The other differences from the deleted writers stand: a claim over coins
+another record holds reserves only the free coins; claims come first; one
+stake is in flight per wallet.
+
+**Why.** Retirement wipes keys. A retirement judged on a block a reorg
+could replace could leave a coin at keys the wallet no longer holds, and
+the owner judged a slash at the reorg depth already; the ended plan and
+the released persona were judged at the scan's frontier alone. The
+deleted writers kept a late refusal's cause and refused an overlapping
+reservation at the seal, and the owner had dropped both.
+
+**What moved.** `pscan::end_date::StakeScan` carries the frontier as a
+`ChainAnchor`. `admit::retirable` reads it through `zero::slash_depth`
+for `C6` and `C7`. `Effect::BeyondFinality` and `BeyondFinalityCleared`
+are the alarm's two changes. The scan trails the tip by the archival
+reorg depth, so the wait ends with the ledger's catch-up wherever that
+depth is at least the session's; a session whose reorg depth is raised
+above it retires no persona (`STAKE_LIFECYCLE.md` §6.0, "Retirement").
+
+## 2027-01-02 — The pending file is decoded once, in the open; records that did not load refuse with their own cause
+
+**Decision** (Rick, 2027-01-02; `STAKE_LIFECYCLE.md` `SLO-3`, §6.0
+"Spawn"). No reader of `.wallet.pending` is exempt from the owner: the
+file is decoded once, by the owner's module, in the wallet's open. If the
+open's order allowed it the owner would be hosted there and the other
+readers would ask it; otherwise the owner's module reads and validates in
+the open and returns a value that answers the open's questions and moves
+into the hosting, with no second read. A load that fails refuses staking
+asks with its own cause, never as a wallet that is not synced. The gate
+pins one decode site and lists no exempt reader.
+
+**Which shape the open's order forces.** The second. The file decides
+whether the wallet has a stake engine at all (a stake saved and not
+funded opens one) and which slots the open derives keys for, and the
+owner's world holds the engine, which the open has not built when it
+needs those answers. `stake_lifecycle::opened::PendingAtOpen::read` is
+the one decode. Its value refuses another version's stakes, gives the
+phantom reconcile its slots, the open its unfunded stake's slot and the
+curve tree's load its records, and seeds what the stake engine publishes,
+which the owner's load reads.
+
+**The refusal.** `STAKE_RECORDS_UNUSABLE` (`-29559`; the name is Rick's,
+2027-01-02: it joins the wallet's refusals about its files,
+`WALLET_FILE_UNUSABLE`, `CURVE_TREE_STORE_UNUSABLE` and
+`SERVING_TOR_UNUSABLE`, and stays apart from `-29530`
+`STAKE_STATE_UNREADABLE`, which refuses the open), with `data.cause`
+`unreadable` (a saved file could not be read) or `conflicting` (the file
+is not one the owner wrote, or it names what the ledger and the wallet's
+keys do not hold). The wallet opens either way: reaching its funds does
+not wait on its staking records. `collect_unstaked` reads no record and
+is not refused, and `get_balance` answers with its staking fields
+absent.
+A `conflicting` file may be one copied in from a backup or from another
+wallet, so its sentence names that as the likely cause and asks for a
+report otherwise (Rick, 2027-01-02). Core writes both sentences; a client
+prints them as they are.
+
+**Why.** Six readers decoded the file before the owner was hosted, each
+with its own reading of a file the owner would refuse, and a failed load
+read as "not synced", which sent the user to wait for a sync that could
+not help.
+
+**What moved.** `PendingSealStore::load`, the persona scan's publish at
+its start and the open's own three reads are deleted. The stake engine
+publishes the records or their fault (`owner_host::Written`), and holds
+why no owner is loaded (`owner_host::Unloaded`), cleared only by a load
+that holds. A pending file that reads and fails the file-alone checks
+(two stakes for a slot, two records of a kind for a persona, an output
+reserved twice) is now unread for the open's other three questions too.
+
+**Reopen** if a persona must be retired on evidence the wallet's own
+chain does not yet hold final, with the case named.

@@ -57,7 +57,10 @@ crate::keyword_set! {
         Dispatched = "dispatched",
         /// A node refused it and its end date has not passed.
         Refused = "refused",
-        /// Its end date passed, so it can never be mined.
+        /// The wallet has passed its end date and the staking scan has not:
+        /// it can no longer be mined, and may already have been.
+        Confirming = "confirming",
+        /// The staking scan passed its end date and it did not land.
         Expired = "expired",
         /// Past its end date with every reserved input spent and no
         /// confirmation seen.
@@ -76,6 +79,7 @@ impl From<InFlightState> for StakingRecordState {
             | InFlightState::AwaitingServe => Self::Pending,
             InFlightState::Dispatched => Self::Dispatched,
             InFlightState::Refused { .. } => Self::Refused,
+            InFlightState::Confirming { .. } => Self::Confirming,
             InFlightState::Expired { .. } => Self::Expired,
             InFlightState::Held => Self::Held,
         }

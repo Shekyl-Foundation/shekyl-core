@@ -46,6 +46,7 @@
 //!   design item (see `docs/FOLLOWUPS.md`).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use shekyl_archival_retention::bond_floor;
 use shekyl_engine_file::WalletFileError;
@@ -57,8 +58,11 @@ use shekyl_units::AtomicUnits;
 use super::bond_orchestrator::planned_holdings;
 use super::ledger_owner::{LedgerHandle, LedgerStopped, StakingFacts};
 use super::pscan::block_source::daemon_claimed_tip;
-use super::pscan::pending_file::{open_pending_records, PendingFileError};
+use super::pscan::end_date::StakeScan;
+use super::pscan::pending_file::PendingFileError;
 use super::signer::EngineSignerKind;
+use super::stake_engine::StakeEngineHandle;
+use super::stake_lifecycle::StakeRecordsFault;
 use super::staking_outcomes::{self, InFlightRecord, ReportedOutcome};
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
@@ -147,8 +151,10 @@ pub struct StakingReadView {
     /// the surface that tells the embedder to say so (rule 82) instead of
     /// leaving a wallet that claims staker-hood but cannot stake.
     pub recovery_pending_reopen: bool,
-    /// Every live pending record and where it stands, judged at the wallet
-    /// ledger's synced tip (WR-Q1).
+    /// Every live pending record and where it stands (WR-Q1): the end-date
+    /// judge decides it against the staking scan, and the wallet ledger's
+    /// verified height only tells `confirming` from the states before the
+    /// end date.
     pub in_flight: Vec<InFlightRecord>,
     /// The last ending per record kind and persona (WR-Q2).
     pub outcomes: Vec<ReportedOutcome>,
@@ -194,6 +200,10 @@ pub enum StakingReadError {
     /// nothing was read.
     #[error("staking read: {0}")]
     LedgerStopped(#[from] LedgerStopped),
+    /// The wallet's staking records did not load at its open, so there is
+    /// nothing to read: the fault names why.
+    #[error("staking read: {0}")]
+    RecordsNotLoaded(StakeRecordsFault),
 }
 
 impl From<PendingFileError> for StakingReadError {
@@ -347,9 +357,9 @@ fn staked_outputs_from_state(state: &PScanState) -> Vec<StakedOutput> {
         .collect()
 }
 
-// `F = WalletFile`, any ledger: the two sealed sibling files raw, for the
-// cadence driver's outcome leg (its legs are generic over the ledger) and the
-// exit resolutions.
+// `F = WalletFile`, any ledger: the persona scan's saved state and the pending
+// records, for the cadence driver's outcome leg (its legs are generic over
+// the ledger), the exit resolutions and the staking read.
 #[allow(private_bounds)]
 impl<
         S: EngineSignerKind,
@@ -360,25 +370,35 @@ impl<
         P: PendingTxEngine,
     > Engine<S, D, L, E, R, P, shekyl_engine_file::WalletFile>
 {
-    /// Open the two sealed sibling files raw — the decoded [`PScanState`] and
-    /// [`PendingPostBlock`] — for consumers that need the **sets** rather
-    /// than the aggregated view (the `unstake_facade` resolutions and the
-    /// cadence driver's outcome leg, whose legs are generic over the ledger).
-    /// Same fail-closed posture as the staking read view: an absent seal is
-    /// the ordinary empty case; a corrupt or version-mismatched one errors.
-    /// A plain read, not the dispatch seams' generation-coherent basis —
-    /// callers that only *propose* on it must leave every race to the seam's
-    /// seal admission.
-    pub(crate) fn sealed_staking_records(
-        &self,
-    ) -> Result<(Option<PScanState>, Option<PendingPostBlock>), StakingReadError> {
+    /// The persona scan's saved state, decoded, for consumers that need
+    /// the set and not the aggregated view. An absent file is the ordinary
+    /// empty case; a corrupt or version-mismatched one errors.
+    pub(crate) fn saved_scan(&self) -> Result<Option<PScanState>, StakingReadError> {
         let wrap_key = self.state_wrap_key().as_bytes();
-        let pscan = match self.persistence.open_pscan_state(wrap_key)? {
-            Some(body) => Some(PScanState::from_postcard_bytes(&body)?),
-            None => None,
-        };
-        let pending = open_pending_records(&self.persistence, wrap_key)?;
-        Ok((pscan, pending))
+        match self.persistence.open_pscan_state(wrap_key)? {
+            Some(body) => Ok(Some(PScanState::from_postcard_bytes(&body)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// The pending records: what the wallet's open read of the pending
+    /// file, then each record the stake lifecycle's owner wrote, never the
+    /// file again (`STAKE_LIFECYCLE.md` `SLO-2`, `SLO-5`). A wallet with a
+    /// stake engine reads what the engine publishes. One with none has no
+    /// owner, so nothing writes the file while it is open, and it reads
+    /// the open's value. A wallet with no file holds the empty block.
+    ///
+    /// # Errors
+    /// [`StakingReadError::RecordsNotLoaded`] when the open could not load
+    /// them.
+    pub(crate) fn pending_records(&self) -> Result<Arc<PendingPostBlock>, StakingReadError> {
+        self.stake
+            .as_ref()
+            .map_or_else(
+                || self.pending_at_open.published(),
+                StakeEngineHandle::records,
+            )
+            .map_err(StakingReadError::RecordsNotLoaded)
     }
 }
 
@@ -452,39 +472,26 @@ impl<
         let staking_enabled = facts.staking_enabled;
         let recovery_pending_reopen = facts.recovery_pending_reopen;
         let ledger_tip = facts.ledger_tip;
-        // No key copy: the region-2 wrap key is borrowed straight from its
-        // owner for the two seal opens.
-        let wrap_key = self.state_wrap_key().as_bytes();
-        let pscan = match self.persistence.open_pscan_state(wrap_key)? {
-            Some(body) => Some(PScanState::from_postcard_bytes(&body)?),
-            None => None,
-        };
-        let pending = open_pending_records(&self.persistence, wrap_key)?;
+        let pscan = self.saved_scan()?;
+        let pending = self.pending_records()?;
 
-        let balance = staked_balance_from_records(pscan.as_ref(), pending.as_ref())?;
+        let balance = staked_balance_from_records(pscan.as_ref(), Some(&pending))?;
         let outputs = pscan
             .as_ref()
             .map(staked_outputs_from_state)
             .unwrap_or_default();
         let pscan_synced_height = pscan.as_ref().map(PScanState::synced_height);
-        let (in_flight, outcomes) = match pending.as_ref() {
-            None => (Vec::new(), Vec::new()),
-            Some(block) => {
-                let scan = staking_outcomes::FundingScan::from_seal(pscan.as_ref());
-                (
-                    staking_outcomes::in_flight(
-                        block,
-                        ledger_tip,
-                        scan.evidence(),
-                        self.stake_handle().and_then(|stake| stake.stake_progress()),
-                        chain_tip,
-                        |slot| self.open_slots.serving.onion_confirmed(slot),
-                    )
-                    .map_err(|_| StakingReadError::Overflow)?,
-                    staking_outcomes::outcomes(block),
-                )
-            }
-        };
+        let scan = StakeScan::from_saved(pscan.as_ref());
+        let in_flight = staking_outcomes::in_flight(
+            &pending,
+            ledger_tip,
+            &scan,
+            self.stake_handle().and_then(|stake| stake.stake_progress()),
+            chain_tip,
+            |slot| self.open_slots.serving.onion_confirmed(slot),
+        )
+        .map_err(|_| StakingReadError::Overflow)?;
+        let outcomes = staking_outcomes::outcomes(&pending);
 
         Ok(StakingReadView {
             staking_enabled,
@@ -505,7 +512,7 @@ mod tests {
 
     use std::collections::BTreeMap;
 
-    use shekyl_engine_state::pending_post_block::SealAdmission;
+    use crate::engine::test_support::PendingFixtureBlock as _;
     use shekyl_engine_state::pscan_cursor::PScanCursor;
     use shekyl_engine_state::pscan_state::{
         BondPostRecord, PFundingOutputRecord, RetiredPersonaRecord,
@@ -635,9 +642,8 @@ mod tests {
     #[test]
     fn pending_principal_counts_inflight_posts() {
         let mut block = PendingPostBlock::empty();
-        let g = block.generation();
-        assert_eq!(block.seal_post(pending_post(1), g), SealAdmission::Admit);
-        assert_eq!(block.seal_post(pending_post(2), g), SealAdmission::Admit);
+        block.put_post(pending_post(1));
+        block.put_post(pending_post(2));
         let b = staked_balance_from_records(None, Some(&block)).expect("balance");
         assert_eq!(
             b.bonded_principal_pending,
@@ -658,12 +664,11 @@ mod tests {
         let s = state(vec![on_chain], BTreeMap::new(), Vec::new(), Vec::new());
 
         let mut block = PendingPostBlock::empty();
-        let g = block.generation();
         let mut post = pending_post(2);
         post.posture = PlannedPosture::Market {
             shard_ids: vec![4, 7],
         };
-        assert_eq!(block.seal_post(post, g), SealAdmission::Admit);
+        block.put_post(post);
 
         let b = staked_balance_from_records(Some(&s), Some(&block)).expect("balance");
         assert_eq!(b.bonded_principal_confirmed, three);
@@ -679,10 +684,9 @@ mod tests {
     #[test]
     fn a_complete_tree_s_pending_principal_is_the_tree_bond() {
         let mut block = PendingPostBlock::empty();
-        let g = block.generation();
         let mut post = pending_post(1);
         post.posture = PlannedPosture::SupportCompleteTree;
-        assert_eq!(block.seal_post(post, g), SealAdmission::Admit);
+        block.put_post(post);
         let b = staked_balance_from_records(None, Some(&block)).expect("balance");
         assert_eq!(
             b.bonded_principal_pending,
@@ -707,9 +711,8 @@ mod tests {
         // pending block: persona 1's record is still live (GC bridge) and
         // persona 2 has a genuinely unconfirmed in-flight post.
         let mut block = PendingPostBlock::empty();
-        let g = block.generation();
-        assert_eq!(block.seal_post(pending_post(1), g), SealAdmission::Admit);
-        assert_eq!(block.seal_post(pending_post(2), g), SealAdmission::Admit);
+        block.put_post(pending_post(1));
+        block.put_post(pending_post(2));
 
         let b = staked_balance_from_records(Some(&s), Some(&block)).expect("balance");
         let floor = AtomicUnits::from_raw(ARCHIVAL_BOND_FLOOR_ATOMIC);
@@ -744,8 +747,7 @@ mod tests {
             )
         };
         let mut block = PendingPostBlock::empty();
-        let g = block.generation();
-        assert_eq!(block.seal_post(pending_post(1), g), SealAdmission::Admit);
+        block.put_post(pending_post(1));
 
         assert_eq!(JOIN, 5);
         let s = of_kind(JOIN);
@@ -769,6 +771,51 @@ mod tests {
         }
     }
 
+    /// The stake lifecycle's owner reads whose bond is live from the scan's
+    /// evidence at each load (`StakeScan::bond_live`, less the retired),
+    /// and that is this set: a matched JoinMarket with no Release since and
+    /// no retired record.
+    ///
+    /// Red edit: drop the `released` check from `StakeScan::bond_live`, and
+    /// the owner would have a released persona serve.
+    #[test]
+    fn the_scan_evidence_names_the_same_live_bonds() {
+        use crate::engine::pscan::end_date::StakeScan;
+        let retired = RetiredPersonaRecord {
+            p_slot: PSlot::from_raw(3),
+            p_canonical_id: persona(3),
+            release_epoch: SettlementEpoch::from_raw(1),
+            retired_epoch: SettlementEpoch::from_raw(2),
+        };
+        let s = state(
+            vec![
+                bond_match(1, JOIN),
+                bond_match(2, JOIN),
+                bond_match(3, JOIN),
+                bond_match(4, 0),
+            ],
+            BTreeMap::from([(persona(2), SettlementEpoch::from_raw(1))]),
+            vec![retired],
+            Vec::new(),
+        );
+        let live = live_bonded_personas(&s);
+        assert_eq!(live, BTreeSet::from([persona(1)]));
+        let scan = StakeScan::from_saved(Some(&s));
+        let retired: BTreeSet<PCanonicalId> = s
+            .retired_records()
+            .iter()
+            .map(|record| record.p_canonical_id)
+            .collect();
+        for id in 1..=5u8 {
+            let id = persona(id);
+            assert_eq!(
+                scan.bond_live(&id) && !retired.contains(&id),
+                live.contains(&id),
+                "{id:?}"
+            );
+        }
+    }
+
     /// A bond that has confirmed **and** entered pending-release within the
     /// reconcile window is excluded from pending (keyed on the raw match set,
     /// not the live set) — it counts in neither leg, not as phantom pending.
@@ -778,8 +825,7 @@ mod tests {
         releases.insert(persona(1), SettlementEpoch::from_raw(9));
         let s = state(vec![bond_match(1, JOIN)], releases, Vec::new(), Vec::new());
         let mut block = PendingPostBlock::empty();
-        let g = block.generation();
-        assert_eq!(block.seal_post(pending_post(1), g), SealAdmission::Admit);
+        block.put_post(pending_post(1));
 
         let b = staked_balance_from_records(Some(&s), Some(&block)).expect("balance");
         assert_eq!(

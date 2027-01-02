@@ -1168,7 +1168,25 @@ info:
   # gone; the pause limit and the pace line replace it
   # (SERVE_TARGET_SOCKET.md §5.5, SH-15; Rick, 2026-12-28: stall deleted,
   # no alias). overrun is unchanged. api_version stays 1.
-  version: 0.70.0
+  #
+  # 0.71.0 (follows 0.70.0): staking_info's in_flight state gains
+  # confirming, with funds_return_at: the wallet's ledger has reached a
+  # record's end date and the staking scan has not. It covers every kind,
+  # a stake, a claim, a drain and an exit. expired and held now wait for
+  # the scan to read through the end date, never the ledger alone; with no
+  # scan evidence a record past its end date reads confirming (Rick,
+  # 2026-12-31). A client that does not know the word shows the reason.
+  # Every expired entry now has a reason: what happens next for its kind,
+  # after a node's refusal when there was one (Rick, 2027-01-01).
+  # -29559 STAKE_RECORDS_UNUSABLE is new (data.cause): the wallet's staking
+  # records did not load, at its open or when its staking started. stake,
+  # stake_confirm, stake_cancel, stake_quote with no parameters, unstake,
+  # staking_info, get_staked_balance, get_staked_outputs and
+  # acknowledge_staking_outcome answer it, and none of them answers -29110
+  # WALLET_UNSYNCED or -32603 for that (Rick, 2027-01-02). The wallet still opens, and collect_unstaked is not
+  # refused by it.
+  # api_version stays 1.
+  version: 0.71.0
   description: >
     JSON-RPC 2.0 interface served by `shekyl-wallet-rpc` (Phase 4 of the
     wallet rewrite; replaces the C++ `wallet_rpc_server`). One wallet-bearing
@@ -1661,6 +1679,7 @@ components:
         - -29555   # STAKE_STAGE_MISMATCH
         - -29556   # STAKE_PENDING_VERSION_UNSUPPORTED
         - -29558   # SHARD_NODE_TOR_DOWN
+        - -29559   # STAKE_RECORDS_UNUSABLE
         - -29800   # MSG_SIG_VERIFY_FAILED
         - -29801   # MSG_SIG_CORRUPTED
         - -29802   # MSG_SIG_UNSUPPORTED_SCHEME
@@ -2503,7 +2522,12 @@ components:
           -29513 STAKE_ENGINE_ABSENT      unstake/collect_unstaked: this
                                           wallet runs no stake engine — the
                                           exit lane does not exist here
-                                          (shared by the exit pair: one lane)
+                                          (shared by the exit pair: one lane).
+                                          collect_unstaked answers it only
+                                          while the exit keys were never
+                                          paid: a wallet opened after its
+                                          last persona was retired is
+                                          answered from what they hold
           -29514 UNSTAKE_NOTHING_STAKED   unstake: no persona holds a live
                                           confirmed bond and nothing is
                                           mid-exit — nothing to unstake
@@ -2768,6 +2792,35 @@ components:
                                           about the shard or its holders.
                                           Transient — retry once the node's
                                           Tor is running. data is {detail}
+          -29559 STAKE_RECORDS_UNUSABLE   stake, stake_confirm, stake_cancel,
+                                          stake_quote with no parameters,
+                                          unstake, staking_info,
+                                          get_staked_balance,
+                                          get_staked_outputs and
+                                          acknowledge_staking_outcome: the
+                                          wallet's staking records did not
+                                          load, so nothing can be said or
+                                          done about its stakes in this
+                                          session. Not a readiness state:
+                                          waiting for the wallet to sync does
+                                          not lift it, and it is never
+                                          answered as -29110. data is
+                                          {cause}: "unreadable", a saved
+                                          staking file could not be read
+                                          (close the wallet and open it
+                                          again; a file that still does not
+                                          read is damaged, and must not be
+                                          moved or deleted), or
+                                          "conflicting", the saved files do
+                                          not match this wallet (a file
+                                          copied in from a backup or another
+                                          computer is the likely cause;
+                                          otherwise a fault of the wallet
+                                          software, to report).
+                                          The wallet's other funds are
+                                          reached as before, and
+                                          collect_unstaked still collects
+                                          what the exit keys hold
           -29800 MSG_SIG_VERIFY_FAILED    verify_message: well-formed,
                                           checksum-intact, and NOT a valid
                                           signature by that address over
@@ -5115,13 +5168,21 @@ components:
             landed. What it still holds is `reserved`, which is "0" when
             the record reserved nothing, as a zero-fee claim does. A stake
             that lands before the end date takes the confirmed path; the
-            refusal becomes an outcome only at the end date. `expired`:
-            the end date has passed, so the transaction can never be
-            mined; what the record holds (`reserved`) returns once
-            pscan_synced_height passes funds_return_at, and a record a
-            node refused keeps its reason. `held`: a stake past its end
-            date whose every reserved input has been spent with no
-            confirmation seen; it is kept rather than withdrawn, so a
+            refusal becomes an outcome only at the end date. `confirming`:
+            the wallet's ledger has reached the end date, so the
+            transaction can no longer be mined, but the staking scan has
+            not yet read through it, so whether it landed is not yet
+            known. Any kind reads it (a stake, a claim, a drain, an exit);
+            a record a node refused keeps its reason, and `reason` says the
+            wallet is still reading. It becomes `expired`, `held`, or
+            leaves the list as landed, once the scan reaches the end date.
+            `expired`: the staking scan has read through the end date and
+            the record did not land; what the record holds (`reserved`)
+            returns with the release that writes its outcome, and a record
+            a node refused keeps its reason. `held`: a stake whose end date
+            the staking scan has read through, whose every reserved input
+            has been spent with no confirmation seen; it is kept rather
+            than withdrawn, so a
             stake that did land keeps its place, nothing is returned
             because nothing reserved is left, and the wallet raises an
             integrity alarm. A record that lands leaves the list without
@@ -5144,10 +5205,11 @@ components:
           format: int64
           nullable: true
           description: >
-            For `refused` and `expired`: the end date, the last height at
-            which the transaction could be mined. What the record holds
-            (`reserved`) returns once pscan_synced_height is greater than
-            it. `null` in the other
+            For `refused`, `confirming` and `expired`: the end date, the
+            last height at which the transaction could be mined. What the
+            record holds (`reserved`) returns once the staking scan has
+            read through it (pscan_synced_height greater than it) and the
+            record did not land. `null` in the other
             states, where no return is expected.
         reserved:
           oneOf:
@@ -5165,7 +5227,10 @@ components:
           nullable: true
           description: >
             What a node said, whenever one refused the record (`refused`,
-            and `expired` after a refusal), and for `held` why the stake is
+            and `confirming` or `expired` after a refusal), for
+            `confirming` that the wallet is still checking whether it went
+            through before the end date, for `expired` what happens next
+            for its kind, and for `held` why the stake is
             kept, and for a stake that waits (`gathering`, `ready`,
             `pending`) what for, as a sentence for the user. `null`
             otherwise.

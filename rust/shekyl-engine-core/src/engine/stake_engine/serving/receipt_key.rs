@@ -211,7 +211,7 @@ mod tests {
     /// under nothing else — not another domain, not another transcript.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn signs_under_the_receipt_key_and_the_receipt_domain() {
-        let stake = spawn_over(&[SLOT, OTHER_SLOT], &[SLOT], Some(SLOT));
+        let stake = spawn_over(&[SLOT, OTHER_SLOT], &[SLOT]);
         let key = ResidentReceiptKey::new(&stake, slot(SLOT));
         ready(&key).await.expect("actor alive, slot held → ready");
 
@@ -261,7 +261,7 @@ mod tests {
     /// persona's public key.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn two_personas_do_not_sign_for_each_other() {
-        let stake = spawn_over(&[SLOT, OTHER_SLOT], &[SLOT], Some(SLOT));
+        let stake = spawn_over(&[SLOT, OTHER_SLOT], &[SLOT]);
         let here = sign(ResidentReceiptKey::new(&stake, slot(SLOT)), transcript())
             .await
             .expect("signs");
@@ -313,7 +313,7 @@ mod tests {
     /// alike. The actor decoded the key once, for the first of them.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn one_held_key_signs_many_receipts() {
-        let stake = spawn_over(&[SLOT], &[SLOT], Some(SLOT));
+        let stake = spawn_over(&[SLOT], &[SLOT]);
         let key = ResidentReceiptKey::new(&stake, slot(SLOT));
         let public = receipt_pk(SLOT);
         let mut seen = Vec::new();
@@ -338,7 +338,7 @@ mod tests {
     /// ready.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_unheld_slot_refuses_at_sign_time() {
-        let stake = spawn_over(&[SLOT], &[SLOT], Some(SLOT));
+        let stake = spawn_over(&[SLOT], &[SLOT]);
         let unheld = slot(SLOT + 1_000);
         let key = ResidentReceiptKey::new(&stake, unheld);
         ready(&key).await.expect("pre-flight is liveness only");
@@ -362,36 +362,14 @@ mod tests {
     /// held.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_wiped_persona_takes_its_receipt_key_with_it() {
-        use crate::engine::stake_engine::types::{FundedSlots, RetireOutcome, RetirementWitness};
-        use shekyl_archival_retention::{p_canonical_id_from_hybrid_pubkey, MAX_CLAIM_AGE_W};
-        use shekyl_types::SettlementEpoch;
-
-        let stake = spawn_over(&[SLOT, OTHER_SLOT], &[SLOT], Some(OTHER_SLOT));
+        let stake = spawn_over(&[SLOT, OTHER_SLOT], &[SLOT]);
         let key = ResidentReceiptKey::new(&stake, slot(SLOT));
         sign(Arc::clone(&key), transcript())
             .await
             .expect("held → signs");
 
-        let id = p_canonical_id_from_hybrid_pubkey(
-            &shekyl_network::Network::Mainnet.name_id(),
-            &derive_bundle(SLOT)
-                .hybrid_bond_id()
-                .to_canonical_bytes()
-                .expect("derived bond id is canonical"),
-        );
-        let witness = RetirementWitness::from_confirmed_release(
-            id,
-            SettlementEpoch::from_raw(0),
-            SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
-        )
-        .expect("eligible");
-        assert_eq!(
-            stake
-                .retire_bonded_persona(witness, Arc::new(FundedSlots::default()))
-                .await
-                .expect("retire"),
-            RetireOutcome::Retired { slot: slot(SLOT) }
-        );
+        crate::engine::stake_engine::owner_test_world::retire_through_the_owner(&stake, slot(SLOT))
+            .await;
 
         let refused = sign(Arc::clone(&key), transcript())
             .await
@@ -432,7 +410,7 @@ mod tests {
     /// actor alive.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn actor_stop_is_observed_not_prevented() {
-        let stake = spawn_over(&[SLOT], &[SLOT], Some(SLOT));
+        let stake = spawn_over(&[SLOT], &[SLOT]);
         let key = ResidentReceiptKey::new(&stake, slot(SLOT));
         ready(&key).await.expect("actor alive → ready");
 
@@ -471,10 +449,10 @@ mod tests {
         let stake = StakeEngineHandle::spawn(
             bundles,
             BTreeSet::from([slot(SLOT)]),
-            Some(slot(SLOT)),
             ephemeral_body_store(),
             shekyl_network::ChainNetwork::HARNESS,
             crate::engine::prover_owner::ProverHandle::spawn(),
+            &crate::engine::stake_lifecycle::PendingAtOpen::empty(),
         );
         let key = ResidentReceiptKey::new(&stake, slot(SLOT));
         // Not decoded yet, so the pre-flight has nothing to refuse on.

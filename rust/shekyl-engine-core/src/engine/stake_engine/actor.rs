@@ -28,43 +28,27 @@ use crate::engine::stake_timing::{OsRngGapAdapter, DEFAULT_ENTRY_GAP};
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 
 use super::helpers::{derive_funding_key_image, draw_entry_gap_guarded};
-use super::open_stake::{OpenStake, StakeProgress};
-use super::stake_funding::FundingInFlight;
+use super::open_stake::StakeProgress;
 use super::types::*;
+use crate::engine::stake_lifecycle::WorldEvent;
 
 /// The `kameo` actor owning the held archival personas (the derive-forward
 /// set), **not** the master seed.
 ///
-/// The single-threaded message loop serializes access to `held`/`active`, so
-/// a change of the serving slot, and a retire wipe, are atomic with respect
-/// to other messages.
+/// The single-threaded message loop serializes access to `held` and to the
+/// hosted owner, so the owner's answer to which persona serves, and a
+/// retire wipe, are atomic with respect to other messages.
 pub(crate) struct StakeEngine {
     /// The held derive-forward set, keyed by slot and tagged bonded/ephemeral.
     /// Only the retire wipe removes a slot mid-session, and it takes only a
     /// bonded persona whose bond is terminal.
     pub(crate) held: BTreeMap<PSlot, HeldPersona>,
-    /// The slot this wallet serves, or `None` when none serves
-    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4: at most one onion key is live).
-    /// Always a key of `held` when `Some`. Set at open from the chain
-    /// (`serving_slot_at_open`), by [`BeginServing`] when a stake comes due,
-    /// and cleared by [`EndServing`].
-    ///
-    /// [`BeginServing`]: super::persona::BeginServing
-    /// [`EndServing`]: super::persona::EndServing
-    pub(crate) active: Option<PSlot>,
-    /// The slots this session ended for good ([`EndServing`]): a stopped
-    /// persona, a withdrawn plan, a plan that ended without a bond. None of
-    /// them serves again, so [`BeginServing`] refuses each in the same turn
-    /// that reads `active`, and an attempt that read its plan before the
-    /// ending cannot bring the persona back. A later session reads the same
-    /// facts from the ledger and the pending store at open.
-    ///
-    /// [`BeginServing`]: super::persona::BeginServing
-    /// [`EndServing`]: super::persona::EndServing
-    pub(crate) ended: BTreeSet<PSlot>,
-    /// `active`, published to the serving host's owner so a persona's onion
-    /// comes up when it begins serving, at its due, and not at the next
-    /// chain advance (SV-Q4). Written only by [`Self::set_active`].
+    /// The slot the hosted owner has serving, published to the serving
+    /// host's owner so a persona's onion comes up when it begins serving,
+    /// at its due, and not at the next chain advance (SV-Q4). It is a
+    /// signal, never read back here: who serves is the owner's answer
+    /// ([`ActivePersona`](super::persona::ActivePersona)). Written only by
+    /// [`Self::publish_serving`], after each turn of the owner.
     pub(crate) serving: tokio::sync::watch::Sender<Option<PSlot>>,
     /// SP-R0 arm #1 (DQ-A): the key-image watch cache — key images of `P`'s
     /// held, unspent funding outputs, derived in-actor from the vault.
@@ -96,36 +80,31 @@ pub(crate) struct StakeEngine {
     pub(super) prover: crate::engine::prover_owner::ProverHandle,
     /// The spends being proved ([`super::proving`]).
     pub(super) proofs: super::proving::ProofsInFlight,
-    /// The stake being gathered or waiting to be funded, if one is open
-    /// ([`super::open_stake`]).
-    pub(super) open: Option<OpenStake>,
-    /// The funding being built or sent, if one is. It may outlive the
-    /// opening it funds.
-    pub(super) funding: Option<FundingInFlight>,
-    /// The next [`FundingInFlight`] identity.
-    pub(super) next_funding: u64,
-    /// The next [`OpenStake`] identity. A gather result and a confirm name
-    /// the opening they were started for, so a replacement that reuses the
-    /// persona does not inherit them.
-    pub(super) next_opening: u64,
-    /// How far [`Self::open`] is. Readers hold the receiver
+    /// How far the open stake is. Readers hold the receiver
     /// (`StakeEngineHandle::stake_progress`), so a status read asks no
     /// message.
     pub(super) progress: tokio::sync::watch::Sender<Option<StakeProgress>>,
+    /// The stake lifecycle's owner this engine hosts (`owner.rs`). Taken
+    /// out while a handler carries its effects, and put back. Boxed: the
+    /// owner is over a kilobyte and a half, and every future that holds the
+    /// engine would carry it inline (a debug build's test thread overflowed
+    /// its stack when it was not).
+    pub(super) owner: Option<Box<super::owner::Owner>>,
+    /// What the pending file holds: the records the wallet's open read,
+    /// then each record the owner's saves wrote (`owner_host.rs`). The
+    /// owner's load and every staking read hold the receiver
+    /// (`StakeEngineHandle::written`).
+    pub(super) written: tokio::sync::watch::Sender<super::owner_host::Written>,
+    /// Why no owner is loaded, when a load failed (`owner_host.rs`). Asks
+    /// read the receiver (`StakeEngineHandle::unloaded`).
+    pub(super) unloaded: tokio::sync::watch::Sender<super::owner_host::Unloaded>,
 }
 
 impl StakeEngine {
-    /// Change the serving slot and publish the change; an unchanged slot
-    /// wakes no one.
-    pub(crate) fn set_active(&mut self, slot: Option<PSlot>) {
-        // A serving change ends the proof rounds of both slots it touches
-        // (`super::proving`).
-        if self.active != slot {
-            for touched in [self.active, slot].into_iter().flatten() {
-                self.end_rounds_of(touched, RoundEnd::ServingChanged);
-            }
-        }
-        self.active = slot;
+    /// Publish the slot the hosted owner has serving; an unchanged slot
+    /// wakes no one. With no owner hosted nothing is published, and the
+    /// last value stands.
+    pub(super) fn publish_serving(&self, slot: Option<PSlot>) {
         self.serving.send_if_modified(|published| {
             let changed = *published != slot;
             *published = slot;
@@ -160,7 +139,7 @@ impl StakeEngine {
     }
 
     /// The bond-post delay draw, taken **once**, when the stake is funded
-    /// ([`Self::plan_bond_post`]): preflight the OS entropy source, draw the
+    /// ([`Self::draw_plan`]): preflight the OS entropy source, draw the
     /// guarded entry gap, and emit the GF-7 hooks. Returns the draw
     /// `s ~ U[0, W]` the plan persists (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q2).
     ///
@@ -396,43 +375,18 @@ impl StakeEngine {
         Ok(())
     }
 
-    /// End the persona at `slot` for good: it stops being the one this wallet
-    /// serves, if it is, and never begins again this session.
-    pub(super) fn end_persona(&mut self, slot: PSlot) {
-        self.end_rounds_of(slot, RoundEnd::PersonaEnded);
-        self.ended.insert(slot);
-        if self.active == Some(slot) {
-            self.set_active(None);
-        }
-    }
-
-    /// Plan the bond of the persona at `slot` (`ARCHIVAL_BOND_POST_DELAY.md`
-    /// BD-Q2, BD-Q3): draw the bond-post delay, once, and the wait for
-    /// admission's own when `admissible_from` names one
-    /// (`MARKET_STAKE_ENTRY.md` SL-D17). Nothing is built or signed: the post
-    /// is assembled at its due block by
-    /// [`AssembleBond`](super::bond::AssembleBond), which never draws.
-    ///
-    /// The slot must carry its saved bond record: the funding's handler asks
-    /// the ledger owner to save it and tags the persona bonded on the answer
-    /// ([`Self::tag_bonded`]), so a slot not tagged has no record and is
-    /// refused ([`StakeEngineError::BondNotRecorded`]).
-    ///
-    /// The draw preflights the OS entropy source and fails loudly: no silent
-    /// fallback to a weaker one (S4/S5).
-    // GF-7 SCOPE (`ARCHIVAL_BOND_2D2_SP_T4_BROADCAST.md` §4): the delay
-    // decorrelates the bond post from `P`'s own observable funding event
-    // (BD-Q2: measured from the funding's anchor) **only** — NOT from the
-    // principal's lifecycle timeline, nor from `P`'s other broadcasts.
-    // That correlation (GATE6 §10.12 GF-7) remains a **genesis gate**; the
-    // measurement pipeline is the `gf7-hooks` observer seam the draw
-    // emits to (`ARCHIVAL_BOND_2C_GF7_HOOKS.md`).
-    pub(super) fn plan_bond_post(
+    /// The draws of the plan of the held persona at `slot`, for the stake
+    /// lifecycle's owner: it takes them when the funding is built (`F1`),
+    /// before it asks the ledger owner for the bond record, and saves the
+    /// plan only once the record is saved (`D1`).
+    pub(super) fn draw_plan(
         &mut self,
         slot: PSlot,
         admissible_from: Option<ChainCount>,
     ) -> Result<PlannedDelay, StakeEngineError> {
-        self.bonded_keys(slot)?;
+        if !self.held.contains_key(&slot) {
+            return Err(StakeEngineError::LookaheadExhausted { requested: slot });
+        }
         let draw = self.draw_bond_delay(slot)?;
         let admission = admissible_from
             .map(|from| {
@@ -488,60 +442,22 @@ impl StakeEngine {
         Ok((scanners, known_personas))
     }
 
-    /// Retire a now-terminal bonded persona (2d-1 DQ8): wipe its key and drop it
-    /// from the scan union, identified by the witness's `p_canonical_id`.
-    ///
-    /// The witness already proves eligibility; this only *applies* it. **Idempotent
-    /// and conservative:** a persona already gone is a [`RetireOutcome::NotHeld`]
-    /// no-op; the **active** persona is left in place ([`RetireOutcome::
-    /// SkippedActive`]) — a terminal persona should not be active, but we never wipe
-    /// the active slot mid-use; and a slot that still holds unspent funding is left
-    /// in place ([`RetireOutcome::SkippedFunded`], the **funded-gate**) so the
-    /// irreversible wipe never strands spendable `P` funds. Only
-    /// [`HeldPersona::Bonded`] is matched (an ephemeral persona has no bond to be
-    /// terminal).
-    pub(crate) fn retire_bonded(
-        &mut self,
-        witness: &RetirementWitness,
-        funded_slots: &FundedSlots,
-    ) -> RetireOutcome {
-        // Find the bonded persona whose canonical id matches the witness. A key
-        // that fails to encode is skipped (it cannot be the match); the scan that
-        // produced the witness already encoded it.
-        let slot = self.held.iter().find_map(|(slot, held)| match held {
-            HeldPersona::Bonded(_) => {
-                let id = persona_canonical_id(held.keys()).ok()?;
-                (id == witness.p_canonical_id).then_some(*slot)
-            }
-            HeldPersona::Ephemeral(_) => None,
-        });
-        let Some(slot) = slot else {
-            return RetireOutcome::NotHeld;
-        };
-        if self.active == Some(slot) {
-            return RetireOutcome::SkippedActive { slot };
-        }
-        // Funded-gate: never wipe a slot that still holds unspent funding. The
-        // wipe is irreversible and the open path stops deriving a retired slot,
-        // so wiping a funded slot would strand spendable `P` funds. Defer until
-        // the funding is drained; the durable pending trigger re-fires the retire.
-        if funded_slots.contains(slot) {
-            return RetireOutcome::SkippedFunded { slot };
-        }
-        // Remove + wipe the now-terminal bonded persona. The match re-confirms the
-        // `Bonded` variant, so `wipe_bonded` (typed contract #4's DQ8 exception) is
-        // reached only here.
-        // Its proof rounds end in this step, so none finishes under keys that
-        // are gone (`super::proving`).
+    /// Remove and wipe the now-terminal bonded persona at `slot`. The match
+    /// re-confirms the `Bonded` variant, so `wipe_bonded` (typed contract
+    /// #4's DQ8 exception) is reached only here. Its proof rounds end in
+    /// this step, so none finishes under keys that are gone
+    /// (`super::proving`). The stake lifecycle's owner calls it once the
+    /// ledger has retired the slot (`P14`, `D1`): it decided the persona
+    /// does not serve and holds no funding.
+    pub(super) fn wipe_retired(&mut self, slot: PSlot) {
         self.end_rounds_of(slot, RoundEnd::Retired);
         if let Some(HeldPersona::Bonded(persona)) = self.held.remove(&slot) {
             wipe_bonded(persona);
         }
-        RetireOutcome::Retired { slot }
     }
 }
 
-/// The delays [`StakeEngine::plan_bond_post`] drew, both sealed in the plan.
+/// The delays [`StakeEngine::draw_plan`] drew, both saved in the plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlannedDelay {
     /// The delay from the funding's anchor (BD-Q2).
@@ -621,15 +537,9 @@ impl Actor for StakeEngine {
             })
             .collect::<BTreeMap<_, _>>();
 
-        // Defensive: the orchestrator guarantees `active ∈ bundles`. Drop a
-        // dangling cursor to idle rather than carry an unresolvable active slot.
-        let active = args.active.filter(|slot| held.contains_key(slot));
-
         Ok(Self {
             held,
-            active,
-            ended: BTreeSet::new(),
-            serving: tokio::sync::watch::Sender::new(active),
+            serving: tokio::sync::watch::Sender::new(None),
             watch_cache: KeyImageWatchSet::new(),
             watch_quarantine: BTreeSet::new(),
             #[cfg(feature = "gf7-hooks")]
@@ -637,11 +547,10 @@ impl Actor for StakeEngine {
             network: args.network,
             prover: args.prover,
             proofs: super::proving::ProofsInFlight::default(),
-            open: None,
-            funding: None,
-            next_funding: 1,
-            next_opening: 1,
             progress: args.progress,
+            owner: None,
+            written: args.written,
+            unloaded: args.unloaded,
         })
     }
 
@@ -666,16 +575,21 @@ impl Actor for StakeEngine {
         _actor_ref: WeakActorRef<Self>,
         _reason: ActorStopReason,
     ) -> Result<(), Self::Error> {
-        // The funding and the gather first, awaited: they hold the wallet
-        // file and the stores, and the close expects them free once this
-        // actor has stopped. The close paused the gather first, which waited
-        // for the funding (`PauseGather`), so a funding is aborted here only
-        // when the actor stops without a close.
-        self.stop_funding().await;
+        // The proofs first, awaited: they hold the wallet file and the
+        // stores, and the close expects them free once this actor has
+        // stopped.
         self.stop_proofs().await;
-        self.forget_open_stake().await;
+        // The owner's tasks end, and its saves are written before the keys
+        // go: a save cut short would leave its last record unwritten.
+        if let Some(mut owner) = self.owner.take() {
+            // `L3`: the lifecycle takes nothing more but the saves' answers.
+            // Its shutdown ends the rounds, the gather and the funding, and
+            // `stop` ends every task the owner holds, so nothing of it is
+            // left to carry.
+            let _ended_by_stop = owner.host.event(WorldEvent::Shutdown);
+            owner.stop().await;
+        }
         // Dropping every held bundle runs each secret field's `ZeroizeOnDrop`.
-        self.set_active(None);
         self.held.clear();
         Ok(())
     }

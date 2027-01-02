@@ -239,7 +239,7 @@ mod end_to_end {
         let owned_block = 100u64;
         let source = source_at_count(chain_height, vec![], vec![member]);
 
-        let stake = spawn_over(&[0], &[], None);
+        let stake = spawn_over(&[0], &[]);
         let keys = derive_bundle(0);
         let p_id = shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(
             &keys.net().name_id(),
@@ -344,6 +344,9 @@ mod end_to_end {
             .expect("the funding outputs register");
 
         let expected_reference = BlockHeight::from_raw(tip) - REF_ANCHOR_AGE;
+        // The reference the claim's round hands it (`STAKE_LIFECYCLE.md`
+        // `D4`): the one the two-sided gate chooses at this tip.
+        let handed = (expected_reference, BlockHash::from_bytes([0xB1u8; 32]));
         let funding_records = vec![other_record, backing_record, unsolicited];
         let reserved = BTreeSet::new();
         let pruned = SpentRecordsDurablyPruned::for_test();
@@ -365,16 +368,16 @@ mod end_to_end {
         // lever moved: the daemon says it is still catching up.
         //
         // The edit that turns this red is deleting the `DaemonSyncing`
-        // early return in `orchestrate_emission_claim`. It bites against
+        // early return in `claim_at_reference`. It bites against
         // assembling a claim on a resyncing view; it does **not** cover a
         // daemon that lies "synchronized".
         {
             let syncing = ClaimSourceDaemon::syncing(Arc::clone(&canned));
-            let err = orchestrate_emission_claim(
+            let err = claim_at_reference(
                 &syncing,
                 PSlot::from_raw(0),
                 ClaimAssemblyContext {
-                    stake: &stake,
+                    stake: &stake.actor,
                     tree: &tree,
                     pruning_landed: &pruned,
                     funding_records: &funding_records,
@@ -383,7 +386,8 @@ mod end_to_end {
                     reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
                 },
                 estimates,
-                |_| panic!("a refused lane must not reach the block-hash lookup"),
+                handed,
+                &mut None,
             )
             .await
             .expect_err("a syncing daemon cannot ground a claim");
@@ -405,11 +409,11 @@ mod end_to_end {
         for (claimed, member_views) in [(vec![2], vec![]), (vec![], vec![snapshot(2)])] {
             let open = !member_views.is_empty();
             let source = source_at_count(chain_height, claimed, member_views);
-            let err = orchestrate_emission_claim(
+            let err = claim_at_reference(
                 &ClaimSourceDaemon::synced(Arc::new(source_json(&source))),
                 PSlot::from_raw(0),
                 ClaimAssemblyContext {
-                    stake: &stake,
+                    stake: &stake.actor,
                     tree: &tree,
                     pruning_landed: &pruned,
                     funding_records: &[],
@@ -418,7 +422,8 @@ mod end_to_end {
                     reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
                 },
                 estimates,
-                |_| panic!("a refused claim must not reach the block-hash lookup"),
+                handed,
+                &mut None,
             )
             .await
             .expect_err("no output backs a claim");
@@ -439,13 +444,126 @@ mod end_to_end {
             );
         }
 
+        // ── What the owner's claim round makes of each refusal ──────
+        //
+        // The same substrate through `run_claim_round`, the call the
+        // engine's world makes for a claim round (`owner_world/claim.rs`).
+        // A round that read nothing to claim answers that, with the epoch
+        // of the chain it read and no fault. A round whose persona's coins
+        // another record holds is a wait blocks lift: it failed, and is no
+        // fault. Every other refusal is a fault, with its own sentence.
+        //
+        // Red edits: answer `NoneOwed` with another epoch than the source's
+        // (`nothing_owed`); count the pair in flight as a fault, or a
+        // syncing node as a wait (`lifted_by_blocks`); refuse a source with
+        // no bond record as `SourceInvalid` in `derive_claimable_epochs`
+        // (the released persona below).
+        {
+            use crate::engine::owner_world::claim::{run_claim_round, ClaimRoundParts, EpochsRead};
+            use crate::engine::stake_lifecycle::ProofResult;
+
+            let nothing_open = source_at_count(chain_height, vec![2], vec![]);
+            let read_in = nothing_open.current_settled_epoch;
+            let synced = |source| ClaimSourceDaemon::synced(Arc::new(source_json(&source)));
+            let open = || source_at_count(chain_height, vec![], vec![snapshot(2)]);
+            let none: &[shekyl_engine_state::pscan_state::PFundingOutputRecord] = &[];
+            let cases = [
+                ("nothing to claim", synced(nothing_open), none),
+                ("no coin of its own", synced(open()), none),
+                (
+                    "a syncing node",
+                    ClaimSourceDaemon::syncing(Arc::clone(&canned)),
+                    &funding_records[..],
+                ),
+                // The round is given none of the persona's coins: every
+                // one is another record's.
+                ("the pair in flight", synced(open()), &funding_records[..]),
+            ];
+            for (what, rpc, records) in cases {
+                let round = run_claim_round(
+                    ClaimRoundParts {
+                        rpc: &rpc,
+                        stake: &stake.actor,
+                        tree: &tree,
+                        funding_records: records,
+                        reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
+                        estimates,
+                    },
+                    PSlot::from_raw(0),
+                    p_id,
+                    &[],
+                    handed,
+                )
+                .await;
+                match what {
+                    "nothing to claim" => {
+                        assert_eq!(round.result, ProofResult::NoneOwed { read_in }, "{what}");
+                        assert_eq!(round.fault, None, "{what}");
+                        assert_eq!(round.epochs, Some(EpochsRead::Nothing), "{what}");
+                    }
+                    "the pair in flight" => {
+                        assert_eq!(round.result, ProofResult::Failed, "{what}");
+                        assert_eq!(round.fault, None, "{what}: a wait blocks lift");
+                        assert_eq!(round.epochs, None, "{what}");
+                    }
+                    _ => {
+                        assert_eq!(round.result, ProofResult::Failed, "{what}");
+                        assert!(round.fault.is_some(), "{what}: a fault the operator hears");
+                        assert_eq!(round.epochs, None, "{what}");
+                    }
+                }
+            }
+
+            // A released persona, read on the tick that first shows its
+            // release (Rick, 2027-01-02, C-12): its own coin is the
+            // round's. The node answers with no bond record and no epochs
+            // when it holds none for the persona, and with every epoch
+            // claimed when it keeps one (the release waited for a reading
+            // that found nothing owed). Either way the round reads nothing
+            // owed and raises no fault, so the owner keeps no record and
+            // raises no alarm for it.
+            let mut no_record = source_at_count(chain_height, vec![], vec![]);
+            no_record.bond = None;
+            let own: Vec<GlobalOutputIndex> =
+                funding_records.iter().map(|record| record.gindex).collect();
+            for (what, source) in [
+                ("no bond record", no_record),
+                (
+                    "every epoch claimed",
+                    source_at_count(chain_height, vec![2], vec![]),
+                ),
+            ] {
+                let round = run_claim_round(
+                    ClaimRoundParts {
+                        rpc: &synced(source),
+                        stake: &stake.actor,
+                        tree: &tree,
+                        funding_records: &funding_records,
+                        reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
+                        estimates,
+                    },
+                    PSlot::from_raw(0),
+                    p_id,
+                    &own,
+                    handed,
+                )
+                .await;
+                assert_eq!(
+                    (round.result, round.fault.as_deref()),
+                    (ProofResult::NoneOwed { read_in }, None),
+                    "a released persona, {what}: nothing owed and no fault"
+                );
+                assert_eq!(round.epochs, Some(EpochsRead::Nothing), "{what}");
+            }
+        }
+
         let rpc = ClaimSourceDaemon::synced(canned);
 
-        let reply = orchestrate_emission_claim(
+        let reply = claim_at_reference(
             &rpc,
             PSlot::from_raw(0),
             ClaimAssemblyContext {
-                stake: &stake,
+                stake: &stake.actor,
                 tree: &tree,
                 pruning_landed: &pruned,
                 funding_records: &funding_records,
@@ -454,13 +572,15 @@ mod end_to_end {
                 reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
             },
             estimates,
-            |height| {
-                assert_eq!(height, expected_reference, "anchor per the two-sided gate");
-                Some(BlockHash::from_bytes([0xB1u8; 32]))
-            },
+            handed,
+            &mut None,
         )
         .await
         .expect("the pipeline assembles end-to-end over the real substrate");
+        assert_eq!(
+            reply.reference_height, expected_reference,
+            "the claim is proved against the reference its round was handed"
+        );
 
         // Public facts: epoch 2 claimed, a live reward, and the pair
         // through the WHOLE pipeline — the claim reserves both of the

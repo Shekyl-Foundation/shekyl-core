@@ -135,6 +135,14 @@ impl ServingLane {
         }
     }
 
+    /// The persona whose serving task holds the lane, if one does.
+    pub(crate) fn held_slot(&self) -> Option<PSlot> {
+        match &*self.lock() {
+            LaneState::Claimed { p_slot, .. } => Some(*p_slot),
+            LaneState::Down(_) => None,
+        }
+    }
+
     /// Whether the onion of the persona at `p_slot` is confirmed reachable
     /// now: its host holds the lane, and the host mints an
     /// [`OnionConfirmed`](shekyl_p_host::OnionConfirmed) for that slot at

@@ -16,7 +16,6 @@ use super::*;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use shekyl_archival_retention::MAX_CLAIM_AGE_W;
 use shekyl_crypto_pq::account::{Network, MASTER_SEED_BYTES};
 use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_exit_keys, ArchivalPKeys};
 use shekyl_crypto_pq::kem::HybridKemPublicKey;
@@ -24,6 +23,7 @@ use shekyl_crypto_pq::TxKey;
 use shekyl_engine_state::pscan_cursor::PScanCursor;
 use shekyl_scanner::bench_fixtures::{fresh_tx_key, scannable_block_for_recipient};
 use shekyl_scanner::ScannableBlock;
+use shekyl_types::ChainCount;
 use shekyl_units::AtomicUnits;
 
 use crate::engine::pscan::scan_step::BondPostMatch;
@@ -162,10 +162,10 @@ fn spawn_stake(bonded: &[u32]) -> StakeEngineHandle {
     StakeEngineHandle::spawn(
         bundles,
         bonded,
-        None,
         ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
+        &crate::engine::stake_lifecycle::PendingAtOpen::empty(),
     )
 }
 
@@ -186,14 +186,12 @@ async fn sweep_accumulates_funding_and_advances_the_cursor() {
     let stake = spawn_stake(&[0]);
     let store = MemStore::default();
     let mut accrual = PScanAccrual::genesis();
-    let mut retired = BTreeSet::new();
 
     pscan_sweep(
         &src,
         &stake,
         &store,
         &mut accrual,
-        &mut retired,
         &mut (),
         &cfg(4, 1),
         &CancellationToken::new(),
@@ -232,13 +230,11 @@ async fn resume_from_the_store_does_not_double_count() {
     {
         let src = source(chain(5, &[(0, funding_block_with_key(&p, &key_at_0))]));
         let mut accrual = PScanAccrual::genesis();
-        let mut retired = BTreeSet::new();
         pscan_sweep(
             &src,
             &stake,
             &store,
             &mut accrual,
-            &mut retired,
             &mut (),
             &cfg(4, 4),
             &CancellationToken::new(),
@@ -266,14 +262,12 @@ async fn resume_from_the_store_does_not_double_count() {
             ),
         ],
     ));
-    let mut retired = BTreeSet::new();
     // tip = 6, horizon = 2 → scan [1, 2) only (block 0 already counted).
     pscan_sweep(
         &src,
         &stake,
         &store,
         &mut accrual,
-        &mut retired,
         &mut (),
         &cfg(4, 4),
         &CancellationToken::new(),
@@ -309,7 +303,6 @@ async fn sweep_from_store(
         stake,
         store,
         &mut accrual,
-        &mut BTreeSet::new(),
         &mut (),
         &cfg(4, 4),
         &CancellationToken::new(),
@@ -413,14 +406,12 @@ async fn sweep_halts_and_surfaces_on_a_boundary_mismatch_without_rewinding() {
     );
     store.save(&seeded).await.expect("seed");
     let mut accrual = PScanAccrual::from_state(&seeded);
-    let mut retired = BTreeSet::new();
 
     let err = pscan_sweep(
         &src,
         &stake,
         &store,
         &mut accrual,
-        &mut retired,
         &mut (),
         &cfg(4, 4),
         &CancellationToken::new(),
@@ -490,282 +481,98 @@ fn record_releases_records_only_release_posts() {
     assert!(accrual2.pending_releases().is_empty());
 }
 
+/// The tips of the ticks a sweep hands the owner's feed, in order.
+#[derive(Clone, Default)]
+struct Ticks(Arc<Mutex<Vec<ChainCount>>>);
+
+impl Ticks {
+    fn seen(&self) -> Vec<ChainCount> {
+        self.0.lock().expect("the ticks").clone()
+    }
+}
+
+impl DispatchTick for Ticks {
+    async fn on_tick(
+        &mut self,
+        tip: ChainCount,
+        _evidence: TickEvidence<'_>,
+        _cancel: &CancellationToken,
+    ) -> Result<(), DispatchError> {
+        self.0.lock().expect("the ticks").push(tip);
+        Ok(())
+    }
+}
+
+/// A schedule that sweeps once for each `go` its test sends, and says on
+/// `waiting` each time it waits for the next: the sweep before it is done.
+struct OnGo {
+    go: mpsc::UnboundedReceiver<()>,
+    waiting: mpsc::UnboundedSender<()>,
+}
+
+impl ScanSchedule for OnGo {
+    async fn next_tick(&mut self) {
+        // A test that stopped listening is done with the sweeps: the
+        // schedule still waits for its next go.
+        self.waiting.send(()).ok();
+        if self.go.recv().await.is_none() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// The tip a sweep's tick carries is the synchronized node's: a node that
+/// is still syncing gives no tip, so its sweep hands the owner no tick, and
+/// the owner records no serving end at a height the node has not reached.
+/// Once the node is synchronized, the sweep's tick carries the node's
+/// count.
+///
+/// Red edit: in `pscan_sweep` (`pscan/task.rs`), go on with the scan's own
+/// frontier as the tip when `tip_height` refuses (`unwrap_or` in place of
+/// `?`), and the syncing node's sweep ticks the owner.
 #[tokio::test]
-async fn dispatch_retires_an_expired_persona_and_dedups_within_session() {
-    // A persona whose Release at epoch 0 has fallen out of the claim window:
-    // settled = W + 1 ⇒ eligible. Build the accrual directly (a real scan to
-    // settled = W+1 would be ~270k blocks).
-    let p = persona(0);
-    let cursor_height = (MAX_CLAIM_AGE_W + 2) * shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS;
-    let mut pending = BTreeMap::new();
-    pending.insert(canonical_id(&p), SettlementEpoch::from_raw(0));
-    let state = PScanState::new(
-        // Built for `dispatch_retires` (no sweep), so the frontier hash is inert.
-        PScanCursor::at(
-            BlockHeight::from_raw(cursor_height),
-            [0u8; 32],
-            shekyl_engine_state::pscan_cursor::ArchivalFold::genesis(),
-        ),
-        BTreeMap::new(),
-        pending,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        BTreeMap::new(),
-    );
-    let mut accrual = PScanAccrual::from_state(&state);
+async fn a_syncing_node_hands_the_owner_no_tick() {
+    // Three blocks under a reorg depth of four: no block is final, so a
+    // sweep reads the tip and goes straight to its tick.
+    let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain(3, &[]));
+    daemon.set_daemon_syncing(true);
+    let ticks = Ticks::default();
+    let (go, go_rx) = mpsc::unbounded_channel();
+    let (waiting_tx, mut waiting) = mpsc::unbounded_channel();
+    let slot = PScanSlot::new();
+    let cancel = CancellationToken::new();
+    let task = tokio::spawn(run_pscan_task(
+        crate::engine::pscan::block_source::DaemonBlockSource::new(daemon.clone()),
+        spawn_stake(&[]),
+        MemStore::default(),
+        OnGo {
+            go: go_rx,
+            waiting: waiting_tx,
+        },
+        cfg(4, 1),
+        None,
+        ticks.clone(),
+        cancel.clone(),
+        slot.try_claim().expect("a fresh slot claims"),
+    ));
+    waiting
+        .recv()
+        .await
+        .expect("the task waits for its first sweep");
+
+    go.send(()).expect("the schedule waits");
+    waiting.recv().await.expect("the sweep is done");
+    assert_eq!(ticks.seen(), Vec::new(), "a syncing node: no tick");
+
+    daemon.set_daemon_syncing(false);
+    go.send(()).expect("the schedule waits");
+    waiting.recv().await.expect("the sweep is done");
     assert_eq!(
-        accrual.settled_epoch(),
-        Some(SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1))
+        ticks.seen(),
+        vec![ChainCount::from_raw(3)],
+        "a synchronized node: one tick, at the node's count"
     );
 
-    let stake = spawn_stake(&[0]);
-    let mut retired = BTreeSet::new();
-    dispatch_retires(
-        &stake,
-        &mut accrual,
-        &mut retired,
-        &CancellationToken::new(),
-        ChainCount::from_raw(u64::MAX),
-        PScanConfig::production(),
-    )
-    .await
-    .expect("dispatch");
-    assert!(
-        retired.contains(&canonical_id(&p)),
-        "the expired persona was retired"
-    );
-
-    // Dedup within the session: a second dispatch sends nothing new (the entry
-    // stays in the accrual — the durable retire-trigger — but is suppressed).
-    let before = retired.clone();
-    dispatch_retires(
-        &stake,
-        &mut accrual,
-        &mut retired,
-        &CancellationToken::new(),
-        ChainCount::from_raw(u64::MAX),
-        PScanConfig::production(),
-    )
-    .await
-    .expect("dispatch 2");
-    assert_eq!(retired, before, "no re-dispatch within the session");
-    // SP-R0 arm #2 (semantics change, by design): under a corroborated
-    // token (claimed_tip = MAX here) the durable prune fires with the
-    // wipe — the pending entry is REMOVED in the same atomic mutation
-    // that writes the retired-record. "Kept until SP-6 durably removes
-    // the persona" has arrived at its removal.
-    assert!(
-        !accrual.pending_releases().contains_key(&canonical_id(&p)),
-        "the corroborated durable prune removes the pending trigger"
-    );
-    assert_eq!(accrual.retired_pruned_total(), 1, "arm-#2 fire counter");
-    assert_eq!(accrual.retired_records().len(), 1);
-}
-
-/// The funded-gate through the dispatch path (finding #1): an expired persona
-/// whose slot still holds an unspent funding output is NOT retired — wiping it
-/// would strand the funds (the wipe is irreversible and the open path stops
-/// deriving a retired slot). The actor wipe is refused (`SkippedFunded`), no
-/// durable prune fires, and the pending trigger survives for a later sweep
-/// once the funding is drained.
-#[tokio::test]
-async fn dispatch_defers_retire_while_the_slot_holds_unspent_funding() {
-    let p = persona(0);
-    let cursor_height = (MAX_CLAIM_AGE_W + 2) * shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS;
-    let mut pending = BTreeMap::new();
-    pending.insert(canonical_id(&p), SettlementEpoch::from_raw(0));
-    // A live, unspent funding output pinned to the persona's slot (slot 0).
-    let funding = vec![crate::engine::test_support::funding_record(
-        0, // p_slot — the retiring persona's slot
-        7, // gindex
-        5, // height
-        1_000,
-        shekyl_engine_state::pscan_state::MintLineageOutput::EmissionReward,
-    )];
-    let mut accrual = PScanAccrual::from_state(&PScanState::new(
-        PScanCursor::at(
-            BlockHeight::from_raw(cursor_height),
-            [0u8; 32],
-            shekyl_engine_state::pscan_cursor::ArchivalFold::genesis(),
-        ),
-        BTreeMap::new(),
-        pending,
-        Vec::new(),
-        funding,
-        Vec::new(),
-        BTreeMap::new(),
-    ));
-    assert_eq!(
-        accrual.settled_epoch(),
-        Some(SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1)),
-        "the claim window has closed — retire is otherwise eligible"
-    );
-
-    let stake = spawn_stake(&[0]);
-    let mut retired = BTreeSet::new();
-    let pruned = dispatch_retires(
-        &stake,
-        &mut accrual,
-        &mut retired,
-        &CancellationToken::new(),
-        ChainCount::from_raw(u64::MAX), // fully corroborating tip
-        PScanConfig::production(),
-    )
-    .await
-    .expect("dispatch");
-    assert!(
-        !pruned,
-        "a funded slot's retire is deferred — no durable prune"
-    );
-    assert!(
-        retired.is_empty(),
-        "the funded persona is NOT session-deduped — it is re-checked as draining proceeds"
-    );
-    assert!(
-        accrual.pending_releases().contains_key(&canonical_id(&p)),
-        "the durable pending trigger survives to re-fire once the funding drains"
-    );
-    assert!(accrual.retired_records().is_empty());
-}
-
-/// A coin somebody else sent does not keep a persona from retiring
-/// (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3): it is never spent, so a gate
-/// that waited for it would let anybody hold a persona open for the price of
-/// one output. Red edit: take every row of the slot as funded, and the
-/// persona is never retired.
-#[tokio::test]
-async fn a_strangers_coin_does_not_defer_the_retire() {
-    let p = persona(0);
-    let cursor_height = (MAX_CLAIM_AGE_W + 2) * shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS;
-    let mut pending = BTreeMap::new();
-    pending.insert(canonical_id(&p), SettlementEpoch::from_raw(0));
-    let stray = vec![crate::engine::test_support::funding_record(
-        0, // p_slot — the retiring persona's slot
-        7, // gindex
-        5, // height
-        1_000,
-        shekyl_engine_state::pscan_state::MintLineageOutput::ExternalTransfer,
-    )];
-    let mut accrual = PScanAccrual::from_state(&PScanState::new(
-        PScanCursor::at(
-            BlockHeight::from_raw(cursor_height),
-            [0u8; 32],
-            shekyl_engine_state::pscan_cursor::ArchivalFold::genesis(),
-        ),
-        BTreeMap::new(),
-        pending,
-        Vec::new(),
-        stray,
-        Vec::new(),
-        BTreeMap::new(),
-    ));
-    let mut retired = BTreeSet::new();
-    let pruned = dispatch_retires(
-        &spawn_stake(&[0]),
-        &mut accrual,
-        &mut retired,
-        &CancellationToken::new(),
-        ChainCount::from_raw(u64::MAX), // fully corroborating tip
-        PScanConfig::production(),
-    )
-    .await
-    .expect("dispatch");
-    assert!(pruned, "the durable prune fires");
-    assert!(retired.contains(&canonical_id(&p)));
-    assert_eq!(accrual.retired_records().len(), 1);
-}
-
-/// SP-R0 arm #2, DQ-D: a source claiming a LOW tip defers the durable
-/// prune (the token clamp fails to corroborate the expiry) while the
-/// actor wipe still fires on the frontier basis — fail-safe, and the
-/// durable pending trigger survives to re-fire.
-#[tokio::test]
-async fn durable_prune_defers_when_the_claimed_tip_does_not_corroborate() {
-    let p = persona(0);
-    let cursor_height = (MAX_CLAIM_AGE_W + 2) * shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS;
-    let mut pending = BTreeMap::new();
-    pending.insert(canonical_id(&p), SettlementEpoch::from_raw(0));
-    let mut accrual = PScanAccrual::from_state(&PScanState::new(
-        PScanCursor::at(
-            BlockHeight::from_raw(cursor_height),
-            [0u8; 32],
-            shekyl_engine_state::pscan_cursor::ArchivalFold::genesis(),
-        ),
-        BTreeMap::new(),
-        pending,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        BTreeMap::new(),
-    ));
-    let stake = spawn_stake(&[0]);
-    let mut retired = BTreeSet::new();
-    // A claimed tip at genesis: token = min(0, frontier + depth) ⇒ no
-    // settled epoch at the token ⇒ no corroboration ⇒ no durable prune.
-    let pruned = dispatch_retires(
-        &stake,
-        &mut accrual,
-        &mut retired,
-        &CancellationToken::new(),
-        ChainCount::from_raw(0),
-        PScanConfig::production(),
-    )
-    .await
-    .expect("dispatch");
-    assert!(!pruned, "no durable prune without corroboration");
-    assert!(
-        retired.contains(&canonical_id(&p)),
-        "the actor wipe still fired on the frontier basis"
-    );
-    assert!(
-        accrual.pending_releases().contains_key(&canonical_id(&p)),
-        "the durable pending trigger survives to re-fire"
-    );
-    assert_eq!(accrual.retired_pruned_total(), 0);
-    assert!(accrual.retired_records().is_empty());
-}
-
-#[tokio::test]
-async fn dispatch_does_not_retire_before_the_window_closes() {
-    // settled = W exactly: U=0 is still the oldest claimable epoch → no retire.
-    let p = persona(0);
-    let cursor_height = (MAX_CLAIM_AGE_W + 1) * shekyl_archival_retention::SETTLEMENT_EPOCH_BLOCKS;
-    let mut pending = BTreeMap::new();
-    pending.insert(canonical_id(&p), SettlementEpoch::from_raw(0));
-    let mut accrual = PScanAccrual::from_state(&PScanState::new(
-        // Built for `dispatch_retires` (no sweep), so the frontier hash is inert.
-        PScanCursor::at(
-            BlockHeight::from_raw(cursor_height),
-            [0u8; 32],
-            shekyl_engine_state::pscan_cursor::ArchivalFold::genesis(),
-        ),
-        BTreeMap::new(),
-        pending,
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        BTreeMap::new(),
-    ));
-    assert_eq!(
-        accrual.settled_epoch(),
-        Some(SettlementEpoch::from_raw(MAX_CLAIM_AGE_W))
-    );
-
-    let stake = spawn_stake(&[0]);
-    let mut retired = BTreeSet::new();
-    dispatch_retires(
-        &stake,
-        &mut accrual,
-        &mut retired,
-        &CancellationToken::new(),
-        ChainCount::from_raw(u64::MAX),
-        PScanConfig::production(),
-    )
-    .await
-    .expect("dispatch");
-    assert!(
-        retired.is_empty(),
-        "U is still claimable at settled = U + W; retiring here would be stuck funds"
-    );
+    cancel.cancel();
+    task.await.expect("the task ends");
 }

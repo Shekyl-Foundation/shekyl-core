@@ -8,7 +8,7 @@
 //! stakes the end-date release holds because every reserved input is spent
 //! with no confirmation seen (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3).
 //!
-//! The outcome is written by the dispatch driver when a record reaches its
+//! The outcome is written by the stake lifecycle's owner when a record reaches its
 //! end date with part of its reservation spent by another transaction; a
 //! stake with all of it spent is held instead, in the pending seal. Both are
 //! the system of record; the board's alarm is `LatchedRederived`, so this leg
@@ -49,8 +49,8 @@ pub(super) fn spent_elsewhere_count(block: &PendingPostBlock) -> u64 {
 /// board by `shekyl_operator_alarm::cadence::apply_pending_outcomes`.
 ///
 /// A wallet that does not stake reports nothing: its board has no row for
-/// this condition, which reads as "not watched" rather than "not checking",
-/// the same as the claim leg's. A staker with nothing in progress and no
+/// this condition, which reads as "not watched" rather than "not checking".
+/// A staker with nothing in progress and no
 /// ending has neither file, and its row is armed and quiet. A seal that will
 /// not open is
 /// logged and reports nothing this fire; it is not read as "no outcomes".
@@ -127,25 +127,30 @@ where
             let Some(engine) = weak.upgrade() else {
                 return;
             };
-            // The daemon tip the cadence loop passed is not this clock.
-            // staking_info judges the end date on the wallet ledger, and
-            // the alarm has to name the same stakes that read reports held.
+            // The end-date judge's only clock is the saved scan's frontier,
+            // so the alarm names the stakes staking_info reads as held and
+            // the release keeps. The daemon tip the cadence loop passed is
+            // not that clock, and neither is the wallet ledger.
             let guard = engine.read().await;
             // A closing wallet raises no alarm.
-            let Ok(ledger_tip) = guard.ledger.synced_height().await else {
+            if guard.ledger.synced_height().await.is_err() {
                 return;
-            };
-            let read = guard.sealed_staking_records();
+            }
+            // The records the stake lifecycle's owner last wrote, never
+            // the file it writes.
+            let read = guard
+                .saved_scan()
+                .and_then(|pscan| Ok((pscan, guard.pending_records()?)));
             match read {
-                Ok((_, None)) if guard.stake_handle().is_none() => {}
+                // A wallet that holds no record and has no stake engine
+                // has nothing to count.
+                Ok((_, block))
+                    if guard.stake_handle().is_none() && *block == PendingPostBlock::empty() => {}
                 Ok((pscan, block)) => {
-                    let block = block.unwrap_or_else(PendingPostBlock::empty);
                     let now = IntegrityCounts {
                         spent_elsewhere: spent_elsewhere_count(&block),
-                        held_stakes: u64::try_from(
-                            held_spent_stakes(&block, pscan.as_ref(), ledger_tip).len(),
-                        )
-                        .unwrap_or(u64::MAX),
+                        held_stakes: u64::try_from(held_spent_stakes(&block, pscan.as_ref()).len())
+                            .unwrap_or(u64::MAX),
                     };
                     shekyl_operator_alarm::cadence::apply_pending_outcomes(
                         &alarms,
@@ -207,24 +212,95 @@ mod tests {
         );
     }
 
+    /// The pending-funds integrity alarm a board shows, if one is raised.
+    fn live(alarms: &OperatorAlarms) -> Option<OperatorAlarm> {
+        alarms
+            .board()
+            .condition(AlarmCondition::PendingFundsIntegrity)
+            .live()
+            .map(shekyl_operator_alarm::RaisedAlarm::alarm)
+    }
+
+    /// Once the wallet's staking runs, the leg reports by the records the
+    /// stake lifecycle's owner published, never by the file the owner
+    /// writes. A `spent_elsewhere` outcome in the file when staking starts
+    /// is in the published record and raises the alarm. One put in the file
+    /// after the start, behind the owner, is in no published record and
+    /// raises nothing.
+    /// Red edit: read the pending file in the leg, in place of
+    /// `pending_records`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_pending_outcomes_leg_reports_by_the_owners_record_once_staking_runs() {
+        use crate::engine::test_support::{
+            chain_with_tip, edit_pending, edit_pending_file, staker_engine, start_staking,
+            PendingFixtureBlock as _,
+        };
+        use shekyl_engine_state::pending_post_block::{OutcomeKind, RecordKind, StakingOutcome};
+        use shekyl_types::{BlockHeight, PCanonicalId};
+
+        let spent = || StakingOutcome {
+            kind: RecordKind::Drain,
+            persona: PCanonicalId::from_bytes([0x09; 32]),
+            outcome: OutcomeKind::SpentElsewhere,
+            at_height: BlockHeight::from_raw(194),
+            sent: true,
+        };
+        let raised = OperatorAlarm::ReservationSpentElsewhere {
+            records: 1,
+            held_stakes: 0,
+        };
+
+        // The outcome is in the file when staking starts.
+        let (_tmp, engine) = staker_engine(3, 11).await;
+        edit_pending(&engine, |block| block.put_ending(spent())).await;
+        let before = Arc::new(RwLock::new(engine));
+        let _scan = start_staking(&before).await;
+        let board = Arc::new(OperatorAlarms::new());
+        PendingOutcomeLeg {
+            engine: Arc::downgrade(&before),
+            alarms: Arc::clone(&board),
+            logged: Arc::default(),
+        }
+        .fire(chain_with_tip(1))
+        .await;
+        assert_eq!(
+            live(&board),
+            Some(raised),
+            "the record published at the start carries the outcome"
+        );
+
+        // The outcome reaches the file after the start, and not by the
+        // owner.
+        let (_tmp, engine) = staker_engine(3, 12).await;
+        let after = Arc::new(RwLock::new(engine));
+        let _scan = start_staking(&after).await;
+        edit_pending_file(&*after.read().await, |block| block.put_ending(spent())).await;
+        let board = Arc::new(OperatorAlarms::new());
+        PendingOutcomeLeg {
+            engine: Arc::downgrade(&after),
+            alarms: Arc::clone(&board),
+            logged: Arc::default(),
+        }
+        .fire(chain_with_tip(1))
+        .await;
+        assert_eq!(
+            live(&board),
+            None,
+            "the leg reads the owner's record, which holds no outcome"
+        );
+    }
+
     /// The pending-outcomes leg (WR-Q3): a sealed `spent_elsewhere` outcome
     /// raises the pending-funds integrity alarm, a fresh board after a restart
     /// re-derives it from the same seal, and once the outcome is acknowledged a
     /// fresh board reads armed and quiet.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_pending_outcomes_leg_re_derives_the_integrity_alarm_from_the_seal() {
+        use crate::engine::test_support::PendingFixtureBlock as _;
         use shekyl_engine_state::pending_post_block::{
-            PendingDrain, PendingPostState, RecordKind, SealAdmission,
+            OutcomeKind, PendingDrain, PendingPostState, RecordKind, StakingOutcome,
         };
-        use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId};
-
-        fn live(alarms: &OperatorAlarms) -> Option<OperatorAlarm> {
-            alarms
-                .board()
-                .condition(AlarmCondition::PendingFundsIntegrity)
-                .live()
-                .map(shekyl_operator_alarm::RaisedAlarm::alarm)
-        }
+        use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId};
 
         let (_tmp, engine) = crate::engine::test_support::staker_engine(3, 11).await;
         let arc = Arc::new(RwLock::new(engine));
@@ -251,10 +327,8 @@ mod tests {
         // A drain reserving two inputs reaches its end date (reference 94 + 100)
         // with one of them spent by something else.
         let who = PCanonicalId::from_bytes([0x09; 32]);
-        let store = arc.read().await.pending_store();
-        let released = store
-            .mutate(move |block| {
-                let g = block.generation();
+        let released =
+            crate::engine::test_support::edit_pending(&*arc.read().await, move |block| {
                 let drain = PendingDrain {
                     persona: who,
                     tx_bytes: vec![0x09],
@@ -266,20 +340,25 @@ mod tests {
                     reference_height: BlockHeight::from_raw(94),
                     terminal: None,
                 };
-                assert_eq!(
-                    block.seal_drain(drain, ChainCount::from_raw(100), g),
-                    SealAdmission::Admit
-                );
-                let out = block.release_ended(
-                    BlockHeight::from_raw(194),
-                    &[GlobalOutputIndex::from_raw(2)].into(),
-                    BlockCount::from_raw(100),
-                    BlockHeight::from_raw(194),
-                );
-                (true, out.released.len())
+                block.put_drain(drain, ChainCount::from_raw(100));
+                // The ending the stake lifecycle's owner writes for it at
+                // 194: the drain leaves, and its outcome says an input was
+                // spent elsewhere.
+                block.parts(|parts| {
+                    let ended: Vec<_> = parts.drains.drain(..).collect();
+                    for drain in &ended {
+                        parts.outcomes.push(StakingOutcome {
+                            kind: RecordKind::Drain,
+                            persona: drain.persona,
+                            outcome: OutcomeKind::SpentElsewhere,
+                            at_height: BlockHeight::from_raw(194),
+                            sent: true,
+                        });
+                    }
+                    ended.len()
+                })
             })
-            .await
-            .expect("seal the outcome");
+            .await;
         assert_eq!(released, 1);
         assert!(
             !arc.read().await.persistence().pending_path().exists(),
@@ -311,11 +390,12 @@ mod tests {
             "a fresh board re-derives the alarm from the durable outcome"
         );
 
-        // A new drain sealed for the same persona does not clear it: a
-        // `spent_elsewhere` outcome clears only on acknowledgement.
+        // A new drain saved for the same persona beside the outcome leaves
+        // the alarm: a `spent_elsewhere` outcome clears only on
+        // acknowledgement.
+        let store = crate::engine::test_support::PendingFixture::of(&*arc.read().await);
         store
             .mutate(move |block| {
-                let g = block.generation();
                 let next = PendingDrain {
                     persona: who,
                     tx_bytes: vec![0x0B],
@@ -324,13 +404,10 @@ mod tests {
                     reference_height: BlockHeight::from_raw(200),
                     terminal: None,
                 };
-                let admitted =
-                    block.seal_drain(next, ChainCount::from_raw(206), g) == SealAdmission::Admit;
-                (admitted, admitted)
+                block.put_drain(next, ChainCount::from_raw(206));
+                (true, ())
             })
-            .await
-            .map(|admitted| assert!(admitted))
-            .expect("seal a new drain");
+            .await;
         let resealed = Arc::new(OperatorAlarms::new());
         leg_on(&resealed)
             .fire(crate::engine::test_support::chain_with_tip(3))
@@ -341,17 +418,24 @@ mod tests {
                 records: 1,
                 held_stakes: 0
             }),
-            "a new seal of the kind leaves the outcome and its alarm"
+            "a live record of the kind beside the outcome leaves its alarm"
         );
 
         store
             .mutate(move |block| {
-                let acked =
-                    block.acknowledge_outcomes(RecordKind::Drain, BlockHeight::from_raw(194));
+                // The acknowledgement, as the owner writes it: every drain
+                // outcome through the height shown leaves.
+                let acked = block.parts(|parts| {
+                    let held = parts.outcomes.len();
+                    parts.outcomes.retain(|outcome| {
+                        !(outcome.kind == RecordKind::Drain
+                            && outcome.at_height <= BlockHeight::from_raw(194))
+                    });
+                    held - parts.outcomes.len()
+                });
                 (acked > 0, acked)
             })
-            .await
-            .expect("acknowledge");
+            .await;
         let after = Arc::new(OperatorAlarms::new());
         leg_on(&after)
             .fire(crate::engine::test_support::chain_with_tip(4))
@@ -373,7 +457,6 @@ mod tests {
         let staker = PCanonicalId::from_bytes([0x0A; 32]);
         store
             .mutate(move |block| {
-                let g = block.generation();
                 let post = shekyl_engine_state::PendingBondPost {
                     wait: None,
                     p_slot: shekyl_types::PSlot::from_raw(3),
@@ -387,12 +470,10 @@ mod tests {
                     reference_height: BlockHeight::from_raw(94),
                     terminal: None,
                 };
-                let admitted = block.seal_post(post, g) == SealAdmission::Admit;
-                (admitted, admitted)
+                block.put_post(post);
+                (true, ())
             })
-            .await
-            .map(|admitted| assert!(admitted))
-            .expect("seal the stake");
+            .await;
         let seal_scan = |matches: Vec<shekyl_engine_state::pscan_state::BondPostRecord>| {
             let state = shekyl_engine_state::pscan_state::PScanState::new(
                 shekyl_engine_state::pscan_cursor::PScanCursor::at(

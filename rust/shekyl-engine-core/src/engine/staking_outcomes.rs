@@ -24,23 +24,27 @@
 //! delay (WR-Q5): the report says what kind of work it was and where it
 //! stands, and a wallet acts on the active persona.
 
-use std::collections::{BTreeMap, BTreeSet};
+use super::owner_asks::cause_sentence;
+use super::stake_engine::OwnerAskError;
+use super::stake_lifecycle::StakeRecordsFault;
+use super::stake_lifecycle::{Done, Reply, WorldEvent};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::{
-    end_date, end_date_disposition, record_was_sent, EndDateDisposition, OutcomeKind, RecordKind,
-    SealedRecord, StakingOutcome, TerminalCause,
+    end_date, record_was_sent, Judge, OutcomeKind, RecordKind, SealedRecord, StakingOutcome,
+    TerminalCause, Verdict,
 };
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_engine_state::{PendingPostBlock, PendingPostState, PlanWait};
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
+use super::bond_plan::first_send_ready;
 use super::ledger_owner::LedgerHandle;
-use super::pscan::dispatch_select::first_send_ready;
-use super::pscan::end_date::REFERENCE_MAX_AGE;
+use super::pscan::end_date::{StakeScan, REFERENCE_MAX_AGE};
 use super::signer::EngineSignerKind;
 use super::stake_engine::{GatherWait, OpenStakePhase, StakeProgress};
 use super::stake_facade::StakeFacade;
@@ -63,6 +67,15 @@ pub struct InFlightRecord {
     /// has produced no evidence yet, so what is held cannot be read; zero
     /// would say nothing is held.
     pub reserved: Option<AtomicUnits>,
+}
+
+impl InFlightRecord {
+    /// The user sentence for this record: [`InFlightState::reason`] for its
+    /// kind.
+    #[must_use]
+    pub fn reason(&self) -> Option<String> {
+        self.state.reason(self.kind)
+    }
 }
 
 impl std::fmt::Debug for InFlightRecord {
@@ -145,9 +158,20 @@ pub enum InFlightState {
         /// is past it.
         funds_return_at: BlockHeight,
     },
-    /// The end date has passed, so the transaction can never be mined. What
-    /// the record holds returns once the staking scan is past
-    /// `funds_return_at`.
+    /// The wallet ledger is past the end date and the staking scan is not
+    /// (Rick, 2026-12-31). The transaction can no longer be mined, but it may
+    /// already have been, in a block the scan has not yet read: the alpha.13
+    /// drain was mined before its end date and read expired while the scan
+    /// was behind. The judge says [`Verdict::Open`]; the scan decides once it
+    /// passes the end date.
+    Confirming {
+        /// The end date.
+        funds_return_at: BlockHeight,
+        /// What a daemon said, if it refused the record before the end date.
+        cause: Option<TerminalCause>,
+    },
+    /// The staking scan is past the end date and the record did not land.
+    /// What it holds returns with the release that writes its outcome.
     Expired {
         /// The end date.
         funds_return_at: BlockHeight,
@@ -172,6 +196,9 @@ impl InFlightState {
             Self::Refused {
                 funds_return_at, ..
             }
+            | Self::Confirming {
+                funds_return_at, ..
+            }
             | Self::Expired {
                 funds_return_at, ..
             } => Some(*funds_return_at),
@@ -185,19 +212,28 @@ impl InFlightState {
         }
     }
 
-    /// The user sentence for a refused or held record, and for an expired
-    /// one a daemon refused (rule 81); `None` for every other state, which
-    /// needs none. It never says the record holds funds: a zero-fee claim
-    /// reserves none, and only [`InFlightRecord::reserved`] knows (WR-Q6).
+    /// The user sentence for a record of `kind` in this state (rule 81);
+    /// `None` for a state that needs none. An expired record says what
+    /// happens next, which differs by kind: a stake's funds come back, a
+    /// drain or a release is sent again, a claim is claimed again (Rick,
+    /// 2027-01-01). After a daemon's refusal it follows the refusal, as a
+    /// `confirming` record's does. Only a stake's sentence names funds: a
+    /// stake always sets funds aside, while a zero-fee claim reserves none,
+    /// and only [`InFlightRecord::reserved`] knows (WR-Q6).
     #[must_use]
-    pub fn reason(&self) -> Option<String> {
+    pub fn reason(&self, kind: RecordKind) -> Option<String> {
         match self {
             Self::Refused { cause, .. } => {
                 Some(format!("{} Nothing more will be sent.", refusal(cause)))
             }
-            Self::Expired {
-                cause: Some(cause), ..
-            } => Some(refusal(cause).into_owned()),
+            Self::Expired { cause, .. } => Some(match cause {
+                Some(cause) => format!("{} {}", refusal(cause), expired_sentence(kind)),
+                None => expired_sentence(kind).to_owned(),
+            }),
+            Self::Confirming { cause, .. } => Some(match cause {
+                Some(cause) => format!("{} {CONFIRMING_SENTENCE}", refusal(cause)),
+                None => CONFIRMING_SENTENCE.to_owned(),
+            }),
             Self::Held => Some(
                 "Every input this stake set aside has been spent, but the wallet has not \
                  seen the stake confirm. It is kept rather than withdrawn, so a stake that \
@@ -233,10 +269,32 @@ impl InFlightState {
                  wallet's alarms say why."
                     .to_owned(),
             ),
-            Self::Planned { wait: None }
-            | Self::Pending
-            | Self::Dispatched
-            | Self::Expired { cause: None, .. } => None,
+            Self::Planned { wait: None } | Self::Pending | Self::Dispatched => None,
+        }
+    }
+}
+
+/// Why a `confirming` record is still listed (rule 81), in the words the
+/// GUI's labels use: "went through" (Rick, 2027-01-01).
+const CONFIRMING_SENTENCE: &str = "Its time to go through has passed. The wallet is still \
+     checking whether it went through before then.";
+
+/// What happens next to an `expired` record of `kind` (rule 81; Rick,
+/// 2027-01-01). Exhaustive with no wildcard: a new kind does not compile
+/// until it has a sentence. A claim's reward is not lost: an epoch stays
+/// claimable for `max_claim_age_w` epochs and the release waits for
+/// claims, but the sentence does not promise "always".
+const fn expired_sentence(kind: RecordKind) -> &'static str {
+    match kind {
+        RecordKind::Post => {
+            "It did not go through in time, so the stake was not made. Its funds are being \
+             returned to this wallet, and you can stake again."
+        }
+        RecordKind::Drain | RecordKind::Release => {
+            "It did not go through in time. The wallet will send it again on its own."
+        }
+        RecordKind::Claim => {
+            "It did not go through in time. The wallet claims the reward again on its own."
         }
     }
 }
@@ -581,144 +639,37 @@ fn refusal(cause: &TerminalCause) -> std::borrow::Cow<'static, str> {
     }
 }
 
-/// What the sealed scan contributes to a read.
+/// Where one sealed record stands, as the read reports it.
 ///
-/// `funding` is one map. Its keys are the live funding set and its values
-/// are what those outputs still hold, so membership and amount cannot
-/// disagree. `None` means the scan has produced no evidence: absence is
-/// not a spend, a fully spent stake is not yet held, and what a record
-/// holds cannot be read. `Some`, including an empty map, means the
-/// frontier has moved off zero.
-#[derive(Clone, Copy)]
-pub(crate) struct ScanEvidence<'a> {
-    funding: Option<&'a BTreeMap<GlobalOutputIndex, AtomicUnits>>,
-    confirmed_posts: &'a BTreeSet<PCanonicalId>,
-}
-
-#[cfg(test)]
-impl ScanEvidence<'static> {
-    /// No scan evidence. A record past its end date reads expired.
-    fn unscanned() -> Self {
-        Self {
-            funding: None,
-            confirmed_posts: &EMPTY_CONFIRMED,
-        }
-    }
-}
-
-#[cfg(test)]
-static EMPTY_CONFIRMED: BTreeSet<PCanonicalId> = BTreeSet::new();
-
-/// The funding map and JoinMarket matches of one sealed scan, or the
-/// absence of evidence when there is no scan or the frontier is still zero.
-pub(crate) struct FundingScan {
-    funding: Option<BTreeMap<GlobalOutputIndex, AtomicUnits>>,
-    confirmed_posts: BTreeSet<PCanonicalId>,
-}
-
-impl FundingScan {
-    /// No scan evidence. An empty map is a different state: the frontier
-    /// moved and holds nothing.
-    fn no_evidence() -> Self {
-        Self {
-            funding: None,
-            confirmed_posts: BTreeSet::new(),
-        }
-    }
-
-    /// `funding` is `None` when `pscan` is absent or its frontier cannot
-    /// step back one block. That absence is not an empty map, and it is
-    /// not read as "every input is spent".
-    pub(crate) fn from_seal(pscan: Option<&PScanState>) -> Self {
-        let Some(pscan) = pscan else {
-            return Self::no_evidence();
-        };
-        if pscan
-            .synced_height()
-            .checked_sub_count(BlockCount::ONE)
-            .is_none()
-        {
-            return Self::no_evidence();
-        }
-        let funding = pscan
-            .funding_outputs()
-            .iter()
-            .map(|output| (output.gindex, output.amount))
-            .collect();
-        let confirmed_posts = pscan
-            .bond_post_matches()
-            .iter()
-            .filter(|matched| shekyl_wire::transaction::is_join_market_post_kind(matched.post_kind))
-            .map(|matched| matched.p_canonical_id)
-            .collect();
-        Self {
-            funding: Some(funding),
-            confirmed_posts,
-        }
-    }
-
-    /// A moved frontier that holds no outputs. Absence from this map is a
-    /// spend. This is not [`Self::no_evidence`].
-    #[cfg(test)]
-    fn holding_nothing() -> Self {
-        Self {
-            funding: Some(BTreeMap::new()),
-            confirmed_posts: BTreeSet::new(),
-        }
-    }
-
-    pub(crate) fn evidence(&self) -> ScanEvidence<'_> {
-        ScanEvidence {
-            funding: self.funding.as_ref(),
-            confirmed_posts: &self.confirmed_posts,
-        }
-    }
-}
-
-/// Where one sealed record stands at `ledger_tip`.
-///
-/// Past the end date, [`end_date_disposition`] decides. A hold the scan has
-/// not matched reads [`InFlightState::Held`]. A release reads
-/// [`InFlightState::Expired`]: what the record holds comes back once the
-/// frontier covers the end date. A settlement, and a hold the scan has
-/// already matched, do not promise a return; they fall through to the
-/// sealed state. With no scan
-/// evidence, past the end date reads expired, because absence has not been
-/// shown to be a spend. Before the end date a recorded verdict reads
-/// [`InFlightState::Refused`]. A ledger with nothing scanned (`None`) has
-/// reached no end date.
+/// The end-date judge decides, from the saved scan alone: a held stake
+/// reads [`InFlightState::Held`], and an ended record
+/// [`InFlightState::Expired`] until the release writes its outcome. An open
+/// record whose end date the wallet ledger has passed reads
+/// [`InFlightState::Confirming`]: the ledger separates that from the states
+/// before the end date, and judges nothing. A landed record, and an open
+/// one before its end date, reads its sealed state. `ledger` is the wallet
+/// ledger's verified height (inclusive; `None` before its first block).
 fn project(
     record: SealedRecord<'_>,
-    ledger_tip: Option<BlockHeight>,
-    evidence: ScanEvidence<'_>,
+    ledger: Option<BlockHeight>,
+    scan: &StakeScan,
 ) -> InFlightState {
     let funds_return_at = end_date(record.reference_height, REFERENCE_MAX_AGE);
-    if ledger_tip.is_some_and(|tip| tip >= funds_return_at) {
-        match evidence.funding {
-            Some(funding) => {
-                match end_date_disposition(record.kind, record.reserved, record.terminal, funding) {
-                    EndDateDisposition::Hold
-                        if record.kind == RecordKind::Post
-                            && !evidence.confirmed_posts.contains(record.persona) =>
-                    {
-                        return InFlightState::Held;
-                    }
-                    EndDateDisposition::Release(_) => {
-                        return InFlightState::Expired {
-                            funds_return_at,
-                            cause: record.terminal,
-                        };
-                    }
-                    EndDateDisposition::Hold | EndDateDisposition::Settled => {}
-                }
-            }
-            None => {
-                return InFlightState::Expired {
-                    funds_return_at,
-                    cause: record.terminal,
-                };
+    match scan.judge(record.into()) {
+        Verdict::Held => return InFlightState::Held,
+        Verdict::Ended(_) => {
+            return InFlightState::Expired {
+                funds_return_at,
+                cause: record.terminal,
             }
         }
+        Verdict::Open if ledger.is_some_and(|ledger| ledger >= funds_return_at) => {
+            return InFlightState::Confirming {
+                funds_return_at,
+                cause: record.terminal,
+            }
+        }
+        Verdict::Open | Verdict::Landed => {}
     }
     if let Some(cause) = record.terminal {
         return InFlightState::Refused {
@@ -748,11 +699,10 @@ fn tip_of(at: ChainCount) -> BlockHeight {
     at.tip().unwrap_or(BlockHeight::ZERO)
 }
 
-/// What `record` still holds (WR-Q6): the sum of its reserved inputs that
-/// are still keys of the live funding map. A reserved input absent from
-/// that map has been spent and contributes nothing. `Ok(None)` when the
-/// scan has produced no evidence, which is not zero: an unknown amount is
-/// the missing map, never a missing key.
+/// What `record` still holds (WR-Q6): the sum of its reserved inputs the
+/// scan still holds. A reserved input the scan does not hold has been spent
+/// and contributes nothing. `Ok(None)` without scan evidence, which is not
+/// zero: an unknown amount is the missing evidence, never a missing output.
 ///
 /// # Errors
 ///
@@ -761,15 +711,15 @@ fn tip_of(at: ChainCount) -> BlockHeight {
 /// is never wrapped.
 fn reserved_amount(
     reserved: &[GlobalOutputIndex],
-    evidence: ScanEvidence<'_>,
+    scan: &StakeScan,
 ) -> Result<Option<AtomicUnits>, ReservedOverflow> {
-    let Some(funding) = evidence.funding else {
+    if !scan.has_evidence() {
         return Ok(None);
-    };
+    }
     AtomicUnits::checked_sum(
         reserved
             .iter()
-            .filter_map(|gindex| funding.get(gindex).copied()),
+            .filter_map(|gindex| scan.coin(gindex).map(|coin| coin.amount)),
     )
     .map(Some)
     .ok_or(ReservedOverflow)
@@ -779,9 +729,9 @@ fn reserved_amount(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ReservedOverflow;
 
-/// Every live record in `block`, judged at `ledger_tip` (the wallet ledger's
-/// synced height, inclusive; `None` before the first block is scanned)
-/// against `evidence`. `open` is how far the stake engine says an unfunded
+/// Every live record in `block`, judged from `scan`, with `ledger` (the
+/// wallet ledger's verified height, inclusive; `None` before its first
+/// block) telling `confirming` from the states before the end date. `open` is how far the stake engine says an unfunded
 /// stake is; one of another persona is not read.
 ///
 /// `chain_tip` is the daemon-claimed count the send uses, when the node has
@@ -795,8 +745,8 @@ pub(crate) struct ReservedOverflow;
 /// [`ReservedOverflow`] when a record's held amount overflows `u64`.
 pub(crate) fn in_flight(
     block: &PendingPostBlock,
-    ledger_tip: Option<BlockHeight>,
-    evidence: ScanEvidence<'_>,
+    ledger: Option<BlockHeight>,
+    scan: &StakeScan,
     open: Option<StakeProgress>,
     chain_tip: Option<ChainCount>,
     onion_confirmed: impl Fn(PSlot) -> bool,
@@ -827,7 +777,7 @@ pub(crate) fn in_flight(
             kind: RecordKind::Post,
             state: InFlightState::Planned { wait: plan.wait },
             sends: None,
-            reserved: reserved_amount(&plan.funding_gindexes, evidence)?,
+            reserved: reserved_amount(&plan.funding_gindexes, scan)?,
         })
     });
     // One pass over the posts. The set is the personas the send would offer
@@ -845,7 +795,7 @@ pub(crate) fn in_flight(
         })
         .unwrap_or_default();
     let sealed = block.sealed_records().map(|record| {
-        let state = match project(record, ledger_tip, evidence) {
+        let state = match project(record, ledger, scan) {
             InFlightState::Pending
                 if record.kind == RecordKind::Post && awaiting_serve.contains(record.persona) =>
             {
@@ -863,32 +813,25 @@ pub(crate) fn in_flight(
                     attempts,
                 }),
             },
-            reserved: reserved_amount(record.reserved, evidence)?,
+            reserved: reserved_amount(record.reserved, scan)?,
         })
     });
     unfunded.into_iter().chain(plans).chain(sealed).collect()
 }
 
-/// Stakes [`project`] reads as [`InFlightState::Held`] at `ledger_tip`.
-///
-/// The same classification and the same scan evidence as [`in_flight`], on
-/// the ledger clock. The release's [`PendingPostBlock::held_spent_posts`]
-/// still waits until the frontier covers the end date. No scan, or a
-/// frontier at zero, holds nothing: an empty funding set is not a total spend.
+/// Stakes the end-date judge calls held in the saved scan `pscan`: the
+/// same judge, evidence, and clock as the release's
+/// [`PendingPostBlock::held_spent_posts`] and the read's `held`, so the
+/// integrity alarm, the release, and `staking_info` name the same stakes.
+/// No scan, or one that has verified nothing, holds nothing.
 pub(crate) fn held_spent_stakes(
     pending: &PendingPostBlock,
     pscan: Option<&PScanState>,
-    ledger_tip: Option<BlockHeight>,
 ) -> BTreeSet<PCanonicalId> {
-    let scan = FundingScan::from_seal(pscan);
-    let evidence = scan.evidence();
+    let scan = StakeScan::from_saved(pscan);
     pending
-        .sealed_records()
-        .filter(|record| {
-            record.kind == RecordKind::Post
-                && project(*record, ledger_tip, evidence) == InFlightState::Held
-        })
-        .map(|record| *record.persona)
+        .held_spent_posts(&scan)
+        .map(|post| post.persona)
         .collect()
 }
 
@@ -911,6 +854,10 @@ pub enum AcknowledgeOutcomeError {
         /// The underlying error, rendered.
         detail: String,
     },
+    /// The wallet's staking records did not load: the pending file did not
+    /// read at the open, or the saved files disagree. Nothing was cleared.
+    #[error(transparent)]
+    RecordsNotLoaded(StakeRecordsFault),
 }
 
 #[allow(private_bounds, clippy::type_complexity)]
@@ -943,17 +890,39 @@ where
         kind: RecordKind,
         through_height: BlockHeight,
     ) -> Result<usize, AcknowledgeOutcomeError> {
-        let store = engine.read().await.pending_store();
-        store
-            .mutate(|block| {
-                let cleared = block.acknowledge_outcomes(kind, through_height);
-                (cleared > 0, cleared)
+        let stake = {
+            let engine = engine.read().await;
+            if let Some(fault) = engine.staking_unloaded() {
+                return Err(AcknowledgeOutcomeError::RecordsNotLoaded(fault));
+            }
+            // A wallet that does not stake holds no outcomes.
+            let Some(stake) = engine.stake_handle() else {
+                return Ok(0);
+            };
+            stake
+        };
+        let failed = |detail: String| AcknowledgeOutcomeError::State {
+            context: "staking outcomes",
+            detail,
+        };
+        match stake
+            .ask_owner(move |ask| WorldEvent::Acknowledge {
+                ask,
+                kind,
+                through: through_height,
             })
             .await
-            .map_err(|e| AcknowledgeOutcomeError::State {
-                context: "pending seal",
-                detail: e.to_string(),
-            })
+            .map_err(|e| match e {
+                OwnerAskError::NotLoaded(fault) => AcknowledgeOutcomeError::RecordsNotLoaded(fault),
+                e @ (OwnerAskError::NotHosted | OwnerAskError::Closed) => failed(e.to_string()),
+            })? {
+            Reply::Done(Done::Acknowledged(cleared)) => Ok(cleared),
+            Reply::Done(other) => Err(failed(format!("the staking owner answered {other:?}"))),
+            Reply::Refused(refusal) => {
+                Err(failed(format!("the staking owner refused: {refusal:?}")))
+            }
+            Reply::NotSaved(cause) => Err(failed(cause_sentence(&cause))),
+        }
     }
 }
 

@@ -210,9 +210,10 @@ pub(crate) fn serving_cuts_wire(status: Option<ServingStatus>) -> Option<Serving
 /// to the ledger owner (`get_wallet_info` is the exemplar).
 ///
 /// `staking_read_view` asks the ledger owner for the staking facts, then
-/// opens and decrypts the sealed `.wallet.pscan` / `.wallet.pending` files
-/// inline (envelope KDF + AEAD + postcard decode), so it runs through
-/// [`off_the_worker`].
+/// opens and decrypts the sealed `.wallet.pscan` file inline (envelope
+/// KDF, AEAD and postcard decode), so it runs through [`off_the_worker`].
+/// The pending records are the ones the wallet's open read, and no file
+/// is read for them here.
 ///
 /// A corrupt or version-mismatched seal fails closed as `InternalError` with
 /// a stable, detail-free client message (the cause can carry filesystem
@@ -240,7 +241,8 @@ pub(crate) fn off_the_worker<T>(read: impl std::future::Future<Output = T>) -> T
 
 /// Map a staking read's refusal. A stopped ledger owner is the wallet
 /// closing under the read: its session ended (`-29006`), the code every
-/// method that asks the owner answers. Every other refusal is unreadable
+/// method that asks the owner answers. Staking records that did not load
+/// answer their own code (`-29559`). Every other refusal is unreadable
 /// staking state (`-32603`), logged here.
 fn map_staking_read(
     result: Result<StakingReadView, shekyl_engine_core::StakingReadError>,
@@ -248,6 +250,7 @@ fn map_staking_read(
     use shekyl_engine_core::StakingReadError;
     result.map_err(|e| match e {
         StakingReadError::LedgerStopped(_) => WalletRpcError::WalletSessionEnded,
+        StakingReadError::RecordsNotLoaded(fault) => fault.into(),
         e => {
             tracing::warn!(error = %e, "staking read view failed");
             WalletRpcError::InternalError("staking state failed to load".into())
@@ -355,7 +358,7 @@ fn in_flight_entry(r: &InFlightRecord) -> InFlightEntry {
         attempts: r.sends.map_or(0, |s| s.attempts),
         funds_return_at: r.state.funds_return_at().map(height_wire).into(),
         reserved: r.reserved.map(AtomicUnitsString::from).into(),
-        reason: r.state.reason().into(),
+        reason: r.reason().into(),
     }
 }
 
@@ -555,6 +558,13 @@ mod tests {
         });
         assert_eq!(expired["state"], "expired");
         assert_eq!(expired["funds_return_at"], 5_100);
+        let confirming = entry(InFlightState::Confirming {
+            funds_return_at: end,
+            cause: None,
+        });
+        assert_eq!(confirming["state"], "confirming");
+        assert_eq!(confirming["funds_return_at"], 5_100);
+        assert!(confirming["reason"].as_str().is_some_and(|r| !r.is_empty()));
         let planned = entry(InFlightState::Planned { wait: None });
         assert_eq!(planned["state"], "pending");
         assert_eq!(planned["funds_return_at"], Value::Null);
@@ -566,7 +576,7 @@ mod tests {
         assert_eq!(
             awaiting["reason"],
             InFlightState::AwaitingServe
-                .reason()
+                .reason(RecordKind::Post)
                 .expect("it has a sentence")
         );
     }

@@ -121,6 +121,7 @@ get_wallet_info	keyword		ready
 get_wallet_info	keyword		pending
 get_wallet_info	keyword		dispatched
 get_wallet_info	keyword		refused
+get_wallet_info	keyword		confirming
 get_wallet_info	keyword		expired
 get_wallet_info	keyword		held
 get_wallet_info	keyword		rejected
@@ -299,6 +300,7 @@ stake	keyword		ready
 stake	keyword		pending
 stake	keyword		dispatched
 stake	keyword		refused
+stake	keyword		confirming
 stake	keyword		expired
 stake	keyword		held
 stake_confirm	method		stake_confirm
@@ -456,6 +458,7 @@ staking_info	keyword		ready
 staking_info	keyword		pending
 staking_info	keyword		dispatched
 staking_info	keyword		refused
+staking_info	keyword		confirming
 staking_info	keyword		expired
 staking_info	keyword		held
 staking_info	keyword		rejected
@@ -695,6 +698,7 @@ error	keyword		gathering
 error	keyword		ready
 error	keyword		dispatched
 error	keyword		refused
+error	keyword		confirming
 error	keyword		expired
 error	keyword		held
 error	keyword		timeout
@@ -708,6 +712,8 @@ error	keyword		bad-countersignature
 error	keyword		mismatch
 error	keyword		restricted
 error	keyword		tor-off
+error	keyword		unreadable
+error	keyword		conflicting
 error	keyword		mainnet
 error	keyword		testnet
 error	keyword		stagenet
@@ -909,6 +915,7 @@ error	code		STAKE_SUPERSEDED
 error	code		STAKE_STAGE_MISMATCH
 error	code		STAKE_PENDING_VERSION_UNSUPPORTED
 error	code		SHARD_NODE_TOR_DOWN
+error	code		STAKE_RECORDS_UNUSABLE
 error	code		MSG_SIG_VERIFY_FAILED
 error	code		MSG_SIG_CORRUPTED
 error	code		MSG_SIG_UNSUPPORTED_SCHEME

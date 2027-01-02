@@ -24,8 +24,6 @@
 //! coins its funding left.
 
 use shekyl_archival_retention::{bond_floor, HoldingsDescriptor};
-use shekyl_curve_tree::ReferenceBlock;
-use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_rpc_client::tx_fee::try_fee_from_weight;
 use shekyl_units::AtomicUnits;
 
@@ -489,20 +487,6 @@ pub(crate) fn funding_send_fee(
     )
     .map(AtomicUnits::from_raw)
     .ok_or_else(fee_does_not_fit)
-}
-
-/// What [`Engine::bond_funding_at`](super::Engine::bond_funding_at) hands
-/// back: the plan's own output, the reference it anchored, the seal basis's
-/// generation, and the post priced on its own weight over that one input.
-pub(crate) struct BondFunding {
-    /// The output the plan's funding send paid.
-    pub(crate) record: PFundingOutputRecord,
-    /// The reference the post is proved against.
-    pub(crate) reference: ReferenceBlock,
-    /// The seal basis's generation, for the seal to check it still holds.
-    pub(crate) snapshot_generation: u64,
-    /// The bond post over `record` at `reference`'s depth, priced.
-    pub(crate) post: PricedShape,
 }
 
 /// The fee snapshot a `P`-lane pricer accepts.

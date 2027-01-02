@@ -37,6 +37,22 @@ pub(super) struct Partner {
     daemon: Option<RegtestDaemon>,
     p2p_port: u16,
     wallet_daemon_p2p_port: u16,
+    /// The wallet daemon's schedule: two daemons on different schedules
+    /// refuse each other's blocks.
+    schedule: Option<RegtestSchedule>,
+    /// The chain the partner first arrives on, when the wallet's daemon
+    /// starts on a chain that was built before it ([`PeeredFill`]). Taken by
+    /// the first arrival: a partner that comes back starts from an empty
+    /// chain and takes the wallet daemon's.
+    fill: Option<ChainStoreFill>,
+}
+
+/// The chain two peered daemons start on: one write of it for each daemon's
+/// store, so the partner does not download the chain from the wallet's
+/// daemon while the walk runs.
+pub(super) struct PeeredFill {
+    pub(super) wallet_daemon: ChainStoreFill,
+    pub(super) partner: ChainStoreFill,
 }
 
 impl Partner {
@@ -50,12 +66,21 @@ impl Partner {
         .await;
     }
 
-    /// A partner arrives on the same port, from an empty chain, and takes
-    /// the wallet daemon's chain. Returns once the wallet's daemon reads as
-    /// following the chain.
+    /// A partner arrives on the same port and takes the wallet daemon's
+    /// chain: from the chain it was handed at the start, the first time,
+    /// and from an empty chain after. Returns once the wallet's daemon reads
+    /// as following the chain.
     pub(super) async fn arrive(&mut self, wallet_daemon: &RegtestDaemon) {
         assert!(self.daemon.is_none(), "the partner is already there");
-        self.daemon = Some(spawn_partner(self.p2p_port, self.wallet_daemon_p2p_port).await);
+        self.daemon = Some(
+            spawn_partner(
+                self.p2p_port,
+                self.wallet_daemon_p2p_port,
+                self.schedule,
+                self.fill.take(),
+            )
+            .await,
+        );
         await_reading(wallet_daemon, "its peer back", |reading| {
             matches!(reading, TipReading::Synced(_))
         })
@@ -63,12 +88,22 @@ impl Partner {
     }
 }
 
-async fn spawn_partner(p2p_port: u16, wallet_daemon_p2p_port: u16) -> RegtestDaemon {
-    RegtestDaemon::spawn(RegtestSpawn::new(None).with_peering(Peering::Linked {
-        p2p_port,
-        peer_p2p_port: wallet_daemon_p2p_port,
-    }))
-    .await
+async fn spawn_partner(
+    p2p_port: u16,
+    wallet_daemon_p2p_port: u16,
+    schedule: Option<RegtestSchedule>,
+    fill: Option<ChainStoreFill>,
+) -> RegtestDaemon {
+    let mut spec = RegtestSpawn::new(None)
+        .with_schedule(schedule)
+        .with_peering(Peering::Linked {
+            p2p_port,
+            peer_p2p_port: wallet_daemon_p2p_port,
+        });
+    if let Some(fill) = fill {
+        spec = spec.with_chain_store(fill);
+    }
+    RegtestDaemon::spawn(spec).await
 }
 
 /// Wait until the wallet reads `daemon`'s status as `want`: the reading the
@@ -97,24 +132,42 @@ impl RegtestDaemon {
     pub(super) async fn start_for_seed_peered(
         seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
     ) -> (RegtestDaemon, Partner) {
+        Self::start_peered(seed, None, None).await
+    }
+
+    /// [`Self::start_for_seed_peered`] with a levered regtest schedule, which
+    /// the partner runs too, and on the chain `fill` writes into each
+    /// daemon's store before that daemon opens it. With no `fill` both start
+    /// from an empty chain.
+    pub(super) async fn start_peered(
+        seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
+        schedule: Option<RegtestSchedule>,
+        fill: Option<PeeredFill>,
+    ) -> (RegtestDaemon, Partner) {
         let serial = serial_lock().lock_owned().await;
         let p2p_port = RegtestDaemon::free_port();
         let partner_p2p_port = RegtestDaemon::free_port_excluding(&[p2p_port]);
         let mine_address = mine_address_from_seed(seed, shekyl_address::Network::Regtest);
-        let daemon = RegtestDaemon::spawn(
-            RegtestSpawn::new(Some(serial))
-                .with_mine_address(mine_address)
-                .with_ports_taken([partner_p2p_port])
-                .with_peering(Peering::Listening {
-                    p2p_port,
-                    requests: true,
-                }),
-        )
-        .await;
+        let mut spec = RegtestSpawn::new(Some(serial))
+            .with_schedule(schedule)
+            .with_mine_address(mine_address)
+            .with_ports_taken([partner_p2p_port])
+            .with_peering(Peering::Listening {
+                p2p_port,
+                requests: true,
+            });
+        let mut partner_fill = None;
+        if let Some(fill) = fill {
+            spec = spec.with_chain_store(fill.wallet_daemon);
+            partner_fill = Some(fill.partner);
+        }
+        let daemon = RegtestDaemon::spawn(spec).await;
         let mut partner = Partner {
             daemon: None,
             p2p_port: partner_p2p_port,
             wallet_daemon_p2p_port: p2p_port,
+            schedule,
+            fill: partner_fill,
         };
         partner.arrive(&daemon).await;
         (daemon, partner)

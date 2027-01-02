@@ -40,10 +40,10 @@
 //!    paths against ONE reference snapshot, zipped into the witness
 //!    ([`ClaimInputs::with_paths`](super::backing_set::ClaimInputs::with_paths),
 //!    the sole `ClaimOperands` mint).
-//! 6. **Hand off** ([`StakeEngineHandle::assemble_emission_claim`]) — signing
+//! 6. **Hand off** ([`AssembleEmissionClaim`] to the stake actor) — signing
 //!    stays inside the actor (CB-2); the reply is returned to the caller
-//!    unbroadcast (CB-3: dispatch is the `claim_dispatch` seam, driven by
-//!    the cadence epoch-claim leg — not this builder).
+//!    unbroadcast (CB-3: the send is the stake lifecycle owner's, on the
+//!    save of the record — not this builder's).
 //!
 //! ## Provability
 //!
@@ -83,21 +83,19 @@ use super::emission_claim::{
     derive_claimable_epochs, emission_input_len, hold_below_own_fee, size_claims,
     EmissionClaimError,
 };
-use super::emission_source::{fetch_vouched_claim_source, EmissionSourceError};
+use super::emission_source::{fetch_vouched_claim_source, BondReading, EmissionSourceError};
 use super::fee_policy::{FeeEstimatorError, ValidatedFeeEstimates};
 use super::p_lane_fee::{p_lane_estimates, PLaneLeg, PLaneShape};
 use super::prpc::WalletChainReader;
 use super::signing_assembly::{membership_path_from, tree_context_from};
-use super::stake_engine::{
-    AssembleEmissionClaim, AssembledEmissionClaim, StakeEngineError, StakeEngineHandle,
-};
+use super::stake_engine::{AssembleEmissionClaim, AssembledEmissionClaim, StakeEngineError};
 use super::traits::FeeEstimates;
 use super::tx_fee_model::InputCount;
 use shekyl_archival_retention::persona_shape::PERSONA_SPENDS;
 use shekyl_curve_generators::SpendLayers;
 use shekyl_curve_tree::{
-    two_sided_reference_height, AssembleInput, BlockHash, CurveTreeRoot, ReferenceBlock,
-    TwoSidedRefusal, WidePath,
+    should_reanchor, two_sided_reference_height, AssembleInput, BlockHash, CurveTreeRoot,
+    ReferenceBlock, TwoSidedRefusal, WidePath,
 };
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
 use shekyl_engine_state::SpendHorizon;
@@ -122,10 +120,6 @@ pub(crate) enum ClaimOrchestrationError {
     /// a proof the daemon rejects.
     #[error("no submittable reference can be anchored: {detail}")]
     ReferenceUnanchorable { detail: &'static str },
-    /// The ledger has no block hash at the reference height — the wallet's
-    /// header window does not cover the anchor yet. Resync and retry.
-    #[error("no block hash at reference height {height}")]
-    MissingBlockHash { height: u64 },
     /// The persona's two coins could not be designated (none yet, one in
     /// flight, not two, or not yet provable — see [`PersonaPairError`]'s
     /// arms).
@@ -167,7 +161,7 @@ pub(crate) enum ClaimOrchestrationError {
 /// set). Bundled so the pipeline's signature names the flow's inputs once.
 pub(crate) struct ClaimAssemblyContext<'a> {
     /// The stake actor — assembly and signing stay inside it (CB-2).
-    pub stake: &'a StakeEngineHandle,
+    pub stake: &'a kameo::actor::ActorRef<super::stake_engine::StakeEngine>,
     /// The curve-tree actor — reference root and membership paths.
     pub tree: &'a CurveTreeHandle,
     /// SP-R0 sequencing witness, threaded to the designation (see module
@@ -216,43 +210,52 @@ fn claim_reference_height(
     Ok((tip, reference_height))
 }
 
-/// Run the full claim pipeline (module docs, steps 1–6) and return the
-/// actor's reply — the signed, wire-encoded claim plus its public facts —
-/// **unbroadcast** (CB-3).
+/// Build the persona's emission claim against the reference block the
+/// claim's round was handed (`STAKE_LIFECYCLE.md` `D4`): fetch the claim
+/// source, price the claim, assemble its membership paths and have the stake
+/// actor sign it. Nothing is sent here.
 ///
-/// The claim pays the `P`-lane fee on its own weight (ruled 2026-11-23 and
-/// 2026-12-16; `ENGINE_CADENCE_DRIVER.md` §4), from its mint
-/// (`MARKET_STAKE_ENTRY.md` SL-D13). The kept epochs and the emission input
-/// they complete into are known before any membership path is assembled,
-/// and the spends are always the persona's two coins. The value gate reads
-/// the claim's own fee, so a claim whose reward does not exceed it is
-/// refused ([`EmissionClaimError::ValueDeferred`]) before any path is
-/// assembled. The stake engine prices the same shape and refuses a built
-/// weight that is not the prediction
-/// ([`EmissionClaimError::WeightMispredicted`]).
+/// The round's reference is used only if the two-sided gate over the
+/// fetched source's gather tip admits it: at or below the reference that
+/// gate would choose, and not past the re-anchor threshold. Otherwise the
+/// claim refuses [`ClaimOrchestrationError::ReferenceUnanchorable`] and
+/// nothing is proved; the next tick starts a round with a newer reference.
 ///
-/// `block_hash_at` resolves the reference-height block hash from the caller's
-/// ledger (the orchestrator has no ledger access of its own; the engine owns
-/// the header window). `p_slot` names the claiming persona and the
-/// designation's record filter; the stake engine checks it is held when the
-/// assembly arrives.
-///
-/// [`EmissionClaimError::ValueDeferred`]: super::emission_claim::EmissionClaimError::ValueDeferred
-/// [`EmissionClaimError::WeightMispredicted`]: super::emission_claim::EmissionClaimError::WeightMispredicted
-pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
+/// `read` is set to the persona's bond record as the claim read it, when
+/// it read one it may act on, whatever the claim then comes to: the
+/// stake lifecycle's owner judges a zero bond from it (§6.0).
+pub(crate) async fn claim_at_reference<R: WalletChainReader>(
     rpc: &R,
     p_slot: PSlot,
     ctx: ClaimAssemblyContext<'_>,
     estimates: FeeEstimates,
-    block_hash_at: impl Fn(BlockHeight) -> Option<BlockHash>,
+    reference: (BlockHeight, BlockHash),
+    read: &mut Option<BondReading>,
 ) -> Result<OrchestratedClaim, ClaimOrchestrationError> {
     let estimates = p_lane_estimates(estimates).map_err(ClaimOrchestrationError::Fee)?;
-    let anchored = anchor_claim(rpc, &ctx, p_slot, &block_hash_at).await?;
+    let anchored = anchor_claim(rpc, &ctx, p_slot, reference, read).await?;
     let assembled = build_claim(&anchored, p_slot, &ctx, estimates).await?;
     Ok(OrchestratedClaim {
         assembled,
         reference_height: anchored.reference.height,
     })
+}
+
+/// The height of the reference handed to the claim's round (`D4`), at a
+/// gather tip whose two-sided gate chose `gated`. A handed reference above
+/// `gated`, or past the re-anchor threshold at `gather_tip`, is not
+/// submittable there.
+fn handed_height(
+    height: BlockHeight,
+    gather_tip: BlockHeight,
+    gated: BlockHeight,
+) -> Result<BlockHeight, ClaimOrchestrationError> {
+    if height > gated || should_reanchor(gather_tip, height) {
+        return Err(ClaimOrchestrationError::ReferenceUnanchorable {
+            detail: "the round's reference is not submittable at the claim's gather tip",
+        });
+    }
+    Ok(height)
 }
 
 /// What a claim is built on, read once per request: the vouched source, its
@@ -272,7 +275,8 @@ async fn anchor_claim<R: WalletChainReader>(
     rpc: &R,
     ctx: &ClaimAssemblyContext<'_>,
     p_slot: PSlot,
-    block_hash_at: &impl Fn(BlockHeight) -> Option<BlockHash>,
+    (handed, block_hash): (BlockHeight, BlockHash),
+    read: &mut Option<BondReading>,
 ) -> Result<AnchoredClaim, ClaimOrchestrationError> {
     // 1+2a. Fetch the claim source (single-field query over the wallet's
     //    daemon, re-bounded for the read. The `WalletChainReader` bound is
@@ -300,6 +304,9 @@ async fn anchor_claim<R: WalletChainReader>(
         ctx.tree.ingested_tip_height()
     );
     let vouched = vouched?;
+    // The record as read, before anything below can refuse: a persona with
+    // nothing to claim is still a reading of its bond.
+    *read = vouched.bond_reading();
     let ingested = ingested.map_err(ClaimOrchestrationError::Tree)?;
     // This lane SIGNS against the record's own gather tip further down, so
     // it needs the record to be actionable, not merely the daemon to have
@@ -322,7 +329,8 @@ async fn anchor_claim<R: WalletChainReader>(
     //    cannot be laundered into a height) and the reference height (the
     //    shared two-sided gate over gather tip × ingested tip), from one
     //    derivation.
-    let (gather_tip, reference_height) = claim_reference_height(source.chain_height, ingested)?;
+    let (gather_tip, gated) = claim_reference_height(source.chain_height, ingested)?;
+    let reference_height = handed_height(handed, gather_tip, gated)?;
 
     // 3, refused early. A persona without its two coins is refused here,
     // before any tree or ledger read; each build designates its own (the
@@ -341,10 +349,6 @@ async fn anchor_claim<R: WalletChainReader>(
         .reference_root_and_depth(reference_height)
         .await
         .map_err(ClaimOrchestrationError::Tree)?;
-    let block_hash =
-        block_hash_at(reference_height).ok_or(ClaimOrchestrationError::MissingBlockHash {
-            height: reference_height.to_raw(),
-        })?;
     Ok(AnchoredClaim {
         source,
         gather_tip,
@@ -439,13 +443,14 @@ async fn build_claim(
     // 6. Hand the sealed operands to the actor (CB-2: derivation, proving,
     //    and signing stay inside it) and return the reply unbroadcast.
     ctx.stake
-        .assemble_emission_claim(AssembleEmissionClaim {
+        .ask(AssembleEmissionClaim {
             p_slot,
             operands,
             tree_ctx,
             estimates,
         })
         .await
+        .map_err(super::stake_engine::collapse_send_error)
         .map_err(|e| -> ClaimOrchestrationError {
             if matches!(
                 &e,
@@ -466,9 +471,9 @@ async fn build_claim(
         })
 }
 
-/// What [`orchestrate_emission_claim`] returns: the actor's unbroadcast reply
+/// What [`claim_at_reference`] returns: the actor's unbroadcast reply
 /// and the reference height every membership path in it was proved against.
-/// The seam seals that height on the pending record, whose end date it sets
+/// The owner saves that height on the pending record, whose end date it sets
 /// (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3). It is the backing path's
 /// reference, and its other coin's.
 #[derive(Debug)]

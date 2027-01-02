@@ -1944,6 +1944,23 @@ async fn refresh_registers_a_found_output_before_the_fold_reaches_it() {
     );
 }
 
+/// One refresh to the daemon's tip, joined. A refresh still holding the
+/// single-flight slot is waited out.
+async fn refresh_to_tip(arc: &Arc<RwLock<Engine<SoloSigner, TestDaemon>>>) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let handle = loop {
+        match Engine::start_refresh(arc.clone(), RefreshOptions::default()).await {
+            Ok(handle) => break handle,
+            Err(RefreshError::AlreadyRunning) => {
+                assert!(Instant::now() < deadline, "the refresh slot never freed");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Err(other) => panic!("the refresh did not start: {other:?}"),
+        }
+    };
+    handle.join().await.expect("the refresh joins");
+}
+
 /// Rule 48, the wallet's ledger as a view: delete it, start again, and reach
 /// the same state.
 ///
@@ -1969,20 +1986,6 @@ async fn the_ledger_view_rebuilds_from_the_chain() {
 
     // A refresh to the tip. The slot frees a moment after the join, so a
     // refused start is tried again.
-    async fn refresh_to_tip(arc: &Arc<RwLock<Engine<SoloSigner, TestDaemon>>>) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let handle = loop {
-            match Engine::start_refresh(arc.clone(), RefreshOptions::default()).await {
-                Ok(handle) => break handle,
-                Err(crate::engine::error::RefreshError::AlreadyRunning) => {
-                    assert!(Instant::now() < deadline, "the refresh slot never freed");
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                Err(other) => panic!("the refresh did not start: {other:?}"),
-            }
-        };
-        handle.join().await.expect("the refresh joins");
-    }
     let wallet_bytes = |copy: &crate::engine::ledger_owner::StateCopy| {
         copy.ledger
             .to_postcard_bytes()
@@ -2138,20 +2141,6 @@ async fn a_rescan_rebuilds_the_exit_rows_from_the_chain() {
     let mock = TestDaemon::with_seed_and_chain(daemon_seed, chain);
     let (arc, _tmp) = make_hybrid_engine_arc(mock);
 
-    async fn refresh_to_tip(arc: &Arc<RwLock<Engine<SoloSigner, TestDaemon>>>) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let handle = loop {
-            match Engine::start_refresh(arc.clone(), RefreshOptions::default()).await {
-                Ok(handle) => break handle,
-                Err(crate::engine::error::RefreshError::AlreadyRunning) => {
-                    assert!(Instant::now() < deadline, "the refresh slot never freed");
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                Err(other) => panic!("the refresh did not start: {other:?}"),
-            }
-        };
-        handle.join().await.expect("the refresh joins");
-    }
     let wallet_bytes = |copy: &crate::engine::ledger_owner::StateCopy| {
         copy.ledger
             .to_postcard_bytes()
@@ -2320,3 +2309,6 @@ async fn a_rescan_after_a_reorg_below_the_birthday_walks_the_daemon_to_the_fork(
 #[cfg(unix)]
 #[path = "tree_durability_tests.rs"]
 mod tree_durability;
+
+#[path = "retired_exit_tests.rs"]
+mod retired_exit;

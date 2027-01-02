@@ -1676,7 +1676,7 @@ fn for_test_full_helper_produces_creatable_params() {
 /// Red edit: answer `None` from `unfunded_stake_intent`.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unfunded_stake_is_taken_up_at_the_next_open() {
-    use crate::engine::stake_services::{SavedStake, StakeServices as _};
+    use crate::engine::test_support::{edit_pending, PendingFixtureBlock as _};
     use shekyl_engine_state::{PlannedPosture, UnfundedStake};
 
     let fix = make_create_fixture();
@@ -1714,17 +1714,17 @@ async fn an_unfunded_stake_is_taken_up_at_the_next_open() {
     let slot = shekyl_types::PSlot::from_raw(0);
     let (stake, services) = first.stake_parts().await.expect("a stake engine");
     let persona = stake.persona_canonical_id(slot).await.expect("held");
-    services
-        .save_unfunded(UnfundedStake {
+    drop((stake, services));
+    edit_pending(&first, |block| {
+        block.put_unfunded(UnfundedStake {
             p_slot: slot,
             persona,
             posture: PlannedPosture::Market { shard_ids: vec![4] },
             amount: shekyl_units::AtomicUnits::from_raw(9),
             admissible_from: None,
-        })
-        .await
-        .expect("saved");
-    drop((stake, services));
+        });
+    })
+    .await;
     first.close(&creds).await.expect("close with a stake open");
 
     let next = open();
@@ -1737,19 +1737,30 @@ async fn an_unfunded_stake_is_taken_up_at_the_next_open() {
         stake.persona_canonical_id(slot).await.expect("held"),
         persona
     );
-    assert!(matches!(
-        services.saved_stake().await.expect("read"),
-        SavedStake::Unfunded(saved) if saved.persona == persona
-    ));
-    services
-        .end_unfunded(
-            persona,
-            shekyl_engine_state::UnfundedEnding::Cancelled,
-            shekyl_types::BlockHeight::from_raw(1),
-        )
-        .await
-        .expect("cancelled");
     drop((stake, services));
+    // The cancel, as the stake lifecycle's owner writes it: the stake
+    // leaves and its ending is written.
+    let ended = edit_pending(&next, |block| {
+        use shekyl_engine_state::pending_post_block::{OutcomeKind, RecordKind, StakingOutcome};
+        block.parts(|parts| {
+            let taken = parts
+                .unfunded
+                .take_if(|stake| stake.persona == persona)
+                .is_some();
+            if taken {
+                parts.outcomes.push(StakingOutcome {
+                    kind: RecordKind::Post,
+                    persona,
+                    outcome: OutcomeKind::Cancelled,
+                    at_height: shekyl_types::BlockHeight::from_raw(1),
+                    sent: false,
+                });
+            }
+            taken
+        })
+    })
+    .await;
+    assert!(ended, "the taken-up stake is the one saved");
     next.close(&creds).await.expect("close after the cancel");
 
     let plain = open();

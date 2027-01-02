@@ -459,7 +459,7 @@ client asks it. A persona that challengers dial asks for none.
 | Anchor | What it is | Clock | Counts a sleep |
 | --- | --- | --- | --- |
 | BD-Q2's due | `max(a + 1 + s, request)`; `s ~ U[0, W]` drawn once and persisted (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q2, ruled) | the daemon's claimed block count | yes: the chain moves while the machine sleeps |
-| SV-Q7's gap | the drop of A's onion, plus a fresh `U[0, W]`; `W` is `DEFAULT_ENTRY_GAP_WINDOW`, 600 blocks (proposed, not ruled) | block count | yes |
+| SV-Q7's gap | the drop of A's onion, plus a fresh `U[0, W]`; `W` is `DEFAULT_ENTRY_GAP_WINDOW`, 600 blocks (`SINGLE_STAKE_ENTRY.md` SV-Q7, ruled 2027-01-01) | block count | yes |
 | The launch standoff | `U[0, 10 min]` before the host starts, at every start (`shekyl-engine-core/src/engine/stake_timing.rs:165–215`, "UNDERIVED, and deliberately named as such") | a tokio sleep: awake time | no |
 | `TSR-F27`'s delay | on each instance's first publish after a boot (lift round §10) | none added: §6.2 item 3 | |
 

@@ -17,16 +17,13 @@ use shekyl_address::Network;
 use shekyl_crypto_pq::account::MASTER_SEED_BYTES;
 use shekyl_crypto_pq::archival_p::{derive_archival_p_keys, derive_slot_claim_anchors};
 use shekyl_engine_file::WalletFile;
-use shekyl_engine_state::{
-    LedgerIndexes, StakingBlock, WalletLedger, WalletLedgerError, PENDING_POST_BLOCK,
-};
+use shekyl_engine_state::{LedgerIndexes, StakingBlock, WalletLedger};
 
 use crate::engine::error::{IoError, KeyError, OpenError};
-use crate::engine::pscan::pending_file::{open_pending_records, PendingFileError};
 use crate::engine::stake_engine::{PSlot, StakeEngineHandle, ARCHIVAL_PERSONA_LOOKAHEAD};
+use crate::engine::stake_lifecycle::{AnotherVersion, PendingAtOpen};
 use crate::engine::{Capability, DaemonClient, Engine, SoloSigner};
 
-use super::serving_slot::{serving_slot_at_open, ServingAtOpen};
 use super::support::rederivation_failure_detail;
 use super::StakeIntent;
 
@@ -89,7 +86,11 @@ impl Engine<SoloSigner> {
         stake_intent: Option<StakeIntent>,
     ) -> Result<Self, OpenError> {
         let state_wrap_key = crate::engine::sealing_keys::state_wrap_key_from_wallet_file(&file);
-        refuse_another_versions_stakes(&file, &state_wrap_key)?;
+        // The one read of the pending file (`stake_lifecycle/opened.rs`):
+        // every question the open has of it is asked of this value, which
+        // then goes to the stake engine, or stays with the engine of a
+        // wallet that has none.
+        let pending_at_open = read_pending_at_open(&file, &state_wrap_key)?;
 
         // A19: a send whose verdict never arrived — the process ended
         // between its dispatch save and the verdict — may already be on the
@@ -202,17 +203,11 @@ impl Engine<SoloSigner> {
         // re-arms the watch.
         let mut probe_retired: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
         let mut bond_watch_enabled = true;
-        // SV-Q4: which persona serves, read from the same sealed record after
-        // the reconcile has settled the bonded hint. `None` when the record
-        // cannot be read: nothing serves and the serve-persona row stays
-        // unreported, since the record's answer is unknown, not "none".
-        let mut serving_at_open: Option<ServingAtOpen> = None;
-        match load_open_staking_evidence(&file, &state_wrap_key) {
+        match load_open_staking_evidence(&file, &state_wrap_key, &pending_at_open) {
             Ok(Some(OpenStakingEvidence {
                 evidence,
                 pending_slots,
                 retired_slots,
-                live_bonded,
             })) => {
                 crate::engine::stake_persist::reconcile_staking_at_open(
                     &mut ledger.staking,
@@ -223,16 +218,9 @@ impl Engine<SoloSigner> {
                     &id_of_slot,
                 )?;
                 probe_retired = retired_slots;
-                serving_at_open = Some(serving_slot_at_open(
-                    &ledger.staking.bonded_slots,
-                    &live_bonded,
-                    &ledger.staking.stopped(),
-                    &id_of_slot,
-                )?);
             }
-            // No sealed scan state yet — nothing to reconcile against, and
-            // no bond has been matched, so no persona serves.
-            Ok(None) => serving_at_open = Some(ServingAtOpen::Idle),
+            // No sealed scan state yet — nothing to reconcile against.
+            Ok(None) => {}
             Err(detail) => {
                 bond_watch_enabled = false;
                 tracing::warn!(
@@ -265,7 +253,7 @@ impl Engine<SoloSigner> {
         // `WSS-Q1`(a): the body store belongs to the stake actor, and only
         // a staker opens one. `file_kek` is wiped on the next line, so the
         // key is derived here, and only when a stake engine will spawn.
-        let stake_intent = stake_intent.or_else(|| unfunded_stake_intent(&file, &state_wrap_key));
+        let stake_intent = stake_intent.or_else(|| unfunded_stake_intent(&pending_at_open));
         let opens_stake = ledger.staking.staking_enabled || stake_intent.is_some();
         let p_store_key =
             opens_stake.then(|| shekyl_p_store::derive_store_key(&file.opened_keys().file_kek));
@@ -366,6 +354,7 @@ impl Engine<SoloSigner> {
             &ledger,
             &file,
             &state_wrap_key,
+            &pending_at_open,
         )
         .map_err(curve_tree_store_fault)?;
 
@@ -455,23 +444,12 @@ impl Engine<SoloSigner> {
         });
         let curve_tree = crate::engine::curve_tree_actor::CurveTreeHandle::spawn(curve_tree_client);
         let operator_alarms = std::sync::Arc::new(shekyl_operator_alarm::OperatorAlarms::new());
-        let stake = match stake_ready {
-            None => None,
-            Some(ready) => {
-                let serving = serving_at_open.and_then(ServingAtOpen::slot);
-                if let Some(reading) = serving_at_open {
-                    shekyl_operator_alarm::serving_persona::apply(
-                        &operator_alarms,
-                        reading.observation(),
-                    );
-                }
-                Some(Self::spawn_prepared_stake_engine(
-                    ready,
-                    serving,
-                    prover.clone(),
-                ))
-            }
-        };
+        // No persona serves by the open: the stake lifecycle's owner reads
+        // who serves in its load, at the persona scan's start
+        // (`stake_lifecycle/serving.rs`), and tells the stake engine.
+        let stake = stake_ready.map(|ready| {
+            Self::spawn_prepared_stake_engine(ready, prover.clone(), &pending_at_open)
+        });
 
         let persistence = std::sync::Arc::new(file);
         let state_wrap_key = std::sync::Arc::new(state_wrap_key);
@@ -546,10 +524,10 @@ impl Engine<SoloSigner> {
             scanner: crate::engine::sync::Scanner::new(),
             open_slots: crate::engine::refresh_slot::OpenTaskSlots::new(),
             operator_alarms,
-            pending_gate: crate::engine::pending_post_gate::PendingPostGate::new(),
             refresh,
             economics,
             stake,
+            pending_at_open,
             _signer: std::marker::PhantomData,
         })
     }
@@ -580,10 +558,10 @@ impl Engine<SoloSigner> {
     /// is refused ([`KeyError::BundleSlotWithoutExitKeys`]), never derived a
     /// second time. The seed is **not** moved in (it
     /// stays owned by the caller and drops at the caller's function end), and
-    /// it never reaches the spawned actor. Which slot the actor starts active
-    /// is not decided here: the open reads it from the sealed record
-    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4) and hands it to
-    /// [`Self::spawn_prepared_stake_engine`].
+    /// it never reaches the spawned actor. Which persona serves is not
+    /// decided here, or at the open at all: the stake lifecycle's owner
+    /// reads it in its load (`SINGLE_STAKE_ENTRY.md` SV-Q4;
+    /// `stake_lifecycle/serving.rs`).
     ///
     /// # Cost
     ///
@@ -731,22 +709,22 @@ impl Engine<SoloSigner> {
         }))
     }
 
-    /// Spawn the stake actor over `ready`, active on `serving`: the one
-    /// persona the sealed record names to serve (SV-Q4), or `None`. Cannot
-    /// fail: the body store and the bundles are already values, and the
-    /// conformance self-cert ran while they were prepared.
+    /// Spawn the stake actor over `ready`, with no persona serving: the
+    /// stake lifecycle's owner says who serves once it has loaded (SV-Q4).
+    /// Cannot fail: the body store and the bundles are already values, and
+    /// the conformance self-cert ran while they were prepared.
     fn spawn_prepared_stake_engine(
         ready: PreparedStakeEngine,
-        serving: Option<PSlot>,
         prover: crate::engine::prover_owner::ProverHandle,
+        pending_at_open: &PendingAtOpen,
     ) -> StakeEngineHandle {
         StakeEngineHandle::spawn(
             ready.bundles,
             ready.bonded,
-            serving,
             ready.bodies,
             ready.network,
             prover,
+            pending_at_open,
         )
     }
 }
@@ -873,21 +851,21 @@ fn certify_entropy<S: EntropySource + ?Sized>(source: &mut S) -> Result<(), Open
 /// slots; and the personas whose bond is matched with no Release since,
 /// which the serving selection reads (SV-Q4). `Ok(None)` if no pscan seal
 /// exists yet; `Err(detail)` on ANY
-/// read/decode failure — including a pending seal that cannot be read
-/// while the pscan seal can, because a GC run without the pending bridge
-/// could wrongfully drop a W3 slot. The caller degrades an `Err` to
+/// read/decode failure — including pending records the open could not
+/// load while the pscan seal reads, because a GC run without the pending
+/// bridge could wrongfully drop a W3 slot. The caller degrades an `Err` to
 /// skipping the reconcile (keep the hint, skip the chain-fed raise),
 /// never to an open failure.
 struct OpenStakingEvidence {
     evidence: crate::engine::pscan::reconcile::PReconcileSet,
     pending_slots: std::collections::BTreeSet<u32>,
     retired_slots: std::collections::BTreeSet<u32>,
-    live_bonded: std::collections::BTreeSet<shekyl_types::PCanonicalId>,
 }
 
 fn load_open_staking_evidence(
     file: &WalletFile,
     state_wrap_key: &crate::engine::sealing_keys::StateWrapKey,
+    pending_at_open: &PendingAtOpen,
 ) -> Result<Option<OpenStakingEvidence>, String> {
     let Some(bytes) = file
         .open_pscan_state(state_wrap_key.as_bytes())
@@ -905,20 +883,16 @@ fn load_open_staking_evidence(
         .iter()
         .map(|r| r.p_slot.to_raw())
         .collect();
-    let live_bonded = crate::engine::staking_read::live_bonded_personas(&state);
-    let pending_slots: std::collections::BTreeSet<u32> =
-        open_pending_records(file, state_wrap_key.as_bytes())
-            .map_err(|e| format!("pending seal read failed: {e}"))?
-            .map(|block| block.stake_slots())
-            .unwrap_or_default()
-            .into_iter()
-            .map(shekyl_types::PSlot::to_raw)
-            .collect();
+    let pending_slots: std::collections::BTreeSet<u32> = pending_at_open
+        .stake_slots()
+        .map_err(ToString::to_string)?
+        .into_iter()
+        .map(shekyl_types::PSlot::to_raw)
+        .collect();
     Ok(Some(OpenStakingEvidence {
         evidence,
         pending_slots,
         retired_slots,
-        live_bonded,
     }))
 }
 
@@ -928,23 +902,19 @@ fn load_open_staking_evidence(
 /// there would spend what it reserves. Every wallet is asked, not a staker's
 /// alone: a stake that is not funded yet has set no staking flag.
 ///
-/// Any other fault of the file is left to the callers that read it.
-fn refuse_another_versions_stakes(
+/// Any other fault of the file is kept in the value, and the wallet opens:
+/// reaching its funds does not wait on its staking records.
+fn read_pending_at_open(
     file: &WalletFile,
     state_wrap_key: &crate::engine::sealing_keys::StateWrapKey,
-) -> Result<(), OpenError> {
-    match open_pending_records(file, state_wrap_key.as_bytes()) {
-        Err(PendingFileError::Codec(WalletLedgerError::UnsupportedBlockVersion {
-            block: PENDING_POST_BLOCK,
-            file: found,
-            binary: expected,
-        })) => Err(OpenError::PendingStakeVersionUnsupported {
+) -> Result<PendingAtOpen, OpenError> {
+    PendingAtOpen::read(file, state_wrap_key.as_bytes()).map_err(
+        |AnotherVersion { found, expected }| OpenError::PendingStakeVersionUnsupported {
             path: file.pending_path().to_path_buf(),
             found,
             expected,
-        }),
-        _ => Ok(()),
-    }
+        },
+    )
 }
 
 /// The slot of a stake an earlier session saved and did not fund
@@ -952,22 +922,14 @@ fn refuse_another_versions_stakes(
 /// the stake can gather, be confirmed and be funded; `staking_enabled` is not
 /// set until its funding is recorded.
 ///
-/// A pending file that cannot be read is logged and opens without the stake,
-/// and every staking call names that file's fault. One of another version
-/// never reaches here ([`refuse_another_versions_stakes`]).
-fn unfunded_stake_intent(
-    file: &WalletFile,
-    state_wrap_key: &crate::engine::sealing_keys::StateWrapKey,
-) -> Option<StakeIntent> {
-    match open_pending_records(file, state_wrap_key.as_bytes()) {
-        Ok(block) => block?
-            .unfunded()
-            .map(|stake| StakeIntent::for_slot(stake.p_slot)),
-        Err(error) => {
-            warn!(%error, "open: a stake waiting to be funded could not be looked for");
-            None
-        }
+/// Pending records that did not load are logged and open without the
+/// stake, and every staking call is refused with their fault. A file of
+/// another version never reaches here ([`read_pending_at_open`]).
+fn unfunded_stake_intent(pending_at_open: &PendingAtOpen) -> Option<StakeIntent> {
+    if let Some(fault) = pending_at_open.fault() {
+        warn!(%fault, "open: a stake waiting to be funded could not be looked for");
     }
+    pending_at_open.unfunded_slot().map(StakeIntent::for_slot)
 }
 
 #[cfg(all(test, feature = "conformance"))]

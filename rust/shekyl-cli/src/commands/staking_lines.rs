@@ -162,6 +162,10 @@ fn in_flight_state_line(entry: &InFlightEntry) -> String {
             "{kind}: refused. {}",
             entry.reason.0.as_deref().unwrap_or("")
         ),
+        ("confirming", _) => format!(
+            "{kind}: confirming. {}",
+            entry.reason.0.as_deref().unwrap_or("")
+        ),
         ("expired", _) => {
             let refused = entry
                 .reason

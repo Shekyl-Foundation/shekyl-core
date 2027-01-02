@@ -233,10 +233,10 @@ impl<
             scanner,
             open_slots,
             operator_alarms,
-            pending_gate,
             refresh,
             economics,
             stake,
+            pending_at_open,
             _signer,
         } = self;
         Engine {
@@ -253,10 +253,10 @@ impl<
             scanner,
             open_slots,
             operator_alarms,
-            pending_gate,
             refresh,
             economics,
             stake,
+            pending_at_open,
             _signer,
         }
     }

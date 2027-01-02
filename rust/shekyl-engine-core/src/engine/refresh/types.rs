@@ -58,7 +58,7 @@ use crate::scan::ScanResult;
 /// paths, the strategy may shift to wrapping the inner data in
 /// `Arc<…>` behind a follow-up plan; the producer-facing surface
 /// (`&LedgerSnapshot`) is stable across that change.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LedgerSnapshot {
     /// Highest height the wallet has fully ingested at snapshot time,
     /// `None` before the first block is scanned. Equivalent to

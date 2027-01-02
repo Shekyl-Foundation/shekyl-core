@@ -57,11 +57,8 @@ fn ready() -> ReleaseRecordState {
 
 /// Claims-first evidence read with `fetched` itself: in the epoch the exit
 /// would connect in.
-fn claims_read_with(fetched: &ClaimSourceFor) -> NoClaimOwed {
-    NoClaimOwed::for_test(
-        shekyl_types::PSlot::from_raw(0),
-        fetched.source().current_settled_epoch,
-    )
+fn claims_read_with(fetched: &ClaimSourceFor) -> u64 {
+    fetched.source().current_settled_epoch
 }
 
 /// The hash the record-state tests' records registered, and the hash their
@@ -202,7 +199,7 @@ fn assert_waits_out_its_last_pass(kind: HoldingsKind, stopped: BlockHeight) {
 /// cooldown is the slash grace plus one, so at the tip `last_block(A + 1)`,
 /// the block that folds `A` and makes it claimable, the record reads ready:
 /// the exit would connect in `A + 2`, the first epoch the cooldown admits.
-/// The claim leg's finding from earlier in `A + 1` was read before that fold
+/// The claim round's finding from earlier in `A + 1` was read before that fold
 /// and could not see `A`'s claim, so the exit refuses it; a finding read in
 /// `A + 2` was read after the fold, and the exit takes it.
 ///
@@ -233,8 +230,7 @@ fn an_exit_takes_only_claims_read_in_the_epoch_it_connects_in() {
     let release_epoch = served + RELEASE_COOLDOWN_EPOCHS;
     assert_eq!(fetched.source().current_settled_epoch, release_epoch);
 
-    let slot = shekyl_types::PSlot::from_raw(2);
-    let before_the_fold = NoClaimOwed::for_test(slot, release_epoch - 1);
+    let before_the_fold = release_epoch - 1;
     let record = ReleaseRecordState::from_claim_source(&fetched, Some(stopped), before_the_fold)
         .expect("a bond record");
     assert_eq!(
@@ -246,8 +242,7 @@ fn an_exit_takes_only_claims_read_in_the_epoch_it_connects_in() {
         "claims read before `A`'s fold do not let the exit go"
     );
 
-    let after_the_fold = NoClaimOwed::for_test(slot, release_epoch);
-    ReleaseRecordState::from_claim_source(&fetched, Some(stopped), after_the_fold)
+    ReleaseRecordState::from_claim_source(&fetched, Some(stopped), release_epoch)
         .expect("a bond record")
         .ensure_exit_ready(REGISTERED)
         .expect("claims read in the exit's own epoch let it go");
@@ -526,7 +521,7 @@ fn exit_funding(slot: u32) -> ([FundingInputContext; PERSONA_SPENDS], TreeContex
 #[tokio::test]
 async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
     let slot = 3u32;
-    let stake = spawn_over(&[slot], &[], Some(slot));
+    let stake = spawn_over(&[slot], &[]);
     let p_slot = PSlot::from_raw(slot);
     // Two identical draws rather than a clone: `FundingInputContext` is
     // deliberately not `Clone` (a funding set is a reservation, not a value
@@ -557,8 +552,9 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
     // Someone else's record, honestly fetched for THEM.
     let stranger = PCanonicalId::from_bytes([0xEE; 32]);
     let theirs = ClaimSourceFor::for_test(stranger, ready_source());
-    let err = stake
-        .assemble_release(AssembleRelease {
+    let err = assemble_release(
+        &stake,
+        AssembleRelease {
             p_slot,
             record: ReleaseRecordState::from_claim_source(
                 &theirs,
@@ -569,9 +565,10 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
             funding,
             tree_ctx: tree_ctx.clone(),
             exit: exit_at_test_fee(),
-        })
-        .await
-        .expect_err("a record read for another persona must not build this exit");
+        },
+    )
+    .await
+    .expect_err("a record read for another persona must not build this exit");
     assert!(
         matches!(err, StakeEngineError::RecordPersonaMismatch),
         "expected RecordPersonaMismatch, got {err:?}"
@@ -585,8 +582,9 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
         .expect("project this persona's canonical id");
     let ours = ClaimSourceFor::for_test(mine, ready_source());
     let (funding, _) = exit_funding(slot);
-    let post = stake
-        .assemble_release(AssembleRelease {
+    let post = assemble_release(
+        &stake,
+        AssembleRelease {
             p_slot,
             record: ReleaseRecordState::from_claim_source(
                 &ours,
@@ -597,9 +595,10 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
             funding,
             tree_ctx,
             exit: exit_at_test_fee(),
-        })
-        .await
-        .expect("this persona's own record assembles");
+        },
+    )
+    .await
+    .expect("this persona's own record assembles");
     assert_eq!(post.funding_gindexes.len(), PERSONA_SPENDS);
     let mut cursor: &[u8] = post.bound_tx.bytes();
     Transaction::read(&mut cursor).expect("assembled bytes parse whole");
@@ -631,7 +630,7 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
 #[tokio::test]
 async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
     let slot = 5u32;
-    let stake = spawn_over(&[slot], &[], Some(slot));
+    let stake = spawn_over(&[slot], &[]);
     let p_slot = PSlot::from_raw(slot);
     let (funding, tree_ctx) = exit_funding(slot);
 
@@ -660,8 +659,9 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
             epochs: vec![],
         },
     );
-    let post = stake
-        .assemble_release(AssembleRelease {
+    let post = assemble_release(
+        &stake,
+        AssembleRelease {
             p_slot,
             record: ReleaseRecordState::from_claim_source(
                 &ours,
@@ -672,9 +672,10 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
             funding,
             tree_ctx,
             exit: exit_at_test_fee(),
-        })
-        .await
-        .expect("the exit assembles");
+        },
+    )
+    .await
+    .expect("the exit assembles");
 
     let mut cursor: &[u8] = post.bound_tx.bytes();
     let tx = Transaction::read(&mut cursor).expect("assembled bytes parse whole");
@@ -799,10 +800,9 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
 #[tokio::test]
 async fn the_actor_builds_no_release_for_a_record_with_another_hash() {
     let slot = 5u32;
-    let stake = spawn_over(&[slot], &[], Some(slot));
+    let stake = spawn_over(&[slot], &[]);
     let p_slot = PSlot::from_raw(slot);
-    let pays = stake
-        .release_outputs_hash(p_slot)
+    let pays = release_outputs_hash(&stake, p_slot)
         .await
         .expect("the custody keys' hash");
     assert_eq!(
@@ -839,8 +839,9 @@ async fn the_actor_builds_no_release_for_a_record_with_another_hash() {
     };
 
     let (funding, tree_ctx) = exit_funding(slot);
-    let err = stake
-        .assemble_release(AssembleRelease {
+    let err = assemble_release(
+        &stake,
+        AssembleRelease {
             p_slot,
             record: {
                 let fetched = record(OTHER_OUTPUTS);
@@ -854,9 +855,10 @@ async fn the_actor_builds_no_release_for_a_record_with_another_hash() {
             funding,
             tree_ctx: tree_ctx.clone(),
             exit: exit_at_test_fee(),
-        })
-        .await
-        .expect_err("a record that registered other outputs builds no release");
+        },
+    )
+    .await
+    .expect_err("a record that registered other outputs builds no release");
     assert!(
         matches!(
             err,
@@ -866,8 +868,9 @@ async fn the_actor_builds_no_release_for_a_record_with_another_hash() {
     );
 
     let (funding, _) = exit_funding(slot);
-    stake
-        .assemble_release(AssembleRelease {
+    assemble_release(
+        &stake,
+        AssembleRelease {
             p_slot,
             record: {
                 let fetched = record(registered_by(slot));
@@ -881,9 +884,10 @@ async fn the_actor_builds_no_release_for_a_record_with_another_hash() {
             funding,
             tree_ctx,
             exit: exit_at_test_fee(),
-        })
-        .await
-        .expect("the record that registered this persona's outputs assembles");
+        },
+    )
+    .await
+    .expect("the record that registered this persona's outputs assembles");
 }
 
 /// A record read for one persona cannot be spent through another's slot.
@@ -1027,4 +1031,29 @@ fn a_record_outside_the_window_is_ready_at_any_epoch() {
     r.ensure_exit_ready(REGISTERED).expect(
         "no recorded pass in the window, and the last passes all recorded, leaves no anchor to wait for",
     );
+}
+
+/// Ask the stake actor to assemble a release, as the release build does.
+async fn assemble_release(
+    stake: &crate::engine::stake_engine::StakeEngineHandle,
+    release: AssembleRelease,
+) -> Result<AssembledReleasePost, StakeEngineError> {
+    stake
+        .actor
+        .ask(release)
+        .await
+        .map_err(crate::engine::stake_engine::collapse_send_error)
+}
+
+/// Ask the stake actor for the hash a release of `p_slot` pays, as the
+/// release build does.
+async fn release_outputs_hash(
+    stake: &crate::engine::stake_engine::StakeEngineHandle,
+    p_slot: PSlot,
+) -> Result<ExitOutputsHash, StakeEngineError> {
+    stake
+        .actor
+        .ask(ReleaseOutputsHash { p_slot })
+        .await
+        .map_err(crate::engine::stake_engine::collapse_send_error)
 }

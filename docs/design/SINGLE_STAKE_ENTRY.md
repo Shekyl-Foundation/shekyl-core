@@ -1,7 +1,7 @@
 # Single stake entry: one verb funds, plans and serves a persona
 
 **Status:** RULED 2026-12-09 (Rick) — **SV-Q1…SV-Q6 ruled; SV-Q7
-PROPOSED, not ruled**, built against a named constant
+RULED 2027-01-01 (Rick)**
 ([`126-sub-pr-design-discipline`](../../.cursor/rules/126-sub-pr-design-discipline.mdc)).
 §3 poses two questions the rulings left open: SV-Q5's verb surface,
 ruled 2026-12-25 (§3.3), and the GF-7 residual's disposition; the build
@@ -145,8 +145,11 @@ of the wallet's personas.
   carried to the next start as `Predecessor::Dropped`
   (`shekyl-p-host/src/host.rs`). The first start in a process takes
   `Predecessor::First`.
-- The actor's `active` field (`stake_engine/actor.rs:47`) becomes this
-  serving slot; `ActivatePersona`'s replace-and-wipe goes.
+- Which persona serves has one copy, the stake lifecycle owner's
+  (`Lifecycle::serving`; Rick, 2027-01-01). The stake engine keeps no
+  field of its own: it reads the hosted owner's answer in its own turn and
+  publishes it to the serving host's owner. `ActivatePersona`'s
+  replace-and-wipe goes.
 - The dispatch driver sends a JoinMarket post (which carries the onion
   key, `shekyl-wire/src/transaction.rs:122`) only with the host's
   confirmation that the onion is reachable and the directories hold its
@@ -195,17 +198,19 @@ Persona B may be staked while A is in cooldown. The invariant is the
 onion (SV-Q4), not the funding. An owed drain still blocks a new stake
 (`-29545`).
 
-### SV-Q7 — the gap after A's onion drops — PROPOSED, not ruled
+### SV-Q7 — the gap after A's onion drops — RULED 2027-01-01 (Rick)
 
-When B's due arrives while A's onion is up, B waits for the drop, then
-for a fresh draw `U[0, W]` from it, where `W` is the bond-post window's
-constant (BD-Q4; `DEFAULT_ENTRY_GAP_WINDOW`,
-`shekyl-standoff/src/draw.rs:80`). If A's onion was already down at B's
-due, nothing is added. It is a second, independent anchor: B goes at the
-later of its due and the gap's end.
+When B's due arrives while A's onion is up, B waits for that onion to be
+proven down, then for a fresh draw `U[0, W]` from the drop, where `W` is
+`DEFAULT_ENTRY_GAP_WINDOW` (600 blocks; the bond-post window's constant,
+BD-Q4, `shekyl-standoff/src/draw.rs:80`). If A's onion was already down
+at B's due, nothing is added. It is a second, independent anchor: B goes
+at the later of its due and the gap's end.
 
-Built against a named constant. A ruling changes the constant or removes
-the anchor; nothing else.
+The lane is also down at open, before the persona serving at open has
+begun its host. That is not a drop: the stake lifecycle owner gives a
+drawn gap to no plan while a persona serves by its own state
+(`STAKE_LIFECYCLE.md`, `E1`).
 
 ## 3. Findings at the ground, and the two open questions
 
@@ -293,8 +298,18 @@ FOLLOWUPS row.
 
 ### 4.2 Serving (SV-Q4, SV-Q7)
 
-- Open computes the serving slot from the record (§2 SV-Q4) and hands it
-  to the actor's spawn. Two candidates: serve neither, alarm.
+- The stake lifecycle's owner computes the serving slot in each of its
+  loads, from that load's own facts and snapshot (§2 SV-Q4;
+  `stake_lifecycle/serving.rs`), and holds the one copy of it; the stake
+  engine reads the owner's answer and keeps none, and the open computes
+  nothing. While no owner is hosted (its load failed, or the wallet has
+  verified no block) no persona's host is started, and the persona scan
+  loads the owner again at each sweep. That is as built; whether a load
+  that keeps failing should fail the open instead is proposed and not yet
+  ruled. Two candidates: serve neither, and the stake engine
+  raises the alarm as it hosts the owner. A persona whose exit the pending
+  file holds slashed is no candidate: the owner ended its serving when the
+  slash was judged, and no Release will end its bond in the scan.
 - `ActivatePersona`, `activate_persona` and
   `active_persona_payment_destination` are deleted.
 - The token is the process's `Admission` (`serving/admission.rs`): a

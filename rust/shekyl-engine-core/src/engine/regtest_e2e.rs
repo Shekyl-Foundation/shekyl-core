@@ -2275,6 +2275,25 @@ impl RegtestDaemon {
         )
     }
 
+    /// Where the node holds the transaction `id`, as its host is shown it
+    /// (`tx_list`): `Some(true)` in the pool, a stem-phase entry included,
+    /// `Some(false)` in a block, `None` nowhere.
+    pub(super) async fn holds_tx(&self, id: TxHash) -> Option<bool> {
+        let listed = self
+            .rpc
+            .call::<wire::TxList>(wire::tx::TxListQuery {
+                id: vec![HashHex::from_bytes(*id.as_bytes())],
+                prune: true,
+            })
+            .await
+            .expect("tx_list");
+        assert_eq!(listed.len(), 1, "tx_list is positional: one id, one slot");
+        match listed.into_iter().next() {
+            Some(wire::shared::Slot::Item(entry)) => Some(entry.pooled),
+            _ => None,
+        }
+    }
+
     /// `chain_spent`, one state per image, in request order. A popped
     /// spend that returned to the pool is `txpool`, not `unspent`.
     pub(super) async fn key_image_statuses(
@@ -2409,6 +2428,11 @@ fn require_fresh_accept(receipt: super::submit::SubmitReceipt, what: &str) -> Tx
 /// when a transaction is *dropped*, so this distinguishes nothing on its
 /// own.
 async fn assert_tx_confirmed(daemon: &RegtestDaemon, txid: TxHash) -> u64 {
+    assert_eq!(
+        daemon.holds_tx(txid).await,
+        Some(true),
+        "the accepted spend {txid} is in the node's pool before its block"
+    );
     let before = daemon.height().await;
     let mined = daemon.generate_blocks(1).await;
     let after = daemon.height().await;
@@ -2438,6 +2462,11 @@ async fn assert_tx_confirmed(daemon: &RegtestDaemon, txid: TxHash) -> u64 {
     daemon
         .pool_reaches(0, "the mined spend must leave the pool")
         .await;
+    assert_eq!(
+        daemon.holds_tx(txid).await,
+        Some(false),
+        "the mined spend {txid} is in a block and no longer pooled"
+    );
 
     eprintln!("spend confirmed in the block that connected at height {after}");
     after
@@ -5052,8 +5081,8 @@ async fn pscan_until(
     what: &str,
     pred: impl Fn(&shekyl_engine_state::pscan_state::PScanState) -> bool,
 ) -> shekyl_engine_state::pscan_state::PScanState {
-    use super::pscan::start::load_pscan_state_for_engine;
     use super::pscan::task::PScanConfig;
+    use super::test_support::sealed_scan;
 
     let handle = super::Engine::start_pscan_with(
         arc.clone(),
@@ -5083,9 +5112,7 @@ async fn pscan_until(
         let changed = seal_mtime.is_none() || seal_mtime != last_seal_mtime;
         let loaded = if changed {
             last_seal_mtime = seal_mtime;
-            load_pscan_state_for_engine(arc.clone())
-                .await
-                .expect("load pscan state")
+            sealed_scan(arc.clone()).await.expect("load pscan state")
         } else {
             None
         };
@@ -5219,36 +5246,6 @@ struct ConfirmedBondFixture {
     post_fee: shekyl_units::AtomicUnits,
 }
 
-/// What `stake_persona_and_submit_bond` hands back: the staker wallet with
-/// its persona funded, discovered and bonded as far as the **submit**, plus
-/// the submit verdict itself, un-judged. `stake_persona_to_confirmed_bond`
-/// judges it (accepted, then confirmed on chain); the FND-20 tripwire
-/// judges it the other way (refused, at the C++ parser).
-struct SubmittedBondPost {
-    /// The staker wallet engine (persona funded; bond post sealed and sent).
-    arc: Arc<RwLock<super::Engine<super::SoloSigner>>>,
-    /// The wallet's backing tempdir — an RAII guard, never read.
-    _tmp: tempfile::TempDir,
-    /// The principal's mining/funding address.
-    principal: String,
-    /// The bonded persona's canonical id (the bond post's identity).
-    persona_id: shekyl_types::PCanonicalId,
-    /// The sealed P-scan state path (for follow-on `pscan_until` calls).
-    pscan_seal: std::path::PathBuf,
-    /// The pre-post funding gindexes `first_stake` swept.
-    swept_gindexes: Vec<u64>,
-    /// The daemon's answer to the wallet-built post, through the audited
-    /// posture→submitter choke point.
-    verdict: Result<
-        super::transaction_submitter::SubmitSuccess,
-        super::transaction_submitter::BroadcastSubmitError,
-    >,
-    /// What the stake sent the persona, as the scan found it before the post.
-    funded: shekyl_engine_state::pscan_state::PFundingOutputRecord,
-    /// The fee the bond post paid.
-    post_fee: shekyl_units::AtomicUnits,
-}
-
 /// The fee a signed spend's bytes pay.
 fn fee_paid(tx_bytes: &[u8]) -> shekyl_units::AtomicUnits {
     let mut cursor: &[u8] = tx_bytes;
@@ -5355,31 +5352,40 @@ impl FixtureStake {
     }
 }
 
-/// Fund → stake → dispatch → confirm: the production staking sequence both
-/// PR-4 e2e legs share (rule 119: one definition — the bond e2e asserts on
-/// the returned fixture, the emission e2e builds its claim on it). The
-/// caller owns the daemon spawn (and with it the SEB lever decision), the
-/// stake entry (see [`FixtureStake`] — the emission e2e needs a market
-/// bond), and the funding cushion: the cushion is (approximately) the
-/// persona's `BondPostChange` change output, so every caller needs
-/// it non-zero: it is the persona's pair once the post confirms.
+/// Fund, stake, post at the due and confirm: the production staking sequence
+/// the bond walks share (rule 119: one definition). The stake is asked for
+/// through the production entry ([`plan_persona_stake`]). From there the
+/// wallet's own tasks do the rest, as they do under the wallet server
+/// ([`StakingTasks`]): the persona scan feeds the stake lifecycle's owner its
+/// ticks, the owner signs the plan at its due block, the cadence's serving
+/// leg brings the persona's onion up, and the owner sends the post once the
+/// onion is confirmed (`SINGLE_STAKE_ENTRY.md` SV-Q4). The walk signs
+/// nothing and sends nothing.
 ///
-/// Every step retries-until-ready (funding maturity, reference
-/// spendability, the Dandelion++ embargo), so the block geography is a
-/// *result*, not an input — read it from the returned fixture.
+/// The caller owns the daemon spawn, and with it the schedule lever. The
+/// daemon has a peer ([`RegtestDaemon::start_peered`]): a persona's host
+/// starts only under a daemon that follows the chain. The caller also owns
+/// the stake entry (see [`FixtureStake`]) and the funding cushion, which is
+/// about the persona's `BondPostChange` change output and so must not be
+/// zero: it is the persona's pair once the post confirms.
+///
+/// The delay before the post is the plan's real draw, and the onion is
+/// published on the public Tor network, so the block geography is a result:
+/// read it from the returned fixture. The tasks are stopped before this
+/// returns. The persona is then bonded with its host down, and the caller
+/// runs the scan for itself ([`pscan_until`]).
 ///
 /// `wallet` is the staker wallet to stake from when the caller opened it
 /// already — the market-bond walks open it before the shard fill, so its
 /// scans cover the fill ahead of the retention prune
 /// ([`shard::close_shard_through_the_daemon`]); `None` opens one here.
 ///
-/// The post this builds is a kind-5 JoinMarket (`FN_DSA_HYBRID.md` §8),
-/// which the Rust daemon admits. Every caller runs in
-/// `scripts/ci/run_live_daemon_gates.sh`'s slow lane. A caller naming a
-/// market bond (`FixtureStake::Market`) closes the shard it names first:
-/// CEN-J15 refuses a compact join onto a shard that is not closed, final and
-/// priced at the parent, and the pool door judges it at commit. One that is
-/// not priced yet can be staked on by name, and the post waits for it.
+/// The post is a kind-5 JoinMarket (`FN_DSA_HYBRID.md` §8), which the Rust
+/// daemon admits. A caller naming a market bond (`FixtureStake::Market`)
+/// closes the shard it names first: CEN-J15 refuses a compact join onto a
+/// shard that is not closed, final and priced at the parent, and the pool
+/// door judges it at commit. One that is not priced yet can be staked on by
+/// name, and the post waits for it.
 async fn stake_persona_to_confirmed_bond(
     daemon: &RegtestDaemon,
     seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
@@ -5389,63 +5395,61 @@ async fn stake_persona_to_confirmed_bond(
     wallet: Option<StakerWallet>,
 ) -> ConfirmedBondFixture {
     use super::stake_engine::PSlot;
-    use shekyl_engine_state::pscan_state::MintLineageOutput;
+    use super::traits::DaemonEngine;
+    use shekyl_wire::{Ct, Transaction};
 
     let slot = PSlot::from_raw(slot_raw);
-    let SubmittedBondPost {
+    let PlannedPersonaStake {
         arc,
-        _tmp: tmp,
+        tmp,
         principal,
-        persona_id,
         pscan_seal,
-        swept_gindexes,
-        verdict,
-        funded,
-        post_fee,
-    } = stake_persona_and_submit_bond(daemon, seed, slot_raw, funding, stake_entry, wallet).await;
+        plan_persona: persona_id,
+    } = plan_persona_stake(daemon, seed, slot_raw, funding, stake_entry, wallet).await;
 
-    // Accepted-and-applied (the promoted PR-4a tripwire): the daemon's
-    // PR-4b bond-post Phase-C battery verifies the wallet-built post over
-    // real RPC. Any rejection — Phase A, Phase C, transport — fails loudly.
-    let receipt = verdict.unwrap_or_else(|e| {
-        daemon.panic_with_log(
-            "daemon must accept the wallet-built bond post (PR-4b battery landed)",
-            format!("{e:?}"),
-        )
-    });
-    eprintln!("bond post accepted by the daemon submit engine: {receipt:?}");
+    let staking = StakingTasks::start(&arc).await;
+    let SentPost { post, .. } =
+        post_at_the_due(daemon, &arc, persona_id, slot, AtTheDue::Stand).await;
 
-    // Applied: mine the accepted post into a block, then past the scan
-    // horizon, and re-run the production P-scan — the sealed state must
-    // carry the persona's bond-post match (rung-2 substrate) and a
-    // `BondPostChange` change-funding output beyond the pre-post set (the
-    // outputs the emission-claim e2e, PR-4c, spends from).
-    //
-    mine_until_pool_drains(daemon, "accepted bond post", 5).await;
-    daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
-    refresh(&arc).await;
-    pscan_until(
-        &arc,
-        &pscan_seal,
-        "the bond-post match + BondPostChange change funding + swept-record prune",
-        |s| {
-            // The swept-prune leg makes the wait deterministic: the arm-1
-            // prune can land a seal batch AFTER the match does, and a state
-            // read between the two would carry the swept pre-post record
-            // alongside the change, a phantom extra row that would flake any
-            // consumer counting the slot's records. Wait for all three.
-            s.bond_post_matches()
-                .iter()
-                .any(|m| m.p_canonical_id == persona_id)
-                && s.funding_outputs()
-                    .iter()
-                    .any(|r| r.p_slot == slot && r.lineage == MintLineageOutput::BondPostChange)
-                && s.funding_outputs()
-                    .iter()
-                    .all(|r| !swept_gindexes.contains(&r.gindex.to_raw()))
-        },
-    )
-    .await;
+    // The post pays the standard rate on its own weight (the P-lane fee,
+    // ruled 2026-12-16). The chain has stood since the due, where the post
+    // was signed, so the daemon's rate now is the rate it was priced at.
+    {
+        let mut cursor: &[u8] = &post.tx_bytes;
+        let post_tx = Transaction::read(&mut cursor).expect("the signed post parses");
+        assert!(
+            cursor.is_empty(),
+            "the signed post's bytes are consumed whole"
+        );
+        let Ct::Fcmp { fee: post_fee, .. } = post_tx.ct else {
+            panic!("the bond post is an FCMP++ spend")
+        };
+        let standard = { arc.read().await.daemon().clone() }
+            .get_fee_estimates()
+            .await
+            .expect("daemon fee estimates")
+            .standard;
+        assert_eq!(
+            post_fee,
+            shekyl_economics::quantized_fee(post_tx.weight() as u64, standard.per_weight())
+                .expect("the post's fee fits"),
+            "the bond post pays the standard rate on its own weight"
+        );
+    }
+    let funded = super::test_support::sealed_scan(arc.clone())
+        .await
+        .expect("pscan seal")
+        .expect("the persona scan has sealed its state")
+        .funding_outputs()
+        .iter()
+        .find(|r| post.funding_gindexes == [r.gindex])
+        .expect("the post spends the one output its funding send paid")
+        .clone();
+
+    // Applied: the wallet's own scan matches the mined post, and holds the
+    // `BondPostChange` change funding the emission claim spends from.
+    land_the_post(daemon, &arc, persona_id, &post.funding_gindexes).await;
+    staking.shutdown().await;
     let confirmed_tip_height = daemon.height().await;
 
     ConfirmedBondFixture {
@@ -5456,8 +5460,30 @@ async fn stake_persona_to_confirmed_bond(
         pscan_seal,
         confirmed_tip_height,
         funded,
-        post_fee,
+        post_fee: fee_paid(&post.tx_bytes),
     }
+}
+
+/// Fill every final shard a `CompleteTree` bond owes, through the fill the
+/// stake lifecycle's post round runs
+/// ([`fill_complete_tree_over`](super::holdings_fill::fill_complete_tree_over)).
+pub(super) async fn fill_complete_tree(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    holdings: shekyl_archival_retention::HoldingsDescriptor,
+) -> Result<super::holdings_fill::FilledHoldings, super::holdings_fill::CompleteTreeFillError> {
+    let ctx = super::Engine::fill_context(arc.clone()).await?;
+    super::holdings_fill::fill_complete_tree_over(&ctx, holdings).await
+}
+
+/// Fill the shards a market bond names, through the fill the stake
+/// lifecycle's post round runs
+/// ([`fill_market_over`](super::holdings_fill::fill_market_over)).
+pub(super) async fn fill_market(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    holdings: shekyl_archival_retention::HoldingsDescriptor,
+) -> Result<super::holdings_fill::FilledHoldings, super::holdings_fill::MarketFillError> {
+    let ctx = super::Engine::fill_context(arc.clone()).await?;
+    super::holdings_fill::fill_market_over(&ctx, holdings).await
 }
 
 /// What `plan_persona_stake` hands back: the staker wallet with its persona
@@ -5562,6 +5588,7 @@ async fn plan_persona_stake(
         // posture is stated explicitly (D-3); the acknowledgment D-4 requires
         // is an RPC-layer fact and has no engine parameter.
         Some(amount) => {
+            load_the_owner(&arc).await;
             // The bond gate (`ARCHIVAL_BOND_POST_DELAY.md` §3.7): an amount
             // that cannot bond is refused before anything is built, naming
             // what a bond and its fees need, and the fixture's amount
@@ -5603,7 +5630,7 @@ async fn plan_persona_stake(
                 pending_block(&arc).await.unfunded().is_some(),
                 "the request is saved, and answered, before anything is funded"
             );
-            gather_until_funded(daemon, &arc, &pscan_seal).await;
+            gather_until_funded(daemon, &arc).await;
             eprintln!("stake funded slot {}", outcome.p_slot);
             assert_eq!(
                 outcome.shard_ids,
@@ -5636,13 +5663,7 @@ async fn plan_persona_stake(
                 FixtureStake::Stake => {
                     let mut filled = false;
                     for _ in 0..MAX_MINE_BATCHES {
-                        match super::Engine::fill_complete_tree(
-                            arc.clone(),
-                            holdings.clone(),
-                            daemon.chain_count().await,
-                        )
-                        .await
-                        {
+                        match fill_complete_tree(&arc, holdings.clone()).await {
                             Ok(_) => {
                                 filled = true;
                                 break;
@@ -5665,13 +5686,7 @@ async fn plan_persona_stake(
                 FixtureStake::Market { .. } => {
                     let mut filled = false;
                     for _ in 0..MAX_MINE_BATCHES {
-                        match super::Engine::fill_market(
-                            arc.clone(),
-                            holdings.clone(),
-                            daemon.chain_count().await,
-                        )
-                        .await
-                        {
+                        match fill_market(&arc, holdings.clone()).await {
                             Ok(_) => {
                                 filled = true;
                                 break;
@@ -5731,10 +5746,6 @@ async fn plan_persona_stake(
             Some(prepared)
         }
     };
-    // Drain and claims read the serving persona until they name theirs
-    // (`SINGLE_STAKE_ENTRY.md` SV-Q5).
-    super::test_support::serve_persona(&*arc.read().await, slot_raw).await;
-
     // Discovery: push the shallow finality horizon past the funding block,
     // then run the production P-scan until the sealed state carries the
     // persona's funding output.
@@ -5756,7 +5767,7 @@ async fn plan_persona_stake(
     // send-journal row (the forged chain's) is never judged unfunded.
     if let Some(prepared) = composed {
         let funding_tx = forged_funding_tx(&arc, &state, slot).await;
-        let (stake, client, funded_through, store) = {
+        let (stake, client, funded_through) = {
             let g = arc.read().await;
             let stake = g.stake_handle().expect("staker wallet has a stake engine");
             g.persist_bond_record(slot)
@@ -5767,7 +5778,7 @@ async fn plan_persona_stake(
                 .await
                 .expect("the owner runs")
                 .expect("the wallet has scanned");
-            (stake, g.daemon().clone(), tip, g.pending_store())
+            (stake, g.daemon().clone(), tip)
         };
         // The funding's handler tags the persona bonded on the record's
         // save; this test saved it outside the stake engine.
@@ -5787,7 +5798,12 @@ async fn plan_persona_stake(
             p_slot: slot,
             persona,
             posture: prepared.posture,
-            draw: delay.draw,
+            // The composed plan's delay has run out. The walks that compose
+            // a plan stand on Chain L's cut, and the heights they pin (a
+            // shard's discard, a freeze epoch's open) leave no room for a
+            // delay drawn from the whole entry-gap window; the delay's law
+            // has its own tests, and every live stake here waits its draw.
+            draw: BlockCount::ZERO,
             planned_at,
             funding_tx,
             funding_gindexes: Vec::new(),
@@ -5796,26 +5812,21 @@ async fn plan_persona_stake(
             entry_gap: None,
             admission: delay.admission,
         };
-        let planned = store
-            .mutate(|block| {
-                let planned = super::test_support::plan_stake(block, plan);
-                (planned, planned)
-            })
-            .await
-            .expect("save the composed stake's plan");
+        // The scans above loaded the owner over a wallet with no stake
+        // saved. The plan goes into the file with the owner closed, and the
+        // next scan start loads the owner with it.
+        let planned =
+            edit_pending_closed(&arc, |block| super::test_support::plan_stake(block, plan)).await;
         assert!(planned, "the composed stake's plan is recorded");
         eprintln!("planned the composed stake");
     }
 
-    let plan_persona = {
-        arc.read()
-            .await
-            .pending_store()
-            .read(|block| block.plans().first().map(|p| p.persona))
-            .await
-            .expect("pending-post read")
-            .expect("the stake sealed exactly one plan")
-    };
+    let plan_persona = pending_block(&arc)
+        .await
+        .plans()
+        .first()
+        .map(|p| p.persona)
+        .expect("the stake sealed exactly one plan");
     PlannedPersonaStake {
         arc,
         tmp,
@@ -5825,318 +5836,606 @@ async fn plan_persona_stake(
     }
 }
 
-/// The first half of [`stake_persona_to_confirmed_bond`], up to and
-/// including the submit: fund the principal, fund the persona, discover the
-/// funding through the production P-scan, enter the stake (the production
-/// `first_stake` entry or the market-bond assembly), re-lift the sealed
-/// pending post and dispatch it through the audited posture→submitter
-/// choke point. The verdict is returned, not judged, so one body serves
-/// the confirmed-bond fixture and the FND-20 tripwire.
-async fn stake_persona_and_submit_bond(
-    daemon: &RegtestDaemon,
-    seed: &[u8; shekyl_crypto_pq::account::SEED_BYTES],
-    slot_raw: u32,
-    funding: PersonaFunding,
-    stake_entry: FixtureStake,
-    wallet: Option<StakerWallet>,
-) -> SubmittedBondPost {
-    use super::bond_assembly::PBoundBytes;
-    use super::transaction_submitter::BroadcastSubmitter;
+/// The production tasks a staker's wallet server runs over its open wallet:
+/// the persona scan, whose ticks the stake lifecycle's owner acts on, and
+/// the cadence, whose serving leg brings a persona's onion up on the pinned
+/// Tor. A bond post leaves only through them: the owner signs a plan at its
+/// due block and sends it once its persona's onion is confirmed
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q4). Only the scan's horizon and cadence are
+/// the test's ([`start_driving_pscan`]).
+struct StakingTasks {
+    pscan: super::pscan::start::PScanHandle,
+    cadence: super::cadence::CadenceHandle,
+    place: ServingPlace,
+}
 
-    const MINE_BATCH_BLOCKS: u64 = 10;
-    const MAX_MINE_BATCHES: usize = 24;
+/// Where a walk's persona serves: the options naming the pinned Tor and the
+/// socket's directory. The socket goes in a directory of the walk's own,
+/// named as an operator names one: the account running the walk may have no
+/// session directory (#2167). Held until the walk ends: a restart takes the
+/// options again and binds where the first start did.
+struct ServingPlace {
+    options: crate::ServingOptions,
+    _sockets: super::test_support::TestServing,
+}
 
-    let PlannedPersonaStake {
-        arc,
-        tmp,
-        principal,
-        pscan_seal,
-        plan_persona,
-    } = plan_persona_stake(daemon, seed, slot_raw, funding, stake_entry, wallet).await;
-
-    // The due is anchored on the funding's leaf being in the tree at the
-    // canonical reference (BD-Q2), and the sign below skips only the draw,
-    // so the chain is first mined to that anchor.
-    mine_until_funding_at_reference(
-        daemon,
-        &arc,
-        shekyl_types::PSlot::from_raw(slot_raw),
-        MINE_BATCH_BLOCKS,
-        MAX_MINE_BATCHES,
-    )
-    .await;
-
-    // The driver's tick takes up the funding the scan found before it signs:
-    // a plan with none has no due. The sign below skips the driver, so it
-    // takes the funding up first.
-    take_up_plan_funding(&arc, &plan_persona).await;
-
-    // A stake on a shard with no price yet names the first block its join is
-    // admissible at (SL-D17). The plan is due at the later of its own due
-    // and that block, and only a plan whose own due falls before the block
-    // takes the fresh draw after it. Its own due is the funding's anchor
-    // plus the plan's draw, both from the OS, so either case can come up;
-    // the due is checked against the case the chain is in. The chain is
-    // mined to exactly the first admissible block and signed there (the
-    // sign below skips the draw), so the daemon judges the join at the
-    // block the wallet computed in both.
-    if let Some(admission) = pending_block(&arc)
-        .await
-        .plans()
-        .iter()
-        .find(|p| p.persona == plan_persona)
-        .expect("the stake's plan is sealed")
-        .admission
-    {
-        let dues = sealed_plan_dues(&arc, &plan_persona)
-            .await
-            .expect("the funding is found, so the plan has a due");
-        let from = admission.from.to_raw();
-        let draw = admission.draw.to_raw();
-        eprintln!(
-            "the plan's own due {}, its join admissible from {from}, the fresh draw {draw}: due {}",
-            dues.own, dues.due
+impl StakingTasks {
+    /// Start both over `arc`, as the wallet server does once a staker's
+    /// wallet is open.
+    async fn start(arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>) -> Self {
+        let pscan = start_driving_pscan(arc).await;
+        let sockets = super::test_support::TestServing::new();
+        let options = crate::ServingOptions::new(
+            crate::TorFile::from_option(Some(RegtestDaemon::live_tor_binary()))
+                .expect("the pinned Tor is a file"),
+            sockets.place(),
         );
-        let expected = if dues.own < from {
-            from + draw
-        } else {
-            dues.own
-        };
-        assert_eq!(
-            dues.due, expected,
-            "the plan's own due {} against admission at {from} and the fresh draw {draw}",
-            dues.own
-        );
-        let count = daemon.height().await;
-        assert!(
-            count <= from,
-            "the wait must still be ahead of the chain ({count} blocks) to be tested at {from}"
-        );
-        daemon.generate_blocks(from - count).await;
-        refresh(&arc).await;
-        eprintln!("the named shard is priced; its join is admissible from count {from}");
-    }
-
-    // Sign the plan as the dispatch driver does at its due block
-    // (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3), through the production
-    // `sign_bond_at_due`, without waiting out the drawn delay: the delay's
-    // law has its own tests, and this harness proves the chain-facing
-    // contract. A wallet behind the claimed tip waits, as the driver does.
-    let mut signed = false;
-    for _ in 0..MAX_MINE_BATCHES {
-        let daemon_client = { arc.read().await.daemon().clone() };
-        let tip = super::pscan::block_source::daemon_claimed_tip(&daemon_client)
-            .await
-            .expect("claimed tip");
-        match super::Engine::sign_bond_at_due(arc.clone(), plan_persona, tip).await {
-            super::bond_plan::PlanAttempt::Signed => {
-                signed = true;
-                break;
-            }
-            super::bond_plan::PlanAttempt::Wait(wait) if !wait.is_limited() => {
-                eprintln!("the plan waits ({wait:?}); refreshing");
-                refresh(&arc).await;
-            }
-            super::bond_plan::PlanAttempt::Wait(shekyl_engine_state::PlanWait::FeeAboveFunding) => {
-                eprintln!("the plan's funding is short of the live fee; mining more");
-                daemon.generate_blocks(MINE_BATCH_BLOCKS).await;
-                refresh(&arc).await;
-            }
-            super::bond_plan::PlanAttempt::Raced => refresh(&arc).await,
-            other => daemon.panic_with_log("sign the plan at due", format!("{other:?}")),
+        let cadence = super::Engine::start_cadence(arc, &options).await;
+        Self {
+            pscan,
+            cadence,
+            place: ServingPlace {
+                options,
+                _sockets: sockets,
+            },
         }
     }
-    assert!(signed, "the plan must sign once the wallet has caught up");
 
-    // Re-lift the sealed pending post (SA-DQ-5: `first_stake` never
-    // broadcasts) and dispatch through the audited posture→submitter choke
-    // point — exactly what WI-3's block-timed driver does when the post
-    // comes due (see the module docs for why the driver's decorrelation
-    // timing is deliberately not exercised here).
-    //
-    // The read is the driver's covering cycle: the record goes out only
-    // under the store's witness that a save confirmed in this process
-    // covers it, which `first_stake`'s own confirmed seal gave.
-    let ((post, seal), covered) = {
-        let store = arc.read().await.pending_store();
-        let (post, covered) = store
-            .mutate_covering(|block, _| {
-                let seal = block
-                    .sealed_records()
-                    .find(|r| r.kind == shekyl_engine_state::pending_post_block::RecordKind::Post)
-                    .map(|record| PBoundBytes::read_from(&record));
-                (false, block.posts().first().cloned().zip(seal))
-            })
-            .await
-            .expect("pending-post read");
-        (
-            post.expect("signing at due seals exactly one pending post"),
-            covered.expect("first_stake's confirmed seal covers the pending records"),
-        )
-    };
-    // The post pays the standard rate on its own weight (the P-lane fee,
-    // ruled 2026-12-16). Nothing has been mined since it was signed, so the
-    // daemon's rate now is the rate it was priced at.
-    {
-        use super::traits::DaemonEngine;
-        use shekyl_wire::{Ct, Transaction};
-        let mut cursor: &[u8] = &post.tx_bytes;
-        let post_tx = Transaction::read(&mut cursor).expect("the signed post parses");
-        assert!(
-            cursor.is_empty(),
-            "the signed post's bytes are consumed whole"
-        );
-        let Ct::Fcmp { fee: post_fee, .. } = post_tx.ct else {
-            panic!("the bond post is an FCMP++ spend")
-        };
-        let standard = { arc.read().await.daemon().clone() }
-            .get_fee_estimates()
-            .await
-            .expect("daemon fee estimates")
-            .standard;
-        assert_eq!(
-            post_fee,
-            shekyl_economics::quantized_fee(post_tx.weight() as u64, standard.per_weight())
-                .expect("the post's fee fits"),
-            "the bond post pays the standard rate on its own weight"
-        );
-    }
-    let funded = super::pscan::start::load_pscan_state_for_engine(arc.clone())
-        .await
-        .expect("pscan seal")
-        .expect("the persona scan has sealed its state")
-        .funding_outputs()
-        .iter()
-        .find(|r| post.funding_gindexes == [r.gindex])
-        .expect("the post spends the one output its funding send paid")
-        .clone();
-    let bound = seal.covered(covered);
-    let persona_id = *bound.persona();
-    let swept_gindexes: Vec<u64> = post.funding_gindexes.iter().map(|g| g.to_raw()).collect();
-    let daemon_client = { arc.read().await.daemon().clone() };
-    let submitter = BroadcastSubmitter::for_wallet(persona_id, Arc::new(daemon_client));
-    let verdict = submitter
-        .submit_bound(super::transaction_submitter::BoundForSend::Loaded(bound))
-        .await;
-
-    SubmittedBondPost {
-        arc,
-        _tmp: tmp,
-        principal,
-        persona_id,
-        pscan_seal,
-        swept_gindexes,
-        verdict,
-        funded,
-        post_fee: fee_paid(&post.tx_bytes),
+    /// Stop both. The persona's host goes down with the cadence.
+    async fn shutdown(self) -> ServingPlace {
+        self.cadence.shutdown().await;
+        self.pscan.shutdown().await;
+        self.place
     }
 }
 
-/// The live pending block, read through the engine's own store.
+/// What a walk does once the chain is at a plan's due.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AtTheDue {
+    /// The chain stands: nothing is mined from the due on, so the post is
+    /// priced, proved and first sent at one tip.
+    Stand,
+    /// One more block, and nobody asks the wallet to refresh: the stakes of
+    /// alpha.13's seeds came due on wallets no client refreshed, and waited
+    /// there for hours. The block leaves the wallet behind, and the sync leg
+    /// alone brings it on.
+    OneBlockUnasked,
+}
+
+/// A plan's post as the wallet's own tasks first sent it.
+struct SentPost {
+    /// The saved record at the send.
+    post: shekyl_engine_state::PendingBondPost,
+    /// The count the post was first sent at.
+    at: shekyl_types::ChainCount,
+}
+
+/// Mine to the due of `persona`'s plan and wait there until the wallet's own
+/// tasks ([`StakingTasks`], which the caller started) have signed its post
+/// and sent it.
+///
+/// The chain is mined toward the due a few blocks at a time, the wallet
+/// catching up and the owner ticking between batches. The plan is sealed
+/// before its funding is sent (`SINGLE_STAKE_ENTRY.md` SV-Q1), so the due is
+/// anchored on the funding the scan finds, not on the request: it is known
+/// only once the sealed scan holds the funding, and mining runs until then.
+/// The chain stops at the due while the persona's Tor bootstraps, so the wait
+/// for its onion leaves the reference age where the sign put it. Mining stops
+/// there because a sign proves the post and then reads the tip again: a
+/// chain that moves on during every proof (four blocks a round, far faster
+/// than a block time) would refuse every attempt as a race and test nothing
+/// about the due.
+///
+/// Two waits, bounded apart, so a red says which it was. Reaching the due is
+/// the chain's and the wallet's: rounds of mining. Waiting at the due is the
+/// public Tor network's publication of the onion (minutes, and it varies),
+/// then the owner's send. A walk that sat at its due with its onion never up
+/// is a slow network and a rerun; an onion that was up with no send is the
+/// owner's regression. A serving host that refused its start, and a stake
+/// that ended, fail at once and say so.
+async fn post_at_the_due(
+    daemon: &RegtestDaemon,
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    persona: shekyl_types::PCanonicalId,
+    p_slot: shekyl_types::PSlot,
+    at_the_due: AtTheDue,
+) -> SentPost {
+    use shekyl_engine_state::{PendingPostState, PlanWait};
+
+    const MINING_ROUNDS: usize = 400;
+    const ROUND_BLOCKS: u64 = 4;
+    const ONION_BUDGET: Duration = Duration::from_secs(30 * 60);
+    const SEND_AFTER_ONION_BUDGET: Duration = Duration::from_secs(5 * 60);
+    let mut due: Option<u64> = None;
+    let mut at_due_since: Option<std::time::Instant> = None;
+    let mut onion_up_since: Option<std::time::Instant> = None;
+    let mut mining_rounds = 0usize;
+    loop {
+        if let Some(refused) = serving_start_refused(arc).await {
+            daemon.panic_with_log(
+                "the persona's serving host refused its start, so its onion cannot come up \
+                 (a regression, not a rerun)",
+                format!("{refused:?}"),
+            );
+        }
+        let block = pending_block(arc).await;
+        let fee_above_funding;
+        if let Some(post) = block.posts().iter().find(|p| p.persona == persona) {
+            if let PendingPostState::Dispatched { at, .. } = post.state {
+                return SentPost {
+                    post: post.clone(),
+                    at,
+                };
+            }
+            due = Some(post.due.to_raw());
+            fee_above_funding = post.wait == Some(PlanWait::FeeAboveFunding);
+        } else if let Some(plan) = block.plans().iter().find(|p| p.persona == persona) {
+            fee_above_funding = plan.wait == Some(PlanWait::FeeAboveFunding);
+            if due.is_none() {
+                if let Some(dues) = sealed_plan_dues(arc, &persona).await {
+                    // A stake on a shard with no price yet names the first
+                    // block its join is admissible at (SL-D17). The plan is
+                    // due at the later of its own due and that block, and
+                    // only a plan whose own due falls before the block takes
+                    // the fresh draw after it. Its own due is the funding's
+                    // anchor plus the plan's draw, both from the OS, so
+                    // either case can come up; the due is checked against
+                    // the case the chain is in.
+                    if let Some(admission) = plan.admission {
+                        let from = admission.from.to_raw();
+                        let draw = admission.draw.to_raw();
+                        eprintln!(
+                            "the plan's own due {}, its join admissible from {from}, the fresh \
+                             draw {draw}: due {}",
+                            dues.own, dues.due
+                        );
+                        let expected = if dues.own < from {
+                            from + draw
+                        } else {
+                            dues.own
+                        };
+                        assert_eq!(
+                            dues.due, expected,
+                            "the plan's own due {} against admission at {from} and the fresh \
+                             draw {draw}",
+                            dues.own
+                        );
+                    }
+                    due = Some(dues.due);
+                }
+            }
+        } else {
+            daemon.panic_with_log(
+                "the stake ended before its post was sent",
+                format!("{:?}", block.outcomes()),
+            );
+        }
+        let height = daemon.height().await;
+        match due {
+            Some(due) if height >= due && !fee_above_funding => {
+                let now = std::time::Instant::now();
+                if at_due_since.is_none() && at_the_due == AtTheDue::OneBlockUnasked {
+                    daemon.generate_blocks(1).await;
+                    await_the_leg_at_the_tip(arc).await;
+                }
+                let since = *at_due_since.get_or_insert(now);
+                if onion_up_since.is_none()
+                    && arc.read().await.open_slots.serving.onion_confirmed(p_slot)
+                {
+                    onion_up_since = Some(now);
+                    eprintln!(
+                        "the persona's onion is up, {} s after the chain reached the due",
+                        now.duration_since(since).as_secs()
+                    );
+                }
+                match onion_up_since {
+                    None => assert!(
+                        now.duration_since(since) < ONION_BUDGET,
+                        "at the due for {} s and the persona's onion was never up: the public \
+                         Tor network did not publish it in time. A rerun, not a regression of \
+                         the owner",
+                        ONION_BUDGET.as_secs()
+                    ),
+                    Some(up) => assert!(
+                        now.duration_since(up) < SEND_AFTER_ONION_BUDGET,
+                        "the persona's onion was up for {} s at the due and the owner never \
+                         sent the post: a regression of the owner",
+                        SEND_AFTER_ONION_BUDGET.as_secs()
+                    ),
+                }
+            }
+            // Not at the due yet, or at it with the funding short of the
+            // live fee: the daemon's rates only fall as the chain grows.
+            _ => {
+                mining_rounds += 1;
+                assert!(
+                    mining_rounds <= MINING_ROUNDS,
+                    "the chain did not bring the plan to its post in {MINING_ROUNDS} rounds \
+                     (height {height}, due {due:?}, funding short of the fee: \
+                     {fee_above_funding})"
+                );
+                let blocks = due
+                    .and_then(|due| due.checked_sub(height))
+                    .filter(|short| *short > 0)
+                    .map_or(ROUND_BLOCKS, |short| short.min(ROUND_BLOCKS));
+                daemon.generate_blocks(blocks).await;
+                refresh_through_the_leg(arc).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(1_500)).await;
+    }
+}
+
+/// Mine a sent post into the chain and past the scan's horizon, until the
+/// wallet's own scan has matched it and the owner has retired its record.
+/// The swept funding records are pruned at scan time (SP-R0 arm 1: the
+/// key-image watch fires on the bond post's own funding spends), and the
+/// bond's change is found again as the persona's rung-2 `BondPostChange`
+/// funding, the substrate a claim spends from. The prune can land a seal
+/// batch after the match, so the wait covers all three. The caller's
+/// [`StakingTasks`] run throughout.
+async fn land_the_post(
+    daemon: &RegtestDaemon,
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    persona: shekyl_types::PCanonicalId,
+    swept: &[shekyl_types::GlobalOutputIndex],
+) -> shekyl_engine_state::pscan_state::PScanState {
+    use shekyl_engine_state::pscan_state::{MintLineageOutput, PScanState};
+
+    let applied = |s: &PScanState| {
+        let matched = s
+            .bond_post_matches()
+            .iter()
+            .any(|m| m.p_canonical_id == persona);
+        let pruned = s
+            .funding_outputs()
+            .iter()
+            .all(|r| !swept.contains(&r.gindex));
+        let change = s
+            .funding_outputs()
+            .iter()
+            .any(|r| r.lineage == MintLineageOutput::BondPostChange);
+        (matched, pruned, change)
+    };
+    let mut seen = (false, false, false);
+    let mut retired = false;
+    let mut last = None;
+    for _ in 0..60 {
+        daemon.generate_blocks(2).await;
+        refresh_through_the_leg(arc).await;
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        last = super::test_support::sealed_scan(arc.clone())
+            .await
+            .expect("pscan seal");
+        seen = last.as_ref().map_or((false, false, false), applied);
+        retired = pending_block(arc).await.posts().is_empty();
+        if seen == (true, true, true) && retired {
+            break;
+        }
+    }
+    let (matched, pruned, change) = seen;
+    if !(matched && pruned && change && retired) {
+        daemon.panic_with_log(
+            "the sent post did not land",
+            format!(
+                "matched by the scan: {matched}; swept funding pruned (SP-R0 arm 1): {pruned}; \
+                 change found as BondPostChange funding: {change}; the post's record retired: \
+                 {retired}; endings: {:?}",
+                pending_block(arc).await.outcomes()
+            ),
+        );
+    }
+    last.expect("a matched post has a sealed scan")
+}
+
+/// A record the stake lifecycle's owner sent, with the node's fee estimates
+/// at the tip it was priced at: the chain stood while the owner built it.
+pub(super) struct OwnerSent<T> {
+    /// The saved record at the send.
+    pub(super) record: T,
+    /// The node's estimates while the chain stood.
+    pub(super) estimates: super::traits::daemon::FeeEstimates,
+}
+
+/// A saved record whose bytes the stake lifecycle's owner sends.
+pub(super) trait SavedSend {
+    /// The signed transaction.
+    fn tx_bytes(&self) -> &[u8];
+    /// The record's dispatch state.
+    fn state(&self) -> shekyl_engine_state::PendingPostState;
+    /// The node's terminal refusal, once heard.
+    fn terminal(&self) -> Option<shekyl_engine_state::pending_post_block::TerminalCause>;
+}
+
+impl SavedSend for shekyl_engine_state::PendingRelease {
+    fn tx_bytes(&self) -> &[u8] {
+        &self.tx_bytes
+    }
+    fn state(&self) -> shekyl_engine_state::PendingPostState {
+        self.state
+    }
+    fn terminal(&self) -> Option<shekyl_engine_state::pending_post_block::TerminalCause> {
+        self.terminal
+    }
+}
+
+impl SavedSend for shekyl_engine_state::PendingEmissionClaim {
+    fn tx_bytes(&self) -> &[u8] {
+        &self.tx_bytes
+    }
+    fn state(&self) -> shekyl_engine_state::PendingPostState {
+        self.state
+    }
+    fn terminal(&self) -> Option<shekyl_engine_state::pending_post_block::TerminalCause> {
+        self.terminal
+    }
+}
+
+/// How long the node is given to hold a transaction whose record the owner
+/// has saved. It bounds a hang and is not a figure for how fast a submit
+/// is: the submit is one request on the wallet's node connection, and the
+/// node checks one membership proof before it answers.
+const NODE_TAKES: Duration = Duration::from_secs(120);
+
+/// Wait until the node holds the transaction of `saved`, the record `look`
+/// found, and answer where: `true` in the pool, `false` in a block.
+///
+/// A claim, a drain and a release are saved as dispatched before their
+/// first send (seal-before-send), so the saved record says the owner will
+/// send, not that the node has the transaction: a walk that mined "until
+/// the pool drains" on the record alone could read an empty pool and mine
+/// nothing. The caller keeps the persona scan running through this wait,
+/// because a send the node did not judge is offered again on a tick.
+///
+/// # Panics
+///
+/// With the daemon's log tail when the owner hears a terminal refusal,
+/// removes the record, or the node does not hold the transaction within
+/// [`NODE_TAKES`]: each says which it was.
+async fn taken_by_the_node<T: SavedSend>(
+    daemon: &RegtestDaemon,
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    what: &str,
+    saved: &T,
+    look: &impl Fn(&shekyl_engine_state::PendingPostBlock) -> Option<T>,
+) -> bool {
+    let id = shekyl_wire::Transaction::read(&mut saved.tx_bytes())
+        .expect("the saved record's transaction parses")
+        .hash();
+    let seen = Instant::now();
+    let mut reads = 0_u32;
+    loop {
+        if let Some(pooled) = daemon.holds_tx(id).await {
+            eprintln!(
+                "{what}: the node holds {id} ({} B) {} at read {reads}, {} ms after the walk \
+                 saw its saved record",
+                saved.tx_bytes().len(),
+                if pooled { "in its pool" } else { "in a block" },
+                seen.elapsed().as_millis()
+            );
+            return pooled;
+        }
+        reads += 1;
+        let block = pending_block(arc).await;
+        let board = arc.read().await.operator_alarms().board();
+        match look(&block) {
+            None => daemon.panic_with_log(
+                "the owner removed a record it had saved as sent, and the node never held \
+                 its transaction",
+                format!(
+                    "{what}: {id}, read {reads}; endings {:?}; alarm board {board:?}",
+                    block.outcomes()
+                ),
+            ),
+            Some(now) if now.terminal().is_some() => daemon.panic_with_log(
+                "the node refused a transaction the owner sent",
+                format!(
+                    "{what}: {id}, cause {:?}, state {:?}; alarm board {board:?}",
+                    now.terminal(),
+                    now.state()
+                ),
+            ),
+            Some(now) if seen.elapsed() >= NODE_TAKES => daemon.panic_with_log(
+                "the node does not hold a transaction the owner saved as sent",
+                format!(
+                    "{what}: {id}, {} s and {reads} reads after its record was seen; state \
+                     {:?}; alarm board {board:?}",
+                    NODE_TAKES.as_secs(),
+                    now.state()
+                ),
+            ),
+            Some(_) => {}
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Run the persona scan, whose ticks the stake lifecycle's owner acts on,
+/// until the owner has saved the record `look` finds and the node holds its
+/// transaction ([`taken_by_the_node`]), and answer the record. The
+/// chain stands while the owner builds, so the record is priced, proved and
+/// sent at one tip; after a look that finds nothing in [`OWNER_BUILDS`],
+/// `blocks` more are mined and the wallet refreshed, up to `looks` times:
+/// a coin the record spends may not be in the tree at its reference yet.
+/// The owner sends what is owed by itself, as under the wallet server; the
+/// walk asks for nothing.
+pub(super) async fn sent_by_the_owner<T: SavedSend>(
+    daemon: &RegtestDaemon,
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    what: &str,
+    blocks: u64,
+    looks: usize,
+    look: impl Fn(&shekyl_engine_state::PendingPostBlock) -> Option<T>,
+) -> OwnerSent<T> {
+    use super::traits::DaemonEngine;
+
+    /// How long the owner is given to build and send a record at one tip.
+    const OWNER_BUILDS: Duration = Duration::from_secs(120);
+    let client = arc.read().await.daemon().clone();
+    let pscan = start_driving_pscan(arc).await;
+    let mut sent = None;
+    for attempt in 0..looks {
+        let estimates = client
+            .get_fee_estimates()
+            .await
+            .expect("daemon fee estimates");
+        let deadline = Instant::now() + OWNER_BUILDS;
+        let found = loop {
+            let found = look(&pending_block(arc).await);
+            if found.is_some() || Instant::now() >= deadline {
+                break found;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        };
+        if let Some(record) = found {
+            // The scan runs on: an unjudged send is offered again on a tick.
+            taken_by_the_node(daemon, arc, what, &record, &look).await;
+            sent = Some(OwnerSent { record, estimates });
+            break;
+        }
+        eprintln!("{what}, look {attempt}: nothing sent at this tip; mining more");
+        daemon.generate_blocks(blocks).await;
+        refresh(arc).await;
+    }
+    pscan.shutdown().await;
+    match sent {
+        Some(sent) => sent,
+        None => {
+            let board = arc.read().await.operator_alarms().board();
+            daemon.panic_with_log(
+                "the stake lifecycle's owner did not send what the walk waits for",
+                format!(
+                    "{what}: nothing in {looks} looks; endings {:?}; alarm board {board:?}",
+                    pending_block(arc).await.outcomes()
+                ),
+            )
+        }
+    }
+}
+
+/// A stopped persona's exit as the stake lifecycle's owner sent it.
+pub(super) struct SentExit {
+    /// The exit's saved record and the estimates it was priced under.
+    pub(super) sent: OwnerSent<shekyl_engine_state::PendingRelease>,
+    /// The first tip the persona's last passes are recorded at.
+    pub(super) ready_from: shekyl_types::BlockHeight,
+}
+
+/// The exit of the persona at `slot`, which `unstake` has stopped, as
+/// production sends it (ruled 2026-12-23): the owner saves the tip the
+/// persona's serving ended at, waits `L + W₂` blocks past it so a pass
+/// still in flight is recorded before the cooldown is read, runs the claim
+/// round first, and then builds the exit and sends it. The walk mines the
+/// wait and looks; it sends nothing.
+pub(super) async fn exit_sent_by_the_owner(
+    daemon: &RegtestDaemon,
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    persona: shekyl_types::PCanonicalId,
+    slot: u32,
+) -> SentExit {
+    let pscan = start_driving_pscan(arc).await;
+    let mut stopped_at = None;
+    for _ in 0..240 {
+        stopped_at = arc
+            .read()
+            .await
+            .ledger
+            .serving_ends()
+            .await
+            .expect("the owner runs")
+            .get(&slot)
+            .copied()
+            .flatten();
+        if stopped_at.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    pscan.shutdown().await;
+    let Some(stopped_at) = stopped_at else {
+        daemon.panic_with_log(
+            "the owner saves the tip the stopped persona's serving ended at",
+            "no serving end was saved in two minutes of ticks",
+        )
+    };
+    let ready_from = shekyl_archival_retention::last_passes_recorded_from(
+        stopped_at,
+        shekyl_archival_retention::SettlementSchedule::effective(),
+    )
+    .expect("the reach fits");
+    eprintln!(
+        "the persona stopped at {stopped_at}; its last passes are recorded from {ready_from}"
+    );
+    assert!(
+        pending_block(arc)
+            .await
+            .releases()
+            .iter()
+            .all(|r| r.persona != persona),
+        "no exit is sent before the persona's last passes are recorded"
+    );
+    // A schedule with no response window records no pass, so there is
+    // nothing to wait for and the exit is ready at the stop
+    // (`LatePassReach::NoWindow`; an 8-block epoch is one). The miner
+    // refuses a count of zero.
+    let wait = ready_from.to_raw() - stopped_at.to_raw();
+    if wait > 0 {
+        daemon.generate_blocks(wait).await;
+    }
+    refresh(arc).await;
+    let sent = sent_by_the_owner(daemon, arc, "the stopped persona's exit", 3, 24, |block| {
+        block
+            .releases()
+            .iter()
+            .find(|r| r.persona == persona)
+            .cloned()
+    })
+    .await;
+    SentExit { sent, ready_from }
+}
+
+/// The wallet's saved staking records as they stand, read through the store
+/// the stake lifecycle's owner writes them with.
 async fn pending_block(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
 ) -> shekyl_engine_state::PendingPostBlock {
-    arc.read()
-        .await
-        .pending_store()
-        .read(Clone::clone)
-        .await
-        .expect("pending-post read")
+    super::test_support::read_pending(&*arc.read().await, Clone::clone).await
 }
 
-/// Mine until a funding output of the persona at `p_slot`, as the sealed
-/// persona scan holds it, is ready at the canonical reference for the
-/// daemon-claimed tip under the session's reorg depth: the post's own
-/// eligibility test (`PFundingOutputRecord::ready`), so a plan signed
-/// without its draw still signs no earlier than its funding allows.
-async fn mine_until_funding_at_reference(
-    daemon: &RegtestDaemon,
-    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
-    p_slot: shekyl_types::PSlot,
-    batch: u64,
-    max_batches: usize,
-) {
-    for _ in 0..=max_batches {
-        let (daemon_client, depth) = {
-            let g = arc.read().await;
-            (g.daemon().clone(), g.file().effective_max_reorg_depth())
-        };
-        let tip = super::pscan::block_source::daemon_claimed_tip(&daemon_client)
-            .await
-            .expect("claimed tip");
-        let state = super::pscan::start::load_pscan_state_for_engine(arc.clone())
-            .await
-            .expect("pscan seal")
-            .expect("the persona scan has sealed its state");
-        let at_reference = super::bond_plan::canonical_reference(tip).is_some_and(|reference| {
-            let Some(top) = tip.tip() else {
-                return false;
-            };
-            let mut funding = state
-                .funding_outputs()
-                .iter()
-                .filter(|r| r.p_slot == p_slot);
-            shekyl_engine_state::with_spend_rule!(
-                shekyl_engine_state::SpendHorizon::anchored(top, reference, depth),
-                |rule| funding.any(|r| r.ready(rule))
-            )
-        });
-        if at_reference {
-            return;
-        }
-        eprintln!("the persona's funding is not in the tree at the reference yet; mining more");
-        daemon.generate_blocks(batch).await;
-        refresh(arc).await;
-    }
-    panic!("the persona's funding did not reach the reference tree in {max_batches} batches");
-}
-
-/// Where each funding output the persona scan has sealed sits.
-async fn sealed_funding(
-    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
-) -> std::collections::BTreeMap<shekyl_types::GlobalOutputIndex, super::bond_plan::FundingPlace> {
-    super::pscan::start::load_pscan_state_for_engine(arc.clone())
-        .await
-        .expect("pscan seal")
-        .expect("the persona scan has sealed its state")
-        .funding_outputs()
-        .iter()
-        .map(|record| (record.gindex, super::bond_plan::FundingPlace::from(record)))
-        .collect()
-}
-
-/// Reserve for `persona`'s plan the output its own funding send paid, from
-/// the sealed scan, as the dispatch driver's tick does
-/// (`PendingPostBlock::resolve_funding`). The chain holds the send, so no
-/// send's fate is judged.
-async fn take_up_plan_funding(
-    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+/// Whether `persona`'s stake ended without a bond and its funding's drain
+/// is still owed: its ended plan is in the saved records.
+fn ended_plan_owed(
+    block: &shekyl_engine_state::PendingPostBlock,
     persona: &shekyl_types::PCanonicalId,
-) {
-    let landed = super::bond_plan::landed_funding(&sealed_funding(arc).await);
-    let store = arc.read().await.pending_store();
-    let reserved = store
-        .mutate(|block| {
-            let (changed, ended) = block.resolve_funding(
-                &landed,
-                &std::collections::BTreeMap::new(),
-                shekyl_types::BlockHeight::from_raw(0),
-            );
-            assert!(ended.is_empty(), "no send's fate was judged");
-            let plan = block.plans().iter().find(|p| p.persona == *persona);
-            (changed, plan.map(|p| p.funding_gindexes.len()))
-        })
-        .await
-        .expect("pending-post write");
-    assert_eq!(
-        reserved,
-        Some(1),
-        "the plan reserves the one output its funding send paid"
-    );
+) -> bool {
+    block.ended_plans().iter().any(|e| &e.persona == persona)
 }
 
-/// The count `persona`'s plan is due at, as the dispatch driver computes it
-/// (BD-Q2, [`super::bond_plan::plan_due`]), from the funding records the
+/// Edit the saved staking records as an earlier session would have left
+/// them. The stake lifecycle's owner is the file's one writer while it is
+/// hosted, so it is closed first, as a wallet's close does
+/// ([`StakeFacade::pause_stake`](crate::StakeFacade::pause_stake)); the
+/// persona scan's next start loads it from the edited file. Called with no
+/// staking task running: a running scan's next tick would load the owner
+/// between the close and the edit.
+async fn edit_pending_closed<T>(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    edit: impl FnOnce(&mut shekyl_engine_state::PendingPostBlock) -> T,
+) -> T {
+    crate::StakeFacade::pause_stake(arc).await;
+    super::test_support::edit_pending(&*arc.read().await, edit).await
+}
+
+/// Load the stake lifecycle's owner, which every staking ask goes to, the
+/// way the wallet server does: it starts the persona scan over an open
+/// staker's wallet, and the scan's start loads the owner from the wallet's
+/// files. The scan is stopped again; the owner stays.
+async fn load_the_owner(arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>) {
+    start_driving_pscan(arc).await.shutdown().await;
+}
+
+/// The count `persona`'s plan is due at, as the stake lifecycle's owner
+/// computes it (BD-Q2, [`super::bond_plan::plan_due`]), from the funding records the
 /// persona scan has sealed. `None` until the scan has found the funding.
 async fn sealed_plan_due(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
@@ -6161,7 +6460,7 @@ async fn sealed_plan_dues(
 ) -> Option<PlanDues> {
     let block = pending_block(arc).await;
     let plan = block.plans().iter().find(|p| p.persona == *persona)?;
-    let state = super::pscan::start::load_pscan_state_for_engine(arc.clone())
+    let state = super::test_support::sealed_scan(arc.clone())
         .await
         .expect("pscan seal")?;
     let funding = state
@@ -6180,24 +6479,110 @@ async fn sealed_plan_dues(
     })
 }
 
-/// Start the production P-scan task, with its dispatch driver, against the
-/// wallet's own node, at the shallow test horizon. The driver signs a due
-/// plan, sends it, ends a plan and drains an ended persona exactly as in
+/// Start the production P-scan task against the wallet's own node, at the
+/// shallow test horizon. It loads the stake lifecycle's owner and hands it
+/// a tick after every pass, and the owner signs a due plan, sends it, ends a
+/// plan, claims, releases and drains an ended persona exactly as in
 /// production; only the horizon and the cadence are the test's.
 async fn start_driving_pscan(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+) -> super::pscan::start::PScanHandle {
+    start_pscan_behind(arc, BlockCount::from_raw(PSCAN_TEST_REORG_DEPTH)).await
+}
+
+/// [`start_driving_pscan`] for a wait that ends in a retirement: the scan
+/// trails the tip by the session's reorg depth, not the shallow test
+/// horizon. The owner retires a persona only once the wallet's chain holds
+/// the scan's last verified block with that depth on top of it, and a scan
+/// four blocks behind the tip never shows it one: its frontier follows the
+/// tip. Production trails by the archival reorg depth, which is deeper.
+async fn start_retiring_pscan(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+) -> super::pscan::start::PScanHandle {
+    let depth = arc.read().await.file().effective_max_reorg_depth();
+    start_pscan_behind(arc, depth).await
+}
+
+async fn start_pscan_behind(
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    behind: BlockCount,
 ) -> super::pscan::start::PScanHandle {
     use super::pscan::task::PScanConfig;
     super::Engine::start_pscan_with(
         arc.clone(),
         PScanConfig {
-            reorg_depth: BlockCount::from_raw(PSCAN_TEST_REORG_DEPTH),
+            reorg_depth: behind,
             batch_blocks: PSCAN_SEAL_BATCH,
         },
         Duration::from_millis(150),
     )
     .await
     .expect("start pscan")
+}
+
+/// Drive the production P-scan, mining between looks, until the stake
+/// lifecycle's owner has retired `persona` at `slot`: the scan's record of
+/// the retirement is sealed and the ledger lists the slot as bonded no
+/// more. Answers the sealed scan state.
+///
+/// The owner orders a released persona's retirement at the first tick that
+/// shows it holding no coin of its own on a scan frontier the wallet's
+/// chain holds final ([`start_retiring_pscan`]), and the scan's record of
+/// the retirement replaces the persona's pending release in the same seal. A
+/// wait for the pending release can therefore miss it between two reads of
+/// the file; the retirement is the state that stays. The wait is by
+/// condition and names no height the retirement comes at.
+async fn retired_by_the_owner(
+    daemon: &RegtestDaemon,
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    persona: shekyl_types::PCanonicalId,
+    slot: u32,
+) -> shekyl_engine_state::pscan_state::PScanState {
+    use super::test_support::sealed_scan;
+    /// Looks the wait takes before it gives up, a second apart, two blocks
+    /// mined between them.
+    const LOOKS: usize = 60;
+
+    let pscan = start_retiring_pscan(arc).await;
+    let mut retired = None;
+    // The last look's two halves, for the refusal: the scan's record
+    // sealed, and the slot still in the ledger's bonded list.
+    let mut last = (false, true);
+    for _ in 0..LOOKS {
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        let sealed = sealed_scan(arc.clone())
+            .await
+            .expect("the persona scan's state reads")
+            .filter(|state| {
+                state
+                    .retired_records()
+                    .iter()
+                    .any(|record| record.p_canonical_id == persona)
+            });
+        let bonded = arc
+            .read()
+            .await
+            .ledger_copy()
+            .staking
+            .bonded_slots
+            .contains(&slot);
+        last = (sealed.is_some(), bonded);
+        if let (Some(state), false) = (sealed, bonded) {
+            retired = Some(state);
+            break;
+        }
+        daemon.generate_blocks(2).await;
+        refresh(arc).await;
+    }
+    pscan.shutdown().await;
+    retired.unwrap_or_else(|| {
+        panic!(
+            "the owner did not retire the released persona at slot {slot} in {LOOKS} looks: \
+             the scan's record of the retirement sealed: {}; the ledger still lists the slot \
+             as bonded: {}",
+            last.0, last.1
+        )
+    })
 }
 
 /// The refusal on the serving-socket row, if the persona's serving host
@@ -6230,8 +6615,6 @@ async fn serving_start_refused(
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "tor lane (run_live_daemon_gates.sh ARMED_TOR): requires SHEKYLD_BIN and SHEKYL_TEST_TOR_BINARY; a plan signed at due by the real driver once its persona's onion is up on the public Tor network"]
 async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
-    use super::pscan::start::load_pscan_state_for_engine;
-
     const SLOT: u32 = 0;
     const FUNDING_CUSHION: u64 = 200_000_000;
     let seed = [0x47u8; shekyl_crypto_pq::account::SEED_BYTES];
@@ -6256,115 +6639,20 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     // The delay is the real draw, so the walk's length follows it. It is
     // logged so a failure can be replayed with the same draw:
     // `SHEKYL_TEST_REPLAY_PLAN_DRAW=<blocks>` re-seals the plan with that
-    // draw through the block's own transitions before the driver starts.
-    let swept = replay_or_log_plan_draw(&arc, &persona).await;
-    let pscan = start_driving_pscan(&arc).await;
+    // draw through the block's own transitions before the tasks start.
+    replay_or_log_plan_draw(&arc, &persona).await;
     // A post goes out only while its persona's onion is up, and the onion
     // comes up at the due (`SINGLE_STAKE_ENTRY.md` SV-Q4): the cadence's
     // serving leg starts it, on the pinned Tor, as in the wallet server.
-    // The socket goes in a directory of the walk's own, named as an
-    // operator names one: the account running the walk may have no
-    // session directory (#2167). Held until the walk ends.
-    let sockets = super::test_support::TestServing::new();
-    let options = crate::ServingOptions::new(
-        crate::TorFile::from_option(Some(RegtestDaemon::live_tor_binary()))
-            .expect("the pinned Tor is a file"),
-        sockets.place(),
-    );
-    let cadence = super::Engine::start_cadence(&arc, &options).await;
+    let staking = StakingTasks::start(&arc).await;
 
-    // Mine toward the due block a few blocks at a time, letting the wallet
-    // catch up and the driver tick between batches, until the driver has
-    // signed and sent the post. The plan is sealed before its funding is
-    // sent (`SINGLE_STAKE_ENTRY.md` SV-Q1), so the due is anchored on the
-    // funding the scan finds, not on the request: it is known only once the
-    // sealed scan holds the funding, and mining runs until then. The chain
-    // stops at the due while the persona's tor bootstraps, so the wait for
-    // its onion leaves the reference age where the sign put it. Mining stops
-    // there because a sign proves the post and then reads the tip again: a
-    // chain that moves on during every proof (four blocks a round, far
-    // faster than a block time) would refuse every attempt as a race and
-    // test nothing about the due.
-    //
-    // Two waits, bounded apart, so a red says which it was. Reaching the due
-    // is the chain's and the wallet's: rounds of mining. Waiting at the due
-    // is the public Tor network's publication of the onion (minutes, and it
-    // varies), then the driver's send. A walk that sat at its due with its
-    // onion never up is a slow network and a rerun; an onion that was up
-    // with no send is the driver's regression.
-    const MINING_ROUNDS: usize = 400;
-    const ONION_BUDGET: Duration = Duration::from_secs(30 * 60);
-    const SEND_AFTER_ONION_BUDGET: Duration = Duration::from_secs(5 * 60);
+    // From the due until the post goes out, no client asks the wallet to
+    // refresh ([`AtTheDue::OneBlockUnasked`]).
     let p_slot = shekyl_types::PSlot::from_raw(SLOT);
-    let mut due = None;
-    let mut at_due_since: Option<std::time::Instant> = None;
-    let mut onion_up_since: Option<std::time::Instant> = None;
-    let mut mining_rounds = 0usize;
-    let (at, reference) = loop {
-        if let Some(refused) = serving_start_refused(&arc).await {
-            daemon.panic_with_log(
-                "the persona's serving host refused its start, so its onion cannot come up \
-                 (a regression, not a rerun)",
-                format!("{refused:?}"),
-            );
-        }
-        let block = pending_block(&arc).await;
-        if let Some(post) = block.posts().iter().find(|p| p.persona == persona) {
-            if let shekyl_engine_state::PendingPostState::Dispatched { at, .. } = post.state {
-                break (at, post.reference_height);
-            }
-        }
-        if due.is_none() {
-            due = sealed_plan_due(&arc, &persona).await;
-        }
-        let height = daemon.height().await;
-        if due.is_none_or(|due| height < due) {
-            mining_rounds += 1;
-            assert!(
-                mining_rounds <= MINING_ROUNDS,
-                "the chain did not reach the plan's due in {MINING_ROUNDS} rounds \
-                 (height {height}, due {due:?})"
-            );
-            daemon.generate_blocks(4).await;
-            refresh_through_the_leg(&arc).await;
-        } else {
-            let now = std::time::Instant::now();
-            if at_due_since.is_none() {
-                // From the due on, nobody asks the wallet to refresh: the
-                // stakes of alpha.13's seeds came due on wallets no client
-                // refreshed, and waited there for hours. One more block
-                // leaves this wallet behind, and the leg alone brings it on.
-                daemon.generate_blocks(1).await;
-                await_the_leg_at_the_tip(&arc).await;
-            }
-            let since = *at_due_since.get_or_insert(now);
-            if onion_up_since.is_none()
-                && arc.read().await.open_slots.serving.onion_confirmed(p_slot)
-            {
-                onion_up_since = Some(now);
-                eprintln!(
-                    "the persona's onion is up, {} s after the chain reached the due",
-                    now.duration_since(since).as_secs()
-                );
-            }
-            match onion_up_since {
-                None => assert!(
-                    now.duration_since(since) < ONION_BUDGET,
-                    "at the due for {} s and the persona's onion was never up: the public Tor \
-                     network did not publish it in time. A rerun, not a regression of the driver",
-                    ONION_BUDGET.as_secs()
-                ),
-                Some(up) => assert!(
-                    now.duration_since(up) < SEND_AFTER_ONION_BUDGET,
-                    "the persona's onion was up for {} s at the due and the driver never sent \
-                     the plan: a regression of the driver",
-                    SEND_AFTER_ONION_BUDGET.as_secs()
-                ),
-            }
-        }
-        tokio::time::sleep(Duration::from_millis(1_500)).await;
-    };
-    let due = due.expect("a sent plan had a due");
+    let SentPost { post, at } =
+        post_at_the_due(&daemon, &arc, persona, p_slot, AtTheDue::OneBlockUnasked).await;
+    let due = post.due.to_raw();
+    let reference = post.reference_height;
     // A signed post refuses withdrawal (ruled 2026-11-26).
     match super::stake_facade::StakeFacade::unstake(arc.clone()).await {
         Err(super::unstake_facade::UnstakeError::BondConfirming) => {}
@@ -6388,56 +6676,9 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
     );
 
     // It lands: mined, past the scan horizon, and matched by the wallet's
-    // own scan, which then retires the record. The swept funding records are
-    // pruned at scan time (SP-R0 arm 1: the key-image watch fires on the
-    // bond post's own funding spends), and the bond's change is found again
-    // as the persona's rung-2 `BondPostChange` funding, the substrate a claim
-    // spends from. The prune can land a seal batch after the match, so the
-    // wait covers all three.
-    let applied = |s: &shekyl_engine_state::pscan_state::PScanState| {
-        let matched = s
-            .bond_post_matches()
-            .iter()
-            .any(|m| m.p_canonical_id == persona);
-        let pruned = s
-            .funding_outputs()
-            .iter()
-            .all(|r| !swept.contains(&r.gindex));
-        let change = s.funding_outputs().iter().any(|r| {
-            r.lineage == shekyl_engine_state::pscan_state::MintLineageOutput::BondPostChange
-        });
-        (matched, pruned, change)
-    };
-    let mut seen = (false, false, false);
-    for _ in 0..60 {
-        daemon.generate_blocks(2).await;
-        refresh_through_the_leg(&arc).await;
-        tokio::time::sleep(Duration::from_millis(1_000)).await;
-        seen = load_pscan_state_for_engine(arc.clone())
-            .await
-            .expect("pscan seal")
-            .as_ref()
-            .map_or((false, false, false), applied);
-        if seen == (true, true, true) && pending_block(&arc).await.posts().is_empty() {
-            break;
-        }
-    }
-    cadence.shutdown().await;
-    pscan.shutdown().await;
-    let (matched, pruned, change) = seen;
-    assert!(matched, "the post signed at due lands and is matched");
-    assert!(
-        pruned,
-        "the swept funding records are pruned from the sealed set (SP-R0 arm 1)"
-    );
-    assert!(
-        change,
-        "the bond's change is re-discovered as BondPostChange funding"
-    );
-    assert!(
-        pending_block(&arc).await.posts().is_empty(),
-        "the landed post's record retires"
-    );
+    // own scan, and the owner retires the record.
+    land_the_post(&daemon, &arc, persona, &post.funding_gindexes).await;
+    let place = staking.shutdown().await;
     maybe_capture_chain_vector(
         &daemon,
         "bond-post",
@@ -6452,67 +6693,59 @@ async fn e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six() {
         &daemon,
         &mut partner,
         &arc,
-        &options,
+        &place.options,
         p_slot,
     )
     .await;
 }
 
 /// Log the persona's planned draw, or re-seal the plan with the draw named
-/// by `SHEKYL_TEST_REPLAY_PLAN_DRAW`, and return the funding it reserved.
+/// by `SHEKYL_TEST_REPLAY_PLAN_DRAW`. Called with no staking task running.
 async fn replay_or_log_plan_draw(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
     persona: &shekyl_types::PCanonicalId,
-) -> Vec<shekyl_types::GlobalOutputIndex> {
+) {
     let replay = std::env::var("SHEKYL_TEST_REPLAY_PLAN_DRAW").ok().map(|v| {
         v.parse::<u64>()
             .expect("SHEKYL_TEST_REPLAY_PLAN_DRAW is a block count")
     });
-    let store = arc.read().await.pending_store();
-    let plan = store
-        .mutate(|block| {
-            let Some(draw) = replay else {
-                return (
-                    false,
-                    block
-                        .plans()
-                        .iter()
-                        .find(|p| &p.persona == persona)
-                        .cloned(),
-                );
-            };
-            let mut plan = block
-                .plans()
-                .iter()
-                .find(|p| &p.persona == persona)
-                .cloned()
-                .expect("the persona's plan");
-            plan.draw = BlockCount::from_raw(draw);
-            // Back to unfunded and funded again: the one way a plan enters
-            // the block.
-            let unfunded = shekyl_engine_state::UnfundedStake {
-                p_slot: plan.p_slot,
-                persona: plan.persona,
-                posture: plan.posture.clone(),
-                amount: shekyl_units::AtomicUnits::from_raw(1),
-                admissible_from: plan.admission.map(|wait| wait.from),
-            };
-            assert!(
-                block.unfund(unfunded).is_some() && block.fund(plan.clone()).is_some(),
-                "the replayed plan is recorded again"
-            );
-            (true, Some(plan))
-        })
+    let mut plan = pending_block(arc)
         .await
-        .expect("pending-post write")
+        .plans()
+        .iter()
+        .find(|p| &p.persona == persona)
+        .cloned()
         .expect("the persona's plan");
+    if let Some(draw) = replay {
+        plan.draw = BlockCount::from_raw(draw);
+        let replayed = plan.clone();
+        edit_pending_closed(arc, move |block| {
+            // The fixture's own edit of the closed wallet's file: the
+            // plan with the replayed draw takes the drawn one's place.
+            use super::test_support::PendingFixtureBlock as _;
+            let replaced = block.parts(|parts| {
+                let held = parts
+                    .plans
+                    .iter_mut()
+                    .find(|held| held.persona == replayed.persona);
+                match held {
+                    Some(held) => {
+                        *held = replayed;
+                        true
+                    }
+                    None => false,
+                }
+            });
+            assert!(replaced, "the replayed plan is recorded again");
+        })
+        .await;
+    }
     eprintln!(
         "plan draw: {} blocks{} (replay with SHEKYL_TEST_REPLAY_PLAN_DRAW={})",
         plan.draw.to_raw(),
         if replay.is_some() { ", replayed" } else { "" },
         plan.draw.to_raw()
     );
-    plan.funding_gindexes
 }
 
 /// The one transaction shape the drain may not leave: an ordinary transfer's
@@ -6571,8 +6804,8 @@ fn assert_drain_wears_the_transfers_shape(transfer_bytes: &[u8], drain_bytes: &[
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a withdrawn plan drained and retired"]
 async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
-    use super::pscan::start::load_pscan_state_for_engine;
     use super::stake_facade::StakeFacade;
+    use super::test_support::sealed_scan;
     use super::unstake_facade::UnstakeOutcome;
 
     const SLOT: u32 = 0;
@@ -6617,19 +6850,20 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
         .expect("a planned stake is withdrawn");
     assert_eq!(outcome, UnstakeOutcome::Withdrawn);
     let block = pending_block(&arc).await;
-    assert!(block.plans().is_empty() && block.reserved_gindexes().is_empty());
-    assert!(block.has_ended_plan_for(&persona), "its drain is owed");
+    // No plan and no record is left, so nothing reserves a coin.
+    assert!(block.plans().is_empty() && block.sealed_records().next().is_none());
+    assert!(ended_plan_owed(&block, &persona), "its drain is owed");
 
     // A crash between the ending's save and the drain: the wallet closes
     // here and reopens. The ended plan keeps its slot through the open-time
     // reconcile, so the persona's keys are there to sign its drain.
     let arc = reopen_staker(arc, &daemon, None).await;
     assert!(
-        pending_block(&arc).await.has_ended_plan_for(&persona),
+        ended_plan_owed(&pending_block(&arc).await, &persona),
         "the drain owed survives the reopen"
     );
 
-    let pscan = start_driving_pscan(&arc).await;
+    let pscan = start_retiring_pscan(&arc).await;
     let mut retired = false;
     let mut drains_seen = std::collections::BTreeSet::new();
     for _ in 0..120 {
@@ -6641,14 +6875,12 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
                 .filter(|d| d.persona == persona)
                 .map(|d| d.tx_bytes.clone()),
         );
-        let state = load_pscan_state_for_engine(arc.clone())
-            .await
-            .expect("pscan seal");
+        let state = sealed_scan(arc.clone()).await.expect("pscan seal");
         if state.as_ref().is_some_and(|s| {
             s.retired_records()
                 .iter()
                 .any(|r| r.p_canonical_id == persona)
-        }) && !block.has_ended_plan_for(&persona)
+        }) && !ended_plan_owed(&block, &persona)
         {
             retired = true;
             break;
@@ -6759,6 +6991,7 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
         MAX_MINE_BATCHES,
     )
     .await;
+    load_the_owner(&arc).await;
     let required = match super::Engine::stake_entry(
         arc.clone(),
         SLOT,
@@ -6851,7 +7084,7 @@ async fn e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding() {
     );
 
     gather_again(&arc, amount).await;
-    gather_until_funded(&daemon, &arc, &pscan_seal).await;
+    gather_until_funded(&daemon, &arc).await;
     assert_eq!(daemon.tx_pool_size().await, 1, "the funding was sent");
 }
 
@@ -6865,9 +7098,9 @@ async fn final_horizon(
         .final_horizon
 }
 
-/// Have the open stake's gather run a pass now, by agreeing again to the
-/// `amount` it already has, and answer what the pass then waits for; `None`
-/// when it funded the stake.
+/// Agree to fund the open stake for `amount`, and answer what its gather
+/// round then waits for; `None` when it funded the stake. The agreement
+/// pokes the round, so the wait read here is of a pass that ran after it.
 async fn gather_again(
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
     amount: shekyl_units::AtomicUnits,
@@ -6876,15 +7109,13 @@ async fn gather_again(
     use super::OpenStakeError;
 
     let stake = { arc.read().await.stake_handle() }.expect("a stake engine");
-    // A pause ends the last pass, and the confirm starts a new gather whose
-    // progress begins empty, so the wait read below is the new pass's.
-    stake.pause_gather().await;
     match crate::StakeFacade::confirm_stake(arc.clone(), amount).await {
         Ok(()) => {}
         Err(OpenStakeError::Stage(at)) if at.stage != super::StageNow::Idle => return None,
         Err(e) => panic!("agree to the open stake again: {e}"),
     }
     for _ in 0..1_200 {
+        pending_block(arc).await.unfunded()?;
         match stake.stake_progress() {
             None => return None,
             Some(progress) => match progress.phase {
@@ -6901,45 +7132,62 @@ async fn gather_again(
     );
 }
 
-/// Bring the open stake from its saved request to its funding: the persona
-/// scan runs to the horizon the gather names, blocks are mined until the
-/// principal's money can be spent, and the gather runs again after each.
+/// Bring the open stake from its saved request to its funding. The owner's
+/// gather round runs by itself: it looks again after each sweep of the
+/// persona scan, which runs here as it does under the wallet server, and
+/// the owner funds the stake once its shards are held. The walk mines while
+/// the principal's money cannot be spent yet, and agrees again when the
+/// round asks it to: the need moved past the amount the stake was asked
+/// with, or an earlier session asked.
 async fn gather_until_funded(
     daemon: &RegtestDaemon,
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
-    pscan_seal: &std::path::Path,
 ) {
-    use super::GatherWait;
+    use super::stake_engine::OpenStakePhase;
+    use super::{GatherWait, OpenStakeError};
     use shekyl_engine_state::PlanWait;
 
-    const PASSES: usize = 60;
-    for _ in 0..PASSES {
+    const LOOKS: usize = 1_200;
+    let stake = { arc.read().await.stake_handle() }.expect("a stake engine");
+    let pscan = start_driving_pscan(arc).await;
+    for _ in 0..LOOKS {
         let block = pending_block(arc).await;
-        let Some(stake) = block.unfunded() else {
+        if block.unfunded().is_none() {
             assert!(
                 !block.plans().is_empty() || !block.posts().is_empty(),
                 "the stake ended unfunded: {:?}",
                 block.outcomes()
             );
+            pscan.shutdown().await;
             return;
-        };
-        match gather_again(arc, stake.amount).await {
-            None => {}
-            Some(GatherWait::Blocked(PlanWait::WalletBehind)) => {
-                let horizon = final_horizon(arc).await;
-                eprintln!("the gather waits for the persona scan to reach {horizon}");
-                pscan_until(arc, pscan_seal, "the finality horizon", |s| {
-                    s.synced_height() >= horizon
-                })
-                .await;
-            }
-            Some(GatherWait::BalanceNotReady) => {
+        }
+        match stake.stake_progress().map(|progress| progress.phase) {
+            Some(OpenStakePhase::Gathering {
+                wait: Some(GatherWait::BalanceNotReady),
+            }) => {
                 eprintln!("the stake's funding is not yet spendable; mining more");
                 daemon.generate_blocks(10).await;
                 refresh(arc).await;
+                // The wait shown is the last pass's until the next one ends.
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
-            other => daemon.panic_with_log("gather the stake's shards", format!("{other:?}")),
+            // The scan runs, and the round looks again after each sweep.
+            Some(OpenStakePhase::Gathering {
+                wait: None | Some(GatherWait::Blocked(PlanWait::WalletBehind)),
+            })
+            | None => {}
+            Some(OpenStakePhase::Ready { amount }) => {
+                match crate::StakeFacade::confirm_stake(arc.clone(), amount).await {
+                    // Agreed, or the stake moved on between the two reads.
+                    Ok(()) | Err(OpenStakeError::Stage(_)) => {}
+                    Err(e) => daemon.panic_with_log("agree to the open stake", e),
+                }
+            }
+            other @ Some(OpenStakePhase::Gathering { wait: Some(_) }) => {
+                daemon.panic_with_log("gather the stake's shards", format!("{other:?}"));
+            }
         }
+        tokio::time::sleep(Duration::from_millis(500)).await;
     }
     daemon.panic_with_log("fund the stake", "its gather never finished");
 }
@@ -6991,8 +7239,10 @@ async fn reopen_staker(
 /// full staker reward loop over real RPC — serve credit earned by the
 /// persona's admitted draws (SO-D12), the epoch closed by mining under the
 /// settlement-epoch lever, the
-/// claim built by the production CB-3 path ([`Engine::submit_emission_claim`]
-/// — no parallel builder), accepted by the daemon's PR-4b emission battery
+/// claim built and sent by the stake lifecycle's owner on the persona scan's
+/// tick (the production CB-3 path, no parallel builder; the walk waits for
+/// the owner's saved record, [`sent_by_the_owner`]), accepted by the
+/// daemon's PR-4b emission battery
 /// (`DAEMON_SUBMIT_VERDICT.md` §8.7.2 E-rows), and **applied**: the
 /// claimed-set row lands, the claim mints exactly the epoch's accrued
 /// budget and its loud reward vout pays that less the claim's fee
@@ -7042,13 +7292,8 @@ async fn reopen_staker(
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "acceptance lane (run_live_daemon_gates.sh GATE_LANE=acceptance), about thirteen hours: five daemons on the pinned managed Tor, each connected to the others, over the public Tor network; waits on a healthy public onion network, and a failure on propagation is a rerun; needs SHEKYLD_BIN and SHEKYL_TEST_TOR_BINARY"]
 async fn e2e_emission_claim_accepted_and_applied() {
-    use super::bond_assembly::SpentRecordsDurablyPruned;
-    use super::claim_dispatch::EmissionClaimRequestError;
-    use super::claim_orchestrator::ClaimOrchestrationError;
     use super::emission_source::fetch_emission_claim_source;
     use super::stake_engine::PSlot;
-    use super::traits::DaemonEngine;
-    use shekyl_curve_tree::reference::REF_ANCHOR_AGE;
     use shekyl_engine_state::pscan_state::MintLineageOutput;
 
     const SLOT: u32 = 0;
@@ -7470,131 +7715,88 @@ async fn e2e_emission_claim_accepted_and_applied() {
         "the join epoch has no member view"
     );
 
-    // (A3) Build and dispatch the claim through the production CB-3 path.
-    // The claim pays the standard rate on its own weight, from the daemon's live
-    // fee snapshot, read fresh each attempt (a retry mines a block, which can
-    // move the rate); the fee comes from the mint.
-    refresh(&fixture.arc).await;
-    let claim_rpc = fixture
-        .arc
-        .read()
-        .await
-        .daemon()
-        .bounded(Duration::from_secs(10));
-    let pruning_landed = SpentRecordsDurablyPruned::for_test();
-    let mut receipt = None;
-    let mut tip_before_claim = 0;
-    let mut claim_estimates = None;
-    for attempt in 0..4 {
-        tip_before_claim = daemon.height().await;
-        let estimates = fixture
-            .arc
-            .read()
-            .await
-            .daemon()
-            .get_fee_estimates()
-            .await
-            .expect("daemon fee estimates");
-        match super::Engine::submit_emission_claim(
-            fixture.arc.clone(),
-            &claim_rpc,
-            slot,
-            estimates,
-            &pruning_landed,
-        )
-        .await
-        {
-            Ok(r) => {
-                receipt = Some(r);
-                claim_estimates = Some(estimates);
-                break;
-            }
-            // Resync-and-retry arms (the wallet's own docs): the tree or
-            // header window lags the tip. Mine ONE block per retry — the
-            // pinned ordering needs the successful attempt's reference to
-            // stay below the close.
-            Err(EmissionClaimRequestError::Claim(
-                e @ (ClaimOrchestrationError::ReferenceUnanchorable { .. }
-                | ClaimOrchestrationError::MissingBlockHash { .. }),
-            )) => {
-                eprintln!("claim attempt {attempt}: {e}; resyncing");
-                daemon.generate_blocks(1).await;
-                refresh(&fixture.arc).await;
-            }
-            Err(e) => daemon.panic_with_log("submit_emission_claim", e),
-        }
-    }
-    let receipt = receipt.expect("claim must assemble and dispatch within the retry budget");
-    eprintln!(
-        "emission claim accepted: epochs {:?}, reward {}, {} spent coin(s)",
-        receipt.claim.claimed_epochs,
-        receipt.claim.total_reward,
-        receipt.claim.spent_gindexes.len(),
+    // (A3) The claim is the stake lifecycle's owner's. Its claim round runs
+    // on the persona scan's tick, as under the wallet server, and builds
+    // the claim through the production CB-3 path. The claim pays the
+    // standard rate on its own weight, from the daemon's fee snapshot at
+    // the tip it is built at: the chain stands during each look and the
+    // snapshot is read fresh for each (a look that finds nothing mines a
+    // block, which can move the rate); the fee comes from the mint.
+    assert!(
+        src_now
+            .bond
+            .as_ref()
+            .expect("bond context before the claim")
+            .claimed_settlement_epochs
+            .is_empty(),
+        "nothing is claimed before the owner's claim"
     );
-    // The claim paid the standard rate on its own weight (ruled 2026-12-16),
-    // from its mint.
+    refresh(&fixture.arc).await;
+    let OwnerSent {
+        record: claim,
+        estimates: claim_estimates,
+    } = sent_by_the_owner(
+        &daemon,
+        &fixture.arc,
+        "the served epoch's claim",
+        1,
+        4,
+        |block| {
+            block
+                .claims()
+                .iter()
+                .find(|c| c.persona == fixture.persona_id)
+                .cloned()
+        },
+    )
+    .await;
+    eprintln!(
+        "emission claim sent by the owner: {} B, {} spent coin(s), reference {}",
+        claim.tx_bytes.len(),
+        claim.spent_gindexes.len(),
+        claim.reference_height,
+    );
     let claim_fee = {
-        let mut cursor: &[u8] = receipt.claim.bound_tx.bytes();
+        let mut cursor: &[u8] = &claim.tx_bytes;
         let claim_tx = shekyl_wire::Transaction::read(&mut cursor).expect("the claim parses");
         let shekyl_wire::Ct::Fcmp { fee: claim_fee, .. } = claim_tx.ct else {
             panic!("the claim is an FCMP++ spend")
         };
-        let standard = claim_estimates
-            .expect("the accepted attempt's snapshot")
-            .standard;
         assert_eq!(
             claim_fee,
-            shekyl_economics::quantized_fee(claim_tx.weight() as u64, standard.per_weight())
-                .expect("the claim's fee fits"),
+            shekyl_economics::quantized_fee(
+                claim_tx.weight() as u64,
+                claim_estimates.standard.per_weight()
+            )
+            .expect("the claim's fee fits"),
             "the claim pays the standard rate on its own weight"
         );
         claim_fee
     };
 
-    // (A4/A6) The dispatched claim's shape: `J + 1` claimed, the persona's
-    // two coins spent, and the mint equal to the epoch's whole budget
-    // byte-exactly (single claimant holding all Σwork ⇒
-    // `floor(budget·capped/Σwork) = budget`) — the staker-inflow
-    // conservation identity `inflow = staker_emission + staker_pool_amount`
-    // over real RPC.
     assert_eq!(
-        receipt.claim.claimed_epochs,
-        vec![target_epoch],
-        "the claim must claim exactly the work-bearing epoch — the zero-work join epoch \
-         is EXCLUDED (the no-staker leg: unclaimable accrual never mints)"
-    );
-    assert_eq!(
-        receipt.claim.spent_gindexes.len(),
+        claim.spent_gindexes.len(),
         shekyl_archival_retention::persona_shape::PERSONA_SPENDS,
         "the claim spends the persona's two coins (A6, SL-D13)"
     );
     assert!(
-        receipt
-            .claim
+        claim
             .spent_gindexes
             .iter()
             .all(|g| !unsolicited.contains(g)),
         "the claim never spends a coin sent to the persona's address (condition 3)"
     );
-    assert_eq!(
-        receipt.claim.total_reward,
-        epoch_row.budget().to_raw(),
-        "single-claimant reward must equal the epoch's accrued budget byte-exactly \
-         (conservation, both inflow halves)"
-    );
     // Pinned geography: the first pass precedes the reference, and the
     // reference lies after the epoch close and before the settlement pass.
-    // The wallet anchors at `synced_tip − REF_ANCHOR_AGE`; `tip_before_claim`
-    // is the daemon height the successful attempt saw.
-    let reference_est =
-        (shekyl_types::BlockHeight::from_raw(tip_before_claim) - REF_ANCHOR_AGE).to_raw();
+    // The reference is the one the claim's record carries.
+    let reference = claim.reference_height.to_raw();
     assert!(
-        first_pass_height < reference_est,
-        "the first pass ({first_pass_height}) must precede the claim reference (~{reference_est})"
+        first_pass_height < reference,
+        "the first pass ({first_pass_height}) must precede the claim reference ({reference})"
     );
     assert!(
-        epoch_row.close_height().to_raw() < reference_est && reference_est < settle_height,
-        "the claim reference (~{reference_est}) must lie after the close ({}) and before \
+        epoch_row.close_height().to_raw() < reference && reference < settle_height,
+        "the claim reference ({reference}) must lie after the close ({}) and before \
          the settlement pass ({settle_height})",
         epoch_row.close_height().to_raw()
     );
@@ -7619,17 +7821,23 @@ async fn e2e_emission_claim_accepted_and_applied() {
         .expect("bond context after claim")
         .claimed_settlement_epochs
         .clone();
-    assert!(
-        claimed.contains(&target_epoch),
-        "the daemon's claimed-set row for epoch {target_epoch} must land (got {claimed:?})"
+    assert_eq!(
+        claimed,
+        vec![target_epoch],
+        "the claim must claim exactly the work-bearing epoch: its claimed-set row lands, and \
+         the zero-work join epoch is excluded (the no-staker leg: unclaimable accrual never \
+         mints)"
     );
     daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
     refresh(&fixture.arc).await;
-    let expected_reward = receipt
-        .claim
-        .total_reward
+    // Conservation, both inflow halves: a single claimant's mint is the
+    // epoch's accrued budget byte-exactly, and its loud reward vout pays
+    // that less the claim's fee (SL-D13). The scan finds exactly that.
+    let expected_reward = epoch_row
+        .budget()
+        .to_raw()
         .checked_sub(claim_fee)
-        .expect("the claim's reward exceeds its fee");
+        .expect("the epoch's budget exceeds the claim's fee");
     let state = pscan_until(
         &fixture.arc,
         &fixture.pscan_seal,
@@ -7651,7 +7859,7 @@ async fn e2e_emission_claim_accepted_and_applied() {
     eprintln!(
         "emission claim accepted-and-applied: claimed-set {claimed:?}; {rewards} \
          EmissionReward output(s) of {expected_reward} atomic re-discovered by the \
-         production P-scan (first pass {first_pass_height} < close {} < ref ~{reference_est} < \
+         production P-scan (first pass {first_pass_height} < close {} < ref {reference} < \
          settlement pass {settle_height} < claim ≤ {claim_mined_by_height})",
         epoch_row.close_height().to_raw(),
     );
@@ -7671,67 +7879,60 @@ async fn e2e_emission_claim_accepted_and_applied() {
     .await;
 }
 
-/// The **daemon walk** (`PRINCIPAL_STAKE_LIFECYCLE.md` PR-P4; the FOLLOWUPS
-/// registration this discharges): the byte-level proposition the engine walk
-/// (`retire_walk.rs`) structurally cannot judge — *the `Release` bytes the
-/// wallet assembles are the bytes consensus accepts*. Before this test,
-/// nothing had ever put a `Release` on a wire; `RF-D9` is the precedent for
-/// why that is a proposition only building can settle (a serve-credit wire
-/// that round-tripped in Rust and had never been through the C++ oracle
-/// failed on first contact, twice, with misattributed errors).
+/// The **daemon walk** (`PRINCIPAL_STAKE_LIFECYCLE.md` PR-P4): the
+/// byte-level proposition the engine walk (`retire_walk.rs`) structurally
+/// cannot judge, that *the `Release` bytes the wallet assembles are the
+/// bytes consensus accepts*. `RF-D9` is the precedent for why only building
+/// settles it: a serve-credit wire that round-tripped in Rust and had never
+/// been through the daemon failed on first contact, twice, with
+/// misattributed errors.
 ///
-/// The walk drives the **production dispatch seam**
-/// ([`Engine::submit_release`]) — never a test shim: record fetch over the
-/// wallet's daemon, re-bounded for the read, readiness via consensus's own predicates,
-/// sweep-all funding, `AssembleRelease` in the actor, the `PendingRelease`
-/// persist-before-dispatch seal, and the posture→submitter choke point —
-/// against a real daemon over real RPC. Two assertions ARE the proposition:
+/// The exit is the stake lifecycle owner's own act. The walk stops the
+/// persona through [`StakeFacade::unstake`](crate::StakeFacade::unstake),
+/// runs the wallet's persona scan, and waits for the owner's saved release
+/// ([`exit_sent_by_the_owner`]): the owner reads the persona's claims,
+/// waits out its last passes, fetches the record over the wallet's daemon,
+/// builds the `Release` in the stake engine's actor, saves it and sends it,
+/// against a real daemon over real RPC. Two assertions are the proposition:
 ///
-/// - **submit-accept**: native `tx_submit` (the §8.7.1.1 UB
-///   battery, `verify_release_bond_post` — the same function the block path
-///   calls) admits the wallet-built exit;
+/// - **submit-accept**: the daemon's `tx_submit` (the §8.7.1.1 UB battery,
+///   `verify_release_bond_post`, the function the block path calls) admits
+///   the wallet-built exit;
 /// - **block-connect**: after mining, the daemon's bond-record row is
-///   **present with `bonded_total == 0`** — presence plus zero, the
-///   connect's own write (`apply_archival_release` preserves the row and
-///   zeroes the balance; the debit arm's terminal fact is the *balance*,
-///   never row absence), observed as a transition from the pre-submit
-///   read's positive balance.
+///   **present with `bonded_total == 0`**, the connect's own write
+///   (`apply_archival_release` keeps the row and zeroes the balance),
+///   observed as a transition from the positive balance read before the
+///   stop.
 ///
 /// **The cooldown predicate is vacuous on this walk, by design.** The
-/// persona never serves (serve credit comes only from admitted draws, and
-/// this walk files no bundle), so `release_cooldown_elapsed(None, _)` is
-/// `true`. A *served* persona's exit waits out the cooldown, which with the
-/// L16 pin (`RELEASE_COOLDOWN_EPOCHS > SLASH_GRACE_EPOCHS`, both in epochs,
-/// so it holds on every schedule) also waits out the slash fold of the
-/// anchor epoch. The served-exit arms (cooldown, interval log) are PR-A's
-/// unit battery (`submit_verifier.rs`), NOT this
-/// walk — "the walk ran" must never be read as "the served-exit arc is
-/// covered".
+/// persona's onion is up for its post and it earns no serve credit (credit
+/// comes only from admitted draws, and this walk files no bundle), so
+/// `release_cooldown_elapsed(None, _)` is `true`. A persona with credit
+/// waits out the cooldown, which with the L16 pin
+/// (`RELEASE_COOLDOWN_EPOCHS > SLASH_GRACE_EPOCHS`, both in epochs, so it
+/// holds on every schedule) also waits out the slash fold of the anchor
+/// epoch. Those arms (cooldown, interval log) are the submit verifier's
+/// unit battery (`submit_verifier.rs`), NOT this walk: "the walk ran" must
+/// never be read as "the exit of a persona with serve credit is covered".
 ///
 /// **The schedule is levered (`SEB = 500`), for the join and not for the
 /// exit.** The bond is a market bond, and CEN-J15 admits a compact join
 /// only onto a shard that is closed, final and priced by a slash pass; the
 /// production epoch never settles inside a test, so the walk takes a short
-/// one and arms the wallet to match; an unserved persona's exit itself needs
-/// no lever. The stake names the shard **before its price**, inside the
-/// chain's first two epochs, and the daemon admits the join at exactly the
-/// block the wallet computed (`MARKET_STAKE_ENTRY.md` SL-D17).
+/// one and arms the wallet to match. The stake names the shard **before its
+/// price**, inside the chain's first two epochs, and the daemon admits the
+/// join at exactly the block the wallet computed (`MARKET_STAKE_ENTRY.md`
+/// SL-D17).
 ///
-/// Reachability history: when this walk landed (PR-B) the seam's only
-/// caller was this test and wallet-RPC `unstake` was RESERVED; PR-C's
-/// composed verb (`StakeFacade::unstake` / `collect_unstaked`) lifted that
-/// gate, and the composed-arc walk below
-/// (`e2e_unstake_collect_retire_composed_arc`) drives those product
-/// façades end-to-end. This walk keeps the seam-level byte proposition:
-/// it exists so a façade-layer regression can never mask a wire one.
+/// The composed-arc walk below (`e2e_unstake_collect_retire_composed_arc`)
+/// takes the same exit on to the collect and the retirement. This walk
+/// holds the daemon's record to the exit: the balance before, and the row
+/// kept at zero after.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a market-bond walk (close and price the shard, fund, stake, release)"]
+#[ignore = "tor lane (run_live_daemon_gates.sh ARMED_TOR): requires SHEKYLD_BIN and SHEKYL_TEST_TOR_BINARY; a market-bond walk (close and price the shard, fund, stake once the persona's onion is up on the public Tor network, stop, release)"]
 async fn e2e_release_accepted_and_connected() {
-    use super::backing_set::PersonaPairError;
-    use super::bond_assembly::{BondAssemblyError, SpentRecordsDurablyPruned};
     use super::emission_source::fetch_claim_source_for;
-    use super::release_dispatch::ReleaseRequestError;
-    use super::stake_engine::{PSlot, StakeEngineError};
+    use super::stake_engine::PSlot;
     use super::traits::DaemonEngine;
     use shekyl_archival_retention::bond_floor;
 
@@ -7756,7 +7957,7 @@ async fn e2e_release_accepted_and_connected() {
     // (the claim e2e's arming shape and its containment caveats: the
     // latch is irreversible and per-process — run this walk alone).
     let seed = [0x66u8; shekyl_crypto_pq::account::SEED_BYTES];
-    let daemon = RegtestDaemon::start_for_seed_with_schedule(&seed, Some(SCHEDULE)).await;
+    let (daemon, _partner) = RegtestDaemon::start_peered(&seed, Some(SCHEDULE), None).await;
     SCHEDULE.arm();
     let slot = PSlot::from_raw(SLOT);
 
@@ -7797,9 +7998,9 @@ async fn e2e_release_accepted_and_connected() {
         closed.close_height
     );
 
-    // A MARKET bond (the ordinary staker shape); the persona never serves,
-    // so its exit is cooldown-vacuous (doc comment) and the record's bonded
-    // total is exactly the holdings floor.
+    // A MARKET bond (the ordinary staker shape). Its persona's onion is up
+    // only while its post goes out, and the record's bonded total is exactly
+    // the holdings floor.
     let market_holdings = shekyl_archival_retention::HoldingsDescriptor {
         kind: shekyl_archival_retention::HoldingsKind::ShardSetCompact,
         shard_ids: shekyl_archival_retention::ShardSet::new(vec![SHARD_ID])
@@ -7848,139 +8049,58 @@ async fn e2e_release_accepted_and_connected() {
         "the confirmed market bond's record must hold exactly the holdings floor"
     );
 
-    let pruning_landed = SpentRecordsDurablyPruned::for_test();
-
-    // The exit is a stopped persona's (ruled 2026-12-23): with no saved stop
-    // the seam posts nothing, and with one it waits `L + W₂` blocks past the
-    // tip the persona's serving ended at, so a pass still in flight is
-    // recorded before the cooldown is read. The live daemon answers each.
-    // Claims-first evidence read now, in the epoch of the daemon's next
-    // block, the epoch the exit's own record read reports: the persona never
-    // serves, so it is owed no claim.
-    let claims_now = || async {
-        let count = super::pscan::block_source::daemon_claimed_tip(&release_rpc)
-            .await
-            .expect("a synchronized daemon");
-        super::pending_post_gate::NoClaimOwed::for_test(
-            slot,
-            shekyl_archival_retention::settlement_epoch_at_height(count.to_raw()),
-        )
-    };
-    let exit_refusal = || async {
-        super::Engine::submit_release(
-            fixture.arc.clone(),
-            &release_rpc,
-            claims_now().await,
-            &pruning_landed,
-        )
-        .await
-        .expect_err("the exit is not ready yet")
-    };
-    let refused = exit_refusal().await;
+    // The exit is a stopped persona's (ruled 2026-12-23), and the stake
+    // lifecycle's owner posts it. Nothing is posted for a persona that is
+    // not stopped. A stopped one's exit waits `L + W₂` blocks past the tip
+    // its serving ended at, so a pass still in flight is recorded before
+    // the cooldown is read, and the owner reads the persona's claims first.
     assert!(
-        matches!(
-            refused,
-            ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(
-                super::stake_engine::ReleaseNotReady::ServingEndNotRecorded
-            ))
-        ),
-        "a persona that is not stopped posts no exit: {refused}"
+        pending_block(&fixture.arc).await.releases().is_empty(),
+        "a persona that is not stopped posts no exit"
     );
-    let stopped = super::pscan::block_source::daemon_claimed_tip(&release_rpc)
+    let stopped = crate::StakeFacade::unstake(fixture.arc.clone())
         .await
-        .expect("a synchronized daemon")
-        .tip()
-        .expect("a tip");
-    {
-        let g = fixture.arc.read().await;
-        g.persist_stop(slot).await.expect("save the stop");
-        assert!(
-            matches!(
-                g.ledger.record_serving_end(slot, stopped).await,
-                Ok(Ok(true))
-            ),
-            "the stop takes the tip its serving ended at"
-        );
-    }
-    let refused = exit_refusal().await;
-    assert!(
-        matches!(
-            refused,
-            ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(
-                super::stake_engine::ReleaseNotReady::LastPassesInFlight { .. }
-            ))
-        ),
-        "the exit waits out the persona's last passes: {refused}"
-    );
-    let ready_from = shekyl_archival_retention::last_passes_recorded_from(
+        .unwrap_or_else(|e| daemon.panic_with_log("unstake", e));
+    assert_eq!(
         stopped,
-        shekyl_archival_retention::SettlementSchedule::effective(),
-    )
-    .expect("the reach fits");
-    daemon
-        .generate_blocks(ready_from.to_raw() - stopped.to_raw())
-        .await;
-    refresh(&fixture.arc).await;
-
-    // Dispatch through the production seam, with the bond path's own
-    // reference-spendability retry ladder (the BondPostChange output must be
-    // in the curve tree at the anchored reference, which lags the tip).
-    let mut receipt = None;
-    for attempt in 0..24 {
-        match super::Engine::submit_release(
-            fixture.arc.clone(),
-            &release_rpc,
-            // The persona never serves, so it is owed no claim.
-            claims_now().await,
-            &pruning_landed,
-        )
-        .await
-        {
-            Ok(r) => {
-                receipt = Some(r);
-                break;
-            }
-            Err(
-                e @ (ReleaseRequestError::Pair(PersonaPairError::NotYetProvable { .. })
-                | ReleaseRequestError::Stake(StakeEngineError::Assembly(
-                    BondAssemblyError::ReferenceResyncing { .. }
-                    | BondAssemblyError::OutputNotYetDrained { .. }
-                    | BondAssemblyError::FundingNotYetDeep { .. }
-                    | BondAssemblyError::OutputNotYetRegistered { .. },
-                ))),
-            ) => {
-                eprintln!("release attempt {attempt}: {e}; mining more");
-                daemon.generate_blocks(10).await;
-                refresh(&fixture.arc).await;
-            }
-            Err(e) => daemon.panic_with_log("submit_release", e),
-        }
-    }
-    let receipt = receipt.expect("the exit must assemble and dispatch within the retry budget");
+        super::unstake_facade::UnstakeOutcome::Stopped { onion_down: true },
+        "a bonded persona's unstake stops it"
+    );
+    let SentExit { sent, ready_from } =
+        exit_sent_by_the_owner(&daemon, &fixture.arc, fixture.persona_id, SLOT).await;
+    let OwnerSent {
+        record: release,
+        estimates,
+    } = sent;
+    let shekyl_engine_state::PendingPostState::Dispatched { at, .. } = release.state else {
+        panic!("a saved exit is a sent one")
+    };
+    assert!(
+        at.tip().is_some_and(|tip| tip >= ready_from),
+        "the exit waits out the persona's last passes: first sent at count {}, and they are \
+         recorded from {ready_from}",
+        at.to_raw()
+    );
     eprintln!(
-        "release exit ACCEPTED by the daemon submit engine: {} B, {} funding input(s), {:?}",
-        receipt.release.bound_tx.bytes().len(),
-        receipt.release.funding_gindexes.len(),
-        receipt.submit,
+        "release exit sent by the owner: {} B, {} funding input(s)",
+        release.tx_bytes.len(),
+        release.funding_gindexes.len(),
     );
     // The exit paid the standard rate on its own weight (the P-lane fee,
-    // ruled 2026-12-16). Nothing has been mined since it was priced.
+    // ruled 2026-12-16). The chain stood while the owner priced it.
     {
-        use super::traits::DaemonEngine;
-        let mut cursor: &[u8] = receipt.release.bound_tx.bytes();
+        let mut cursor: &[u8] = &release.tx_bytes;
         let exit_tx = shekyl_wire::Transaction::read(&mut cursor).expect("the exit parses");
         let shekyl_wire::Ct::Fcmp { fee: exit_fee, .. } = exit_tx.ct else {
             panic!("the exit is an FCMP++ spend")
         };
-        let standard = { fixture.arc.read().await.daemon().clone() }
-            .get_fee_estimates()
-            .await
-            .expect("daemon fee estimates")
-            .standard;
         assert_eq!(
             exit_fee,
-            shekyl_economics::quantized_fee(exit_tx.weight() as u64, standard.per_weight())
-                .expect("the exit's fee fits"),
+            shekyl_economics::quantized_fee(
+                exit_tx.weight() as u64,
+                estimates.standard.per_weight()
+            )
+            .expect("the exit's fee fits"),
             "the exit pays the standard rate on its own weight"
         );
     }
@@ -8010,18 +8130,14 @@ async fn e2e_release_accepted_and_connected() {
     );
 }
 
-/// The **composed-arc walk** (PR-C): the retire-on-a-real-chain arm the
-/// PR-B ruling deferred here by its recorded conditional, driven through
-/// the PRODUCT façades — [`StakeFacade::unstake`] stops the persona and the
-/// release leg posts the exit, which spends the persona's coins and pays the
-/// slot's exit keys, so the slot is empty; [`StakeFacade::collect_unstaked`]
-/// drains the exit keys; and the pscan task's funded-gated retirement fires
-/// on **real-chain evidence**. Until PR-C that gate had passing coverage and zero
-/// production reach (the engine walk #575 constructed its trigger states
-/// synthetically; no user path could produce the exact-zero pool) — this
-/// walk is the reachability check the synthetic one structurally could not
-/// be: every state it retires from was produced by the shipped verbs
-/// against a real daemon.
+/// The **composed-arc walk** (PR-C): the retirement on a real chain,
+/// driven through the PRODUCT façades. [`StakeFacade::unstake`] stops the
+/// persona and the stake lifecycle's owner posts the exit, which spends the
+/// persona's coins and pays the slot's exit keys, so the slot is empty; the
+/// owner retires the persona on that evidence; and
+/// [`StakeFacade::collect_unstaked`] drains the exit keys of the persona
+/// already retired. Every state the walk retires from and collects from
+/// was produced by the shipped verbs against a real daemon.
 ///
 /// The bond is a market bond onto shard 0, so the walk opens by closing
 /// and pricing that shard ([`shard::close_shard_through_the_daemon`]): CEN-J15
@@ -8030,43 +8146,37 @@ async fn e2e_release_accepted_and_connected() {
 /// close. Every height below is relative to the exit, so the fill moves
 /// nothing else.
 ///
-/// The eight-block regtest epoch lever is what makes the claim
-/// window affordable (`MAX_CLAIM_AGE_W` = 26 epochs ⇒ ~250 blocks; at the
-/// genesis SEB the wait would be tens of thousands). Eight rather than
-/// two: the retention prune discards the filled shard's bodies two epochs
-/// after its close, and the staker wallet's P-scan must cover the fill
-/// before that boundary connects; under a two-block epoch that boundary
-/// lands inside the scan's finality lag (the helper refuses it). The
-/// lever is legitimate here
-/// because the persona never serves: the cooldown predicates are vacuous
-/// exactly as on the PR-B walk, and the claim-window expiry the retire
-/// waits on is epoch-denominated (the lever's own unit), not the
-/// block-denominated slash watermark the PR-B doc warns the lever cannot
-/// faithfully shorten. Run in its own process (the schedule latch is
-/// irreversible; sibling e2es guard the genesis pin).
+/// The epoch is eight blocks rather than two: the retention prune discards
+/// the filled shard's bodies two epochs after its close, and the staker
+/// wallet's P-scan must cover the fill before that boundary connects; under
+/// a two-block epoch that boundary lands inside the scan's finality lag
+/// (the helper refuses it). The lever is legitimate here because the
+/// persona earns no serve credit: the cooldown predicates are vacuous
+/// exactly as on the PR-B walk. Run in its own process (the schedule latch
+/// is irreversible; sibling e2es guard the genesis pin).
 ///
 /// Sequenced observables, each a distinct write:
 /// 1. `unstake` → Broadcast; an immediate second `unstake` refuses
 ///    `ExitInProgress` (the one-live-exit lane, through the public verb).
 /// 2. Connect: the daemon row reads back present with `bonded_total == 0`.
-/// 3. The production P-scan observes the exit (`pending_releases`) with the
-///    persona's slot already empty, and the exit-key scan holds the payout
-///    on the slot's exit keys.
-/// 4. `collect_unstaked` → `Swept` with everything the stake sent but the
-///    three fees, and `another_pool_remains == false` (one drain empties
-///    the slot's exit keys).
+/// 3. The production P-scan observes the exit with the persona's slot
+///    already empty, and the owner retires the persona: the pending release
+///    empties into `retired_records` and the ledger lists the slot no more
+///    ([`retired_by_the_owner`]). The exit-key scan holds the payout on the
+///    slot's exit keys.
+/// 4. `collect_unstaked`, asked of the wallet whose persona is retired →
+///    `Swept` with everything the stake sent but the three fees, and
+///    `another_pool_remains == false` (one drain empties the slot's exit
+///    keys).
 /// 5. After the drain confirms, `collect_unstaked` again → `NothingLeft`
 ///    (the completion contract, end-to-end).
-/// 6. Active moves away (slot 1 activation — retirement skips the active
-///    slot by design), the claim window expires on-chain, and the sweep
-///    retires the persona: `pending_releases` empties into
-///    `retired_records`, and the wipe is observed through a DIFFERENT
-///    handler (`persona_canonical_id` refuses) — never graded by the
-///    retire call's own return.
+/// 6. The wipe is observed through a DIFFERENT handler
+///    (`persona_canonical_id` refuses), never graded by the retirement's
+///    own answer.
 /// 7. The daemon row is STILL present with `bonded_total == 0`:
 ///    retirement is a wallet-side act; the chain record outlives it.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; a market-bond walk (close and price the shard, fund, stake, unstake, collect, retire)"]
+#[ignore = "tor lane (run_live_daemon_gates.sh ARMED_TOR): requires SHEKYLD_BIN and SHEKYL_TEST_TOR_BINARY; a market-bond walk (close and price the shard, fund, stake once the persona's onion is up on the public Tor network, unstake, collect, retire)"]
 async fn e2e_unstake_collect_retire_composed_arc() {
     use super::emission_source::fetch_claim_source_for;
     use super::stake_engine::PSlot;
@@ -8094,7 +8204,7 @@ async fn e2e_unstake_collect_retire_composed_arc() {
     // claim e2e's arming shape, and its containment caveats verbatim: the
     // latch is irreversible and per-process — run this walk alone).
     let seed = [0x77u8; shekyl_crypto_pq::account::SEED_BYTES];
-    let daemon = RegtestDaemon::start_for_seed_with_schedule(&seed, Some(SCHEDULE)).await;
+    let (daemon, _partner) = RegtestDaemon::start_peered(&seed, Some(SCHEDULE), None).await;
     SCHEDULE.arm();
     let slot = PSlot::from_raw(SLOT);
 
@@ -8238,44 +8348,16 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         other => panic!("a second unstake must refuse ExitInProgress, got {other:?}"),
     }
 
-    // The cadence's release leg sends the exit on its own once consensus
-    // admits it, mining between looks until the wallet's reference view can
-    // prove the funding (the bond path's reference-spendability ladder). The
-    // claim leg fires before it, as in production: the exit waits for its
-    // finding that the persona, which never served, is owed no claim.
-    let alarms = fixture.arc.read().await.operator_alarms();
-    let [mut claim_leg, mut release_leg] =
-        super::cadence::exit_legs(std::sync::Arc::downgrade(&fixture.arc), &alarms);
-    let mut release_fee = None;
-    for attempt in 0..24 {
-        // Fired as the driver fires them: with the daemon's count, built
-        // from its tip.
-        let count = daemon.chain_count().await;
-        claim_leg.fire(count).await;
-        release_leg.fire(count).await;
-        let (_, pending) = fixture
-            .arc
-            .read()
-            .await
-            .sealed_staking_records()
-            .expect("the staking records read");
-        release_fee = pending.and_then(|p| {
-            let sent = p
-                .releases()
-                .iter()
-                .find(|r| r.persona == fixture.persona_id)?;
-            Some(fee_paid(&sent.tx_bytes))
-        });
-        if release_fee.is_some() {
-            break;
-        }
-        eprintln!("release leg look {attempt}: no exit sent yet; mining more");
-        daemon.generate_blocks(3).await;
-        refresh(&fixture.arc).await;
-    }
-    let release_fee = release_fee
-        .expect("the release leg must send the stopped persona's exit within the ladder");
-    eprintln!("the release leg sent the stopped persona's exit");
+    // The stake lifecycle's owner sends the exit on its own once consensus
+    // admits it, with blocks mined between looks until the wallet's
+    // reference view can prove the funding (the bond path's
+    // reference-spendability ladder). The owner reads the persona's claims
+    // first, as in production: the exit waits for its finding that the
+    // persona, which earned no serve credit, is owed no claim.
+    let SentExit { sent, .. } =
+        exit_sent_by_the_owner(&daemon, &fixture.arc, fixture.persona_id, SLOT).await;
+    let release_fee = fee_paid(&sent.record.tx_bytes);
+    eprintln!("the owner sent the stopped persona's exit");
 
     // The exit in flight does not reopen the lane.
     match StakeFacade::unstake(fixture.arc.clone()).await {
@@ -8301,23 +8383,31 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         "block-connect must zero the bonded total"
     );
 
-    // 3. The production P-scan observes the exit, and the persona's slot is
+    // 3. The production P-scan observes the exit with the persona's slot
     //    already empty: the release spent its two coins with the bond and
     //    paid the slot's exit keys (`STAKING_SERVICE.md` §7), which the
-    //    exit-key scan holds.
+    //    exit-key scan holds. The persona holds no coin of its own, so the
+    //    owner retires it on that evidence: the scan's record of the
+    //    retirement takes the pending release's place, and the ledger lists
+    //    the slot no more.
     daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
     refresh(&fixture.arc).await;
-    pscan_until(
-        &fixture.arc,
-        &fixture.pscan_seal,
-        "the observed exit, with the persona's slot empty",
-        |s| {
-            s.pending_releases().contains_key(&fixture.persona_id)
-                && !s.funding_outputs().iter().any(|r| r.p_slot == slot)
-        },
-    )
-    .await;
     let exit_slot = slot.index();
+    let retired_state =
+        retired_by_the_owner(&daemon, &fixture.arc, fixture.persona_id, exit_slot).await;
+    assert!(
+        !retired_state
+            .funding_outputs()
+            .iter()
+            .any(|r| r.p_slot == slot),
+        "the retired persona's slot holds none of its coins"
+    );
+    assert!(
+        !retired_state
+            .pending_releases()
+            .contains_key(&fixture.persona_id),
+        "retirement must move the exit out of pending_releases"
+    );
     let paid = {
         let g = fixture.arc.read().await;
         let readiness = g.curve_tree.published_readiness();
@@ -8331,11 +8421,15 @@ async fn e2e_unstake_collect_retire_composed_arc() {
             .is_some_and(|holding| holding.holds_any()),
         "the release's payout is on the slot's exit keys: {paid:?}"
     );
-    eprintln!("exit observed by pscan; the payout is on the exit keys of slot {exit_slot}");
+    eprintln!(
+        "the exit was observed and the persona retired; the payout is on the exit keys of \
+         slot {exit_slot}"
+    );
 
-    // 4. The collection, through the product verb: the exit-key drain,
-    //    asked for (IG-Q135). The payout must mature first. The cadence's own
-    //    exit-drain leg is not fired here, so the drain is the verb's.
+    // 4. The collection, through the product verb, after the retirement:
+    //    the exit-key drain, asked for (IG-Q135). The payout must mature
+    //    first. The cadence's own exit-drain leg is not fired here, so the
+    //    drain is the verb's.
     let mut swept_outcome = None;
     for attempt in 0..24 {
         match StakeFacade::collect_unstaked(fixture.arc.clone()).await {
@@ -8426,44 +8520,10 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         other => panic!("a fully drained exit must answer NothingLeft, got {other:?}"),
     }
 
-    // 6. Stop serving the persona (retirement skips the serving slot by
-    //    design), expire the claim window on-chain, and let the production
-    //    sweep retire the persona on real evidence.
-    {
-        let g = fixture.arc.read().await;
-        let stake = g.stake_handle().expect("staker fixture");
-        stake
-            .end_serving(slot)
-            .await
-            .expect("stop serving the exited persona");
-    }
-    // MAX_CLAIM_AGE_W (26) epochs past the exit epoch, plus settlement lag
-    // and the pscan horizon; at SEB=8 this is a few hundred empty blocks —
-    // the recorded conditional that routed this arm to PR-C.
-    let window_blocks =
-        (shekyl_archival_retention::MAX_CLAIM_AGE_W + 4) * SEB + PSCAN_TEST_REORG_DEPTH + 4;
-    daemon.generate_blocks(window_blocks).await;
-    refresh(&fixture.arc).await;
-    let retired_state = pscan_until(
-        &fixture.arc,
-        &fixture.pscan_seal,
-        "the funded-gated retirement on real-chain evidence",
-        |s| {
-            s.retired_records()
-                .iter()
-                .any(|r| r.p_canonical_id == fixture.persona_id)
-        },
-    )
-    .await;
-    assert!(
-        !retired_state
-            .pending_releases()
-            .contains_key(&fixture.persona_id),
-        "retirement must move the exit out of pending_releases"
-    );
-
-    // The wipe, observed through a DIFFERENT handler than the retire path
-    // (the retire_walk discipline): the slot no longer resolves an id.
+    // 6. The wipe, observed through a DIFFERENT handler than the retire
+    //    path (the retire_walk discipline): the slot no longer resolves an
+    //    id. The ledger's answer to the owner's retirement wiped the keys
+    //    before the collection above was asked for.
     {
         let g = fixture.arc.read().await;
         let stake = g.stake_handle().expect("staker fixture");
@@ -8487,9 +8547,8 @@ async fn e2e_unstake_collect_retire_composed_arc() {
         0,
     );
     eprintln!(
-        "composed arc COMPLETE: unstake -> connect -> collect (one pass) -> \
-         NothingLeft -> funded-gated retire on real-chain evidence — the gate \
-         that had coverage without reach is now reached by the shipped verbs"
+        "composed arc COMPLETE: unstake -> connect -> retired by the owner -> collect \
+         (one pass) -> NothingLeft, all through the shipped verbs"
     );
 }
 

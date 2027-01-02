@@ -4,7 +4,8 @@
 // BSD-3-Clause
 
 //! The wallet's staking records on disk: the one reader
-//! ([`open_pending_records`]) and the one writer
+//! ([`open_pending_records`], which the wallet's open calls once, in
+//! `stake_lifecycle/opened.rs`) and the one writer
 //! ([`WalletFilePendingSealStore`]) of `.wallet.pending` and
 //! `.wallet.outcomes`.
 //!
@@ -121,23 +122,15 @@ fn save_pending_records(
 pub(crate) struct WalletFilePendingSealStore(SealedFiles);
 
 impl WalletFilePendingSealStore {
-    /// The store over `files`. Reach it through
-    /// [`SealedFiles::pending_store`], which puts it behind the write gate.
-    pub(super) fn new(files: SealedFiles) -> Self {
+    /// The store over `files`. The stake lifecycle's owner writes through
+    /// it, and nothing else writes.
+    pub(crate) fn new(files: SealedFiles) -> Self {
         Self(files)
     }
 }
 
 impl PendingSealStore for WalletFilePendingSealStore {
     type Error = PendingFileError;
-
-    fn load(
-        &self,
-    ) -> impl std::future::Future<Output = Result<Option<PendingPostBlock>, Self::Error>> + Send
-    {
-        let files = self.0.clone();
-        async move { files.run(open_pending_records) }
-    }
 
     fn save(
         &self,

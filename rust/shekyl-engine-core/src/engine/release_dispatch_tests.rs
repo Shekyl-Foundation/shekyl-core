@@ -9,86 +9,27 @@
 //! names the seam's private items; the sibling file keeps the seam under
 //! the decomposition ratchet's new-file cap.
 
-use shekyl_types::PCanonicalId;
+use super::{admit_exit_record, record_refusal, ReleaseRequestError};
 
-use super::super::error::{AmbiguousErrorKind, RetryableRejectCause, TerminalErrorKind};
-use super::super::transaction_submitter::{BroadcastSubmitError, SubmitterError};
-use super::{
-    admit_exit_record, record_refusal, released_on_first_send_failure, ReleaseRequestError,
-};
-
-/// The release predicate, outcome by outcome — the behavioral half of
-/// the seam's failure disposition (the tripwire below pins that the
-/// release call sits behind exactly this predicate). Releases ONLY the
-/// pre-transport pairing refusal, which no daemon ever saw. No daemon
-/// verdict releases a submitted record (BD-Q3 Rule 2): a definite
-/// terminal verdict is recorded on the held record instead (a lying
-/// daemon keeps valid bytes), a retryable one preserves the selection by
-/// contract, and an ambiguous one may have propagated.
-#[test]
-fn only_the_pre_transport_refusal_releases_the_seal() {
-    let terminal = BroadcastSubmitError::Submit(SubmitterError::RejectedTerminal {
-        kind: TerminalErrorKind::DoubleSpend,
-    });
-    assert!(
-        !released_on_first_send_failure(&terminal),
-        "a terminal verdict holds the record to its end date (BD-Q3 Rule 2)"
-    );
-
-    let mismatch = BroadcastSubmitError::PersonaMismatch {
-        bytes_persona: PCanonicalId::from_bytes([1; 32]),
-        submitter_persona: PCanonicalId::from_bytes([2; 32]),
-    };
-    assert!(released_on_first_send_failure(&mismatch));
-
-    let unconfirmed = BroadcastSubmitError::SealNotSaved(
-        super::super::error::PersistenceError::DurabilityUnconfirmed(
-            shekyl_engine_file::Unconfirmed::ClassicRename,
-        ),
-    );
-    assert!(
-        released_on_first_send_failure(&unconfirmed),
-        "an unconfirmed seal sent nothing: the lane reopens (Rick, 2026-11-19)"
-    );
-
-    let retryable = BroadcastSubmitError::Submit(SubmitterError::RejectedRetryable {
-        cause: RetryableRejectCause::StaleRoot,
-    });
-    assert!(
-        !released_on_first_send_failure(&retryable),
-        "a retryable verdict preserves the selection by contract — the record must hold"
-    );
-
-    let ambiguous = BroadcastSubmitError::Submit(SubmitterError::Ambiguous {
-        kind: AmbiguousErrorKind::DaemonTimeout,
-    });
-    assert!(
-        !released_on_first_send_failure(&ambiguous),
-        "an ambiguous outcome may have propagated (Two Generals) — the record must hold"
-    );
-}
-
-/// The seam's structural pins, `wire.rs`-tripwire style (drop the
+/// The release build's structural pins, `wire.rs`-tripwire style (drop the
 /// trailing test module so these needles cannot self-match; drop
 /// comment-only lines so doc mentions of forbidden tokens cannot trip
 /// the negative guards):
 ///
 /// 1. the record facts enter ONLY through the binding fetch
-///    (`fetch_claim_source_for`) — never the bare
+///    (`fetch_claim_source_for`), never the bare
 ///    `fetch_emission_claim_source`, which returns facts with no record
 ///    of whose they are;
-/// 2. the fee is ONLY the shared canonical P-lane quote
-///    (`p_lane_fee`) — the fee-uniformity contract pin;
+/// 2. the fee is ONLY the exit's own shape priced at the shared P-lane
+///    fee (`PLaneShape`), the fee-uniformity contract pin;
 /// 3. the coins spent come ONLY from the pair designation
-///    (`BackingSet::designate_pair`) — the one the claim uses, no local
-///    re-derivation;
-/// 4. dispatch rides ONLY the audited posture→submitter choke point
-///    (`BroadcastSubmitter::for_wallet` + `submit_bound`) — never a bare
-///    submitter and never a raw `DaemonClient` (T-DS-2);
-/// 5. persist-before-dispatch: the pending-release seal (`seal_release`)
-///    textually precedes the network send.
+///    (`BackingSet::designate_pair`), the one the claim uses, with no
+///    local re-derivation.
+///
+/// The send is the stake lifecycle owner's: its choke point is pinned by
+/// `tests/broadcast_own_remote_production_census.rs`.
 #[test]
-fn seam_routes_through_the_pipeline_and_the_submit_choke_point() {
+fn the_release_build_reads_prices_and_designates_through_the_shared_paths() {
     // `split_once`, not `split().next()`: the latter always yields a
     // first piece, so a drifted marker would silently make the
     // "production half" the whole file and let this test module's own
@@ -124,70 +65,6 @@ fn seam_routes_through_the_pipeline_and_the_submit_choke_point() {
     assert!(
         code.contains("BackingSet::of_persona(") && code.contains(designation),
         "the exit spends the persona's designated pair"
-    );
-
-    let choke_construct = "BroadcastSubmitter::for_wallet(";
-    assert!(
-        code.contains(choke_construct),
-        "submitter construction must stay on the audited choke point"
-    );
-    let choke_submit = ".submit_bound(";
-    assert!(
-        code.contains(choke_submit),
-        "dispatch must ride submit_bound's persona-pairing check"
-    );
-    let bare_submit = ".submit(";
-    assert!(
-        !code.contains(bare_submit),
-        "no bare TransactionSubmitter::submit around the persona-pairing check (T-DS-2)"
-    );
-    let raw_client = "DaemonClient";
-    assert!(
-        !code.contains(raw_client),
-        "the exit must not reach for a raw daemon client to broadcast (T-DS-2)"
-    );
-
-    // The failure disposition (BD-Q3 Rule 2): the pre-transport refusal
-    // releases the seal it just took; a terminal verdict is recorded on
-    // the held record, never released. The one-live-exit lane reopens
-    // at the record's end date instead (`release_ended`).
-    let settle_call = "settle_answer(&store, RecordKind::Release, persona, FIRST_OFFER, &sent)";
-    assert!(
-        code.contains(settle_call),
-        "every other answer must be settled by the one owner of the next offer"
-    );
-    let release_call = ".remove_release(";
-    assert!(
-        code.contains(release_call),
-        "the pre-transport refusal must release the sealed record"
-    );
-    let guard = ".is_some_and(released_on_first_send_failure)";
-    let guard_at = code
-        .find(guard)
-        .expect("the release must be gated on the tested predicate, not inlined");
-    // The seal's own unseal (`seal_reporting`) also calls it, before the
-    // send; the release this pin is about is the first one after the
-    // predicate.
-    let release_at = guard_at
-        + code[guard_at..]
-            .find(release_call)
-            .expect("the predicate's branch releases the sealed record");
-    let record_at = code.find(settle_call).expect("checked non-empty above");
-    assert!(
-        guard_at < release_at && release_at < record_at,
-        "the release call must sit behind the predicate the behavioral test covers, \
-         and the verdict's record in the branch after it"
-    );
-
-    // Persist-before-dispatch ordering pin.
-    let seal_call = ".seal_release(";
-    let seal_at = code
-        .find(seal_call)
-        .expect("the seam must seal a pending release");
-    let submit_at = code.find(choke_submit).expect("checked non-empty above");
-    assert!(
-        seal_at < submit_at,
-        "the pending-release seal must precede the network send"
     );
 }
 
@@ -244,10 +121,7 @@ fn a_record_slashed_to_zero_is_the_personas_exit() {
         ReleaseRecordState::from_claim_source(
             &fetched,
             served_until,
-            super::NoClaimOwed::for_test(
-                shekyl_types::PSlot::from_raw(0),
-                fetched.source().current_settled_epoch,
-            ),
+            fetched.source().current_settled_epoch,
         )
         .expect("a bond record")
     };
@@ -289,7 +163,7 @@ fn a_record_slashed_to_zero_is_the_personas_exit() {
 /// and refused as the state it is, never as `NoBondRecord`.
 ///
 /// The edit that turns this red is `admit_exit_record` returning `Ok`
-/// unconditionally (or `submit_release` skipping it). It bites against
+/// unconditionally. It bites against
 /// a rolled-back or unvouched bondless record reaching
 /// `from_claim_source`; it does **not** cover a daemon that lies about
 /// being synchronized.

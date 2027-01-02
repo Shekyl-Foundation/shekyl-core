@@ -18,15 +18,13 @@
 use std::time::Duration;
 
 use shekyl_engine_state::pending_post_block::OutcomeKind;
-use shekyl_engine_state::{
-    PendingBondPost, PendingPostState, PlanEnding, PlannedPosture, SignAdmission,
-};
+use shekyl_engine_state::{PendingBondPost, PendingPostState, PlanEnding, PlannedPosture};
 use shekyl_types::{BlockHeight, ChainCount};
 use shekyl_wire::Transaction;
 
-use super::super::pscan::start::load_pscan_state_for_engine;
+use super::super::test_support::{sealed_scan, PendingFixtureBlock as _};
 use super::{
-    pending_block, plan_persona_stake, refresh, start_driving_pscan, FixtureStake, PersonaFunding,
+    pending_block, plan_persona_stake, refresh, start_retiring_pscan, FixtureStake, PersonaFunding,
     PlannedPersonaStake, RegtestDaemon,
 };
 
@@ -56,56 +54,63 @@ async fn a_sent_post_that_never_lands_returns_its_coin_to_the_principal() {
     .await;
 
     // The plan's own funding, as the scan found it.
-    let state = load_pscan_state_for_engine(arc.clone())
+    let state = sealed_scan(arc.clone())
         .await
         .expect("pscan seal")
         .expect("a scanned wallet");
     let height = daemon.height().await;
-    let store = arc.read().await.pending_store();
-    let coins = store
-        .mutate(|block| {
-            let plan = block
-                .plans()
-                .iter()
-                .find(|plan| plan.persona == persona)
-                .cloned()
-                .expect("the persona's plan");
-            let coins: Vec<_> = state
-                .funding_outputs()
-                .iter()
-                .filter(|coin| coin.p_slot == plan.p_slot && coin.tx_hash == plan.funding_tx)
-                .map(|coin| (coin.gindex, coin.amount, coin.height))
-                .collect();
-            let funded_through = coins
-                .iter()
-                .map(|(.., at)| *at)
-                .max()
-                .expect("the plan's funding is found");
-            let generation = block.generation();
-            let post = PendingBondPost {
-                p_slot: plan.p_slot,
-                persona,
-                tx_bytes: vec![0xAB; 64],
-                posture: PlannedPosture::SupportCompleteTree,
-                due: ChainCount::from_raw(height),
-                funded_through,
-                funding_gindexes: coins.iter().map(|(gindex, ..)| *gindex).collect(),
-                state: PendingPostState::Dispatched {
-                    at: ChainCount::from_raw(height),
-                    attempts: 1,
-                },
-                reference_height: BlockHeight::from_raw(height - 7),
-                terminal: None,
-                wait: None,
-            };
-            assert_eq!(block.sign_plan(post, generation), SignAdmission::Signed);
-            (true, coins)
-        })
-        .await
-        .expect("pending-post write");
+    // The post is written as an earlier session's send left it: the owner
+    // is closed for the write, and the scan started below loads it from the
+    // file.
+    let coins = super::edit_pending_closed(&arc, |block| {
+        let plan = block
+            .plans()
+            .iter()
+            .find(|plan| plan.persona == persona)
+            .cloned()
+            .expect("the persona's plan");
+        let coins: Vec<_> = state
+            .funding_outputs()
+            .iter()
+            .filter(|coin| coin.p_slot == plan.p_slot && coin.tx_hash == plan.funding_tx)
+            .map(|coin| (coin.gindex, coin.amount, coin.height))
+            .collect();
+        let funded_through = coins
+            .iter()
+            .map(|(.., at)| *at)
+            .max()
+            .expect("the plan's funding is found");
+        let post = PendingBondPost {
+            p_slot: plan.p_slot,
+            persona,
+            tx_bytes: vec![0xAB; 64],
+            posture: PlannedPosture::SupportCompleteTree,
+            due: ChainCount::from_raw(height),
+            funded_through,
+            funding_gindexes: coins.iter().map(|(gindex, ..)| *gindex).collect(),
+            state: PendingPostState::Dispatched {
+                at: ChainCount::from_raw(height),
+                attempts: 1,
+            },
+            reference_height: BlockHeight::from_raw(height - 7),
+            terminal: None,
+            wait: None,
+        };
+        // The signing, as the stake lifecycle's owner writes it: the plan
+        // leaves for its signed post.
+        let signed = block.parts(|parts| {
+            let held = parts.plans.len();
+            parts.plans.retain(|plan| plan.persona != persona);
+            parts.posts.push(post);
+            held - parts.plans.len()
+        });
+        assert_eq!(signed, 1, "the plan was there to sign");
+        coins
+    })
+    .await;
     let funded: u64 = coins.iter().map(|(_, amount, _)| amount.to_raw()).sum();
 
-    let pscan = start_driving_pscan(&arc).await;
+    let pscan = start_retiring_pscan(&arc).await;
     let mut ending = None;
     let mut drain_tx = None;
     let mut retired = false;
@@ -123,14 +128,12 @@ async fn a_sent_post_that_never_lands_returns_its_coin_to_the_principal() {
                 "one drain, never a second"
             );
         }
-        let scanned = load_pscan_state_for_engine(arc.clone())
-            .await
-            .expect("pscan seal");
+        let scanned = sealed_scan(arc.clone()).await.expect("pscan seal");
         if scanned.is_some_and(|s| {
             s.retired_records()
                 .iter()
                 .any(|r| r.p_canonical_id == persona)
-        }) && !block.has_ended_plan_for(&persona)
+        }) && !super::ended_plan_owed(&block, &persona)
         {
             retired = true;
             break;
@@ -149,7 +152,7 @@ async fn a_sent_post_that_never_lands_returns_its_coin_to_the_principal() {
         retired,
         "the drained persona is retired and its record dropped"
     );
-    let (drain_tx, fee) = drain_tx.expect("the driver sent the drain by itself");
+    let (drain_tx, fee) = drain_tx.expect("the owner sent the drain by itself");
     let returned: u64 = arc
         .read()
         .await

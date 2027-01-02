@@ -7,7 +7,7 @@
 //! (`SINGLE_STAKE_ENTRY.md` SV-Q1, SV-Q2).
 //!
 //! The plan is sealed before the send and names the funding by its
-//! transaction id: the scan finds the funding by it, and the dispatch driver
+//! transaction id: the scan finds the funding by it, and the owner
 //! judges a funding with no live send under it unfunded. A submit-time
 //! re-anchor re-proves the funding under a new id, so the submit is bound to
 //! the plan's id ([`Engine::submit_pending_tx_bound`]) and the plan follows
@@ -15,12 +15,10 @@
 //!
 //! [`Engine::submit_pending_tx_bound`]: super::Engine::submit_pending_tx_bound
 
-use shekyl_types::{PCanonicalId, TxHash};
+use shekyl_types::TxHash;
 
-use super::dispatch_durability::require_confirmed;
-use super::error::{PersistenceError, SubmitError};
+use super::error::SubmitError;
 use super::pending::SubmitReceipt;
-use super::pscan::dispatch::{PendingPostStore, PendingSealStore};
 
 /// How many times one stake's submit follows a re-anchored funding id
 /// before it gives up and sends nothing. A re-anchor moves the funding to a
@@ -31,39 +29,9 @@ pub(crate) const FUNDING_REBINDS: u32 = 2;
 
 /// Why a stake's plan did not follow its funding's new id.
 pub(crate) enum FundingNotFollowed {
-    /// The save failed, or its durability was not confirmed. Nothing was
-    /// sent; the save's own cause answers (Rick, 2026-11-19).
-    NotSaved(PersistenceError),
     /// The plan store could not be read or encoded, or holds no plan
     /// waiting on this funding.
     Store(String),
-}
-
-/// Move the plan of `persona` to the funding's new id `txid`, with a
-/// confirmed save, before the funding is submitted under it.
-pub(crate) async fn follow_reanchored_funding<St: PendingSealStore>(
-    store: &PendingPostStore<St>,
-    persona: &PCanonicalId,
-    txid: TxHash,
-) -> Result<(), FundingNotFollowed> {
-    let moved = store
-        .mutate_reporting(|block| {
-            let moved = block.rebind_funding_tx(persona, txid);
-            (moved, moved)
-        })
-        .await;
-    match moved {
-        Ok((true, durability)) => {
-            require_confirmed(durability).map_err(FundingNotFollowed::NotSaved)
-        }
-        Ok((false, _)) => Err(FundingNotFollowed::Store(
-            "no stake plan waits on the funding being re-anchored".to_owned(),
-        )),
-        Err(error) => Err(match St::save_cause(error) {
-            Ok(cause) => FundingNotFollowed::NotSaved(cause),
-            Err(other) => FundingNotFollowed::Store(other.to_string()),
-        }),
-    }
 }
 
 /// Send a stake's funding under the id its plan names (`funding_tx`).
@@ -112,17 +80,6 @@ where
         rebinds += 1;
         match follow(txid).await {
             Ok(()) => bound = txid,
-            // Nothing was sent: the reservation is held, and the plan ends
-            // unfunded whichever id it names on disk.
-            Err(FundingNotFollowed::NotSaved(source)) => {
-                return Ok((
-                    Err(SubmitError::DispatchNotSaved {
-                        reservation_id,
-                        source,
-                    }),
-                    bound,
-                ))
-            }
             Err(FundingNotFollowed::Store(detail)) => return Err(detail),
         }
     }

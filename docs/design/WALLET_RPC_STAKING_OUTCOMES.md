@@ -6,9 +6,11 @@ accepted, with the amendments recorded in each ruling (§3). **WR-Q3 amended
 ([`ARCHIVAL_BOND_POST_DELAY.md`](ARCHIVAL_BOND_POST_DELAY.md) BD-Q3).
 **Implemented in #1109** (§7), with the review rulings of 2026-10-17
 (§7.3). **WR-Q6** (what an entry holds, §3) ruled 2026-11-07 and
-implemented 2026-11-09. **WR-Q1 amended 2026-12-30:** a stake past its
-end date reads `confirming` until the staking scan passes that date.
-The wire description and the readers are the build on #2135. One dependency on the bond lane is open (§1.1), recorded in
+implemented 2026-11-09. **WR-Q1 amended 2026-12-30 and 2026-12-31:** a
+record of any kind past its end date on the wallet ledger reads
+`confirming` until the staking scan reaches that date; one end-date judge
+decides every record against the scan's frontier (§7.4). Built on #2135
+(wallet RPC 0.71.0). One dependency on the bond lane is open (§1.1), recorded in
 FOLLOWUPS and posed in the bond lane's Round 0
 ([`ARCHIVAL_BOND_POST_DELAY.md`](ARCHIVAL_BOND_POST_DELAY.md)). One
 follow-on is not ruled here (§5).
@@ -256,7 +258,7 @@ Each question below states what Rick ruled on 2026-10-15 and what that
 means for the code. The falsifiers are the acceptance tests the
 implementation lands with.
 
-### WR-Q1 — What `staking_info` reports about records in flight — RULED 2026-10-15; AMENDED 2026-12-30
+### WR-Q1 — What `staking_info` reports about records in flight — RULED 2026-10-15; AMENDED 2026-12-30, 2026-12-31
 
 **Ruled.** `staking_info` gains a required field `in_flight`: a list,
 one entry per live pending record, in no meaningful order.
@@ -276,23 +278,19 @@ one entry per live pending record, in no meaningful order.
     or not an alarm is raised: why the wallet cannot serve is the serving
     alarms' to say (Rick, 2027-01-01, the seed-post walk);
   - `dispatched`, with `dispatched_at_height` and `attempts`;
-  - `expired`, with `funds_return_at`: the end date has passed, so the
-    transaction can never be mined. SUPERSEDED 2026-12-30 for a stake:
-    the wallet ledger reaching the end date does not by itself make the
-    stake `expired`. A stake reads `expired` only once the staking scan
-    has passed the end date and the post did not land. Until that scan
-    passes, a stake that is not `held` (§7.3) reads `confirming`. The
-    funds stay held until the staking scan reaches `funds_return_at`,
-    which is the end date itself (WR-Q3). It is a scan height, comparable
-    with `pscan_synced_height` in the same response. A claim, a drain and
-    an exit still read `expired` once the end date has passed on the
-    ledger clock.
-  - `confirming`, with `funds_return_at` — AMENDED 2026-12-30 (Rick): a
-    stake whose end date has passed and whose staking scan has not. A
-    post the scan finds during catch-up leaves on the confirmed path and
-    writes no outcome. `wallet_rpc.yaml` and the readers gain this value
-    in the same build (#2135). Until that build the server still emits
-    `expired` for this case.
+  - `expired`, with `funds_return_at`: the staking scan has read through
+    the end date, so the transaction can never be mined, and the record
+    did not land (AMENDED 2026-12-31, Rick: for every kind; the wallet
+    ledger reaching the end date does not by itself make a record
+    `expired`). What it holds returns with the release that writes its
+    outcome. `funds_return_at` is the end date (WR-Q3), a height
+    comparable with `pscan_synced_height` in the same response.
+  - `confirming`, with `funds_return_at` — AMENDED 2026-12-30, 2026-12-31
+    (Rick): a stake, claim, drain or exit whose end date the wallet
+    ledger has reached and the staking scan has not. With no scan
+    evidence at all it reads `confirming`, not `expired`. A record the
+    scan shows landed during catch-up leaves on the confirmed path and
+    writes no outcome. Wallet RPC 0.71.0.
   - `refused`, with `reason` and `funds_return_at`: a terminal verdict
     was seen and sending stopped. Not final: the record and its
     reservation are held to the end date, and a post that lands before
@@ -302,9 +300,15 @@ one entry per live pending record, in no meaningful order.
   **Precedence follows whether the transaction can still land:** a record
   that saw a terminal verdict is `refused` until its end date and
   `expired` after it. `reason` is present whenever a terminal verdict was
-  recorded, so an `expired` entry carries it too. SUPERSEDED 2026-12-30
-  for a stake: after the end date, and until the staking scan passes it,
-  the stake reads `confirming` rather than `expired`, unless it is `held`.
+  recorded, so a `confirming` or `expired` entry carries it too. After the
+  end date on the ledger, and until the staking scan reaches it, a record
+  reads `confirming` (2026-12-31). Every `expired` entry's `reason` says
+  what happens next, which differs by kind, after the verdict when there
+  was one: a stake's funds come back and the user can stake again, a
+  drain or a release is sent again on its own, a claim is claimed again on
+  its own (Rick, 2027-01-01; wallet RPC 0.71.0). The reward of an expired
+  claim is not lost: an epoch stays claimable for `max_claim_age_w`
+  epochs, and the release waits for claims.
 - **No per-record handle** (WR-Q5).
 
 There is no `stalled` state. Under WR-Q3 and WR-Q4 every record ends by
@@ -330,17 +334,13 @@ confirmed (`engine/staking_outcomes.rs`, `InFlightState::AwaitingServe`).
 A restart asks again: the lane is down until the host confirms, and the
 sentence shows until then. The sealed record stays `pending`.
 
-**The clock is the wallet ledger's synced height**, the one
-`get_wallet_info` already reads (`queries.rs:258-259`), for `refused`
-and for `expired` on a claim, a drain or an exit. The dispatcher
-judges against the sweep's claimed daemon count (`pscan/task.rs:435-437`),
-which the RPC does not read. Both are reads of one daemon's claimed tip on
-two cadences, so they can disagree by about one sweep interval.
-SUPERSEDED 2026-12-30 for a stake's expiry: the ledger height alone does
-not establish it. The stake reads `confirming` until `pscan_synced_height`
-passes the end date, then `expired` if the scan did not match the post.
-`held` still uses the ledger tip (§7.3), because the spent-input evidence
-is already in the sealed funding set.
+**The end date is judged against the staking scan, never a clock**
+(AMENDED 2026-12-31, Rick; §7.4). One judge decides each record from the
+scan's evidence: its frontier (the last block the saved scan verified),
+the live coins, and the confirmed stakes. `expired` and `held` wait for
+that frontier to reach the end date. The wallet ledger's verified height
+only tells `confirming` from the states before the end date (`pending`,
+`dispatched`, `refused`); it ends nothing.
 
 **Naming.** `at` is a `ChainCount` (`pending_post_block.rs:119-122`). The
 wire converts it to the tip height, `count − 1`, and names it
@@ -368,14 +368,11 @@ affected.
 **Falsifiers.**
 - A `staking_info` reply with no `in_flight` key, or `null` in its place,
   fails to decode.
-- SUPERSEDED 2026-12-30 for a stake: a test that advances only the ledger
-  clock past `r + 100` and reads `expired`. A stake reads `confirming`
-  with `funds_return_at == r + 100`, including after a restart, while the
-  staking scan has not passed `r + 100`. Once the scan passes that height
-  and the post did not land, it reads `expired`. A post the scan matches
-  at or below the end date leaves on the confirmed path. A claim, a drain
-  or an exit still reads `expired` from the ledger clock. The server
-  emits `expired` for the stake until #2135.
+- A record of any kind whose ledger passes `r + 100` while the staking
+  scan has not reads `confirming` with `funds_return_at == r + 100`,
+  including after a restart. Once the scan reaches that height and the
+  record did not land, it reads `expired`. A record the scan shows
+  landed leaves on the confirmed path (AMENDED 2026-12-31).
 - A test seals a record with reference height `r` and a recorded
   terminal verdict. Below `r + 100` it reads `refused` with the verdict's
   `reason` and `funds_return_at == r + 100`; past `r + 100` it reads
@@ -600,7 +597,7 @@ a record was signed under the limit in force then.
 | The post lands late | It can land only at or below its end date. The scan matches it before the frontier passes the end date, and the confirmation retire removes it as a confirmed stake. No release fires |
 | A reorg near the end date | The release waits for a frontier that is itself reorg-deep. A reorg within that depth changes nothing; one deeper is outside the wallet's finality model everywhere |
 | A hostile node holds the bytes and broadcasts them later | After the end date, every daemon refuses them for their reference age. Before it, they can land only as the user's own stake, which the scan retires as confirmed |
-| The scan stalls | The frontier does not advance and nothing is released early. SUPERSEDED 2026-12-30 for a stake the scan has not shown spent: it reads `confirming` with its `funds_return_at` until the scan passes the end date, then `expired` if the post did not land. A claim, a drain or an exit the scan has not shown spent stays `expired`. A stake the sealed funding set already shows fully spent reads `held` once the ledger reaches the end date (§7.3) |
+| The scan stalls | The frontier does not advance and nothing is released early. A record of any kind past its end date on the ledger reads `confirming` with its `funds_return_at` until the scan reaches the end date, then `expired` if it did not land; a stake with every input spent reads `held` only once the scan reaches its end date (AMENDED 2026-12-31, §7.4) |
 | The consensus age limit changes | Covered by the invariant above: the release module's sentinel fails the build |
 
 **Rejected alternatives.**
@@ -625,9 +622,8 @@ a record was signed under the limit in force then.
 
 **Falsifiers.**
 - A sealed post with reference height `r` and a frontier below `r + 100`
-  stays in `in_flight`. SUPERSEDED 2026-12-30: that display is
-  `confirming`, not `expired`, until the scan passes the end date. A
-  frontier at `r + 100` removes it,
+  stays in `in_flight`, and reads `confirming` once the ledger reaches
+  `r + 100` (AMENDED 2026-12-31). A frontier at `r + 100` removes it,
   writes `outcomes[0].outcome == "expired"` in the same seal, and
   releases its gindexes.
 - A post matched by the scan at or below `r + 100` is retired as
@@ -943,8 +939,8 @@ and the review rulings of 2026-10-17 (§7.3).
 - **`refused` and `expired` follow WR-Q1 as amended** (Rule 2): a record a
   daemon refused reads `refused` until its end date and `expired` after
   it, carrying the reason on both sides; the outcome `rejected` is written
-  at the release. SUPERSEDED 2026-12-30 for a stake whose staking scan has
-  not passed the end date: that stake reads `confirming`, not `expired`. A zero-fee claim with a recorded verdict ends
+  at the release. A record of any kind whose staking scan has not reached
+  the end date reads `confirming`, not `expired` (§7.4). A zero-fee claim with a recorded verdict ends
   `ended-unconfirmed`, keeping the daemon's sentence, and reports
   `funds: none-held`.
 - **One error line per start, and nothing else logged** (WR-Q3, WR-Q5).
@@ -953,9 +949,9 @@ and the review rulings of 2026-10-17 (§7.3).
   counts change. It names no persona, slot or record. The release itself
   logs nothing.
 - **`held` is an `in_flight` state** (ruled 2026-10-17, §7.3): a stake whose
-  ledger tip has reached its end date, with every reserved input spent and
-  no confirmation seen. `funds_return_at` is `null`, because nothing
-  reserved is left to return. The release still waits for the scan frontier.
+  end date the staking scan has reached, with every reserved input spent
+  and no confirmation seen (§7.4). `funds_return_at` is `null`, because
+  nothing reserved is left to return.
 - **The persisted outcome records whether the record was sent.** Only a
   sent record published its inputs' key images, so only its ending carries
   WR-Q5's linkage sentence. Sent means the record reached `Dispatched`,
@@ -980,15 +976,15 @@ and the review rulings of 2026-10-17 (§7.3).
 | Ruling | Test |
 | --- | --- |
 | WR-Q1: no `in_flight`, or `null`, fails to decode; the tightened fields (`pscan_synced_height`, `recovery_pending_reopen`, `posture`, `serving_priority_not_lowered`) are required | `types::tests::staking_info_refuses_a_reply_missing_a_required_member` (wallet RPC) |
-| WR-Q1, SUPERSEDED 2026-12-30 for a stake whose scan is behind the end date: the built test still reads `expired` after a ledger-only advance. The `confirming` read is the #2135 build | `staking_outcomes::tests::an_expired_record_reads_the_same_after_a_reload`; the boundary at `tip == end date` in `a_record_reads_expired_from_a_tip_at_its_end_date` |
+| WR-Q1, amended 2026-12-31: a record past its end date on the ledger reads `confirming` until the scan reaches the end date, then `expired`, the same after a reload | `staking_outcomes::tests::a_record_reads_confirming_from_a_ledger_at_its_end_date_until_the_scan_covers_it`; `a_record_past_its_end_date_reads_the_same_after_a_reload`; the alpha.13 replay, `pscan::dispatch` `the_alpha_13_drain_reads_confirming_until_the_scan_passes_the_block_that_mined_it` |
 | WR-Q1: no `stalled` | `rg -nw stalled` over the three paths returns only two comments about RPC concurrency in `send.rs`; without `-w` it also matches `installed` |
-| WR-Q1, amended 2026-10-16: `refused` below the end date, `expired` with the same reason after it. SUPERSEDED 2026-12-30 while a stake's scan is behind the end date: that read is `confirming`, built on #2135 | `a_recorded_verdict_reads_refused_then_expired_with_its_reason` |
+| WR-Q1, amended 2026-10-16 and 2026-12-31: `refused` below the end date, `confirming` with the same reason while the scan is behind it, `expired` with that reason once the scan reaches it | `a_recorded_verdict_reads_refused_then_expired_with_its_reason` |
 | WR-Q2, amended: the full arc of a terminal refusal | `a_terminal_verdict_holds_the_post_and_never_resends` (the driver records the cause, holds the record and its reservation, never resends, and releases at the end date with the outcome carrying the reason) and `a_recorded_verdict_reads_refused_then_expired_with_its_reason` (the read before and after the end date) |
-| WR-Q3: a refused zero-fee claim ends `ended-unconfirmed` | `the_release_outcome_follows_the_precedence_table`; its sentence and `none-held` in `reasons_are_user_sentences_and_linkage_follows_the_send` |
+| WR-Q3: a refused zero-fee claim ends `ended-unconfirmed` | `pscan::end_date` `past_the_end_date_the_verdict_follows_the_precedence_table`; its sentence and `none-held` in `reasons_are_user_sentences_and_linkage_follows_the_send` |
 | WR-Q3 / WR-Q5: the error line once per start | `the_integrity_error_is_written_once_per_start_and_on_change` |
 | WR-Q2: the acknowledgement by kind and height | `pending_post_block` `an_acknowledgement_clears_every_persona_through_the_height_shown`; through the facade and the seal, `an_acknowledgement_clears_every_personas_outcome_through_the_height_shown`; the CLI default, `acknowledge_defaults_to_the_newest_ending_shown` |
 | WR-Q3 / WR-Q4: the release table, every kind | `pending_post_block` tests and `the_release_moves_each_kind_from_in_flight_to_outcomes` |
-| §7.3: a stake with every input spent holds; a partly spent one releases | `the_release_outcome_follows_the_precedence_table`; `a_stake_with_every_input_spent_reads_held` (ledger at the end date while the frontier is still behind it); the alarm from the two seals, `the_pending_outcomes_leg_re_derives_the_integrity_alarm_from_the_seal` |
+| §7.3: a stake with every input spent holds; a partly spent one releases | `past_the_end_date_the_verdict_follows_the_precedence_table`; `pending_post_block` `every_ended_record_is_released_and_a_held_stake_stays`; `a_stake_with_every_input_spent_reads_held_once_the_scan_covers_its_end_date` (the ledger at the end date with the scan behind reads `confirming`); the alarm from the two seals, `the_pending_outcomes_leg_re_derives_the_integrity_alarm_from_the_seal` |
 | §7.3: `spent-elsewhere` clears only on acknowledgement | `spent_elsewhere_survives_a_new_seal_and_a_new_ending`; its alarm survives a new seal in `the_pending_outcomes_leg_re_derives_the_integrity_alarm_from_the_seal` |
 | WR-Q6: an entry's `reserved` is what its reserved inputs still hold; `null` with no scan evidence | `staking_outcomes::tests::an_in_flight_record_reports_what_it_still_holds`; `staking::tests::an_in_flight_entry_carries_what_it_holds`; `types::tests::staking_info_refuses_a_reply_missing_a_required_member`; the CLI's `an_in_flight_line_says_what_it_holds`; `staking_outcomes::tests::reasons_are_user_sentences_and_linkage_follows_the_send` (no `refused` reason claims funds) |
 | WR-Q1: a stake sealed at its due and waiting for its onion reads `pending` with its sentence | `staking_outcomes::tests::a_post_waiting_on_its_onion_says_so`; the wire, `staking::tests::an_in_flight_entry_names_its_state_and_end_date`; on a real daemon, `onion_hold::e2e_a_post_held_for_its_onion_under_a_peerless_daemon_says_why` and `onion_hold::e2e_a_post_held_for_its_onion_with_no_tor_found_says_why` |
@@ -1006,13 +1002,10 @@ and the review rulings of 2026-10-17 (§7.3).
   raised, re-derived on every cadence fire from the two seals
   (`ReservationSpentElsewhere`, `held_stakes`). A stake with only part of
   its inputs spent still releases as `spent-elsewhere`.
-  The read and the alarm use the ledger tip as the end-date clock.
-  SUPERSEDED 2026-12-30 as the clock for every state: a stake that is not
-  `held` does not read `expired` from the ledger tip alone (WR-Q1). The release still
-  waits until the sealed frontier covers the end date before it keeps the
-  record rather than freeing it. A stake the sealed funding set already
-  shows fully spent therefore reads `held` once the ledger reaches the end
-  date, including while the frontier is still behind it.
+  The read, the release and the alarm all judge `held` against the
+  staking scan's frontier (AMENDED 2026-12-31, §7.4): a stake with every
+  input spent reads `held` once the scan reaches its end date, and
+  `confirming` before that.
 - **`spent-elsewhere` clears only on acknowledgement.** A new seal or a
   new ending of the same kind for that persona leaves it, and its alarm,
   in place.
@@ -1032,3 +1025,43 @@ and the review rulings of 2026-10-17 (§7.3).
   ([`INPUT_GRAMMAR.md`](INPUT_GRAMMAR.md) §12.3).
 - **Order:** #1109 merges before the bond slice, which takes pending-post
   schema v14.
+
+### 7.4 One end-date judge — RULED 2026-12-31 (Rick, built on #2135)
+
+Every record's end date is decided by one judge, against one kind of
+evidence; no function takes a separate clock.
+
+- **The evidence** is `pscan::end_date::StakeScan`, built only from the
+  saved staking scan (`StakeScan::from_saved`): its frontier, the last
+  block the saved scan verified (the saved synced height is exclusive, so
+  the frontier is that height less one, and a saved height of `0` or no
+  saved scan is no evidence); the live coins, each with its slot and
+  amount; and the confirmed JoinMarket stakes. The owner's tick carries
+  it, with the wallet ledger's verified height, which judges nothing.
+- **The judge** (`impl Judge for StakeScan`) answers `Open`, `Landed`,
+  `Held` or `Ended(outcome)`. With no evidence, every record is `Open`.
+  A stake the scan shows confirmed is `Landed`; a claim, a drain or an
+  exit with every reserved input spent is `Landed`, whatever its end
+  date. Once the scan covers the end date (`StakeScan::covers`, an
+  inclusive height against the inclusive end date), a stake with every
+  input spent and no confirmation is `Held`, and any other record is
+  `Ended` with the outcome of the private precedence table. Before that,
+  `Open`.
+- **The writer:** the dispatch retires and releases only by the judge
+  (`pscan::dispatch::settle`); the owner's `C3` and the held alarm use it
+  too. `release_ended` takes the judge, and a held stake gets no event.
+- **The read:** `Open` with the ledger at or past the end date reads
+  `confirming`; `Held` reads `held`; `Ended` reads `expired`; `Landed`, and
+  `Open` before the end date, read the sealed state. Until the hosting PR
+  moves `staking_info` onto the owner, the read calls the same judge; that
+  PR then deletes `project` and `in_flight`.
+- **Tests:** `the_writer_and_the_read_agree_on_every_row` runs every kind
+  against every frontier, ledger and input state and asserts that the
+  writer's action and the read agree (red edit: give the read the
+  ledger's clock, and it fails); the alpha.13 replay,
+  `the_alpha_13_drain_reads_confirming_until_the_scan_passes_the_block_that_mined_it`,
+  mines a drain at 10,927 with its end date at 11,011 and the ledger
+  past it, and reads `confirming` for a drain, a claim and an exit until
+  the scan passes 10,927, then nothing; `pscan::end_date`'s tests pin
+  the precedence table and the frontier boundary (red edit: `covers`
+  strict, and it fails).

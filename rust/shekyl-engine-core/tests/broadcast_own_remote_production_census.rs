@@ -13,10 +13,10 @@ use std::path::{Path, PathBuf};
 const TESTS_MARKER: &str = "\n#[cfg(test)]\nmod tests {";
 
 const SUBMISSION_SITES: &[&str] = &[
-    "engine/claim_dispatch.rs",
-    "engine/drain_dispatch.rs",
-    "engine/release_dispatch.rs",
-    "engine/pscan/start.rs",
+    // The stake lifecycle owner's submit of a saved record
+    // (`STAKE_LIFECYCLE.md` `SLO-4`): the one place a staking transaction
+    // leaves the wallet.
+    "engine/owner_world/submit.rs",
 ];
 
 fn src_root() -> PathBuf {
@@ -222,7 +222,12 @@ fn each_dispatch_uses_the_wallet_node() {
         .collect();
     assert_eq!(actual, expected);
     for path in SUBMISSION_SITES {
-        assert!(sources[*path].contains(".submit_bound("), "{path}");
+        let code = &sources[*path];
+        assert!(code.contains(".submit_bound("), "{path}");
+        // T-DS-2: no bare submit around the persona-pairing check, and no
+        // daemon client of the site's own.
+        assert!(!code.contains(".submit("), "{path}: a bare submit");
+        assert!(!code.contains("DaemonClient"), "{path}: a raw client");
     }
     let submitter = &sources["engine/transaction_submitter.rs"];
     assert!(submitter.contains("pub(crate) struct BroadcastSubmitter"));

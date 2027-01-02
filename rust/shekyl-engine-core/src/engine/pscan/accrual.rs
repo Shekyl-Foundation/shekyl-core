@@ -500,9 +500,10 @@ impl PScanAccrual {
             .or_insert(release_epoch);
     }
 
-    /// The confirmed-but-retire-pending personas — the task iterates these and
-    /// builds a `RetirementWitness` per entry (the witness's claim-window check is
-    /// the eligibility gate; entries that aren't yet expired yield no witness).
+    /// The personas whose confirmed release the scan recorded, with the
+    /// epoch containing it: the owner reads them at open (`L1`), and the
+    /// scan's record of a retirement the owner orders keeps the persona's
+    /// release epoch (`retire_order::record_retirement`).
     pub(crate) fn pending_releases(&self) -> &BTreeMap<PCanonicalId, SettlementEpoch> {
         &self.pending_releases
     }
@@ -622,6 +623,11 @@ impl PScanAccrual {
         true
     }
 
+    /// Whether the scan holds a retired record for `id`.
+    pub(crate) fn has_retired(&self, id: &PCanonicalId) -> bool {
+        self.retired.contains(id)
+    }
+
     /// Test-only pending-release seeder (the production writer is
     /// `record_releases` in the scan task, fed by real `Release` matches).
     #[cfg(test)]
@@ -654,28 +660,6 @@ impl PScanAccrual {
     #[allow(dead_code)]
     pub(crate) fn retired_records(&self) -> &[RetiredPersonaRecord] {
         self.retired.records()
-    }
-
-    /// Personas with a reorg-deep **JoinMarket** bond-post match — the WI-3
-    /// dispatch driver's confirmation set (`ARCHIVAL_BOND_WI3_DISPATCH.md`
-    /// §3.5). Every match here came out of our own verified, exhaustive scan
-    /// below the finality horizon — never a daemon claim — which is what makes
-    /// it safe to retire a pending post (and release its funding reservation)
-    /// against.
-    pub(crate) fn confirmed_join_market_personas(
-        &self,
-    ) -> std::collections::BTreeSet<PCanonicalId> {
-        // `m.post_kind` is the wire byte the extractor recorded (`post_kind_byte`
-        // in `scan_step`), so ask the wire crate's own JoinMarket predicate —
-        // the *same* definition that produced the byte. Comparing to an
-        // unrelated `archival_retention::BondPostKind::JoinMarket as u8` would
-        // only coincidentally agree and could silently diverge if either enum
-        // were reordered.
-        self.bond_post_matches
-            .iter()
-            .filter(|m| shekyl_wire::transaction::is_join_market_post_kind(m.post_kind))
-            .map(|m| m.p_canonical_id)
-            .collect()
     }
 
     /// The SP-6 reconcile evidence: the matched bond-posts bound to the verified

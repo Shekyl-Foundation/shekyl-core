@@ -192,10 +192,6 @@ where
                 return;
             };
             let engine = engine.read().await;
-            // A user's own send or stake is being built: its turn first.
-            if engine.pending_gate.foreground_in_flight() {
-                return;
-            }
             // A closing wallet drains nothing more.
             let Ok(done) = engine.drain_exit_keys().await else {
                 return;

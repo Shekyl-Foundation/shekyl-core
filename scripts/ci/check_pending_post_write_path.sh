@@ -25,13 +25,18 @@
 #      `encode_payload(PayloadKind::PendingPostBlockPostcard, ..)` site, and
 #      `WalletFile::remove_pending_posts` its sole remover (the file exists
 #      only while it holds a live entry; Rick, 2026-12-19).
-#   2. The driver's locked `PendingPostStore` path — the production
+#   2. The store the stake lifecycle's owner saves through — the production
 #      `PendingSealStore` impl in
 #      `rust/shekyl-engine-core/src/engine/pscan/pending_file.rs` — is the
 #      sole production caller of that writer and that remover.
 #
 # The endings' file, `.wallet.outcomes`, is the other half of the same save
 # and is pinned the same way.
+#
+# The read half (`STAKE_LIFECYCLE.md` §1, `SLO-2`): the pending file is
+# decoded once, by the owner's module, in the wallet's open. Invariant 4
+# pins every caller of the open, the decode, the read and the store by file
+# and count; invariant 5 pins the decoded state's visibility.
 #
 # Escape hatch: a line carrying the marker `pending-post-write-allow` is
 # exempt (for a genuinely-benign, reviewed use). The marker forces the
@@ -103,16 +108,16 @@ fi
 # Each of the four methods may be called only in handle.rs (the definition
 # and the file layer's own tests) and in the production `PendingSealStore`
 # impl (pending_file.rs). A caller anywhere else is a second write path around
-# the locked `PendingPostStore` — the writer-discipline breach gate 11 exists
-# to catch at commit time, not at audit time. A remover is a writer: a file
-# removed outside the lock loses what another writer has just sealed.
+# the owner's store — the writer-discipline breach gate 11 exists to catch at
+# commit time, not at audit time. A remover is a writer: a file removed
+# outside the owner's saves loses what the owner has just sealed.
 for METHOD in save_pending_posts remove_pending_posts \
   save_staking_outcomes remove_staking_outcomes; do
   CALLER_PATTERN="\\.${METHOD}\\("
   if CALLER_STRAYS="$(rg -n "$CALLER_PATTERN" rust/ --glob '*.rs' \
     | rg -v 'pending-post-write-allow' \
     | rg -v "^(${HANDLE_RE}|${SEAL_STORE_RE}):")"; then
-    echo "FAIL: ${METHOD} caller outside the locked PendingPostStore path" >&2
+    echo "FAIL: ${METHOD} caller outside the stake lifecycle owner's store" >&2
     echo "  (sole production caller: the PendingSealStore impl in $SEAL_STORE)" >&2
     echo "$CALLER_STRAYS" >&2
     FAIL=1
@@ -147,6 +152,109 @@ if RAW_WRITES="$(rg -n "$RAW_WRITE_PATTERN" rust/ --glob '*.rs' \
   | rg -v 'pending-post-write-allow')"; then
   echo "FAIL: raw write against pending_path or outcomes_path (bypasses the crash-atomic seal)" >&2
   echo "$RAW_WRITES" >&2
+  FAIL=1
+fi
+
+# -- Invariant 4: who decodes the pending file --------------------------------
+#
+# `STAKE_LIFECYCLE.md` §1 (`SLO-2`, `SLO-Q2`; Rick, 2027-01-02): the pending
+# file is decoded once, by the stake lifecycle owner's module, in the
+# wallet's open (`stake_lifecycle/opened.rs`, `PendingAtOpen::read`). Every
+# other reader takes that value, or the records the stake engine publishes
+# from it. There is no second read and no list of exempt readers. The
+# decode can be reached at four levels, and each is pinned by exact file
+# and exact count, so a new caller fails here whichever level it enters at,
+# and a renamed choke fails too (its pinned count is no longer found):
+#
+#   a. `WalletFile::open_pending_posts` and `open_staking_outcomes`, which
+#      open the two files, and the two `from_postcard_bytes`, which decode
+#      them: the store's module alone (`$SEAL_STORE`). The store's save
+#      opens the endings' file, never the pending file, to write the
+#      endings only when the disk's differ.
+#   b. `open_pending_records`, the one read of the pending file: its
+#      definition, and the owner's module (`$OPENED`).
+#   c. `PendingAtOpen::read`, the owner's read: the wallet's open
+#      (`$ASSEMBLE`), and the test fixture that reads the file as an open
+#      would.
+#   d. `WalletFilePendingSealStore::new`, which hands out the store: the
+#      owner's save, and the test fixture. The store reads nothing back.
+ASSEMBLE="rust/shekyl-engine-core/src/engine/lifecycle/assemble.rs"
+OPENED="rust/shekyl-engine-core/src/engine/stake_lifecycle/opened.rs"
+OWNER_WORLD="rust/shekyl-engine-core/src/engine/owner_world/engine.rs"
+TEST_SUPPORT="rust/shekyl-engine-core/src/engine/test_support.rs"
+
+# pin_callers <what> <pattern> <file:count>...: the pattern's hits under
+# rust/, counted per file, are exactly the pinned ones.
+pin_callers() {
+  local what="$1" pattern="$2"
+  shift 2
+  local want got
+  want="$(printf '%s\n' "$@" | sort)"
+  got="$(rg -c "$pattern" rust/ --glob '*.rs' | sort || true)"
+  if [[ "$got" != "$want" ]]; then
+    echo "FAIL: ${what}: the callers are not the pinned ones" >&2
+    echo "  (the pending file is decoded once, in the wallet's open; see Invariant 4)" >&2
+    diff <(echo "$want") <(echo "$got") | sed 's/^</  pinned:/; s/^>/  found: /' | rg '^  (pinned|found)' >&2 || true
+    FAIL=1
+  fi
+}
+
+# a. The file's open: the definition's own tests in handle.rs, and the store.
+pin_callers "WalletFile::open_pending_posts" '\.open_pending_posts\(' \
+  "${SEAL_STORE}:1" "${HANDLE}:5"
+pin_callers "WalletFile::open_staking_outcomes" '\.open_staking_outcomes\(' \
+  "${SEAL_STORE}:1" "${HANDLE}:4"
+
+# a. The decode: the record's own crate (its definition and round-trip
+# tests), a test file that decodes bytes it has just encoded, and the store.
+for DECODE in 'PendingPostBlock::from_postcard_bytes\(' 'StakingOutcomes::from_postcard_bytes\('; do
+  if DECODE_STRAYS="$(rg -n "$DECODE" rust/ --glob '*.rs' \
+    | rg -v "^(${SEAL_STORE_RE}|rust/shekyl-engine-state/src/pending_post_block/[a-z_]+\\.rs|rust/[a-z0-9_/-]+_tests\\.rs):")"; then
+    echo "FAIL: a second decoder of the pending file (${DECODE})" >&2
+    echo "  (sole production decoder: open_pending_records in $SEAL_STORE)" >&2
+    echo "$DECODE_STRAYS" >&2
+    FAIL=1
+  fi
+  if [[ "$(rg -c "$DECODE" "$SEAL_STORE" || true)" != 1 ]]; then
+    echo "FAIL: positive control — expected exactly one ${DECODE} in $SEAL_STORE" >&2
+    FAIL=1
+  fi
+done
+
+# b. The one read: its definition, and the owner's module.
+pin_callers "open_pending_records" '\bopen_pending_records\(' \
+  "${SEAL_STORE}:1" "${OPENED}:1"
+
+# c. The owner's read: the wallet's open, and the test fixture that reads
+# the file as an open would.
+pin_callers "PendingAtOpen::read" 'PendingAtOpen::read\(' \
+  "${ASSEMBLE}:1" "${TEST_SUPPORT}:1"
+
+# d. The store: the owner's save (owner_world/engine.rs), and the test
+# fixture that edits the file as an earlier session would have left it.
+pin_callers "WalletFilePendingSealStore::new" 'WalletFilePendingSealStore::new\(' \
+  "${OWNER_WORLD}:1" "${TEST_SUPPORT}:1"
+
+# -- Invariant 5: the decoded state stays the owner's -------------------------
+#
+# The owner decodes the record into `State`, which is declared visible to
+# its own module only (`pub(super)` in a private submodule), so no module
+# outside `stake_lifecycle` can name it: Rust refuses a wider re-export of
+# it. The `compile_fail` doctest on `Lifecycle` shows another crate cannot;
+# a doctest is another crate, so it cannot show the same of a module inside
+# this one, and this pin does.
+LIFECYCLE_DIR="rust/shekyl-engine-core/src/engine/stake_lifecycle"
+if [[ "$(rg -c '^pub\(super\) struct State \{' "$LIFECYCLE_DIR/state.rs" || true)" != 1 ]]; then
+  echo "FAIL: the owner's State is not declared \`pub(super) struct State\` in $LIFECYCLE_DIR/state.rs" >&2
+  echo "  (its state is private to the stake_lifecycle module; SLO-Q2)" >&2
+  FAIL=1
+fi
+if [[ "$(rg -c '^mod state;' "$LIFECYCLE_DIR/mod.rs" || true)" != 1 ]]; then
+  echo "FAIL: \`mod state;\` is not a private submodule in $LIFECYCLE_DIR/mod.rs" >&2
+  FAIL=1
+fi
+if [[ "$(rg -c '^mod stake_lifecycle;' rust/shekyl-engine-core/src/engine/mod.rs || true)" != 1 ]]; then
+  echo "FAIL: \`mod stake_lifecycle;\` is not a private module of the engine" >&2
   FAIL=1
 fi
 

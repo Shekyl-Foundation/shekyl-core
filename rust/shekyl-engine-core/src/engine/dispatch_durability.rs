@@ -33,10 +33,9 @@
 //!   undoes the record in the same step. A rename whose durability was
 //!   not confirmed leaves the applied record and mints nothing.
 //! - [`DurableTxBytes::from_fresh_seal`] — a claim, drain, release or bond
-//!   post whose pending-store save just returned [`Durability::Confirmed`].
-//! - [`DurableTxBytes::from_loaded_seal`] — a resend of bytes
-//!   [`PBoundBytes::read_from`] read back out of that store while a save
-//!   of it confirmed in this process covered them.
+//!   post whose pending-file save just returned [`Durability::Confirmed`].
+//!   The stake lifecycle's owner sends a record, first or again, only after
+//!   a save of it confirmed in this process.
 //!
 //! The watchdog's probe and the user's resend of a held send
 //! (`held_sends.rs`) re-offer bytes read back from the saved journal row
@@ -58,7 +57,7 @@ use shekyl_engine_file::Durability;
 use shekyl_engine_state::{JournalRecipient, SendEndRule, SendInputRef, SendRecord, WalletLedger};
 use shekyl_types::TxHash;
 
-use super::bond_assembly::{LoadedSeal, PBoundBytes};
+use super::bond_assembly::PBoundBytes;
 use super::error::PersistenceError;
 
 /// Signed transaction bytes whose record is durably on disk — the only
@@ -89,19 +88,6 @@ impl DurableTxBytes {
     ) -> Result<Self, PersistenceError> {
         require_confirmed(durability)?;
         Ok(Self(bound.into_bytes()))
-    }
-
-    /// Bytes [`PBoundBytes::read_from`] read back from the sealed store.
-    ///
-    /// The witness is the store's coverage, not the load: a [`LoadedSeal`]
-    /// is built only with the store's
-    /// [`Covered`](super::pscan::pending_store::Covered), minted when a save
-    /// of the whole seal confirmed in this process covers the record (Rick,
-    /// 2026-11-19). A record the process only loaded, or whose last save was
-    /// not confirmed, is never sent. A fresh assembly does not construct a
-    /// [`LoadedSeal`].
-    pub(crate) fn from_loaded_seal(seal: LoadedSeal) -> Self {
-        Self(seal.into_bytes())
     }
 
     /// Consume into the bytes, for the transport.

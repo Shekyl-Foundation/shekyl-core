@@ -686,7 +686,7 @@ async fn a_stop_is_on_disk_or_refused() {
 
 /// SV-Q5's crash window: the process dies after the stop is saved and before
 /// the host is shut down. The wallet reopens with the persona stopped, so its
-/// onion does not come up (`serving_slot_at_open` skips a stopped slot,
+/// onion does not come up (`serving_at_load` skips a stopped slot,
 /// `a_stopped_persona_does_not_serve`). Nothing saves between the stop and
 /// the kill. Red edit: make `persist_stop` insert without saving, and the
 /// reopened wallet has no stop.
@@ -825,7 +825,8 @@ async fn a_persona_retired_in_session_loses_its_stop() {
         .ledger
         .retire_bonded_slot(7)
         .await
-        .expect("the owner runs");
+        .expect("the owner runs")
+        .expect("the retirement saves");
     assert_eq!(
         engine.ledger.stopped_slots().await.expect("the owner runs"),
         [5u32].into_iter().collect()

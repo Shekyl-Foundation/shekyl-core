@@ -10,13 +10,6 @@
         }
       },
       {
-        "name": "generation",
-        "ty": {
-          "name": "u64",
-          "ty": "U64"
-        }
-      },
-      {
         "name": "unfunded",
         "ty": {
           "name": "Option<T>",

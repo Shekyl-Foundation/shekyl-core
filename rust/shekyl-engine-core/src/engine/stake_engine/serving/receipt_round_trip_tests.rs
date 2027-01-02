@@ -78,7 +78,7 @@ async fn fetch(
 /// receipt key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_daemon_client_accepts_a_receipt_the_resident_key_signed() {
-    let stake = spawn_over(&[SLOT, OTHER_SLOT], &[SLOT], Some(SLOT));
+    let stake = spawn_over(&[SLOT, OTHER_SLOT], &[SLOT]);
     let (endpoint, client) = receipt_endpoint(&stake, SLOT).await;
 
     let shard = fetch(&client, derive_bundle(SLOT).serving.receipt_sign_pk.clone())
@@ -116,10 +116,10 @@ async fn an_undecodable_receipt_key_costs_one_response_then_refuses_at_pre_fligh
     let stake = StakeEngineHandle::spawn(
         BTreeMap::from([(slot(SLOT), bundle)]),
         BTreeSet::from([slot(SLOT)]),
-        Some(slot(SLOT)),
         ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
+        &crate::engine::stake_lifecycle::PendingAtOpen::empty(),
     );
     let (endpoint, client) = receipt_endpoint(&stake, SLOT).await;
 

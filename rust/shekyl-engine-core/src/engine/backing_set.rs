@@ -57,8 +57,8 @@ use crate::engine::emission_source::EmissionClaimSource;
 /// record inside one is unrepresentable
 /// (`ARCHIVAL_GF4B_BACKING_LINEAGE.md` §3.4).
 ///
-/// Constructor-mint pattern (the `RetirementWitness` /
-/// `SpentRecordsDurablyPruned` shape): the field is private and
+/// Constructor-mint pattern (the `SpentRecordsDurablyPruned` shape): the
+/// field is private and
 /// [`BackingSet::of_persona`] is the sole constructor, so the eligibility
 /// filter cannot be bypassed by literal construction.
 ///

@@ -7,9 +7,10 @@
 //! wall-clock sweep-phase channel (`ARCHIVAL_BOND_WI4_MEASUREMENT.md` §19.8;
 //! scope per §19.10.3: a dispersal-regression tripwire).
 //!
-//! The harness (`shekyl-engine-core` `gf7_sealing_run.rs`, `gf7-hooks`
-//! feature) drives the **production** P-scan task + dispatch driver against a
-//! live `shekyld --regtest` and writes a receipts artifact (JSON lines). This
+//! A harness drives the **production** bond post against a live
+//! `shekyld --regtest` and writes a receipts artifact (JSON lines). No such
+//! harness is in the tree: §19.8's drove the dispatch driver, and a harness on
+//! the stake lifecycle owner's send path is not built (§19.10.3). This
 //! module is the sim-owned *judgment* half of the §19.8.1 split: it consumes
 //! the artifact and grades it with the **same** circular statistic
 //! ([`wallclock_leg`](crate::wallclock_leg) `circular_mean` /
@@ -52,7 +53,7 @@ pub(crate) const POSTS_PER_PERSONA: usize = 4;
 /// fewer is always a truncated session.
 const PRODUCTION_RUNS: usize = 24;
 const POSITIVE_CONTROL_RUNS: usize = 8;
-/// The arm labels the harness writes (`gf7_sealing_run.rs`).
+/// The arm labels a harness writes (§19.8.2).
 const PRODUCTION_ARM: &str = "production";
 const POSITIVE_CONTROL_ARM: &str = "positive-control";
 

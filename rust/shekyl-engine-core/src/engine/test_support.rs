@@ -799,20 +799,6 @@ impl TestDaemon {
             .len() as u64
     }
 
-    /// Answer `archival_claim_show` with `source`, written as the daemon
-    /// writes it.
-    pub(crate) fn set_claim_source(
-        &self,
-        source: &crate::engine::emission_source::EmissionClaimSource,
-    ) {
-        self.state
-            .lock()
-            .expect("TestDaemon state poisoned")
-            .claim_source = Some(crate::engine::emission_claim::test_fixtures::source_json(
-            source,
-        ));
-    }
-
     /// Override the [`FeeEstimates`] returned by future
     /// `get_fee_estimates` calls. Persists across subsequent
     /// queries until called again.
@@ -1486,31 +1472,366 @@ pub(crate) async fn staker_engine(slot: u32, seed_multiplier: u8) -> (TempDir, E
     (tmp, engine)
 }
 
-/// Put `plan` on `block` the way a stake does: saved unfunded at its request,
-/// then funded. `false` when a stake of this persona, or another unfunded
-/// one, is already there.
+/// Close `engine` and open its wallet at `base` again, as the next session
+/// does. `between` is given the closed wallet's pending file, to leave it
+/// as a fault of the disk or of another program would.
+pub(crate) async fn reopen_after(
+    engine: Engine<SoloSigner>,
+    base: &std::path::Path,
+    between: impl FnOnce(&std::path::Path),
+) -> Engine<SoloSigner> {
+    let network = engine.network();
+    let pending = engine.persistence.pending_path().to_path_buf();
+    let creds = test_creds();
+    engine.close(&creds).await.expect("the wallet closes");
+    between(&pending);
+    Engine::<SoloSigner>::open_full(
+        base,
+        &creds,
+        network,
+        dummy_daemon(),
+        SafetyOverrides::none(),
+    )
+    .expect("the wallet opens again")
+    .into_wallet()
+}
+
+/// Record the wallet's ledger as having verified through `height`: the
+/// state a refresh leaves, written in memory.
+pub(crate) fn ledger_verified_through(engine: &Engine<SoloSigner>, height: u64) {
+    engine.ledger.with_state(move |state| {
+        state.ledger.ledger.tip = Some(shekyl_engine_state::BlockchainTip::new(
+            shekyl_types::BlockHeight::from_raw(height),
+            BlockHash::from_bytes([0x5A; 32]),
+        ));
+    });
+}
+
+/// Start `engine`'s staking the way the wallet's binaries do once a wallet
+/// is open ([`Engine::start_pscan`]). The persona scan starts, and the
+/// stake lifecycle's owner is loaded from the wallet's files when the
+/// wallet has verified a block; a fixture writes those files before it
+/// calls this, because the owner is their one writer after. Over
+/// [`dummy_daemon`] the scan reaches no node and sweeps nothing. The scan
+/// runs until the handle is shut down or dropped.
+pub(crate) async fn start_staking(
+    engine: &Arc<tokio::sync::RwLock<Engine<SoloSigner>>>,
+) -> crate::PScanHandle {
+    Engine::<SoloSigner>::start_pscan(Arc::clone(engine))
+        .await
+        .expect("the wallet's staking starts")
+}
+
+/// The persona scan's sealed state, read through the store the scan task
+/// seals it with. `None` before the first seal.
+pub(crate) async fn sealed_scan(
+    engine: Arc<tokio::sync::RwLock<Engine<SoloSigner>>>,
+) -> Result<
+    Option<shekyl_engine_state::pscan_state::PScanState>,
+    crate::engine::pscan::start::WalletFilePScanStoreError,
+> {
+    let files = engine.read().await.sealed_files();
+    crate::engine::pscan::start::load_pscan_state(files).await
+}
+
+/// A fixture's hold on the wallet's saved staking records: the pending
+/// file with its endings, read as the wallet's open reads it
+/// ([`PendingAtOpen::read`](crate::engine::stake_lifecycle::PendingAtOpen))
+/// and written through the store the stake lifecycle's owner writes with
+/// ([`WalletFilePendingSealStore`](crate::engine::pscan::pending_file::WalletFilePendingSealStore)).
+///
+/// A session reads the file once, at its open. A fixture that writes it
+/// on an open wallet is an earlier session's file put in place late, so
+/// [`Self::mutate`] then gives the wallet's stake engine what a reopen
+/// would read. A fixture writes before the wallet's staking starts: the
+/// owner is the file's one writer after, and a stake engine that hosts an
+/// open owner keeps the owner's records.
+pub(crate) struct PendingFixture {
+    file: Arc<shekyl_engine_file::WalletFile>,
+    key: Arc<crate::engine::sealing_keys::StateWrapKey>,
+    store: crate::engine::pscan::pending_file::WalletFilePendingSealStore,
+    stake: Option<crate::engine::stake_engine::StakeEngineHandle>,
+}
+
+impl PendingFixture {
+    /// The records of `engine`'s wallet.
+    pub(crate) fn of(engine: &Engine<SoloSigner>) -> Self {
+        Self {
+            file: Arc::clone(&engine.persistence),
+            key: Arc::clone(&engine.state_wrap_key),
+            store: crate::engine::pscan::pending_file::WalletFilePendingSealStore::new(
+                engine.sealed_files(),
+            ),
+            stake: engine.stake_handle(),
+        }
+    }
+
+    /// The file as a wallet's open reads it now.
+    fn on_disk(&self) -> crate::engine::stake_lifecycle::PendingAtOpen {
+        crate::engine::stake_lifecycle::PendingAtOpen::read(&self.file, self.key.as_bytes())
+            .expect("the pending file is this version's")
+    }
+
+    /// What the file reads as. An absent file reads as the empty block.
+    pub(crate) fn read<T>(
+        &self,
+        read: impl FnOnce(&shekyl_engine_state::PendingPostBlock) -> T,
+    ) -> Result<T, crate::engine::StakeRecordsFault> {
+        self.on_disk().published().map(|block| read(&block))
+    }
+
+    /// Read the file, apply `edit`, and save it when `edit` answers `true`
+    /// beside its result. The file only: the session holds what it held.
+    pub(crate) async fn mutate_file<T>(
+        &self,
+        edit: impl FnOnce(&mut shekyl_engine_state::PendingPostBlock) -> (bool, T),
+    ) -> T {
+        use crate::engine::pscan::pending_store::PendingSealStore as _;
+
+        let mut block = self
+            .on_disk()
+            .published()
+            .map(|block| shekyl_engine_state::PendingPostBlock::clone(&block))
+            .expect("the pending file reads");
+        let (changed, out) = edit(&mut block);
+        if changed {
+            self.store
+                .save(&block)
+                .await
+                .expect("the pending file saves");
+        }
+        out
+    }
+
+    /// [`Self::mutate_file`], and the wallet's stake engine then holds the
+    /// file as a reopen would read it (type docs). A wallet with no stake
+    /// engine keeps the records its open read: reopen it to read the file.
+    pub(crate) async fn mutate<T>(
+        &self,
+        edit: impl FnOnce(&mut shekyl_engine_state::PendingPostBlock) -> (bool, T),
+    ) -> T {
+        let out = self.mutate_file(edit).await;
+        if let Some(stake) = &self.stake {
+            stake.reopened(self.on_disk()).await;
+        }
+        out
+    }
+}
+
+/// A fixture's writes of a pending block, through its parts
+/// ([`PendingPostParts`](shekyl_engine_state::pending_post_block::PendingPostParts)):
+/// the file as an earlier session left it. A fixture decides nothing. It
+/// puts each record where the stake lifecycle's owner would have left it,
+/// and the owner is the only writer that admits, refuses or ends one.
+pub(crate) trait PendingFixtureBlock {
+    /// Edit the block's parts.
+    fn parts<T>(
+        &mut self,
+        edit: impl FnOnce(&mut shekyl_engine_state::pending_post_block::PendingPostParts) -> T,
+    ) -> T;
+
+    /// A stake not yet funded.
+    fn put_unfunded(&mut self, stake: shekyl_engine_state::UnfundedStake) {
+        self.parts(|parts| parts.unfunded = Some(stake));
+    }
+
+    /// A signed post, in the state it is given in.
+    fn put_post(&mut self, post: shekyl_engine_state::PendingBondPost) {
+        self.parts(|parts| parts.posts.push(post));
+    }
+
+    /// A claim sent once, at `at`.
+    fn put_claim(
+        &mut self,
+        mut claim: shekyl_engine_state::PendingEmissionClaim,
+        at: shekyl_types::ChainCount,
+    ) {
+        claim.state = sent_once(at);
+        self.parts(|parts| parts.claims.push(claim));
+    }
+
+    /// A drain sent once, at `at`.
+    fn put_drain(
+        &mut self,
+        mut drain: shekyl_engine_state::PendingDrain,
+        at: shekyl_types::ChainCount,
+    ) {
+        drain.state = sent_once(at);
+        self.parts(|parts| parts.drains.push(drain));
+    }
+
+    /// A release sent once, at `at`.
+    fn put_release(
+        &mut self,
+        mut release: shekyl_engine_state::PendingRelease,
+        at: shekyl_types::ChainCount,
+    ) {
+        release.state = sent_once(at);
+        self.parts(|parts| parts.releases.push(release));
+    }
+
+    /// The finding that a persona was slashed to zero.
+    fn put_slashed_exit(&mut self, exit: shekyl_engine_state::SlashedExit) {
+        self.parts(|parts| parts.slashed_exits.push(exit));
+    }
+
+    /// The node's final refusal of `persona`'s record of `kind`, as the
+    /// owner writes it on the record. The record stays.
+    fn put_refusal(
+        &mut self,
+        kind: shekyl_engine_state::pending_post_block::RecordKind,
+        persona: &shekyl_types::PCanonicalId,
+        cause: shekyl_engine_state::pending_post_block::TerminalCause,
+    ) {
+        use shekyl_engine_state::pending_post_block::RecordKind;
+        self.parts(|parts| {
+            let terminal = match kind {
+                RecordKind::Post => parts
+                    .posts
+                    .iter_mut()
+                    .find(|record| &record.persona == persona)
+                    .map(|record| &mut record.terminal),
+                RecordKind::Claim => parts
+                    .claims
+                    .iter_mut()
+                    .find(|record| &record.persona == persona)
+                    .map(|record| &mut record.terminal),
+                RecordKind::Drain => parts
+                    .drains
+                    .iter_mut()
+                    .find(|record| &record.persona == persona)
+                    .map(|record| &mut record.terminal),
+                RecordKind::Release => parts
+                    .releases
+                    .iter_mut()
+                    .find(|record| &record.persona == persona)
+                    .map(|record| &mut record.terminal),
+            };
+            *terminal.expect("the fixture's record is in the block") = Some(cause);
+        });
+    }
+
+    /// How a record ended, as the owner wrote it.
+    fn put_ending(&mut self, ending: shekyl_engine_state::pending_post_block::StakingOutcome) {
+        self.parts(|parts| parts.outcomes.push(ending));
+    }
+
+    /// One more offer of `persona`'s post to the node at `at`: a post never
+    /// sent becomes sent once, and a sent one counts an attempt more and
+    /// keeps the count it first left at. Panics when the block holds no
+    /// such post.
+    fn offer_post(&mut self, persona: &shekyl_types::PCanonicalId, at: shekyl_types::ChainCount) {
+        use shekyl_engine_state::PendingPostState;
+        self.parts(|parts| {
+            let post = parts
+                .posts
+                .iter_mut()
+                .find(|post| &post.persona == persona)
+                .expect("the fixture holds the post it offers");
+            post.state = match post.state {
+                PendingPostState::Pending => sent_once(at),
+                PendingPostState::Dispatched { at, attempts } => PendingPostState::Dispatched {
+                    at,
+                    attempts: attempts.saturating_add(1),
+                },
+            };
+        });
+    }
+
+    /// What `persona`'s plan, or its post, waits for. Panics when the block
+    /// holds neither.
+    fn put_wait(
+        &mut self,
+        persona: &shekyl_types::PCanonicalId,
+        wait: Option<shekyl_engine_state::PlanWait>,
+    ) {
+        self.parts(|parts| {
+            if let Some(plan) = parts.plans.iter_mut().find(|plan| &plan.persona == persona) {
+                plan.wait = wait;
+            } else {
+                parts
+                    .posts
+                    .iter_mut()
+                    .find(|post| &post.persona == persona)
+                    .expect("the fixture holds the stake whose wait it sets")
+                    .wait = wait;
+            }
+        });
+    }
+}
+
+/// A record sent once, at `at`.
+fn sent_once(at: shekyl_types::ChainCount) -> shekyl_engine_state::PendingPostState {
+    shekyl_engine_state::PendingPostState::Dispatched { at, attempts: 1 }
+}
+
+impl PendingFixtureBlock for shekyl_engine_state::PendingPostBlock {
+    fn parts<T>(
+        &mut self,
+        edit: impl FnOnce(&mut shekyl_engine_state::pending_post_block::PendingPostParts) -> T,
+    ) -> T {
+        let mut parts = std::mem::take(self).into_parts();
+        let out = edit(&mut parts);
+        *self = Self::from_parts(parts);
+        out
+    }
+}
+
+/// [`PendingFixture::mutate`] for an edit that always saves.
+pub(crate) async fn edit_pending<T>(
+    engine: &Engine<SoloSigner>,
+    edit: impl FnOnce(&mut shekyl_engine_state::PendingPostBlock) -> T,
+) -> T {
+    PendingFixture::of(engine)
+        .mutate(|block| (true, edit(block)))
+        .await
+}
+
+/// [`PendingFixture::mutate_file`] for an edit that always saves: the file
+/// changes under a session that does not read it again.
+pub(crate) async fn edit_pending_file<T>(
+    engine: &Engine<SoloSigner>,
+    edit: impl FnOnce(&mut shekyl_engine_state::PendingPostBlock) -> T,
+) -> T {
+    PendingFixture::of(engine)
+        .mutate_file(|block| (true, edit(block)))
+        .await
+}
+
+/// [`PendingFixture::read`], for a file that reads.
+#[allow(clippy::unused_async)] // its callers await it beside the fixture's writes
+pub(crate) async fn read_pending<T>(
+    engine: &Engine<SoloSigner>,
+    read: impl FnOnce(&shekyl_engine_state::PendingPostBlock) -> T,
+) -> T {
+    PendingFixture::of(engine)
+        .read(read)
+        .expect("the pending file loads")
+}
+
+/// Put `plan` on `block` as a funded stake. `false`, with nothing put, when
+/// the block already holds a stake of this persona.
 pub(crate) fn plan_stake(
     block: &mut shekyl_engine_state::PendingPostBlock,
     plan: shekyl_engine_state::PendingBondPlan,
 ) -> bool {
-    let saved = block.save_unfunded(shekyl_engine_state::UnfundedStake {
-        p_slot: plan.p_slot,
-        persona: plan.persona,
-        posture: plan.posture.clone(),
-        amount: shekyl_units::AtomicUnits::from_raw(1),
-        admissible_from: plan.admission.map(|wait| wait.from),
-    });
-    saved && block.fund(plan).is_some()
+    block.parts(|parts| {
+        let held = parts.plans.iter().any(|held| held.persona == plan.persona)
+            || parts.posts.iter().any(|held| held.persona == plan.persona)
+            || parts.unfunded.is_some();
+        if !held {
+            parts.plans.push(plan);
+        }
+        !held
+    })
 }
 
-/// Begin serving persona `slot` on a staker engine.
+/// Have persona `slot` serve on a staker engine: host an owner in its
+/// stake engine whose load reads that persona as the one serving
+/// (`owner_test_world::serve`). Which persona serves is the owner's to say.
 pub(crate) async fn serve_persona(engine: &Engine<SoloSigner>, slot: u32) {
-    engine
-        .stake_handle()
-        .expect("staker has a StakeEngine")
-        .begin_serving(PSlot::from_raw(slot))
-        .await
-        .expect("begin serving persona");
+    let stake = engine.stake_handle().expect("staker has a StakeEngine");
+    crate::engine::stake_engine::owner_test_world::serve(&stake, PSlot::from_raw(slot)).await;
 }
 
 #[cfg(test)]

@@ -90,10 +90,9 @@ pub use payment_request::{
     PAYMENT_REQUEST_LABEL_MAX_CHARS,
 };
 pub use pending_post_block::{
-    DrainedEndedPlan, DrainedSlashedExit, EndedPlan, EntryGap, FundingFate, PendingBondPlan,
-    PendingBondPost, PendingDrain, PendingEmissionClaim, PendingPostBlock, PendingPostState,
-    PendingRelease, PlanEnding, PlanWait, PlannedPosture, SignAdmission, SlashedExit, StakeStage,
-    StakingOutcomes, UnfundedEnding, UnfundedStake, UnsentEnding, WaitingStake, Withdrawal,
+    EndedPlan, EntryGap, FundingFate, PendingBondPlan, PendingBondPost, PendingDrain,
+    PendingEmissionClaim, PendingPostBlock, PendingPostState, PendingRelease, PlanEnding, PlanWait,
+    PlannedPosture, SlashedExit, StakingOutcomes, UnfundedEnding, UnfundedStake,
     PENDING_POST_BLOCK, PENDING_POST_VERSION, STAKING_OUTCOMES_VERSION,
 };
 pub use safety_constants::{

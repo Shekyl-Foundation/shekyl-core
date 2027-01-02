@@ -10,8 +10,8 @@
 //! consensus checks no bond for possession at admission: challenges test it
 //! afterwards. So the wallet refuses to post a bond whose shards its body
 //! store does not hold. [`FilledHoldings`] is how that refusal is
-//! structural: [`Engine::sign_bond_at_due`] and the stake engine's two
-//! vin-building messages take it instead of a bare holdings descriptor, and
+//! structural: the post's build at its due and the stake engine's
+//! vin-building message take it instead of a bare holdings descriptor, and
 //! the only production mints are the two fills here, each of which returns
 //! it after every owed shard is held. The pattern is
 //! [`DurableTxBytes`](super::dispatch_durability::DurableTxBytes)': a private
@@ -77,8 +77,8 @@ const HANDOFF_WITHIN: Duration =
 /// Holdings whose every owed shard the persona body store holds: the only
 /// holdings a bond post is assembled from.
 ///
-/// Minted only by [`Engine::fill_complete_tree`] and
-/// [`Engine::fill_market`] after their fill completes. Deliberately **not** `Clone`: one completed
+/// Minted only by [`fill_complete_tree_over`] and [`fill_market_over`]
+/// after their fill completes. Deliberately **not** `Clone`: one completed
 /// fill authorizes one assembly; a retry fills again (held shards are
 /// skipped, so a second fill costs a held check per shard).
 pub(crate) struct FilledHoldings(HoldingsDescriptor);
@@ -440,6 +440,44 @@ pub(crate) async fn fill_context_at<D: DaemonEngine>(
     })
 }
 
+/// Fill every shard a `CompleteTree` bond owes, over a context already
+/// read: the stake lifecycle's post round fills through it.
+///
+/// # Panics
+///
+/// If `holdings` is not `CompleteTree` holdings.
+pub(crate) async fn fill_complete_tree_over<D: DaemonEngine>(
+    ctx: &FillContext<D>,
+    holdings: HoldingsDescriptor,
+) -> Result<FilledHoldings, CompleteTreeFillError> {
+    assert_eq!(
+        holdings.kind,
+        HoldingsKind::CompleteTree,
+        "fill_complete_tree takes CompleteTree holdings"
+    );
+    ctx.fill(&ctx.complete_tree_shards()?).await?;
+    Ok(FilledHoldings(holdings))
+}
+
+/// Fill the shards a market bond names, over a context already read: the
+/// stake lifecycle's post round fills through it.
+///
+/// # Panics
+///
+/// If `holdings` is not a shard set.
+pub(crate) async fn fill_market_over<D: DaemonEngine>(
+    ctx: &FillContext<D>,
+    holdings: HoldingsDescriptor,
+) -> Result<FilledHoldings, MarketFillError> {
+    assert_eq!(
+        holdings.kind,
+        HoldingsKind::ShardSetCompact,
+        "fill_market takes shard-set holdings"
+    );
+    ctx.fill(&ctx.named_shards(&holdings)?).await?;
+    Ok(FilledHoldings(holdings))
+}
+
 #[allow(private_bounds)] // same Engine-trait privacy posture as start_pscan_with
 impl<S, D, L, E, R, P> Engine<S, D, L, E, R, P, WalletFile>
 where
@@ -459,16 +497,6 @@ where
         fill_context(&daemon, bodies, files).await
     }
 
-    /// [`fill_context_at`] over this engine's daemon, stores and scan, at
-    /// `claimed`, the tip the caller rides.
-    pub(crate) async fn fill_context_at(
-        self_arc: Arc<RwLock<Self>>,
-        claimed: ChainCount,
-    ) -> Result<FillContext<D>, FillFailure> {
-        let (daemon, bodies, files) = Self::fill_parts(&self_arc).await?;
-        fill_context_at(&daemon, bodies, files, claimed).await
-    }
-
     /// The daemon, the body store and the sealed files a fill reads.
     async fn fill_parts(
         self_arc: &Arc<RwLock<Self>>,
@@ -481,58 +509,5 @@ where
                 detail: "no stake engine is running".to_owned(),
             })?;
         Ok((g.daemon().clone(), bodies, g.sealed_files()))
-    }
-
-    /// Fill every final shard a `CompleteTree` bond owes (`WSS-Q15`) and
-    /// return `holdings` as the holdings to post.
-    ///
-    /// # Panics
-    ///
-    /// If `holdings` is not `CompleteTree` holdings: the caller converts a
-    /// posture once ([`planned_holdings`](super::bond_orchestrator::planned_holdings)) and
-    /// hands that conversion here, so another kind is this crate's bug.
-    ///
-    /// # Errors
-    ///
-    /// [`CompleteTreeFillError`]; nothing is posted on any of them.
-    pub(crate) async fn fill_complete_tree(
-        self_arc: Arc<RwLock<Self>>,
-        holdings: HoldingsDescriptor,
-        tip: ChainCount,
-    ) -> Result<FilledHoldings, CompleteTreeFillError> {
-        assert_eq!(
-            holdings.kind,
-            HoldingsKind::CompleteTree,
-            "fill_complete_tree takes CompleteTree holdings"
-        );
-        let ctx = Self::fill_context_at(self_arc, tip).await?;
-        ctx.fill(&ctx.complete_tree_shards()?).await?;
-        Ok(FilledHoldings(holdings))
-    }
-
-    /// Fill the shards a market bond names and return `holdings` as the
-    /// holdings to post. Every named shard must be final.
-    ///
-    /// # Panics
-    ///
-    /// If `holdings` is not a shard set, for the reason
-    /// [`Self::fill_complete_tree`] gives.
-    ///
-    /// # Errors
-    ///
-    /// [`MarketFillError`]; nothing is posted on any of them.
-    pub(crate) async fn fill_market(
-        self_arc: Arc<RwLock<Self>>,
-        holdings: HoldingsDescriptor,
-        tip: ChainCount,
-    ) -> Result<FilledHoldings, MarketFillError> {
-        assert_eq!(
-            holdings.kind,
-            HoldingsKind::ShardSetCompact,
-            "fill_market takes shard-set holdings"
-        );
-        let ctx = Self::fill_context_at(self_arc, tip).await?;
-        ctx.fill(&ctx.named_shards(&holdings)?).await?;
-        Ok(FilledHoldings(holdings))
     }
 }

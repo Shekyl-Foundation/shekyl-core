@@ -28,9 +28,11 @@ use tokio::sync::RwLock;
 
 use super::bond_orchestrator::{StakeError, StakeOutcome};
 use super::market_stake::{authorize_stake_funding, ShardChoice, StakeQuote, StakeRequest};
+use super::owner_asks::{stage_of, stake_not_saved, stake_refused, stake_unasked};
 use super::pscan::start::{PScanHandle, PScanStartError};
 use super::stake_engine::serving::{ServingHandle, ServingStartError};
-use super::stake_engine::{ConfirmStake, OpenStakeError, StakeEngineHandle};
+use super::stake_engine::{OpenStakeError, StakeEngineHandle};
+use super::stake_lifecycle::{AskId, OpeningId, Reply, WorldEvent};
 use super::stake_services::{EngineStakeServices, StakeServices as _};
 use super::stake_stage::StageMismatch;
 use super::staking_read::{StakingReadError, StakingReadView};
@@ -38,6 +40,7 @@ use super::traits::{
     DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, PersistenceEngine, RefreshEngine,
 };
 use super::{Engine, EngineSignerKind, LedgerHandle, LedgerStopped, LocalRefresh};
+use shekyl_engine_state::UnfundedStake;
 
 /// Borrow of an [`Engine`] for the staking product surface.
 ///
@@ -165,44 +168,29 @@ where
         Engine::stake_quote_entry(engine, choice).await
     }
 
-    /// Start P-scan iff this wallet is a staker. Signing a stake at its due
-    /// block fills the shards it owes from the wallet's own daemon. A stake an
-    /// earlier session left unfunded gathers its shards again from here; it is
-    /// funded only once its owner agrees in this session
-    /// ([`Self::confirm_stake`]).
+    /// Start P-scan iff this wallet is a staker. The stake lifecycle's owner
+    /// is loaded at the scan's start, from the records the wallet's open
+    /// read, or at the first sweep when the wallet had verified no block:
+    /// a stake an earlier session left unfunded gathers its shards again
+    /// from there, and is funded only once its owner agrees in this
+    /// session ([`Self::confirm_stake`]).
     pub async fn start_pscan_if_staker(
         engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) -> Result<Option<PScanHandle>, PScanStartError> {
-        let started = Engine::start_pscan_if_staker(engine.clone()).await?;
-        if started.is_some() {
-            Self::resume_stake(&engine).await;
-        }
-        Ok(started)
+        Engine::start_pscan_if_staker(engine).await
     }
 
-    /// Gather a stake an earlier session left unfunded. A failure is logged
-    /// and nothing more: the stake is still saved, `staking_info` still shows
-    /// it, and confirming it starts its gather.
-    async fn resume_stake(
-        engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
-    ) {
-        let Ok((stake, services)) = engine.read().await.stake_parts().await else {
-            return;
-        };
-        if let Err(error) = stake.resume_stake(services).await {
-            tracing::warn!(%error, "staking: an unfunded stake was not taken up again");
-        }
-    }
-
-    /// Stop gathering for an unfunded stake while the wallet tries to close.
-    /// Once this returns no funding is half made; starting the scan again
-    /// ([`Self::start_pscan_if_staker`]) takes the stake up where it was.
+    /// Close the stake lifecycle's owner while the wallet tries to close
+    /// (`L2`): its rounds end, and a funding being built is released. Once
+    /// this returns no funding is half made. A close that does not finish
+    /// leaves the owner closed, and starting the scan again
+    /// ([`Self::start_pscan_if_staker`]) loads it again from the file.
     pub async fn pause_stake(
         engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) {
         let stake = { engine.read().await.stake_handle() };
         if let Some(stake) = stake {
-            stake.pause_gather().await;
+            stake.close_owner().await;
         }
     }
 
@@ -220,10 +208,13 @@ where
     ) -> Result<(), OpenStakeError> {
         let (stake, services) = Self::open_stake_parts(&engine).await?;
         // Read before the node is asked. A cancel and a new request during
-        // that wait reuse the persona; the actor rejects this agreement
+        // that wait reuse the persona; the owner refuses this agreement
         // unless the opening is still the one read here.
-        let opening = stake.stake_progress().map(|progress| progress.opening);
-        let saved = services.saved_stake().await?.unfunded()?;
+        let progress = stake.stake_progress();
+        let saved = Self::saved_unfunded(&stake)?;
+        let Some(opening) = progress.map(|progress| OpeningId(progress.opening)) else {
+            return Err(StageMismatch::unfunded(progress).into());
+        };
         // The node is asked here, not in the stake engine's handler, which
         // every other staking message waits behind. The balance check is the
         // same one the request made: amount, most padding, least funding fee.
@@ -239,14 +230,45 @@ where
                 .map_err(StakeError::from)?
                 .balance(),
         )?;
-        stake
-            .confirm_stake(ConfirmStake {
-                services,
-                amount,
-                needed: terms.needed,
-                opening,
-            })
-            .await
+        if amount < terms.needed {
+            return Err(StakeError::AmountCannotBond {
+                amount: amount.to_raw(),
+                required: terms.needed.to_raw(),
+            }
+            .into());
+        }
+        Self::ask_open(&stake, Some(amount), move |ask| WorldEvent::Confirm {
+            ask,
+            opening,
+            amount,
+        })
+        .await
+    }
+
+    /// The unfunded stake the owner last wrote, or where the stake stands.
+    fn saved_unfunded(stake: &StakeEngineHandle) -> Result<UnfundedStake, OpenStakeError> {
+        let written = stake.records().map_err(StakeError::RecordsNotLoaded)?;
+        match written.unfunded() {
+            Some(saved) => Ok(saved.clone()),
+            None => Err(stage_of(Some(&written), stake.stake_progress()).into()),
+        }
+    }
+
+    /// Ask the owner `ask` about the open stake, agreeing to `amount` (none
+    /// for a cancel); its answer as `confirm_stake` and `cancel_stake` give
+    /// it.
+    async fn ask_open(
+        stake: &StakeEngineHandle,
+        amount: Option<AtomicUnits>,
+        ask: impl FnOnce(AskId) -> WorldEvent + Send + 'static,
+    ) -> Result<(), OpenStakeError> {
+        match stake.ask_owner(ask).await.map_err(stake_unasked)? {
+            Reply::Done(_) => Ok(()),
+            Reply::Refused(refusal) => Err(stake_refused(&refusal, amount, || {
+                stage_of(stake.written().as_deref(), stake.stake_progress())
+            })),
+            Reply::NotSaved(cause) => Err(stake_not_saved(cause)),
+        }
     }
 
     /// The owner cancels the open stake before it is funded
@@ -258,8 +280,8 @@ where
     pub async fn cancel_stake(
         engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) -> Result<(), OpenStakeError> {
-        let (stake, services) = Self::open_stake_parts(&engine).await?;
-        stake.cancel_stake(services).await
+        let (stake, _services) = Self::open_stake_parts(&engine).await?;
+        Self::ask_open(&stake, None, |ask| WorldEvent::Cancel { ask }).await
     }
 
     /// What the open stake commits the owner to now, shown before they agree
@@ -272,17 +294,23 @@ where
     pub async fn open_stake_quote(
         engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) -> Result<StakeQuote, OpenStakeError> {
-        let (_stake, services) = Self::open_stake_parts(&engine).await?;
-        let saved = services.saved_stake().await?.unfunded()?;
+        let (stake, _services) = Self::open_stake_parts(&engine).await?;
+        let saved = Self::saved_unfunded(&stake)?;
         Ok(Engine::saved_stake_quote(engine, saved.posture, saved.amount).await?)
     }
 
     /// The stake engine and what it works on. A wallet that has none has no
-    /// stake open: one that had would have been opened with it.
+    /// stake open: one that had would have been opened with it. A wallet
+    /// whose staking records did not load cannot say, and refuses with
+    /// their fault.
     async fn open_stake_parts(
         engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, LocalRefresh, P, WalletFile>>>,
     ) -> Result<(StakeEngineHandle, Arc<EngineStakeServices<D, P>>), OpenStakeError> {
-        match engine.read().await.stake_parts().await {
+        let engine = engine.read().await;
+        if let Some(fault) = engine.staking_unloaded() {
+            return Err(StakeError::RecordsNotLoaded(fault).into());
+        }
+        match engine.stake_parts().await {
             Ok(parts) => Ok(parts),
             Err(StakeError::NoStakeEngine) => Err(StageMismatch::IDLE.into()),
             Err(e) => Err(e.into()),

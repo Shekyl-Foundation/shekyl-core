@@ -54,9 +54,12 @@ pub(crate) async fn acknowledge_staking_outcome(
     let through = shekyl_types::BlockHeight::from_raw(p.through_height);
     let cleared = StakeFacade::acknowledge_staking_outcome(shared, kind, through)
         .await
-        .map_err(|e| {
-            tracing::warn!(error = %e, "acknowledge_staking_outcome failed");
-            WalletRpcError::InternalError("staking state failed to load".into())
+        .map_err(|e| match e {
+            shekyl_engine_core::AcknowledgeOutcomeError::RecordsNotLoaded(fault) => fault.into(),
+            e @ shekyl_engine_core::AcknowledgeOutcomeError::State { .. } => {
+                tracing::warn!(error = %e, "acknowledge_staking_outcome failed");
+                WalletRpcError::InternalError("staking state failed to load".into())
+            }
         })?;
     let cleared = u64::try_from(cleared).unwrap_or(u64::MAX);
     serde_json::to_value(AcknowledgeStakingOutcomeResult { cleared }).map_err(|e| {

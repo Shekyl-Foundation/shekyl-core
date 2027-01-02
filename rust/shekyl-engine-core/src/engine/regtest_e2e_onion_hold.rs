@@ -161,7 +161,7 @@ async fn assert_held_and_said(daemon: &RegtestDaemon, held: &Held) {
             );
         }
         assert_eq!(
-            stake.state.reason().as_deref(),
+            stake.reason().as_deref(),
             Some(
                 "Your stake is due and signed. It is sent once this wallet can serve it over \
                  Tor, which takes a few minutes after it starts; if it takes longer, the \

@@ -37,13 +37,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 
-use shekyl_engine_state::FundingFate;
-use shekyl_types::{BlockHeight, TxHash};
+use shekyl_types::BlockHeight;
 
-use crate::engine::error::PersistenceError;
 use crate::engine::ledger_owner::{LedgerHandle, LedgerStopped};
-use crate::engine::refresh::LedgerSnapshot;
-use crate::engine::stake_engine::PSlot;
 
 /// Engine-side view of the confirmed-chain ledger surface (§2.2).
 ///
@@ -56,10 +52,6 @@ pub(crate) trait LedgerEngine: Clone + Send + Sync + 'static {
     fn synced_height(
         &self,
     ) -> impl Future<Output = Result<Option<BlockHeight>, LedgerStopped>> + Send;
-
-    /// The reorg-detection window the producer needs for parent-hash
-    /// compares and the fork-point walk.
-    fn snapshot(&self) -> impl Future<Output = Result<LedgerSnapshot, LedgerStopped>> + Send;
 
     /// Whether staking is enabled in the wallet's staking record. Read by
     /// the P-scan start gate to tell "not a staker" from "staking recovered
@@ -89,38 +81,6 @@ pub(crate) trait LedgerEngine: Clone + Send + Sync + 'static {
         &self,
         slot: u32,
     ) -> impl Future<Output = Result<crate::engine::bond_watch::ExitRegistration, LedgerStopped>> + Send;
-
-    /// Durably record `tip` as the height the stopped persona at `slot`
-    /// ended its serving at. Written once: `Ok(false)` for a slot that is not
-    /// stopped or that already carries a tip. The caller read `tip` from a
-    /// synchronized node, after the persona's host stopped answering.
-    fn record_serving_end(
-        &self,
-        slot: PSlot,
-        tip: BlockHeight,
-    ) -> impl Future<Output = Result<Result<bool, PersistenceError>, LedgerStopped>> + Send;
-
-    /// Retire `slot` from the live staking record this session, the way the
-    /// open-time reconcile does for a durably retired persona (SP-R0 arm #2):
-    /// the cursor is burned past it first, then it leaves `bonded_slots`, and
-    /// staking turns off when no bonded slot is left. Called once the slot's
-    /// retired record is durable in the persona scan's seal, so the next
-    /// save writes what that record already proves.
-    fn retire_bonded_slot(
-        &self,
-        slot: u32,
-    ) -> impl Future<Output = Result<(), LedgerStopped>> + Send;
-
-    /// What became of each stake's funding send in `txs`
-    /// (`SINGLE_STAKE_ENTRY.md` SV-Q2), read from the send journal under this
-    /// session's send end rule: landed, still able to land, or unfunded. A
-    /// send the journal no longer holds is unfunded only when
-    /// `judge_missing`; otherwise it is pending.
-    fn funding_fates(
-        &self,
-        txs: BTreeSet<TxHash>,
-        judge_missing: bool,
-    ) -> impl Future<Output = Result<BTreeMap<TxHash, FundingFate>, LedgerStopped>> + Send;
 }
 
 impl LedgerEngine for LedgerHandle {
@@ -128,10 +88,6 @@ impl LedgerEngine for LedgerHandle {
         &self,
     ) -> impl Future<Output = Result<Option<BlockHeight>, LedgerStopped>> + Send {
         LedgerHandle::synced_height(self)
-    }
-
-    fn snapshot(&self) -> impl Future<Output = Result<LedgerSnapshot, LedgerStopped>> + Send {
-        LedgerHandle::snapshot(self)
     }
 
     fn staking_enabled(&self) -> impl Future<Output = Result<bool, LedgerStopped>> + Send {
@@ -159,28 +115,5 @@ impl LedgerEngine for LedgerHandle {
     ) -> impl Future<Output = Result<crate::engine::bond_watch::ExitRegistration, LedgerStopped>> + Send
     {
         LedgerHandle::exit_registration(self, slot)
-    }
-
-    fn record_serving_end(
-        &self,
-        slot: PSlot,
-        tip: BlockHeight,
-    ) -> impl Future<Output = Result<Result<bool, PersistenceError>, LedgerStopped>> + Send {
-        LedgerHandle::record_serving_end(self, slot, tip)
-    }
-
-    fn retire_bonded_slot(
-        &self,
-        slot: u32,
-    ) -> impl Future<Output = Result<(), LedgerStopped>> + Send {
-        LedgerHandle::retire_bonded_slot(self, slot)
-    }
-
-    fn funding_fates(
-        &self,
-        txs: BTreeSet<TxHash>,
-        judge_missing: bool,
-    ) -> impl Future<Output = Result<BTreeMap<TxHash, FundingFate>, LedgerStopped>> + Send {
-        LedgerHandle::funding_fates(self, txs, judge_missing)
     }
 }

@@ -779,9 +779,8 @@ mod tests {
         //    that direction is a false red rather than a false green — but a
         //    gate should not depend on which way its own accident points.
         //
-        // Same class as the seal-lock gate in `engine/pscan/dispatch_tests.rs`,
-        // fixed together: the defect is a marker that does not uniquely name
-        // the boundary it is splitting on.
+        // The defect is a marker that does not uniquely name the boundary it
+        // is splitting on.
         let wire_prod = include_str!("wire.rs")
             .split_once("\n#[cfg(test)]\nmod tests {")
             .expect("wire.rs carries the tests-module marker this split relies on")

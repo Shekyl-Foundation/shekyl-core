@@ -9,13 +9,17 @@
 //! Everything is production's. A persona is funded and bonded through the
 //! production entry, and its join registers the hash of its release's two
 //! outputs (`REGISTERED_EXIT_OUTPUTS.md` REO-D4). The product verb stops it,
-//! and the cadence's release leg sends its exit, which pays the slot's exit
+//! and the stake lifecycle's owner sends its exit, which pays the slot's exit
 //! keys under the slot's release key: the outputs the join registered, or
 //! consensus would refuse it (REO-D3). The wallet's scan knows the release
-//! by its bond input and finds both outputs under the exit keys, the wallet
-//! is closed and opened again, and the cadence's drain leg moves them to the
-//! wallet's own address on the send path. A rescan at the end rebuilds the
-//! same exit rows from the chain.
+//! by its bond input and finds both outputs under the exit keys. The owner
+//! retires the released persona, which holds no coin of its own. The wallet
+//! is closed and opened again, with no bonded slot and no stake engine, and
+//! the cadence's drain leg moves the outputs to the wallet's own address on
+//! the send path: a persona retired right after its release still collects
+//! what the release paid, across a restart (Rick, 2027-01-01). A rescan at
+//! the end rebuilds the same exit rows from the chain, which only the exit
+//! keys derived at that open can recognise.
 
 #![cfg(test)]
 
@@ -36,14 +40,14 @@ use shekyl_wire::Transaction;
 use tokio::sync::RwLock;
 
 use super::super::emission_source::fetch_claim_source_for;
-use super::super::pscan::seal_basis::load_seal_basis;
+use super::super::test_support::sealed_scan;
 use super::super::traits::DaemonEngine;
-use super::super::unstake_facade::UnstakeOutcome;
+use super::super::unstake_facade::{CollectUnstakedError, UnstakeOutcome};
 use super::super::{DaemonClient, Engine, SoloSigner};
 use super::{
-    mine_until_pool_drains, pscan_until, refresh, regtest_expectation,
-    stake_persona_to_confirmed_bond, FixtureStake, PersonaFunding, RegtestDaemon,
-    PSCAN_TEST_REORG_DEPTH,
+    exit_sent_by_the_owner, mine_until_pool_drains, refresh, regtest_expectation,
+    retired_by_the_owner, stake_persona_to_confirmed_bond, FixtureStake, PersonaFunding,
+    RegtestDaemon, SentExit, PSCAN_TEST_REORG_DEPTH,
 };
 use crate::StakeFacade;
 
@@ -118,11 +122,11 @@ async fn exit_rows(arc: &Wallet) -> Vec<ExitRow> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN; fund, stake, a release paying the exit keys, the scan, a reopen, the drain"]
+#[ignore = "tor lane (run_live_daemon_gates.sh ARMED_TOR): requires SHEKYLD_BIN and SHEKYL_TEST_TOR_BINARY; fund, stake once the persona's onion is up on the public Tor network, a release paying the exit keys, the scan, a reopen, the drain"]
 async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() {
     let seed = [0x7Au8; SEED_BYTES];
     let (master_seed, _) = account_from_seed(&seed, NETWORK).expect("the test seed's account");
-    let daemon = RegtestDaemon::start_for_seed(&seed).await;
+    let (daemon, _partner) = RegtestDaemon::start_for_seed_peered(&seed).await;
     let fixture = stake_persona_to_confirmed_bond(
         &daemon,
         &seed,
@@ -158,25 +162,21 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         .bonded_total_atomic;
     // The persona's coins as its scan holds them before the exit: the pair
     // the exit spends is among them.
-    let coins: std::collections::BTreeMap<u64, u64> = {
-        let store = arc.read().await.pending_store();
-        let Ok(basis) = load_seal_basis(arc.clone(), &store).await else {
-            panic!("the wallet's staking records read")
-        };
-        basis
-            .pscan()
-            .map(PScanState::funding_outputs)
-            .unwrap_or(&[])
-            .iter()
-            .map(|record| (record.gindex.to_raw(), record.amount.to_raw()))
-            .collect()
-    };
+    let coins: std::collections::BTreeMap<u64, u64> = sealed_scan(arc.clone())
+        .await
+        .expect("the persona scan's state reads")
+        .as_ref()
+        .map(PScanState::funding_outputs)
+        .unwrap_or(&[])
+        .iter()
+        .map(|record| (record.gindex.to_raw(), record.amount.to_raw()))
+        .collect();
 
     // 1. The release, as production sends it: the product verb stops the
-    //    persona, and the cadence's release leg sends its exit once the
+    //    persona, and the stake lifecycle's owner sends its exit once the
     //    persona's last passes are recorded and the wallet's reference view
-    //    can prove its pair, mining between looks. The claim leg fires
-    //    first, as in production.
+    //    can prove its pair, the walk mining the wait and between looks. The
+    //    owner reads the persona's claims first, as in production.
     let stopped = StakeFacade::unstake(arc.clone())
         .await
         .unwrap_or_else(|e| daemon.panic_with_log("unstake", e));
@@ -184,62 +184,8 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         matches!(stopped, UnstakeOutcome::Stopped { .. }),
         "a bonded persona's unstake stops it: {stopped:?}"
     );
-    let alarms = arc.read().await.operator_alarms();
-    let [mut claim_leg, mut release_leg] =
-        super::super::cadence::exit_legs(Arc::downgrade(&arc), &alarms);
-    // The release leg's first fire saves the tip the persona's serving
-    // ended at; the exit then waits `L + W₂` blocks past it for any late
-    // pass. Mine them.
-    let count = daemon.chain_count().await;
-    claim_leg.fire(count).await;
-    release_leg.fire(count).await;
-    let stopped_at = arc
-        .read()
-        .await
-        .ledger
-        .serving_ends()
-        .await
-        .expect("the owner runs")
-        .get(&SLOT)
-        .copied()
-        .flatten()
-        .expect("the release leg saves the tip the stopped persona's serving ended at");
-    let ready_from = shekyl_archival_retention::last_passes_recorded_from(
-        stopped_at,
-        shekyl_archival_retention::SettlementSchedule::effective(),
-    )
-    .expect("the reach fits");
-    eprintln!(
-        "the persona stopped at {stopped_at}; its last passes are recorded from {ready_from}"
-    );
-    daemon
-        .generate_blocks(ready_from.to_raw() - stopped_at.to_raw())
-        .await;
-    refresh(&arc).await;
-    let mut sent = None;
-    for look in 0..LOOKS {
-        let count = daemon.chain_count().await;
-        claim_leg.fire(count).await;
-        release_leg.fire(count).await;
-        let (_, pending) = arc
-            .read()
-            .await
-            .sealed_staking_records()
-            .expect("the staking records read");
-        sent = pending.and_then(|p| {
-            p.releases()
-                .iter()
-                .find(|r| r.persona == persona)
-                .map(|r| (r.tx_bytes.clone(), r.funding_gindexes.clone()))
-        });
-        if sent.is_some() {
-            break;
-        }
-        eprintln!("release look {look}: no exit sent yet; mining more");
-        daemon.generate_blocks(3).await;
-        refresh(&arc).await;
-    }
-    let (release_bytes, pair) = sent.expect("the release leg sends the exit within the ladder");
+    let SentExit { sent, .. } = exit_sent_by_the_owner(&daemon, &arc, persona, SLOT).await;
+    let (release_bytes, pair) = (sent.record.tx_bytes, sent.record.funding_gindexes);
     let release_tx = Transaction::read(&mut release_bytes.as_slice()).expect("the release parses");
     let release_hash = release_tx.hash();
     let shekyl_wire::Ct::Fcmp {
@@ -314,14 +260,18 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         "the scan found the release's two outputs under slot {SLOT}'s exit keys: {total} in all"
     );
 
-    // The persona's own scan sees its exit, and nothing of the payout: the
-    // outputs are not the persona's.
+    // 3. The persona's own scan sees its exit, and nothing of the payout:
+    //    the outputs are not the persona's. The persona holds no coin of its
+    //    own, so the owner retires it: the scan seals its record of the
+    //    retirement and the ledger lists the slot no more. What the release
+    //    paid the exit keys is untouched by it.
     daemon.generate_blocks(PSCAN_TEST_REORG_DEPTH + 2).await;
     refresh(&arc).await;
-    let state = pscan_until(&arc, &fixture.pscan_seal, "the observed exit", |s| {
-        s.pending_releases().contains_key(&persona)
-    })
-    .await;
+    let state = retired_by_the_owner(&daemon, &arc, persona, SLOT).await;
+    assert!(
+        !state.pending_releases().contains_key(&persona),
+        "the retirement's record takes the pending release's place"
+    );
     assert!(
         state
             .funding_outputs()
@@ -329,9 +279,17 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
             .all(|r| r.tx_hash != release_hash),
         "the persona's scan takes nothing the release paid"
     );
+    assert_eq!(
+        exit_rows(&arc).await,
+        found,
+        "the retirement took nothing of what the release paid the exit keys"
+    );
+    eprintln!("the owner retired the released persona; its payout is still on the exit keys");
 
-    // 3. Close and open again: the exit rows are kept, the exit keys are
-    //    derived again at open, and the tree's registrations are rebuilt.
+    // 4. Close and open again, the persona retired: the wallet has no bonded
+    //    slot and starts no stake engine. The exit rows are kept, the exit
+    //    keys of the retired slot are derived again at open, and the tree's
+    //    registrations are rebuilt.
     let creds = super::super::lifecycle::Credentials::password_only(b"pr4-staker");
     let wallet_path = fixture._tmp.path().join("wallet");
     drop(fixture.arc);
@@ -353,6 +311,17 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         .expect("the wallet opens again")
         .into_wallet(),
     ));
+    {
+        let wallet = arc.read().await;
+        assert!(
+            wallet.ledger_copy().staking.bonded_slots.is_empty(),
+            "the reopened wallet's ledger lists no bonded slot"
+        );
+        assert!(
+            !wallet.has_stake_engine(),
+            "a wallet whose last persona was retired starts no stake engine"
+        );
+    }
     assert_eq!(
         exit_rows(&arc).await,
         found,
@@ -360,7 +329,7 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
     );
     refresh(&arc).await;
 
-    // 4. The cadence's drain leg sends the drain on its own once the
+    // 5. The cadence's drain leg sends the drain on its own once the
     //    outputs can be spent, mining between looks.
     let mut leg = super::super::cadence::exit_drain_leg(Arc::downgrade(&arc));
     let drain_of = |arc: &Wallet| {
@@ -403,7 +372,15 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         "the drain pays everything but its fee"
     );
     // A second look sends no second drain: the first holds the outputs.
+    // A collection the user asks for now is told so, and sends none
+    // either: the leg's drain and the verb's are one send, and nothing
+    // else orders them.
     leg.fire(daemon.chain_count().await).await;
+    let asked = StakeFacade::collect_unstaked(arc.clone()).await;
+    assert!(
+        matches!(asked, Err(CollectUnstakedError::PassInFlight)),
+        "a collection asked while the wallet's own drain is in flight: {asked:?}"
+    );
     assert_eq!(
         arc.read()
             .await
@@ -416,7 +393,7 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         1
     );
 
-    // 5. The drain lands: two outputs, both to the wallet's own address.
+    // 6. The drain lands: two outputs, both to the wallet's own address.
     mine_until_pool_drains(&daemon, "the drain from the exit keys", 1).await;
     // The node's height is its block count: the tip is one below.
     let drain_height = daemon.height().await - 1;
@@ -471,9 +448,10 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         drain_row.fee
     );
 
-    // 6. A rescan rebuilds the same exit rows from the chain: the release
-    //    is found again by its bond input and its outputs are spent again
-    //    by the drain.
+    // 7. A rescan rebuilds the same exit rows from the chain: the retired
+    //    slot's release is found again by its bond input, under the exit
+    //    keys this open derived, and its outputs are spent again by the
+    //    drain.
     Engine::start_rescan(
         arc.clone(),
         super::super::refresh::RefreshOptions::default(),

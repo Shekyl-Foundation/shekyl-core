@@ -158,9 +158,12 @@ impl<
 ///
 /// # Errors
 ///
-/// [`PersistenceError`] if the save fails or is not confirmed, and the
-/// caller does not shut the host down: a stop that is not on disk is not
-/// a stop. A failed save removes a new stop from memory again.
+/// [`PersistenceError`] if the save fails or is not confirmed. A failed
+/// save removes a new stop from memory again. A save that applied and was
+/// not confirmed leaves the stop in the ledger: its readers follow it (the
+/// serving leg takes the host down on it, and the stake lifecycle's owner
+/// reads it at the next tick, `C13`), and each later save of the ledger
+/// writes it again.
 pub(crate) fn record_stop_in<C: LedgerCommit + ?Sized>(
     wallet: &mut shekyl_engine_state::WalletLedger,
     commit: &C,
@@ -174,6 +177,39 @@ pub(crate) fn record_stop_in<C: LedgerCommit + ?Sized>(
             wallet.staking.stopped_slots.remove(&index);
         }
     })?;
+    require_confirmed(durability)
+}
+
+/// Durably retire `slot` from the live staking record, the way the
+/// open-time reconcile does for a durably retired persona (SP-R0 arm #2):
+/// the cursor is burned past it first (once the slot leaves `bonded_slots`
+/// the cursor can no longer see it), then it leaves `bonded_slots`, its
+/// sighting and its stop go, and staking turns off when no bonded slot is
+/// left. The stake lifecycle's owner asks it once the persona scan's
+/// retired record is sealed, and wipes the slot's keys only once this save
+/// is confirmed: each step of a retirement is durable before the next
+/// (Rick, 2027-01-01).
+///
+/// # Errors
+///
+/// [`PersistenceError`] if the save fails or is not confirmed. A failed
+/// save puts the staking record back as it was.
+pub(crate) fn retire_bonded_slot_in<C: LedgerCommit + ?Sized>(
+    wallet: &mut shekyl_engine_state::WalletLedger,
+    commit: &C,
+    slot: u32,
+) -> Result<(), PersistenceError> {
+    let before = wallet.staking.clone();
+    let staking = &mut wallet.staking;
+    staking.p_slot = staking.monotone_current_slot(Some(slot));
+    staking.bonded_slots.retain(|s| *s != slot);
+    staking.bond_sightings.remove(&slot);
+    staking.stopped_slots.remove(&slot);
+    if staking.bonded_slots.is_empty() {
+        staking.staking_enabled = false;
+    }
+    let saved = commit.commit(wallet);
+    let durability = restore_unless_saved(saved, || wallet.staking = before)?;
     require_confirmed(durability)
 }
 

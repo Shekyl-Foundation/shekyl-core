@@ -13,9 +13,9 @@
 //!
 //! It saves the persona's stop, then takes its onion down. That is the whole
 //! user step. The persona serves out its cooldown (CEN-J16: the cooldown
-//! elapsed and its slashes settled), and the cadence driver's release leg
-//! (`cadence/release.rs`) then sends its `Release` exit on its own, once
-//! consensus admits it. The `Release` spends the persona's two coins with
+//! elapsed and its slashes settled), and the stake lifecycle owner's release
+//! round (`stake_engine/release.rs`) then sends its `Release` exit on its
+//! own, once consensus admits it. The `Release` spends the persona's two coins with
 //! its bond and pays the slot's exit keys (`STAKING_SERVICE.md` §7), so the
 //! persona's keys are empty after it and the persona retires on its own. A
 //! stop is never undone: the stopped persona is not served again, at this
@@ -46,8 +46,8 @@
 //! with the persisted slot↔id cache, lowest slot first; a multi-bonded
 //! wallet stops one persona per invocation. `unstake` never resolves the
 //! *active* persona: the one being exited is routinely not it, and an
-//! active-only verb would strand every rotated-away persona's collateral
-//! (the `submit_release` slot rationale, one level up). `collect_unstaked`
+//! active-only verb would strand every rotated-away persona's collateral.
+//! `collect_unstaked`
 //! names no persona at all: it drains the lowest slot whose exit keys can
 //! spend now.
 //!
@@ -59,7 +59,7 @@
 //! wait is the reply — is [`collect`]. One ordinary sweep of a slot's
 //! spendable exit-key outputs goes to the wallet's own address, less the
 //! fee. The persona's keys are not touched; a fully slashed persona's pair,
-//! which has no release, is the release leg's to drain.
+//! which has no release, is the stake lifecycle owner's to drain.
 //!
 //! ## Completion is a reported fact, never an implication
 //!
@@ -77,9 +77,8 @@
 //! persona still serves. Once the stop is saved the step is taken. A host
 //! that is not seen to come down within its bound is reported, not refused
 //! ([`UnstakeOutcome::Stopped`]); the serving leg keeps shutting it down. The
-//! exit's own failures are the release leg's (`release_dispatch` keeps the
-//! seal-before-send dispositions), and the leg looks again at the next
-//! block or settlement close.
+//! exit's own failures are the owner's release round's, which looks again
+//! at a later tick.
 
 #[path = "collect.rs"]
 mod collect;
@@ -96,10 +95,14 @@ use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
 use super::error::{PersistenceError, SendError, SubmitError};
+use super::owner_asks::{stage_of, unstake_not_saved, unstake_refused, unstake_unasked};
 use super::pending::TxHash;
-use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::signer::EngineSignerKind;
+use super::stake_engine::serving::lane::ServingLane;
+use super::stake_engine::StakeEngineHandle;
 use super::stake_facade::StakeFacade;
+use super::stake_lifecycle::StakeRecordsFault;
+use super::stake_lifecycle::{Done, Reply, WorldEvent};
 use super::stake_stage::StageMismatch;
 use super::staking_read::live_bonded_personas;
 
@@ -134,8 +137,8 @@ pub enum UnstakeOutcome {
 }
 
 /// Why [`StakeFacade::unstake`] refused. Arms are cut by remedy (rule 82).
-/// The exit's own refusals are not here: the release leg sends it and looks
-/// again when one lifts (`cadence/release.rs`).
+/// The exit's own refusals are not here: the owner's release round sends it
+/// and looks again when one lifts (`stake_engine/release.rs`).
 #[derive(Debug, thiserror::Error)]
 pub enum UnstakeError {
     /// This wallet runs no stake engine — it is not an archival staker, and
@@ -176,6 +179,11 @@ pub enum UnstakeError {
     /// unstake again. Nothing was written.
     #[error("the wallet has not synced a block yet")]
     NotSynced,
+    /// The wallet's staking records did not load: the pending file did not
+    /// read at the open, or the saved files disagree. Not a readiness
+    /// state: waiting does not lift it. Nothing was written.
+    #[error(transparent)]
+    RecordsNotLoaded(StakeRecordsFault),
     /// A save of the staking records was not confirmed on disk, so nothing
     /// was sent (Rick, 2026-11-19). For a stop (`SINGLE_STAKE_ENTRY.md`
     /// SV-Q5), the persona was not stopped and still serves; unstaking again
@@ -242,7 +250,10 @@ pub enum CollectOutcome {
 /// collection's judgement of what the exit keys hold.
 #[derive(Debug, thiserror::Error)]
 pub enum CollectUnstakedError {
-    /// This wallet runs no stake engine.
+    /// This wallet runs no stake engine and its exit keys were never paid:
+    /// it has staked nothing. A wallet opened after its last persona was
+    /// retired runs no stake engine either, and is answered from what its
+    /// exit keys hold.
     #[error("this wallet is not a staker: no stake engine is running")]
     NotStaker,
     /// No release has paid this wallet's exit keys — there is nothing to
@@ -303,8 +314,9 @@ struct ExitEvidence {
 enum UnstakeTarget {
     /// Stop this slot (the first live-bonded slot not already stopped).
     Stop(PSlot),
-    /// Nothing live-bonded, but a stake is still a plan: withdraw it.
-    Withdraw(PCanonicalId),
+    /// Nothing live-bonded, but a stake is still a plan: withdraw the
+    /// persona at this slot.
+    Withdraw(PSlot),
     /// Nothing left to stop, but exits are owed, in flight or awaiting
     /// collection. `unfunded` is a stake still being gathered beside that
     /// exit: `cancel` is the verb that applies to it.
@@ -393,7 +405,7 @@ fn resolve_unstake_target(evidence: &ExitEvidence) -> Result<UnstakeTarget, &'st
             .iter()
             .find(|plan| !exiting.contains(&plan.persona))
         {
-            return Ok(UnstakeTarget::Withdraw(plan.persona));
+            return Ok(UnstakeTarget::Withdraw(plan.p_slot));
         }
     }
 
@@ -416,7 +428,7 @@ fn resolve_unstake_target(evidence: &ExitEvidence) -> Result<UnstakeTarget, &'st
 /// whose funds are returning is an exit already in progress.
 fn in_flight_target(pending: &PendingPostBlock) -> UnstakeTarget {
     if let Some(plan) = pending.plans().first() {
-        UnstakeTarget::Withdraw(plan.persona)
+        UnstakeTarget::Withdraw(plan.p_slot)
     } else if !pending.posts().is_empty() {
         UnstakeTarget::BondConfirming
     } else if pending.unfunded().is_some() {
@@ -479,99 +491,72 @@ where
         // A wallet with no stake engine owns no exit. Answer the seam's
         // `NotStaker` (-29513) here: a non-staker's empty snapshot resolves
         // to `NothingStaked` (-29514), so without this the seam's `NotStaker`
-        // arm is façade-unreachable and one state gets two names. This is the
-        // same `self.stake.is_some()` predicate `submit_release`'s
-        // `stake_handle().ok_or(NotStaker)` rests on (lifted, not restated),
-        // and the drain façade rejects a non-staker before reading evidence
-        // for the same reason.
-        let gate = {
+        // arm is façade-unreachable and one state gets two names. The drain
+        // façade rejects a non-staker before reading evidence for the same
+        // reason.
+        let (stake, lane) = {
             let g = engine.read().await;
-            if !g.has_stake_engine() {
-                return Err(UnstakeError::NotStaker);
+            // Records that did not load say nothing of what is staked,
+            // with a stake engine or without one.
+            if let Some(fault) = g.staking_unloaded() {
+                return Err(UnstakeError::RecordsNotLoaded(fault));
             }
-            g.pending_gate.clone()
+            let Some(stake) = g.stake_handle() else {
+                return Err(UnstakeError::NotStaker);
+            };
+            (stake, g.open_slots.serving.clone())
         };
-        // User work always wins (`ENGINE_CADENCE_DRIVER.md` §3): register
-        // this user-initiated stop or withdrawal on the foreground gauge, so
-        // the cadence driver's legs yield rather than racing it to the
-        // staking records.
-        let _foreground = ForegroundSession::enter(UserPendingPost::Unstake, &gate);
-        let evidence = read_exit_evidence(&engine).await.map_err(|e| match e {
-            StakingReadError::LedgerStopped(stopped) => UnstakeError::LedgerStopped(stopped),
-            e => UnstakeError::Engine {
-                context: "exit evidence",
-                detail: e.to_string(),
-            },
-        })?;
+        let evidence = read_exit_evidence(&engine, &stake).await?;
         let slot =
             match resolve_unstake_target(&evidence).map_err(|detail| UnstakeError::Engine {
                 context: "exit resolution",
                 detail: detail.to_owned(),
             })? {
-                UnstakeTarget::Stop(slot) => slot,
-                UnstakeTarget::Withdraw(persona) => {
-                    return super::plan_withdraw::withdraw_plan(engine, persona).await;
-                }
+                UnstakeTarget::Stop(slot) | UnstakeTarget::Withdraw(slot) => slot,
+                // The exit is on its way by itself. A stake that is not
+                // funded yet is the one the caller can still act on; the
+                // resolver already said whether one is there.
                 UnstakeTarget::ExitInProgress { unfunded } => {
-                    // A stop that was saved but whose host is still the one
-                    // serving did not finish (an unconfirmed save returns
-                    // before `end_serving`). Finish it instead of answering
-                    // that the exit is already underway.
-                    if let Some(slot) = Self::unfinished_stop(&engine).await {
-                        let onion_down = Self::stop_serving_persona(&engine, slot).await?;
-                        return Ok(UnstakeOutcome::Stopped { onion_down });
-                    }
-                    // The exit is on its way by itself. A stake that is not
-                    // funded yet is the one the caller can still act on; the
-                    // resolver already said whether one is there.
                     return Err(if unfunded {
-                        Self::unfunded_stage(&engine).await.into()
+                        StageMismatch::unfunded(stake.stake_progress()).into()
                     } else {
                         UnstakeError::ExitInProgress
                     });
                 }
                 UnstakeTarget::NotFunded => {
-                    return Err(Self::unfunded_stage(&engine).await.into());
+                    return Err(StageMismatch::unfunded(stake.stake_progress()).into());
                 }
                 UnstakeTarget::BondConfirming => return Err(UnstakeError::BondConfirming),
                 UnstakeTarget::NothingStaked => return Err(UnstakeError::NothingStaked),
             };
-        let onion_down = Self::stop_serving_persona(&engine, slot).await?;
-        Ok(UnstakeOutcome::Stopped { onion_down })
-    }
-
-    /// Where the stake that is not funded yet stands.
-    async fn unfunded_stage(
-        engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
-    ) -> StageMismatch {
-        let stake = engine.read().await.stake_handle();
-        StageMismatch::unfunded(stake.and_then(|stake| stake.stake_progress()))
-    }
-
-    /// The persona at `slot` stops serving for good (`SINGLE_STAKE_ENTRY.md`
-    /// SV-Q5): the stop is saved first, then the persona stops being the one
-    /// this wallet serves, and the serving leg shuts its host down. A crash
-    /// after the save leaves the onion down at the next open. Once the save
-    /// is confirmed the step is taken, so a failure after it is reported in
-    /// the answer, never as a refusal: a refusal would read as "not stopped".
-    async fn stop_serving_persona(
-        engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
-        slot: PSlot,
-    ) -> Result<bool, UnstakeError> {
-        let (stake, services, lane) = {
-            let guard = engine.read().await;
-            let stake = guard.stake_handle().ok_or(UnstakeError::NotStaker)?;
-            let services = guard.stake_services(&stake);
-            (stake, services, guard.open_slots.serving.clone())
-        };
-        stake
-            .stop_persona(services, slot)
+        // The owner decides: a plan is withdrawn, a bonded persona stopped
+        // (`U4`). Its answer comes once the record is saved, and for a stop
+        // once the ledger holds it and the persona no longer serves.
+        match stake
+            .ask_owner(move |ask| WorldEvent::Unstake { ask, slot })
             .await
-            .map_err(|e| UnstakeError::Engine {
-                context: "stop the persona",
-                detail: e.to_string(),
-            })?
-            .map_err(UnstakeError::SealNotSaved)?;
+            .map_err(unstake_unasked)?
+        {
+            Reply::Done(Done::Withdrawn) => Ok(UnstakeOutcome::Withdrawn),
+            Reply::Done(Done::Stopped) => Ok(UnstakeOutcome::Stopped {
+                onion_down: Self::onion_down(&lane, slot).await,
+            }),
+            Reply::Done(other) => Err(UnstakeError::Engine {
+                context: "unstake",
+                detail: format!("the staking owner answered {other:?}"),
+            }),
+            Reply::Refused(refusal) => Err(unstake_refused(&refusal, || {
+                stage_of(stake.written().as_deref(), stake.stake_progress())
+            })),
+            Reply::NotSaved(cause) => Err(unstake_not_saved(cause)),
+        }
+    }
+
+    /// Whether the stopped persona at `slot`'s host was seen to shut down,
+    /// its onion with it, within the wait `unstake` gives it. Once the stop
+    /// is saved the step is taken, so this is reported in the answer, never
+    /// as a refusal: a refusal would read as "not stopped".
+    async fn onion_down(lane: &ServingLane, slot: PSlot) -> bool {
         let onion_down = lane.wait_down(slot, ONION_DOWN_BOUND).await;
         if !onion_down {
             tracing::warn!(
@@ -581,43 +566,19 @@ where
                 ONION_DOWN_BOUND.as_secs()
             );
         }
-        Ok(onion_down)
-    }
-
-    /// A stopped persona whose host still holds the lane: the stop was saved
-    /// and the shutdown did not finish (an unconfirmed save returns before
-    /// the host is taken down). The lane is the evidence, not which persona
-    /// the actor calls serving. `None` when the lane is down.
-    async fn unfinished_stop(
-        engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
-    ) -> Option<PSlot> {
-        let (lane, ledger) = {
-            let guard = engine.read().await;
-            (guard.open_slots.serving.clone(), guard.ledger.clone())
-        };
-        if lane.is_down() {
-            return None;
-        }
-        // A closing wallet's host comes down with it.
-        let stopped = ledger.stopped_slots().await.ok()?;
-        for raw in stopped {
-            let slot = PSlot::from_raw(raw);
-            // False while this slot holds the lane, or the lane is poisoned.
-            if !lane.wait_down(slot, Duration::ZERO).await {
-                return Some(slot);
-            }
-        }
-        None
+        onion_down
     }
 }
 
-/// Read the sealed evidence both resolutions consume: the two sibling seals
-/// (the [`StakeFacade::staking_read_view`] shape) plus the persisted slot↔id
-/// cache and the stopped slots, from one question to the ledger.
+/// Read the evidence the resolution consumes: the scan's seal, what the
+/// stake lifecycle's owner last wrote of the pending records, and the
+/// persisted slot↔id cache and the stopped slots, from one question to the
+/// ledger. Pending records that did not load refuse with their fault.
 #[allow(clippy::type_complexity)] // the Engine generic set, the facade impls' own allow
 async fn read_exit_evidence<S, D, E, R, P>(
     engine: &Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
-) -> Result<ExitEvidence, StakingReadError>
+    stake: &StakeEngineHandle,
+) -> Result<ExitEvidence, UnstakeError>
 where
     S: EngineSignerKind + Send + Sync + 'static,
     D: DaemonEngine,
@@ -625,8 +586,21 @@ where
     R: RefreshEngine,
     P: PendingTxEngine,
 {
+    let evidence_failed = |e: StakingReadError| match e {
+        StakingReadError::LedgerStopped(stopped) => UnstakeError::LedgerStopped(stopped),
+        StakingReadError::RecordsNotLoaded(fault) => UnstakeError::RecordsNotLoaded(fault),
+        e => UnstakeError::Engine {
+            context: "exit evidence",
+            detail: e.to_string(),
+        },
+    };
+    let pending = stake.records().map_err(UnstakeError::RecordsNotLoaded)?;
     let g = engine.read().await;
-    let facts = g.ledger.staking_facts().await?;
+    let facts = g
+        .ledger
+        .staking_facts()
+        .await
+        .map_err(|e| evidence_failed(e.into()))?;
     // The typed-domain edge: the persisted cache's raw u32 keys become
     // `PSlot` here, once, so no downstream logic juggles raw and typed slots.
     let id_by_slot = facts
@@ -639,10 +613,10 @@ where
         .into_iter()
         .map(PSlot::from_raw)
         .collect();
-    let (pscan, pending) = g.sealed_staking_records()?;
+    let pscan = g.saved_scan().map_err(evidence_failed)?;
     Ok(ExitEvidence {
         pscan,
-        pending,
+        pending: Some(PendingPostBlock::clone(&pending)),
         id_by_slot,
         stopped,
     })

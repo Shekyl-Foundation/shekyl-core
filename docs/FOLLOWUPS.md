@@ -11,6 +11,14 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **The retired set moves into the ledger's staking block (`STAKE_LIFECYCLE.md` `SLO-Q4`; Rick, 2027-01-01).** The owner orders every retirement, and the persona scan seals the retired record before the ledger retires the slot (`STAKE_LIFECYCLE.md` §6.0, "Retirement"). The scan still keeps the retired set, and is still handed the personas of slots already retired. Once the set is the ledger's, the scan is handed only the slots still live, and drops the rows of a slot it is no longer handed. *Falsifier:* after a retirement, the scan state still holds a `RetiredPersonaRecord`, or the scan is still handed the retired slot's persona.
+  - Owner: package 14 ([`STAKE_LIFECYCLE.md`](design/STAKE_LIFECYCLE.md) `SLO-Q4`)
+  - Target: pre-genesis
+
+- **An alarm when an owed reward nears the end of its claim window (Rick, 2027-01-01).** An expired claim does not lose its reward: an epoch stays claimable for `max_claim_age_w` epochs (26, about a year), the wallet claims it again on its own, and a stopped stake's release waits for its claims ([`WALLET_RPC_STAKING_OUTCOMES.md`](design/WALLET_RPC_STAKING_OUTCOMES.md)). Nothing tells the user when an owed epoch is close to the end of that window, the one case where a reward could still be lost. *Falsifier:* a wallet whose oldest owed epoch is within a few epochs of `max_claim_age_w` raises no alarm.
+  - Owner: wallet lane, with the input grammar lane for the alarm's name ([`STAKE_LIFECYCLE.md`](design/STAKE_LIFECYCLE.md))
+  - Target: pre-genesis
+
 - **Watch the evidence for the [curve margin round](design/CURVE_MARGIN_ROUND.md).** Check monero-oxide’s `fcmp++` branch for its first public 383-bit curve or proof code, the external curve review report, publication or independent verification of the December 30 claim, and the Hinoki reviews. The weekly watch reports only mapped paths. Inspect the branch’s `crypto/` directory by hand for a new sibling of `crypto/helioselene`. Close when the new `[[upstream]]` entry exists or the round closes.
   - Owner: crypto lane, [curve margin round](design/CURVE_MARGIN_ROUND.md)
   - Target: pre-genesis
@@ -576,8 +584,8 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 
-- **A staking seal that comes back after a power loss can be sent by a driver.** A seal whose save is unconfirmed sends nothing and is removed under the seal's own guard so its lane reopens (Rick, 2026-11-19; `PendingPostStore::seal_reporting`). The removal is itself a save, and if that save is unconfirmed too, a power loss can bring the seal back. At open such a seal is indistinguishable from a sent one, so whether to send it is the user's decision, never a driver's. A record read back from disk is sent only once a save of the pending records confirmed in this process covers it, and the open saves them once for that (`PendingPostStore::mutate_covering`, `cover_at_open`), so on storage that never confirms a save nothing is sent; and a claim, drain or exit is offered only in the session that sent it (`pscan/offer.rs`). The one place a driver still decides is the bond post that comes back: on NTFS, its seal's flush fails, its removal's flush fails too, and power is lost before any confirmed save; the next open's save then confirms, covers the returned `Pending` post, and the dispatch driver sends it. The fix, not built: a sealed → dispatched state, saved and confirmed before the send, so a returned post that never reached that state is not sent by a driver.
-  - Owner: [`ARCHIVAL_BOND_WI3_DISPATCH.md`](design/ARCHIVAL_BOND_WI3_DISPATCH.md) (§3.3)
+- **A signed stake that comes back after a power loss is sent at its due.** The stake lifecycle's owner sends a record only on the commit of the save that marks it sent, and that save needs a confirmed write (`STAKE_LIFECYCLE.md` `SLO-4`), so on storage that never confirms a save nothing is sent. A claim, drain or exit read back from disk is held to its end date and not offered again (`STAKE_LIFECYCLE_TABLES.md` §6.3). A signed post whose own save was unconfirmed is undone to its plan and the stake stays open; if a power loss then brings the signed post back, the next open sends it at its due as it sends any signed post. The 2026-11-19 ruling (a returned seal is sent on the user's decision, never a driver's) was made for the dispatch driver, where an unconfirmed seal gave the stake up. Whether it asks more of the owner than this is not decided.
+  - Owner: [`STAKE_LIFECYCLE.md`](design/STAKE_LIFECYCLE.md) (`SLO-4`)
   - Target: pre-genesis
 
 - **The claim's value gate rests on the fee floor following the block reward (ruled 2026-11-28).** A claim is made when its reward exceeds its own fee at the current rate (`ENGINE_CADENCE_DRIVER.md` §4); the fixed hold is deleted. That fee stays a small share of the reward only while the floor is reward-proportional, `F = R·C·w_ref/M²`. The floor's decoupling from the reward is ruled in direction and open in derivation (`ECONOMY_UMBRELLA_PLAN.md` §3.2 item 4, FL-R13's round). When the decoupled basis is chosen, the claim rule is re-checked against it: the claim's fee as a share of a late-chain staker's per-epoch reward, and how often the window floor forfeits. Falsify by: the decoupled-basis ruling, stating the claim rule's re-check and its result.
@@ -585,6 +593,10 @@ Default. Lands before genesis if it should exist at launch.
   - Target: pre-genesis
 
 - **Enumerate the greenfield pending set: items whose only callers are tests** (`cargo clippy -p <crate>` vs `--all-targets`).
+  - Target: pre-genesis
+
+- **The GF-7 dispersal tripwire has no harness on the owner's send path.** The grader is kept (`shekyl-staking-sim` `--gf7-seal`; [`ARCHIVAL_BOND_WI4_MEASUREMENT.md`](design/ARCHIVAL_BOND_WI4_MEASUREMENT.md) §19.10.3), and nothing in the tree writes the receipts it grades: every staking send is the stake lifecycle owner's ([`STAKE_LIFECYCLE.md`](design/STAKE_LIFECYCLE.md) `SLO-3`), and the owner's bond post reports to no observer (`BondPostDispatched` has no emitter). A harness there is a design round of its own: §19.8's geometry was the dispatch driver's. *Falsifier:* a run of the production bond post on the owner's path writes a receipts artifact that `--gf7-seal` grades.
+  - Owner: `GF-7` — [`ARCHIVAL_BOND_WI4_MEASUREMENT.md`](design/ARCHIVAL_BOND_WI4_MEASUREMENT.md) §19.10.3
   - Target: pre-genesis
 
 - **GF-7 `stake` change-co-presence residual — shipped with a warning, not closed.** The `stake` funding carries the principal's change beside the persona's output, the shape `stake_in` had (`SINGLE_STAKE_ENTRY.md` §3.4). Falsify by a `stake` funding with no change output, or a ruling that it keeps one.
