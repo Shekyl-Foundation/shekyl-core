@@ -27,7 +27,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 
-use shekyl_daemon_config::exit::{EXIT_FAILED, EXIT_REFUSED};
+use shekyl_daemon_config::exit::{EXIT_FAILED, EXIT_OK, EXIT_REFUSED};
 use shekyl_daemon_config::Platform;
 use shekyl_locked_pages::{OnRefusal, Plan, StartError, Started};
 use shekyl_options::Diagnostic;
@@ -35,11 +35,10 @@ use shekyl_process::stop::{FirstStop, Inherited, Stops};
 use shekyl_rpc_transport::channel::{create_client_key, fingerprint_hex, read_client_key};
 
 use crate::config::{self, Action, Config, KeyFile};
-use crate::directory::{self, Lock};
-use crate::half::Half;
+use shekyl_daemon_config::Lock;
 
-/// The exit status of a run that did what it was asked.
-pub const EXIT_OK: i32 = 0;
+use crate::directory;
+use crate::half::Half;
 
 /// One line on a standard stream. A stream that takes no more, closed or
 /// never there, ends nothing.
@@ -182,7 +181,7 @@ fn run(half: &Half, config: &Config, inherited: Inherited) -> i32 {
     if let Err(refusal) = directory::check(&config.data_dir) {
         return refuse(&[refusal]);
     }
-    let lock = match Lock::take(half, &config.data_dir) {
+    let lock = match directory::lock(half, &config.data_dir) {
         Ok(lock) => lock,
         Err(refusal) => return refuse(&[refusal]),
     };
@@ -251,7 +250,11 @@ async fn root(
         config.network.name(),
         config.data_dir.display()
     );
-    tracing::info!(target: "global", "{running}; lock {}", lock.path().display());
+    tracing::info!(
+        target: "global",
+        "{running}; lock {}",
+        directory::lock_path(half, lock.data_dir()).display()
+    );
     tell(&mut std::io::stdout(), &running);
     let stop = stops.first().await;
     let ended = match stop {

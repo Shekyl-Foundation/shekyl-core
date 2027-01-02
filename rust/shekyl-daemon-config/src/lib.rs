@@ -20,8 +20,7 @@ pub mod account;
 mod acl;
 pub mod announce;
 pub mod command;
-#[cfg(unix)]
-mod directory;
+pub mod directory;
 pub mod docs;
 pub mod exit;
 pub mod file;

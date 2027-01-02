@@ -22,11 +22,12 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use shekyl_daemon_config::exit::EXIT_OK;
 use shekyl_daemon_config::Platform;
 use shekyl_os_account::test_fixture::FixtureDir;
 use shekyl_process::stop::Inherited;
 use shekyl_staking_shell::half::Half;
-use shekyl_staking_shell::start::{sequence, EXIT_OK};
+use shekyl_staking_shell::start::sequence;
 
 /// The marks a child reads: that it is one, the service parent it runs
 /// under, and its arguments, one per line.

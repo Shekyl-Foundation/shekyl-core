@@ -13,14 +13,21 @@
 //! nothing: a directory someone else made or loosened is not one to put
 //! keys in. A half does not run as root.
 //!
+//! The judgments are the ones every service of the project makes at its
+//! start, and `shekyl_daemon_config::directory` owns them; this module
+//! holds the halves' policy: both directories must be there, as the
+//! installer made them. The lock is `shekyl_daemon_config::Lock`, the
+//! daemon's, taken in a directory it does not create.
+//!
 //! On Windows the check here is that each is a directory and not a reparse
 //! point. The access list the installer sets on it, and the check of that
 //! list, come with the Windows install (`STAKING_SERVICE.md` §8, slice 5's
 //! installs), which is what sets it.
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
+use shekyl_daemon_config::lock::InstalledLockRefusal;
+use shekyl_daemon_config::Lock;
 use shekyl_options::{Code, Diagnostic, Source};
 
 use crate::half::Half;
@@ -33,10 +40,9 @@ fn refused(path: &Path, found: impl Into<String>) -> Diagnostic {
         .param("found", found)
 }
 
-/// Check the half's home and its network's directory, `data_dir`: each
-/// exists, is a directory and not a link, belongs to this process's
-/// account and no other account can enter it; and the process is not
-/// root.
+/// Check the half's home and its network's directory, `data_dir`: each is
+/// there as the installer made it, and the process is not root
+/// (`shekyl_daemon_config::directory`).
 ///
 /// # Errors
 ///
@@ -50,102 +56,50 @@ pub fn check(data_dir: &Path) -> Result<(), Diagnostic> {
     })?;
     #[cfg(unix)]
     {
+        use shekyl_daemon_config::directory::{require_installed_dir, require_not_root};
         let account = shekyl_os_account::effective_uid();
-        if account == 0 {
-            return Err(refused(
-                data_dir,
-                "this process runs as root; the half runs as its own account",
-            ));
-        }
+        require_not_root(account, "the half").map_err(|found| refused(data_dir, found))?;
         for dir in [home, data_dir] {
-            check_unix(dir, account)?;
+            require_installed_dir(dir, account).map_err(|found| refused(dir, found))?;
         }
     }
     #[cfg(windows)]
     for dir in [home, data_dir] {
-        check_windows(dir)?;
+        shekyl_daemon_config::directory::require_installed_dir_kind(dir)
+            .map_err(|found| refused(dir, found))?;
     }
     Ok(())
 }
 
-#[cfg(unix)]
-fn check_unix(dir: &Path, account: u32) -> Result<(), Diagnostic> {
-    use shekyl_os_account::directory::DirectoryFacts;
-    let facts = DirectoryFacts::inspect(dir)
-        .and_then(|facts| facts.require_owner(account))
-        .map_err(|fault| refused(dir, fault.clause(None)))?;
-    if !facts.is_owner_only_mode() {
-        return Err(refused(
-            dir,
-            format!(
-                "its mode is {:04o}, not 0700, and it holds the half's keys",
-                facts.mode()
-            ),
-        ));
-    }
-    Ok(())
+/// The half's lock file in `data_dir`.
+#[must_use]
+pub fn lock_path(half: &Half, data_dir: &Path) -> PathBuf {
+    data_dir.join(lock_file(half))
 }
 
-#[cfg(windows)]
-fn check_windows(dir: &Path) -> Result<(), Diagnostic> {
-    let meta = match std::fs::symlink_metadata(dir) {
-        Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Err(refused(dir, "it does not exist"));
-        }
-        Err(error) => return Err(refused(dir, format!("it cannot be read: {error}"))),
-    };
-    if meta.file_type().is_symlink() {
-        return Err(refused(dir, "it is a link or another reparse point"));
-    }
-    if !meta.is_dir() {
-        return Err(refused(dir, "it is not a directory"));
-    }
-    Ok(())
+fn lock_file(half: &Half) -> String {
+    format!("{}.lock", half.program())
 }
 
-/// The lock one running half holds on its data directory, for as long as
-/// the value lives. The kernel drops it with the process, so a killed half
-/// leaves nothing to clear.
-#[derive(Debug)]
-pub struct Lock {
-    _held: File,
-    path: PathBuf,
-}
-
-impl Lock {
-    /// The lock file.
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// Take the half's lock in `data_dir`, a directory [`check`] passed.
-    ///
-    /// # Errors
-    ///
-    /// `config.service.locked` when another run of the half holds it, and
-    /// `config.service.root` when the file cannot be opened or locked.
-    pub fn take(half: &Half, data_dir: &Path) -> Result<Self, Diagnostic> {
-        let path = data_dir.join(format!("{}.lock", half.program()));
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(|error| refused(&path, format!("it cannot be opened: {error}")))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Self { _held: file, path }),
-            Err(std::fs::TryLockError::WouldBlock) => {
-                Err(Diagnostic::new(Code::ServiceLocked, Source::Machine)
-                    .option("network")
-                    .param("program", half.program())
-                    .param("path", path.display().to_string()))
-            }
-            Err(std::fs::TryLockError::Error(error)) => {
-                Err(refused(&path, format!("it cannot be locked: {error}")))
+/// Take the half's lock in `data_dir`, a directory [`check`] passed. It is
+/// held for as long as the value lives, and the kernel drops it with the
+/// process, so a killed half leaves nothing to clear.
+///
+/// # Errors
+///
+/// `config.service.locked` when another run of the half holds it, and
+/// `config.service.root` when the file cannot be opened or locked.
+pub fn lock(half: &Half, data_dir: &Path) -> Result<Lock, Diagnostic> {
+    Lock::take_installed(data_dir, &lock_file(half)).map_err(|refusal| {
+        let path = lock_path(half, data_dir);
+        match refusal {
+            InstalledLockRefusal::Held => Diagnostic::new(Code::ServiceLocked, Source::Machine)
+                .option("network")
+                .param("program", half.program())
+                .param("path", path.display().to_string()),
+            InstalledLockRefusal::Io(error) => {
+                refused(&path, format!("it cannot be opened or locked: {error}"))
             }
         }
-    }
+    })
 }
