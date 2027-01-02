@@ -6,9 +6,9 @@
 //! The send scheduler (`WSZ-7`; `LINK_LAYER_LAYOUT.md`, "The send side").
 //!
 //! A [`Sender`] holds the messages one session has been given to send and
-//! says which cell leaves next. It does no I/O and reads no clock: the
-//! caller passes `now`, the time since any fixed origin of its own, which
-//! must not go back.
+//! says which cell leaves next, and when. It does no I/O and reads no
+//! clock: the caller passes `now`, the time since any fixed origin of its
+//! own, which must not go back.
 //!
 //! # What it cannot see
 //!
@@ -28,11 +28,12 @@
 //!   it holds. Handing over cannot be refused. The place comes back with
 //!   the message's last cell ([`Finished`]), for the session to give out
 //!   again.
-//! - A cell is cut only while the sender holds the cell lane's [`Took`].
-//!   The lane has one, made with the sender. A cut cell carries it to the
-//!   queue, and only the queue, which holds the [`QueueKey`], takes it
-//!   out, when the transport has taken the cell; the caller hands it back
-//!   ([`Sender::cell_taken`]). A cell that was given and not taken leaves
+//! - A cell is cut only while the sender holds the paced lane's [`Took`],
+//!   and a window only while it holds the window lane's. Each lane has one,
+//!   made with the sender. A cut unit carries it to the queue, and only the
+//!   queue, which holds the [`QueueKey`], takes it out, when the transport
+//!   has taken the unit; the caller hands it back ([`Sender::cell_taken`],
+//!   [`Sender::window_taken`]). A unit that was given and not taken leaves
 //!   nothing to cut with.
 //!
 //! # The rules
@@ -43,16 +44,20 @@
 //! - **Turns.** Open messages take turns, one cell each. Cells are one
 //!   size, so the turns are byte-fair. A new message joins the round at
 //!   its end.
-//! - **No pace.** A cell leaves when the transport takes it: while a cell
-//!   is held and the lane is empty, [`Sender::poll`] gives one (Rick,
-//!   2026-12-31, `BA-T58`).
+//! - **Pace.** The next cell is due one cell's time after the last, at the
+//!   rate of the backlog's age ([`crate::pace`]). A sender with nothing
+//!   held keeps one cell's credit, so a first cell leaves at once.
 //! - **Deadlines.** Each message has the total deadline a receiver would
 //!   hold it to ([`total_deadline`]), from the instant it can first send.
 //!   A message has left when the transport has taken its last cell
-//!   ([`Sender::cell_taken`]). [`Sender::expire`]
+//!   ([`Sender::cell_taken`], [`Sender::window_taken`]). [`Sender::expire`]
 //!   names one that has not, and the session closes. The clock stops
 //!   while this node's own upload limiter holds the bytes
 //!   ([`Sender::pause`]).
+//! - **Windows.** A carrier window is [`WINDOW_CELLS`] cells in one piece:
+//!   the next cells of a carried message, and dummy cells for the rest.
+//!   It is outside the turns and the pace, and does not count toward the
+//!   backlog's age.
 
 use std::collections::VecDeque;
 use std::marker::PhantomData;
@@ -63,7 +68,15 @@ use crate::budget::Cap;
 use crate::cell::{CellHeader, Marks, MessageId};
 use crate::clock::{total_deadline, Clock, RunningTime};
 use crate::message::{Command, Declared, MessageHeader};
-use crate::send_cell::{SEND_BODY, SEND_CELL_BODY, SEND_CELL_LEN, SEND_OPENING_ROOM};
+use crate::pace::{
+    cell_interval, Age, SEND_BODY, SEND_CELL_BODY, SEND_CELL_LEN, SEND_OPENING_ROOM,
+};
+
+/// The cells of one carrier window (`DAEMON_RELAY_PRIVACY.md` §42).
+pub const WINDOW_CELLS: usize = 20;
+
+/// One carrier window's length in bytes.
+pub const WINDOW_LEN: usize = WINDOW_CELLS * SEND_CELL_LEN;
 
 /// How many cells a message with a payload of `payload` bytes is cut into.
 #[must_use]
@@ -71,6 +84,46 @@ pub const fn cells_for(payload: usize) -> usize {
     1 + payload
         .saturating_sub(SEND_OPENING_ROOM)
         .div_ceil(SEND_CELL_BODY)
+}
+
+/// How many carrier windows a message with a payload of `payload` bytes
+/// takes. Every length takes what its cells need and no window more.
+#[must_use]
+pub const fn windows_for(payload: usize) -> usize {
+    cells_for(payload).div_ceil(WINDOW_CELLS)
+}
+
+/// The carrier's window, held by whoever has shown its length to be the
+/// scheduler's: a whole number of send cells, [`WINDOW_CELLS`] of them. A
+/// carrier builds it once, in a constant, so a change to the cell's
+/// length or the window's cannot part them unnoticed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Window(());
+
+impl Window {
+    /// The window, when `len` is its length in bytes; `None` for any
+    /// other.
+    #[must_use]
+    pub const fn new(len: usize) -> Option<Self> {
+        if len.is_multiple_of(SEND_CELL_LEN) && len / SEND_CELL_LEN == WINDOW_CELLS {
+            Some(Self(()))
+        } else {
+            None
+        }
+    }
+
+    /// The window's length in bytes.
+    #[must_use]
+    pub const fn bytes(self) -> usize {
+        WINDOW_LEN
+    }
+
+    /// The most windows any message within `cap` takes: those of a
+    /// message at the cap, since a shorter one never takes more.
+    #[must_use]
+    pub const fn longest_run(self, cap: Cap) -> usize {
+        windows_for(cap.largest().bytes())
+    }
 }
 
 /// A message that cannot be sent.
@@ -260,7 +313,7 @@ struct Held {
     cap: Cap,
     /// When it must have fully left.
     deadline: RunningTime,
-    place: Place,
+    places: Spent,
 }
 
 impl Held {
@@ -277,9 +330,21 @@ struct Leaving {
     deadline: RunningTime,
 }
 
-/// The cell lane: one cell at a time.
+/// One dummy cell onto `out`.
+fn push_dummy(out: &mut Vec<u8>) {
+    let cell = CellHeader::dummy(SEND_BODY);
+    let end = out.len() + SEND_CELL_LEN;
+    out.extend_from_slice(&cell.encode());
+    out.resize(end, 0);
+}
+
+/// The paced lane: one cell at a time.
 #[derive(Debug)]
 pub enum CellLane {}
+
+/// The window lane: one carrier window at a time.
+#[derive(Debug)]
+pub enum WindowLane {}
 
 /// The transport took the unit its lane held: what the sender cuts the
 /// lane's next unit with. Each lane has one, made with its [`Sender`]; it
@@ -305,8 +370,8 @@ impl<L> Took<L> {
 #[derive(Debug)]
 pub struct QueueKey(());
 
-/// One cell the scheduler cut, carrying its lane's [`Took`] to the
-/// queue.
+/// One unit the scheduler cut, a cell or a window, carrying its lane's
+/// [`Took`] to the queue.
 #[derive(Debug)]
 pub struct Cut<L> {
     bytes: Vec<u8>,
@@ -329,15 +394,31 @@ impl<L> Cut<L> {
     }
 }
 
-/// A message whose last cell the scheduler cut, with the place it held.
+/// The places a message held, back with its last cell: one, or two for a
+/// carried message ([`Sender::carry`]).
+#[derive(Debug)]
+pub struct Spent {
+    first: Place,
+    second: Option<Place>,
+}
+
+impl Spent {
+    /// The places.
+    #[must_use]
+    pub fn places(self) -> (Place, Option<Place>) {
+        (self.first, self.second)
+    }
+}
+
+/// A message whose last cell the scheduler cut, with the places it held.
 /// Its deadline runs until the transport takes the cell
-/// ([`Sender::cell_taken`]).
+/// ([`Sender::cell_taken`], [`Sender::window_taken`]).
 #[derive(Debug)]
 pub struct Finished {
     /// The message.
     pub name: Name,
-    /// Its place.
-    pub place: Place,
+    /// Its places.
+    pub places: Spent,
 }
 
 /// What [`Sender::poll`] found.
@@ -350,10 +431,21 @@ pub enum Poll {
         /// The message whose last cell it is, when it is one.
         finished: Option<Finished>,
     },
-    /// No cell is held.
+    /// Cells are held and the next is due at this instant.
+    Due(Duration),
+    /// No paced cell is held.
     Idle,
-    /// The cell lane holds a cell the transport has not taken.
+    /// The paced lane holds a cell the transport has not taken.
     Untaken,
+}
+
+/// One window, and the carried message it finished, if it did.
+#[derive(Debug)]
+pub struct WindowCut {
+    /// The window, [`WINDOW_LEN`] bytes.
+    pub cut: Cut<WindowLane>,
+    /// The message whose last cell it carried, when it did.
+    pub finished: Option<Finished>,
 }
 
 /// One kind of place a sender has: a number the session gives it. The
@@ -377,7 +469,7 @@ impl Class {
 
 /// A place for one message. Only [`Sender::open`] makes one, so a sender's
 /// places are all there are. It is not `Clone`. Handing a message over
-/// spends it ([`Sender::push`]), and it comes back with
+/// spends it ([`Sender::push`], [`Sender::carry`]), and it comes back with
 /// the message's last cell ([`Finished`]).
 ///
 /// ```compile_fail
@@ -491,23 +583,32 @@ pub struct Sender {
     /// N: the messages a link carries at once (`WSZ-5`), which a deadline
     /// is read at.
     turns: usize,
-    /// The cell lane's report, while the lane is empty.
+    /// The paced lane's report, while the lane is empty.
     cell: Option<Took<CellLane>>,
+    /// The window lane's report, while the lane is empty.
+    window: Option<Took<WindowLane>>,
     /// The open messages, in turn order: the front sends next.
     round: VecDeque<Held>,
     /// Messages that follow one still held: each joins the round when the
     /// message it names has left.
     waiting: Vec<Waiting>,
-    /// The message whose last cell the transport has not taken.
+    /// Messages a carrier sends by windows, outside the round.
+    carried: Vec<Held>,
+    /// The message whose last paced cell the transport has not taken.
     leaving_cell: Option<Leaving>,
+    /// The carried message whose last window the transport has not taken.
+    leaving_window: Option<Leaving>,
+    age: Age,
+    /// When the next paced cell may leave.
+    due: Duration,
     clock: Clock,
 }
 
 impl Sender {
     /// A sender that holds nothing at `now`, for a link that carries
     /// `turns` messages at once, with every place it will ever have:
-    /// `rooms` is how many each class has, class 0 first. The cell lane is
-    /// empty, so it holds the lane's report.
+    /// `rooms` is how many each class has, class 0 first. Both lanes are
+    /// empty, so it holds both reports.
     #[must_use]
     pub fn open(turns: usize, rooms: &[usize], now: Duration) -> Opened {
         let places = rooms
@@ -524,9 +625,14 @@ impl Sender {
         let sender = Self {
             turns,
             cell: Some(Took::new()),
+            window: Some(Took::new()),
             round: VecDeque::new(),
             waiting: Vec::new(),
+            carried: Vec::new(),
             leaving_cell: None,
+            leaving_window: None,
+            age: Age::new(now),
+            due: now,
             clock: Clock::start(now),
         };
         Opened {
@@ -536,13 +642,14 @@ impl Sender {
         }
     }
 
-    /// Every held message: open and waiting, with the class of the place
-    /// it holds.
+    /// Every held message: open, carried and waiting, with the class of
+    /// the place it holds.
     fn messages(&self) -> impl Iterator<Item = (&Outgoing, Cap, Class)> + '_ {
         let cut = self
             .round
             .iter()
-            .map(|h| (&h.cutting.message, h.cap, h.place.class));
+            .chain(&self.carried)
+            .map(|h| (&h.cutting.message, h.cap, h.places.first.class));
         cut.chain(
             self.waiting
                 .iter()
@@ -550,10 +657,10 @@ impl Sender {
         )
     }
 
-    /// How many messages are held: open and waiting.
+    /// How many messages are held: open, waiting and carried.
     #[must_use]
     pub fn held(&self) -> usize {
-        self.round.len() + self.waiting.len()
+        self.round.len() + self.waiting.len() + self.carried.len()
     }
 
     /// The payload bytes held, sent or not: what the messages occupy.
@@ -586,27 +693,38 @@ impl Sender {
     /// Whether the sender is still cutting `name`: it was given, and its
     /// last cell has not been cut. A message whose last cell is cut and
     /// not yet taken by the transport is absent here. Its deadline runs
-    /// until [`Self::cell_taken`].
+    /// until [`Self::cell_taken`] or [`Self::window_taken`].
     #[must_use]
     pub fn holds(&self, name: Name) -> bool {
         self.messages()
             .any(|(message, _, _)| message.name() == name)
     }
 
-    /// A message enters the round at `now`: its deadline runs from here.
-    fn hold(&self, placed: Placed, place: Place, now: Duration) -> Held {
+    /// A message enters the round, or the carrier's hands, at `now`: its
+    /// deadline runs from here.
+    fn hold(&self, placed: Placed, places: Spent, now: Duration) -> Held {
         let Placed { message, cap } = placed;
         let within = total_deadline(message.header.declared, self.turns);
         Held {
             cutting: Cutting::of(message),
             cap,
             deadline: self.clock.at(now).after(within),
-            place,
+            places,
         }
     }
 
     fn join(&mut self, message: Placed, place: Place, now: Duration) {
-        let held = self.hold(message, place, now);
+        let backlog = !self.round.is_empty();
+        self.age.read(now, backlog);
+        if !backlog {
+            // One cell's credit and no more, however long nothing was held.
+            self.due = self.due.max(now);
+        }
+        let places = Spent {
+            first: place,
+            second: None,
+        };
+        let held = self.hold(message, places, now);
         self.round.push_back(held);
     }
 
@@ -621,8 +739,8 @@ impl Sender {
             .map(|waiting| waiting.after)
             .collect();
         let mut holders = Vec::new();
-        for held in &self.round {
-            if !held.name().reply && held.place.class == class {
+        for held in self.round.iter().chain(&self.carried) {
+            if !held.name().reply && held.places.first.class == class {
                 holders.push(held.name().id);
             }
         }
@@ -691,7 +809,7 @@ impl Sender {
         }
     }
 
-    /// The transport has taken the cell the last poll gave: a
+    /// The transport has taken the paced cell the last poll gave: a
     /// message whose last cell that was has left, and its deadline is
     /// met. The report is the lane's, which the queue gave back, so this
     /// cannot be said when nothing was taken.
@@ -700,17 +818,33 @@ impl Sender {
         self.cell = Some(took);
     }
 
-    /// The next cell, if one is held and the cell lane is empty: nothing
-    /// waits while the transport can take a cell. Asking does not take
-    /// it: a last cell's deadline runs until the next
-    /// [`Self::cell_taken`].
+    /// The transport has taken the window the last call gave.
+    pub fn window_taken(&mut self, took: Took<WindowLane>) {
+        self.leaving_window = None;
+        self.window = Some(took);
+    }
+
+    /// Whether the window lane is empty: [`Self::window`] would cut one.
+    #[must_use]
+    pub const fn window_ready(&self) -> bool {
+        self.window.is_some()
+    }
+
+    /// The next paced cell, if one is held, due at `now`, and the paced
+    /// lane is empty. Asking does not take it: a last cell's deadline runs
+    /// until the next [`Self::cell_taken`].
     pub fn poll(&mut self, now: Duration) -> Poll {
         let Some(front) = self.round.front_mut() else {
+            self.age.read(now, false);
             return Poll::Idle;
         };
+        if now < self.due {
+            return Poll::Due(self.due);
+        }
         let Some(took) = self.cell.take() else {
             return Poll::Untaken;
         };
+        let age = self.age.read(now, true);
         let mut bytes = Vec::with_capacity(SEND_CELL_LEN);
         let finished = if front.cutting.cut(&mut bytes) {
             let name = front.name();
@@ -723,16 +857,92 @@ impl Sender {
             self.release(name, now);
             Some(Finished {
                 name,
-                place: held.place,
+                places: held.places,
             })
         } else {
             self.round.rotate_left(1);
             None
         };
+        self.due = self.due.saturating_add(cell_interval(age));
         Poll::Cell {
             cut: Cut { bytes, took },
             finished,
         }
+    }
+
+    /// Take `message`, into both `places` of its command, for a carrier to
+    /// send by windows: nothing else of the command starts while it is out.
+    /// Nothing is refused: the places were the room.
+    pub fn carry(&mut self, now: Duration, places: [Place; 2], message: Placed) {
+        let [first, second] = places;
+        let places = Spent {
+            first,
+            second: Some(second),
+        };
+        let held = self.hold(message, places, now);
+        self.carried.push(held);
+    }
+
+    /// Whether the carried message `id` is held with its opening cell
+    /// sent: the peer holds a message that must end.
+    #[must_use]
+    pub fn carried_open(&self, id: MessageId) -> bool {
+        self.carried
+            .iter()
+            .any(|h| h.name().id == id && h.cutting.opened)
+    }
+
+    /// One window at `now`, when the window lane is empty: the next cells
+    /// of the carried message `id`, and dummy cells for the rest. Exactly
+    /// [`WINDOW_LEN`] bytes, whatever it carries, a window of dummies when
+    /// `id` is `None` or not held. `None` while the lane holds a window the
+    /// transport has not taken: nothing is cut, and the carried message
+    /// stays where it was.
+    pub fn window(&mut self, now: Duration, id: Option<MessageId>) -> Option<WindowCut> {
+        let took = self.window.take()?;
+        let mut bytes = Vec::with_capacity(WINDOW_LEN);
+        let at = id.and_then(|id| self.carried.iter().position(|h| h.name().id == id));
+        let mut cells = 0;
+        let mut finished = None;
+        if let Some((at, held)) = at.and_then(|at| Some((at, self.carried.get_mut(at)?))) {
+            let mut last = false;
+            while cells < WINDOW_CELLS && !last {
+                last = held.cutting.cut(&mut bytes);
+                cells += 1;
+            }
+            if last {
+                let name = held.name();
+                self.leaving_window = Some(Leaving {
+                    name,
+                    deadline: held.deadline,
+                });
+                // Its places return as it leaves the carrier's hands.
+                let held = self.carried.remove(at);
+                self.release(name, now);
+                finished = Some(Finished {
+                    name,
+                    places: held.places,
+                });
+            }
+        }
+        while cells < WINDOW_CELLS {
+            push_dummy(&mut bytes);
+            cells += 1;
+        }
+        Some(WindowCut {
+            cut: Cut { bytes, took },
+            finished,
+        })
+    }
+
+    /// The carrier gives up the carried message `id`. Nothing more of it
+    /// is sent, and its places come back. `None` when it is not held: its
+    /// last cell was cut.
+    pub fn drop_carried(&mut self, now: Duration, id: MessageId) -> Option<Spent> {
+        let at = self.carried.iter().position(|h| h.name().id == id)?;
+        let left = self.carried.remove(at);
+        self.release(left.name(), now);
+        Some(left.places)
     }
 
     /// Stop the deadlines' clock at `now`: this node's own upload limiter
@@ -746,14 +956,15 @@ impl Sender {
         self.clock.resume(now);
     }
 
-    /// Every deadline that runs: the open messages', and that of the
-    /// message whose last cell the transport has not taken.
+    /// Every deadline that runs: the open messages', the carried ones',
+    /// and those of the messages whose last bytes the transport has not
+    /// taken.
     fn deadlines(&self) -> impl Iterator<Item = Leaving> + '_ {
-        let held = self.round.iter().map(|h| Leaving {
+        let held = self.round.iter().chain(&self.carried).map(|h| Leaving {
             name: h.name(),
             deadline: h.deadline,
         });
-        held.chain(self.leaving_cell)
+        held.chain(self.leaving_cell).chain(self.leaving_window)
     }
 
     /// When, on the caller's clock, the first deadline has passed if

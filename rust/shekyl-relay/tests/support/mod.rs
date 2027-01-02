@@ -22,7 +22,7 @@ use shekyl_levin::{
     GetTxpoolComplement, NewTransactions, PeerlistEntry, PortableMap, ResponseTxpoolComplement,
     StemTransaction,
 };
-use shekyl_p2p_session::harness::{self, Heard, Loopback, Wire};
+use shekyl_p2p_session::harness::{self, Heard, Loopback, PaceDriver, Wire};
 use shekyl_p2p_session::{
     AdvertisedTip, Asks, ClaimCarrier, Command, CoreSyncData, DialAim, DialEnd, DialOutcome,
     Direction, Endpoint, Established, Intervals, Owners, Parts, PeerOwner, PerConnector,
@@ -301,6 +301,7 @@ pub enum Draws {
 
 #[derive(Clone, Copy)]
 pub struct Build {
+    pub noise: bool,
     pub node_sync: NodeSync,
     /// Build the relay with no connector: a node with no network.
     pub offline: bool,
@@ -320,6 +321,7 @@ pub struct Build {
 impl Default for Build {
     fn default() -> Self {
         Self {
+            noise: false,
             node_sync: NodeSync::Synchronised,
             offline: false,
             hidden: false,
@@ -348,6 +350,9 @@ pub struct Rig {
     /// A manual clock does not wake the engine by moving: a command does.
     /// This owner's `clear` is that command.
     nudge: OwnerHandle<ManualClock>,
+    /// Moves the clock to each paced cell's instant, so a message leaves
+    /// without the test stepping for it. Gone after [`Self::freeze`].
+    pace: Mutex<Option<PaceDriver>>,
     loopback: Arc<Loopback>,
     dialed: Mutex<tokio::sync::mpsc::UnboundedReceiver<Wire>>,
     /// The start-up refill is still to be answered ([`Build::answer_start_refill`]).
@@ -404,13 +409,16 @@ impl Rig {
         let pool = FakePool::new();
         let (node_sync, node_sync_rx) = watch::channel(build.node_sync);
         let Started { port, handle } = start(RelayParts {
-            config: RelayConfig::inherited(if build.offline {
-                Vec::new()
-            } else if build.hidden {
-                vec![ConnectorId::Clearnet, ConnectorId::Tor]
-            } else {
-                vec![ConnectorId::Clearnet]
-            }),
+            config: RelayConfig::inherited(
+                if build.offline {
+                    Vec::new()
+                } else if build.hidden {
+                    vec![ConnectorId::Clearnet, ConnectorId::Tor]
+                } else {
+                    vec![ConnectorId::Clearnet]
+                },
+                build.noise,
+            ),
             pool: pool.clone(),
             node_sync: node_sync_rx,
             timing: timing.clone(),
@@ -456,6 +464,13 @@ impl Rig {
             runtime: runtime.handle().clone(),
             rng: Box::new(SplitMix64::new(0x5eed + 1)),
         });
+        let pace = PaceDriver::start(
+            layer.clone(),
+            clock.clone(),
+            timing
+                .register(OwnerClass::Housekeeping)
+                .expect("the pace driver registers"),
+        );
         Self {
             clock,
             sockets,
@@ -468,6 +483,7 @@ impl Rig {
             others,
             holds,
             tip: tip_tx,
+            pace: Mutex::new(Some(pace)),
             nudge,
             loopback,
             dialed: Mutex::new(dialed),
@@ -491,6 +507,14 @@ impl Rig {
             .filter(|(held, _)| *held == command)
             .map(|(_, lived)| *lived)
             .collect()
+    }
+
+    /// From here the clock moves by [`Self::advance`] alone, for a test
+    /// that reads it to the millisecond. A cell that is not the first
+    /// after an idle interval then waits for a step: advance by a second
+    /// before the traffic the test reads.
+    pub fn freeze(&self) {
+        drop(self.pace.lock().expect("the pace driver").take());
     }
 
     /// Advance the manual clock by `by` and let the engine fire what is
@@ -611,6 +635,13 @@ impl Rig {
         self.runtime
             .block_on(async { tokio::time::timeout(within, wire.read()).await })
             .ok()
+    }
+
+    /// Whatever `wire` has to read by now, after [`SETTLE`]: the whole
+    /// messages in it. What is still open across windows stays with the
+    /// wire ([`Wire::unfinished`]), and its pushes and dummies are counted.
+    pub fn settled(&self, wire: &mut Wire) -> Vec<Heard> {
+        self.runtime.block_on(wire.read_settled())
     }
 
     /// Whether `wire` reads nothing within [`SETTLE`].
@@ -775,3 +806,18 @@ impl Drop for Rig {
 /// One second: shorter than the carrier's fastest cadence, so a drive in
 /// these steps sees every window a channel emits.
 pub const STEP: Duration = Duration::from_secs(1);
+
+pub fn carrier_rig() -> Rig {
+    carrier_rig_from(Build::default())
+}
+
+pub fn carrier_rig_from(build: Build) -> Rig {
+    let rig = Rig::build(Build {
+        noise: true,
+        ..build
+    });
+    wait_until("fixture: the zone must run the carrier", || {
+        rig.snapshot().noise
+    });
+    rig
+}

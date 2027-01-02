@@ -116,7 +116,7 @@ impl CellLength {
 /// carries: a cell that long is one a reader takes, and its body holds a
 /// message header, so it can open a message. A sender builds it once, in a
 /// constant, and its cells' headers are then built without a refusal
-/// ([`CellHeader::of_message`]).
+/// ([`CellHeader::of_message`], [`CellHeader::dummy`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SendBody(CellLength);
 
@@ -136,7 +136,7 @@ impl SendBody {
 }
 
 /// What a message's cell says of its place in the message. A dummy has no
-/// marks.
+/// marks: it is [`CellHeader::dummy`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Marks {
     /// The message's first cell.
@@ -168,8 +168,7 @@ impl Flags {
     /// is discarded and never parsed. Any other encoding that carries
     /// `DUMMY` is refused, so one meaning has one encoding and no ignored
     /// field carries what a peer likes (Rick, 2026-12-07). The format allows
-    /// a dummy; this node sends none (`CBS-E3`, closed 2026-12-31), and a
-    /// peer's is read and discarded.
+    /// a dummy; whether one is ever sent is `CBS-E3`.
     pub const DUMMY: Self = Self(1 << 3);
 
     const DEFINED: u8 = Self::OPEN.0 | Self::LAST.0 | Self::REPLY.0 | Self::DUMMY.0;
@@ -306,6 +305,17 @@ impl CellHeader {
             length: body.0,
             flags,
             id,
+        }
+    }
+
+    /// The header of a dummy cell with a body of `body` bytes: `DUMMY`
+    /// alone, under the dummy's id.
+    #[must_use]
+    pub const fn dummy(body: SendBody) -> Self {
+        Self {
+            length: body.0,
+            flags: Flags::DUMMY,
+            id: MessageId::DUMMY,
         }
     }
 

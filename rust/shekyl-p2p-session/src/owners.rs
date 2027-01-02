@@ -300,13 +300,13 @@ pub trait RelayOwner: Send + Sync {
         taken: Taken,
     );
 
-    /// A session completed its handshake, with the owner's places on it.
-    /// A place dropped unspent closes the session. The
+    /// A session completed its handshake, with the owner's places and its
+    /// window token on it. A place dropped unspent closes the session. The
     /// answer is the session's intake, which its task holds from here.
     fn on_established(&self, session: &Established, places: RelayPlaces<Self::Ask>)
         -> Self::Intake;
 
-    /// A place, or a stem's verdict with its place, came back.
+    /// A place, a stem's verdict, or the window token came back.
     fn returned(&self, session: &Established, place: RelayPlace);
 
     /// A session closed with `end` as its first recorded end. Every place,

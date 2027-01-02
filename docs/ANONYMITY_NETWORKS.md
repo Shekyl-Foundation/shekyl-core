@@ -1,10 +1,14 @@
 # Anonymity Networks with Shekyl
 
-> **What someone watching your connection can and cannot see is stated
-> once, in [`USER_GUIDE.md`](USER_GUIDE.md), "What someone watching your
-> connection can see".** A relay is Tor payback, not cover
-> ([`TOR_RELAY.md`](TOR_RELAY.md)). This file's remaining body is the Tor
-> P2P usage matrix. I2P is not a network this daemon dials.
+> **No wire-observer cover on Tor today, with a relay or without one
+> (2026-11-15).** An observer of a node's entry-guard connections can tell
+> when the node sends its own transaction. That was measured on a node
+> using its own relay's Tor; without a relay, a client's guard connections
+> carry only its own traffic, so the same holds. A relay is Tor payback, not cover
+> ([`TOR_RELAY.md`](TOR_RELAY.md)). Cover traffic is being redesigned
+> ([`design/TOR_COVER_POSTURE.md`](design/TOR_COVER_POSTURE.md)). This
+> file's remaining body is the Tor P2P usage matrix. I2P is not a network
+> this daemon dials.
 
 Tor is the anonymity network this daemon dials. I2P is not. The usage of
 Tor is still considered experimental - there are a few pessimistic
@@ -52,11 +56,8 @@ Practical consequences for anonymity relay:
   ([TRC-1](benchmarks/trc1_guard_connection_20261112.md), Amendment 1,
   item 4). In TRC-1's guard-connection reading (#1388) every send was
   13,619 bytes, at least 28 cells.
-- Nothing pads that burst. Every message a node sends leaves as cells of one
-  length, taking turns with the link's other messages, and no cover traffic
-  is sent (cover by shape, closed 2026-12-31). What a watcher can guess from
-  the burst is stated in [`USER_GUIDE.md`](USER_GUIDE.md), "What someone
-  watching your connection can see".
+- Nothing pads or hides that burst on mainnet today. The cover carrier runs
+  only under a testnet development flag and is being redesigned.
 
 ### Known Leak Vectors vs Mitigations Matrix
 
@@ -66,7 +67,7 @@ Practical consequences for anonymity relay:
 | ISP link timing (intermittent sync) | Medium | Keep `shekyld` running continuously | Users who sync-send-quit are linkable |
 | Active bandwidth shaping | High | No second anonymity network is integrated | Tor circuits remain vulnerable |
 | Stream reuse (2+ tx same circuit) | Medium | Outgoing-only selection, 5-min rotation, 20-min change lock time | Small fixed outgoing pool → non-trivial reuse probability |
-| v3 tx size burst (new) | High | Same-length cells taking turns with the link's other messages; keep `shekyld` running, so it also passes along other people's transactions | A watcher may guess when a node sent; the figures are in [`USER_GUIDE.md`](USER_GUIDE.md), "What someone watching your connection can see" |
+| v3 tx size burst (new) | High | None on mainnet: the cover carrier is a testnet development flag, being redesigned | A guard-connection observer picks out the node's own sends (`TOR_COVER_POSTURE.md` banner) |
 | Levin 8-byte signature (DPI) | Low | Noise (`Noise_NNhfs_25519+MLKEM768_ChaChaPoly_BLAKE2s`) on every clearnet connection | Each connection still opens with a fixed eight-byte prefix per network, so clearnet traffic stays identifiable |
 
 ### Recommended Pre-Mainnet Testing

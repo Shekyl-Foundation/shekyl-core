@@ -283,9 +283,10 @@ pub const fn stem_transaction_len(tx_len: usize) -> u64 {
 /// what its pool admitted. `MAX_TX_SIZE` is the parse cap, several times
 /// that.
 ///
-/// The tighter figure is the stem notice's own bound: a stem carries one
-/// transaction, so the cap is that transaction's largest encoding and not a
-/// fluff's batch.
+/// The tighter figure matters here as it does not for a fluff: the relay's
+/// carrier sends a stem notice one window at a time, so this cap sets the
+/// carrier's longest run and with it how long a rebind waits
+/// (`shekyl-relay`'s `noise_queue`).
 pub const CAP_STEM_TRANSACTION: u64 = stem_transaction_len(TX_WEIGHT_LIMIT);
 
 // Tight to the transaction: one more byte of it does not fit.

@@ -192,8 +192,8 @@ pub use params::{
 };
 pub use poisson::PoissonTable;
 pub use schedule::{
-    DelayFamily, EmbargoTimer, Epoch, EpochScheduler, FluffScheduler, Millis, PeerDirection,
-    DEFAULT_EMBARGO_TICK_MILLIS,
+    DelayFamily, EmbargoTimer, Epoch, EpochScheduler, FluffScheduler, Millis, NoiseCadence,
+    PeerDirection, DEFAULT_EMBARGO_TICK_MILLIS,
 };
 pub use stem_map::{ConnectionId, SlotIndex, SourceId, StemMap, StemSetChange};
 pub use verify_cost::{

@@ -15,13 +15,14 @@ use std::time::Duration;
 use shekyl_levin::Command;
 use shekyl_link::Place;
 use shekyl_timing_engine::Clock;
+use shekyl_transport_layer::DialEnd;
 
 use crate::door::{AskHand, Asks, Door, Hand, HeldNotice, Inbox, KeyDoor, RelayDoor, SyncDoor};
 use crate::handle::Control;
-use crate::link::{self, Back, Untaken};
+use crate::link::{self, under, Back, Untaken};
 use crate::place::{
     Handed, NoticeKind, NoticePlace, RelayPlace, RelayPlaces, RequestKind, RequestPlace,
-    StemVerdict, SyncPlace, SyncPlaces,
+    StemVerdict, SyncPlace, SyncPlaces, WindowToken,
 };
 
 use super::{Lease, State, Task};
@@ -31,8 +32,8 @@ where
     C: Clock + Clone + Send + Sync + 'static,
     A: Asks,
 {
-    /// One message from an owner: a hand-over, an answer, or a lease's
-    /// end.
+    /// One message from an owner: a hand-over, an answer, the window
+    /// token, a stem given up, or a lease's end.
     pub(super) fn serve_inbox(&mut self, message: Inbox<A>) {
         let now = self.link_now();
         let hand = match message {
@@ -73,9 +74,30 @@ where
                             "a notice over its cap was not taken"
                         );
                     }
-                    self.give_back(notice, None, place);
+                    self.give_back(notice, None, place, None);
                 }
             },
+            Hand::Carry {
+                places,
+                payload,
+                key,
+            } => {
+                let under = under::in_force(Command::StemTransaction);
+                match self.link.carry(now, places, payload, under, key) {
+                    Ok(()) => {}
+                    Err((untaken @ Untaken::IdsSpent, [first, second])) => {
+                        // Both places end with the session.
+                        let _ended_with_session = (first, second);
+                        self.close_untaken(untaken);
+                    }
+                    Err((untaken, [first, second])) => {
+                        // The line does not name the session, the stem's
+                        // successor (`RPC_CHANNEL.md` §6.4).
+                        tracing::debug!(?untaken, "a carried stem over its cap was not taken");
+                        self.give_back(HeldNotice::Stem(key), None, first, Some(second));
+                    }
+                }
+            }
             Hand::Answer {
                 owed,
                 command,
@@ -85,6 +107,31 @@ where
                 if let Err(untaken) = self.link.answer(now, owed, command, payload, under) {
                     tracing::debug!(id = ?self.id, ?command, ?untaken, "an answer over its cap; closing");
                     self.close_untaken(untaken);
+                }
+            }
+            Hand::Window { stem } => {
+                let windowed = self.link.window(now, stem);
+                if let Some(back) = windowed.back {
+                    self.deliver(back);
+                }
+                if let State::Established(session) = &self.state {
+                    let token = WindowToken::new(self.relay_door());
+                    self.owners.relay.returned(
+                        session,
+                        RelayPlace::Window {
+                            token,
+                            outcome: windowed.outcome,
+                        },
+                    );
+                }
+            }
+            Hand::GiveUp(key) => {
+                if let Some(gave_up) = self.link.give_up(now, key) {
+                    if gave_up.opened {
+                        // The peer holds a message that will not end.
+                        self.close(DialEnd::local_close_after_channel());
+                    }
+                    self.give_back(HeldNotice::Stem(key), None, gave_up.first, gave_up.second);
                 }
             }
             Hand::LeaseEnd { at } => {
@@ -108,9 +155,16 @@ where
         Arc::new(RelayDoor(Arc::clone(&self.door)))
     }
 
-    /// A notice's place, back to its owner. `sent_at` is when the last
+    /// A notice's places, back to its owner. `sent_at` is when the last
     /// cell was cut; `None` is "not taken", and the session stays open.
-    fn give_back(&mut self, notice: HeldNotice, sent_at: Option<Duration>, place: Place) {
+    /// A carried stem's second place comes back with the first.
+    fn give_back(
+        &mut self,
+        notice: HeldNotice,
+        sent_at: Option<Duration>,
+        first: Place,
+        second: Option<Place>,
+    ) {
         let State::Established(session) = &self.state else {
             // The session is closing: the places end with it.
             return;
@@ -119,28 +173,36 @@ where
             Some(_) => Handed::Sent,
             None => Handed::NotTaken,
         };
+        if !matches!(notice, HeldNotice::Stem(_)) && second.is_some() {
+            // A carried stem is the only notice with two places. Any other
+            // second place would leave the circulation here.
+            panic!("only a carried stem holds two places");
+        }
         let (sync, relay) = (&self.owners.sync, &self.owners.relay);
         match notice {
             HeldNotice::Fluff => {
                 relay.returned(
                     session,
-                    RelayPlace::Fluff(NoticePlace::new(place, self.relay_door()), handed),
+                    RelayPlace::Fluff(NoticePlace::new(first, self.relay_door()), handed),
                 );
             }
             HeldNotice::CompactBlock => {
                 sync.returned(
                     session,
-                    SyncPlace::CompactBlock(NoticePlace::new(place, self.sync_door()), handed),
+                    SyncPlace::CompactBlock(NoticePlace::new(first, self.sync_door()), handed),
                 );
             }
             HeldNotice::Bundle(key) => {
                 sync.returned(
                     session,
-                    SyncPlace::Bundle(NoticePlace::new(place, self.sync_door()), handed, key),
+                    SyncPlace::Bundle(NoticePlace::new(first, self.sync_door()), handed, key),
                 );
             }
             HeldNotice::Stem(key) => {
-                let place = NoticePlace::new(place, self.relay_door());
+                let places = std::iter::once(first)
+                    .chain(second)
+                    .map(|place| NoticePlace::new(place, self.relay_door()))
+                    .collect();
                 let verdict = match sent_at {
                     Some(at) => StemVerdict::Finished { at: link::tick(at) },
                     None => StemVerdict::NotSent,
@@ -150,7 +212,7 @@ where
                     RelayPlace::Stem {
                         key,
                         verdict,
-                        place,
+                        places,
                     },
                 );
             }
@@ -159,8 +221,13 @@ where
 
     /// A place that came back from the scheduler, to its owner.
     pub(super) fn deliver(&mut self, back: Back) {
-        let Back::Notice { notice, at, place } = back;
-        self.give_back(notice, Some(at), place);
+        let Back::Notice {
+            notice,
+            at,
+            first,
+            second,
+        } = back;
+        self.give_back(notice, Some(at), first, second);
     }
 
     /// Every owner's places on this session, out of the session's hands.
@@ -195,6 +262,7 @@ where
             fluff: notices(fluff, &relay_plain),
             stems: notices(stems, &relay_plain),
             complement: requests(complement, &relay_keyed),
+            window: WindowToken::new(relay_plain),
         };
         (sync, relay)
     }

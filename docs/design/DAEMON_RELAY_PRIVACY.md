@@ -3166,9 +3166,7 @@ Fluffing both at once shows no difference either, but a stalled successor
 then makes the node broadcast its own transactions on demand, at no cost.
 That is why the stems wait.
 
-**SUPERSEDED 2026-12-31 — the covered lane's cadence bounds, deleted with the
-stem carrier** (Rick, `BA-T58`; every lane now has the pool's bounds, the
-next paragraph). As they were: a lane started at most one message a
+**The queue's bounds are derived.** A lane starts at most one message a
 window, and its windows come no faster than the carrier's shortest interval
 (`carrier::NOISE_MIN_DELAY_MS`, 3 333 ms). A waiting stem's embargo outlasts
 the timer's 1-in-10 survival quantile one time in ten (the confidence a
@@ -3188,8 +3186,8 @@ queue holds when sources are many. The lane takes one stem
 a source a round, so a round of more than 145 sources outlasts the span
 and a source beyond that is not reached at all; the total is that many
 sources, each at its own bound. Both bounds are functions of the embargo
-timer and the carrier's cadence and moved with them; neither was a
-provisional figure and neither had a ledger row of its own.
+timer and the carrier's cadence and move with them; neither is a
+provisional figure and neither has a ledger row of its own.
 
 **The ordinary path's bounds are the pool's** (2026-12-27). The
 covered lane's bounds come from a cadence: at most one message a
@@ -3210,11 +3208,7 @@ entry that is about 3 MB a node, whatever the number of sessions. The
 bytes are the held rows' and are counted below. A newcomer therefore
 meets the door only when the pool itself is full, and the pool refuses
 it before the relay sees it. Its wait ends at its timer, never at the
-door. Since 2026-12-31 this is every lane's bound (`SOURCE_BOUND`
-and `LANE_TOTAL`, both `MAX_POOL_TXS`): the covered lane went with the
-carrier. One source's bound then equals the total, so the per-source
-check cannot bind before the total does; #2127's turns by source still
-serve one stem a source a round.
+door. The covered lanes keep the cadence bounds above.
 
 **How many sources can map to one lane.** A source's stems go to the
 stem its pin names, and a new source's pin takes the less used of the
@@ -3222,16 +3216,14 @@ two stems, so about half of a node's sources map to each lane. Inbound
 sessions are bounded by the process's descriptor limit less what the
 node holds and has reserved (`InboundCeiling::resolve`,
 `shekyl-peer-policy`): 948 at a limit of 1 024 with 64 held and 12
-reserved, so about 474 a lane (more than the 145 a round the covered
-lane could serve; superseded 2026-12-31), and
+reserved, so about 474 a lane, more than the 145 a round can serve, and
 no bound at all where the process has no descriptor limit. Sessions at
 once are therefore not what an attacker runs short of; hosts and time
 are. A host is accepted at most once every 6 s after a burst of 3
 (`CLEARNET_HOST_RATE`), which would be about 83 sessions in the 481 s
 span were each to keep a source. It does not: a session that closes
 gives up its source, and what it left waiting shares one turn and one
-bound with every other closed session's (item 5; 145 on the covered lane
-until 2026-12-31, the pool's bound since). An honest peer
+bound of 145 with every other closed session's (item 5). An honest peer
 that disconnects has its waiting stems served a little later for it,
 and they take the timer's path if their turn does not come; the node
 upstream still runs its own embargo on them. A host therefore holds one
@@ -3241,9 +3233,8 @@ many hosts at once (the table's last row).
 **The memory the two queues can hold.** A queue entry is ids and no
 bytes: the transaction's id in its source's order (32 bytes) and again
 as the key that finds its source (32 bytes and the source, 17), about
-100 bytes an entry with the maps' overhead. At the covered lane's total
-that was about 2.1 MB a lane; since 2026-12-31 every lane's total is the
-pool's, about 3 MB a node (the paragraph above).
+100 bytes an entry with the maps' overhead. At the total that is about
+2.1 MB a lane and 4.2 MB a node.
 
 The bytes a waiting stem names are the zone's held row for it
 (`Held::blob`). That is the relay's own copy, one allocation a
@@ -7635,7 +7626,7 @@ about **assembly** rather than observation:
 ### 31.2 §6.8 is already this analysis, and the composition argument gets stronger — wire-observer row SUPERSEDED 2026-11-19 (`CBS-R1`)
 
 > **SUPERSEDED 2026-11-19 (Rick; `CBS-R1`,
-> [`COVER_BY_SHAPE.md`](../completed/COVER_BY_SHAPE.md)):** the wire-observer row below,
+> [`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md)):** the wire-observer row below,
 > and the "free win" it concludes, set count-denial as the goal against a
 > wire observer. The goal is now shape: a transaction's pieces are
 > indistinguishable from the link's other traffic. Count-denial is a volume
@@ -9488,7 +9479,7 @@ value."
    `noise_queue`, the lane, the waiting queue, turns by source and the
    rebind grace. If it fails, the carrier stays, and the failure is read
    before anything is added. The record is
-   [`COVER_BY_SHAPE.md`](../completed/COVER_BY_SHAPE.md), `CBS-E5`.
+   [`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md), `CBS-E5`.
 
 The code and its tests are `rust/shekyl-link/src/sender.rs` (the window)
 and `rust/shekyl-relay/src/noise_queue/` (the lanes).
@@ -17896,7 +17887,7 @@ row. Pins below were read at `98fbd20acb`.
 | The embargo floor, 36.25 s on clearnet and 56.75 s on Tor | `schedule.rs` `EmbargoTimer::adopted_floor_millis`, from `DandelionParams::embargo_floor_hops_ms` and `FluffScheduler::single_path_return_millis`; carried by `EmbargoTimer::adopted` (`floor_millis`) | **Derived** (§100) from the hop row, `fluff_probability_pct`, `EMBARGO_FULL_TRAVEL_PROBABILITY`, the inbound fluff-flush mean and `PROPAGATION_FALSE_FAIL_ONE_IN`: the stem length one stem in ten exceeds (11 hops) and the two hops of the shortest return, times the hop, plus the 1-in-100 quantile of two inbound flush waits (33.75 s), rounded up to a tick | Every embargo deadline, and so every figure read from the timer | Moves with its inputs. It does not read `fluff_return_ms`; §100.2 says why |
 | `ADOPTED_PROPAGATION_TIMEOUT_SECS`, 2407 s | `schedule.rs` | **Derived** from the Tor transit row, the hop row, `fluff_return_ms` and the floor row: the longest transit's 1-in-100 survival quantile | `shekyl_dandelionpp_propagation_timeout_seconds` (the wallet's wait) | Moves with its inputs, pins second (§94.10) |
 | `INHERITED_EMBARGO_SECS`, 39 s | `params.rs:486` | **Assumption.** The inherited daemon's `CRYPTONOTE_DANDELIONPP_EMBARGO_AVERAGE`, kept as the records-was the tests pin against | Tests only: `adopted_params_change_provenance_not_behaviour` and the FFI's "not the inherited 39 s" assertion. No production consumer | Not measured; it is the number F-1 replaced |
-| Carrier cadence: `NOISE_MIN_DELAY_MS` 3333, `NOISE_DELAY_JITTER_MS` 3334, `MEAN_CADENCE_MS` 5000 — **DELETED 2026-12-31 with the stem carrier** (Rick, `BA-T58`; `COVER_BY_SHAPE.md`, closed) | *records-was* `params/carrier.rs` | — | — | — |
+| Carrier cadence: `NOISE_MIN_DELAY_MS` 3333, `NOISE_DELAY_JITTER_MS` 3334, `MEAN_CADENCE_MS` 5000 | `params/carrier.rs:136`, `:178`, `:189` | **Derived** from the 16 KiB/s bandwidth ceiling, which is a ruling (`COVER_TRAFFIC_RESTORATION.md` §2.8, §3.1), so **Assumption**-based. The realised cadence is **RustPath since 2026-11-05 (fleet hosts, `--dev-relay-cover`, clearnet only).** **UPDATE 2026-11-05 (shekyl-dev `infrastructure/captures/p2p-remnant/README.md`):** the relay owner transports each window; the written lines carry timestamp and size only. On a lab host with two open links: 275 windows, gaps per channel n=273 min 3340 p50 5078 p90 6334 max 6663 ms against the drawn 3333 + U(0, 3334) ms (min 3333, mean 5000, max 6667) — the realised cadence is the drawn one end to end; every window 20 480 bytes. On the origin host: 258 windows, gaps n=256 with the same body (min 3339 p50 5083 p90 6466 ms) and two gaps of 28.3 and 32.3 s on both channels at once — the relay-owner stall in the `hop` row, during which the carrier is silent: **an observable timing event on the cover link**, reported with the record. Two things the run also shows: the carrier refuses a Tor-only node (`NoiseWithoutOpenLink`: Tor is volume cover), so no Tor cadence exists to read; and an embargo reshape is written as a direct 2002 outside the windows (`Effect::Stem` → `send_batch`), a non-cadenced write on the link, raised as a design question, not ruled. | `NoiseCadence`, the carrier schedule, behind `set_carrier_development` (off in every shipped build) | §3.1c's budget-versus-actual reading on the floor device, development flag only; and whichever ruling the stall and the reshape questions get |
 | Connector deadlines (`shekyl-transport-layer::spans`; *records-was* `transport_spans` in C++, moved 2026-10-13): clearnet dial 1.415 s, handshake 1.426 s, gap 1.430 s; Tor dial 120 s, gap 37.4 s | `rust/shekyl-transport-layer/src/spans.rs:52` to `:81`; D9 (`P2P_TRANSPORT_LAYER.md`, 2026-09-30); clearnet from `docs/benchmarks/p2p_cutover_crossbuild_20260929.md`, Tor from `docs/benchmarks/p2p_tor_gap_cold_20261014.md` | **Clearnet: CppPath for the adopted values; a RustPath reading recorded 2026-11-05, outside D9's conditions.** **UPDATE 2026-11-05 (shekyl-dev `infrastructure/captures/p2p-remnant/README.md`):** the Rust dialer's spans over twelve clearnet dials (two dialers, two targets each, three legs; lab-local and lab-to-cloud across the public internet, x86 hosts): connect 2.3–39.8 ms, handshake 2.0–35.2 ms, dial-to-established 4.3–65.1 ms, every one under the 1.415 s / 1.426 s deadlines by a wide margin. Twelve samples on fleet hosts are not D9's measurement conditions (the floor device, the stated RTT ceiling), so the values stand as written. *Records-was:* **Clearnet: CppPath.** The distributions were taken with the C++ dial path in front (`idle_worker` on the two-worker io pool, the starvation defect the dialer brief records) and the C++ Levin handshake inside the gap. The 700 ms GEO-satellite RTT ceiling in the clearnet form is an **Assumption**, stated. **Tor: RustPath** (`TOR_SPANS_BASIS`; Rick, 2026-10-14): cold first contact on the Rust dialer, 189 sessions pooled from two responders. The dial is bounded by Tor's own SOCKS timeout, where the distribution is censored; the gap is twice the pooled p99, 18.69 s, rounded up. Reopen at 500 pooled Rust-path samples. **Ruled 2026-10-08 (Rick):** each connector's gap is the outbound handshake's only clock, armed by the connector | The connector's armed deadlines (`shekyl_zone_params`), the shutdown wait; the dialer's handshake clock | Clearnet: after PR-3, on the Rust dialer, under D9's measurement conditions; into this register. Tor: at 500 pooled Rust-path samples |
 | Levin invoke timer: **RETIRED 2026-12-22 with the session on cells.** The session keeps no invoke timer; a 1002 request has the link layer's reply deadline like every request (`WIRE_SIZE_SYSTEM.md` `WSZ-5`). What follows is the record of the 120 s `INVOKE_TIMEOUT` it replaced (`shekyl-p2p-session/src/timing.rs`, brief §7.6). *Records-was:* `P2P_DEFAULT_HANDSHAKE_INVOKE_TIMEOUT` 5000 ms, `src/cryptonote_config.h` at `ac3836de90` (line 199), armed at `net_node.inl:1414` inside `do_handshake_with_peer` and at `:2696` inside `try_get_support_flags` — deleted 2026-11-05 with the C++ host | `timing.rs`; one timing engine wakes it | **Assumption.** The Levin handler's `LEVIN_DEFAULT_TIMEOUT_PRECONDITION`, kept as written. **Not the dialer's clock (Rick, 2026-10-08):** the outbound handshake's only clock is each connector's transport gap, the D9 row above; an inbound handshake is held by the connector profile's `handshake_within` | The session's outstanding 1002 request | Not re-measured; it is a ceiling on a reply, not a pacing value. Support flags are not invoked (the capability is carried in the handshake) |
 | Dial wake spacing | Each connector's dial profile, `shekyl-transport-layer` `dial_profile(connector).wake` (the dial profile, Rick 2026-10-27), drawn by `shekyl-dialer/src/pace.rs` `next_wake_nanos`. **R3 (Rick, 2026-10-12):** `0.5 s + U(0, 1.0 s)`, mean 1 s, PWD-B2's bounded-uniform shape, drawn per dial (`P2P_3_SLICE_3_DIALER_BRIEF.md`, the fill). *Records-was:* ruled 2026-09-25 as a jittered per-dial wake with no number; before the Rust dialer, the C++ `m_connections_maker_interval` idle maker and the 60 s housekeeping timer | **Assumption.** The shape and the number are ruled; neither is measured | The fill (dialer brief) | After PR-3, on the Rust dialer: dial pacing, into this register |

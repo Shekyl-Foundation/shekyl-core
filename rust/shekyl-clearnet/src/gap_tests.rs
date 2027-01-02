@@ -82,7 +82,10 @@ where
             let sink = Arc::clone(&recorded.sink);
             Arc::new(move |end: DialEnd| sink(end.cause()))
         },
-        send_queue: QueueRoom { bytes: 65_536 },
+        send_queue: QueueRoom {
+            paced: 65_536,
+            window: 65_536,
+        },
         admitted: super::super::publish_on(admitted_tx),
     };
     let handle = engine.handle();
@@ -199,7 +202,10 @@ fn accept_peer_that_writes(gap: Tick, opening: &[u8]) -> AcceptedPeer {
             gap_within: Some(gap),
             tally: Arc::new(super::super::zero_tally()),
             on_cause,
-            send_queue: QueueRoom { bytes: 65_536 },
+            send_queue: QueueRoom {
+                paced: 65_536,
+                window: 65_536,
+            },
             admitted: super::super::publish_on(admitted_tx),
             linger,
             backoff: Duration::from_millis(1),

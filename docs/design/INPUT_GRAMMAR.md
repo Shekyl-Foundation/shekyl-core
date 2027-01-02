@@ -158,7 +158,7 @@ A term listed under two parents is one term. Part B's terms are §11; a parent a
 | connections | rpc, peer | concurrent connections; under `peer`, *view* — the live peer connections | peer:view |
 | dev | — | a development lever (IG-8) | |
 | relay | dev, tx | transaction relay (Dandelion++); under `tx`, *verb* — relay a transaction | tx:verb |
-| cover | relay | Dandelion++ cover traffic ([`COVER_TRAFFIC_RESTORATION.md`](../completed/COVER_TRAFFIC_RESTORATION.md)) | |
+| cover | relay | Dandelion++ cover traffic ([`COVER_TRAFFIC_RESTORATION.md`](COVER_TRAFFIC_RESTORATION.md)) | |
 | sync | dev, — | chain synchronization | |
 | difficulty | dev, chain | a fixed mining difficulty; under `chain`, *view* — the current difficulty | chain:view |
 | pow | dev | proof of work (RandomX); under `dev`, its seed schedule (IG-Q48) | |
@@ -247,7 +247,7 @@ Legend — **R** rename or fold (no trace), **K** kept as is, **X** REJECTED row
 | `offline` | — | | | |  |  | R into `clearnet = off` and `tor = off` (IG-Q3) |
 | `pad-transactions` | — | | | |  |  | L relay |
 | `no-sync` | `dev-sync` | one-of `on` `off` | `on` | both |  |  | R; regtest; the chain-sync lane owns it |
-| `carrier-development` | `dev-relay-cover` | | | |  |  | X (REJECTED 2026-12-31, Rick, `BA-T58`): the stem carrier it armed is deleted whole, and the staging class with it (`NETWORK_IDENTITY.md` NI-R9, amended 2026-12-31). Refused as `config.name.rejected`, taking nothing; cover by shape is closed (`COVER_BY_SHAPE.md`) |
+| `carrier-development` | `dev-relay-cover` | switch | off | both |  |  | R; testnet, stagenet, regtest, a staging flag their rows stage (`NETWORK_IDENTITY.md` NI-R9; IG-8: never mainnet); `check_carrier_flag_hidden.sh` replaced by a table test |
 
 ### Core, pool, notify, mine
 
@@ -317,7 +317,7 @@ Criterion: a REJECTED row exists for a capability a user could reasonably ask fo
 
 The `removed_flags` shim, its FOLLOWUPS sunset row, and its C++ tests go with the cutover; the X rows live in the Rust table.
 
-**Count:** 82 registered options and 4 environment levers today, plus PR-3's `p2p-disclose-early`, DRS-X's `dev-rpc` and Part D's `config-verify`; 53 live names with IG-Q113's `tor-onion-key-file`, the four environment levers among them (`dev-relay-cover` became an X row with the carrier's deletion, `BA-T58`, 2026-12-31; `rpc-admin-listen` became an X row at RT-W12, RT-O33; `rpc-listen` and `rpc-console-key-reset` arrived with RT-W10 step 4, 2026-11-14; `owning-connection` arrived with IG-Q106, 2026-11-13; `service`, `instance` and `rpc-socket-dir` arrived with IG-Q103…IG-Q105, 2026-11-12; `txpool-weight-max` became an X row with IG-Q11; `mine` arrived with IG-Q21's 2026-11-02 amendment; `console` left with the C++ console, 2026-11-03).
+**Count:** 82 registered options and 4 environment levers today, plus PR-3's `p2p-disclose-early`, DRS-X's `dev-rpc` and Part D's `config-verify`; 54 live names with IG-Q113's `tor-onion-key-file`, the four environment levers among them (`rpc-admin-listen` became an X row at RT-W12, RT-O33; `rpc-listen` and `rpc-console-key-reset` arrived with RT-W10 step 4, 2026-11-14; `owning-connection` arrived with IG-Q106, 2026-11-13; `service`, `instance` and `rpc-socket-dir` arrived with IG-Q103…IG-Q105, 2026-11-12; `txpool-weight-max` became an X row with IG-Q11; `mine` arrived with IG-Q21's 2026-11-02 amendment; `console` left with the C++ console, 2026-11-03).
 
 ---
 
@@ -381,7 +381,7 @@ The `removed_flags` shim, its FOLLOWUPS sunset row, and its C++ tests go with th
 
 **IG-Q14 — no environment input (IG-13) — RULED 2026-10-13.** Default paths came from `HOME`, and the wallets read `XDG_RUNTIME_DIR` (`shekyl-wallet-rpc/src/server.rs:744`), so the environment still decided values. Home comes from the passwd entry and the Windows known-folder API. Each platform takes its per-user runtime directory from its own OS interface, never from the environment: Linux `/run/user/<uid>`; macOS `confstr(_CS_DARWIN_USER_TEMP_DIR)`; FreeBSD, or any platform without one, the typed refusal (IG-11) naming the explicit, operator-named socket directory ruled in the RPC channel round ([`RPC_CHANNEL.md`](RPC_CHANNEL.md) §7.1, 2026-10-09). Terminal reads (`shekyl-cli/src/display.rs:98-104`) stay, as presentation. Cost: a user who relocates `HOME` by environment passes `--data-dir` instead.
 
-**IG-Q15 — `address` and `carrier` (§3, IG-F7, IG-F8) — RULED 2026-10-13.** `address` is a Shekyl address only; network locations are endpoints. `carrier` is the serve-credit witness carrier only; the cover switch is `dev-relay-cover` (REJECTED 2026-12-31 with the stem carrier).
+**IG-Q15 — `address` and `carrier` (§3, IG-F7, IG-F8) — RULED 2026-10-13.** `address` is a Shekyl address only; network locations are endpoints. `carrier` is the serve-credit witness carrier only; the cover switch is `dev-relay-cover`.
 
 **IG-Q16 — RPC names for the ratified model — RULED 2026-10-13.** RPC_CHANNEL (ratified 2026-10-09) replaces today's listeners with the authenticated channel, the same-user socket, and an optional plaintext loopback listener at view. Naming today's full-access listener `rpc-listen` would hand that name to the channel listener later with a different meaning. `rpc-listen` is reserved for the channel listener; the full-access listener of that time was `rpc-admin-listen` (what it was: plaintext, loopback, admin), an X row since RT-W12 moved its clients (RT-O33, ruled 2026-10-25); `rpc-view-listen` is the ratified view listener.
 

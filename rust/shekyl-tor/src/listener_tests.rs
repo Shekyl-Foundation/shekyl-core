@@ -20,7 +20,7 @@ use shekyl_transport_layer::{CloseCause, CloseKind, ConnectorId, Direction, Sock
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use super::{listen, Config, Listener, OperatorInbound, PushError, QueueRoom};
+use super::{listen, Config, Lane, Listener, OperatorInbound, PushError, QueueRoom};
 
 fn nz(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).expect("nonzero")
@@ -65,7 +65,10 @@ fn config(
         ceiling,
         dial_within: dial,
         gap_within: gap,
-        send_queue: QueueRoom { bytes: 64 },
+        send_queue: QueueRoom {
+            paced: 64,
+            window: 64,
+        },
         accept_backoff: Duration::from_millis(1),
         shutdown_timeout: Duration::from_millis(50),
         on_cause,
@@ -245,7 +248,9 @@ fn bytes_pass_through_the_socks_dial() {
     listener.dial(onion());
     let handle = listener.runtime_handle().clone();
     let mut session = handle.block_on(next_session(&mut listener.sessions));
-    session.try_send(b"out".to_vec()).expect("send");
+    session
+        .try_send(Lane::Paced, b"out".to_vec())
+        .expect("send");
     assert_eq!(handle.block_on(got).expect("joined"), *b"out");
     let got = handle.block_on(session.recv()).expect("inbound");
     assert_eq!(got, b"in");
@@ -315,7 +320,9 @@ fn inbound_bytes_are_the_socket_bytes_and_the_gap_closes_an_unestablished_sessio
     let mut session = handle.block_on(next_session(&mut listener.sessions));
     let got = handle.block_on(session.recv()).expect("bytes");
     assert_eq!(got, b"levin");
-    session.try_send(b"out".to_vec()).expect("send");
+    session
+        .try_send(Lane::Paced, b"out".to_vec())
+        .expect("send");
     let mut buf = [0u8; 3];
     client.read_exact(&mut buf).expect("read");
     assert_eq!(&buf, b"out");
@@ -796,9 +803,9 @@ fn dropping_an_unestablished_session_releases_the_slot() {
     drop(engine);
 }
 
-/// A send that does not fit is refused with [`PushError::Full`] and
-/// closes nothing: the stream stays open, no cause is recorded, and a send
-/// that fits still reaches the peer.
+/// A send that does not fit its lane is refused with [`PushError::Full`]
+/// and closes nothing: the stream stays open, no cause is recorded, and a
+/// send in the lane that has room still reaches the peer.
 ///
 /// Red edit: in `Session::try_send` (`lib.rs`), discard the queue when the
 /// push is `Err(PushError::Full)` (`self.bytes.send_half().discard()`
@@ -816,15 +823,21 @@ fn a_send_that_does_not_fit_is_refused_and_the_connection_stays_open() {
         Tick::new(30_000_000_000),
         recorded.sink,
     );
-    capped.send_queue = QueueRoom { bytes: 1 };
+    capped.send_queue = QueueRoom {
+        paced: 0,
+        window: 64,
+    };
     let mut listener = listen(pool, &engine.handle(), &Sockets::new(), &capped).expect("listen");
     let mut client = StdStream::connect(listener.forward_addr().socket()).expect("connect");
     client.set_read_timeout(Some(Duration::from_secs(2))).ok();
     let handle = listener.runtime_handle().clone();
     let session = handle.block_on(next_session(&mut listener.sessions));
-    assert_eq!(session.try_send(b"xy".to_vec()), Err(PushError::Full));
+    assert_eq!(
+        session.try_send(Lane::Paced, b"x".to_vec()),
+        Err(PushError::Full)
+    );
     session
-        .try_send(b"w".to_vec())
+        .try_send(Lane::Window, b"w".to_vec())
         .expect("the refusal closed nothing");
     let mut buf = [0u8; 1];
     client.read_exact(&mut buf).expect("read");

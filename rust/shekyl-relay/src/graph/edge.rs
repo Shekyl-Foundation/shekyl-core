@@ -25,6 +25,7 @@ fn zone(rng: &mut SplitMix64) -> Relay {
     Relay::new(
         DandelionParams::inherited(),
         2,
+        false,
         &[ConnectorId::Clearnet],
         0,
         rng,
@@ -40,6 +41,7 @@ fn a_fluff_reaches_an_inbound_anonymity_session() {
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
+        false,
         &[ConnectorId::Clearnet],
         0,
         &mut rng,
@@ -64,6 +66,7 @@ fn a_fluff_reaches_an_inbound_anonymity_session() {
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
+        false,
         &[ConnectorId::Clearnet],
         0,
         &mut rng,
@@ -100,6 +103,7 @@ fn a_hidden_connector_origin_does_not_draw_a_clear_edge() {
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
+        false,
         &[ConnectorId::Clearnet, ConnectorId::Tor],
         0,
         &mut rng,
@@ -133,6 +137,7 @@ fn a_hidden_connector_refuses_a_stem_width_below_two() {
         let built = Relay::new(
             DandelionParams::inherited(),
             stems,
+            false,
             &[ConnectorId::Clearnet, ConnectorId::Tor],
             0,
             &mut rng,
@@ -145,6 +150,7 @@ fn a_hidden_connector_refuses_a_stem_width_below_two() {
     assert!(Relay::new(
         DandelionParams::inherited(),
         1,
+        false,
         &[ConnectorId::Clearnet],
         0,
         &mut rng,
@@ -158,6 +164,7 @@ fn a_restricted_hop_0_is_constant_within_the_epoch() {
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
+        false,
         &[ConnectorId::Clearnet, ConnectorId::Tor],
         0,
         &mut rng,
@@ -200,6 +207,7 @@ fn eight_clearnet_and_one_tor_originates_every_epoch() {
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
+        false,
         &[ConnectorId::Clearnet, ConnectorId::Tor],
         0,
         &mut rng,
@@ -239,6 +247,7 @@ fn four_hidden_peers_share_the_hidden_slot() {
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
+        false,
         &[ConnectorId::Clearnet, ConnectorId::Tor],
         0,
         &mut rng,
@@ -304,11 +313,12 @@ fn four_hidden_peers_share_the_hidden_slot() {
 }
 
 #[test]
-fn the_hidden_slot_origin_takes_its_own_edge_beside_a_clearnet_slot() {
+fn the_hidden_slot_origin_uses_the_ordinary_carrier_beside_a_clearnet_slot() {
     let mut rng = SplitMix64::new(5);
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
+        true,
         &[ConnectorId::Clearnet, ConnectorId::Tor],
         0,
         &mut rng,
@@ -327,14 +337,19 @@ fn the_hidden_slot_origin_takes_its_own_edge_beside_a_clearnet_slot() {
         &mut rng,
     );
     z.on_session_established(id(2), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
-    let plan = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng);
-    assert_eq!(plan, RelayPlan::OwnEdge(id(2)));
+    let dispatch = z.plan_dispatch(None, true, NodeSync::Synchronised, &mut rng);
+    assert_eq!(dispatch.plan, RelayPlan::OwnEdge(id(2)));
     assert_eq!(
         z.stem_slots()[0],
         Some(id(2)),
         "the one address-hiding session holds slot 0; a clearnet peer the other"
     );
     assert!(z.stem_slots()[1] == Some(id(1)) || z.stem_slots()[1] == Some(id(3)));
+    assert_eq!(
+        dispatch.carrier,
+        RelayCarrier::Ordinary,
+        "no cover on Tor: the hidden slot's channel carries nothing"
+    );
 }
 
 #[test]
@@ -343,6 +358,7 @@ fn a_slotted_tor_own_edge_still_leaves_immediately() {
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
+        true,
         &[ConnectorId::Clearnet, ConnectorId::Tor],
         0,
         &mut rng,
@@ -350,13 +366,53 @@ fn a_slotted_tor_own_edge_still_leaves_immediately() {
     .unwrap();
     z.on_session_established(id(1), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
     z.on_session_established(id(2), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
-    let plan = z.plan_relay(None, true, NodeSync::Synchronised, &mut rng);
-    let RelayPlan::OwnEdge(dest) = plan else {
-        panic!("hop 0 returned {plan:?}");
+    let dispatch = z.plan_dispatch(None, true, NodeSync::Synchronised, &mut rng);
+    let RelayPlan::OwnEdge(dest) = dispatch.plan else {
+        panic!("hop 0 returned {:?}", dispatch.plan);
     };
     assert!(
         z.stem_slots().contains(&Some(dest)),
         "both Tor peers fill the two slots"
+    );
+    assert_eq!(
+        dispatch.carrier,
+        RelayCarrier::Ordinary,
+        "no cover on Tor, even when the own-edge occupies a stem slot"
+    );
+}
+
+#[test]
+fn a_clearnet_slot_rides_the_cover_channel() {
+    let mut rng = SplitMix64::new(5);
+    let mut z = None;
+    for _ in 0..10_000 {
+        let built = Relay::new(
+            DandelionParams::inherited(),
+            2,
+            true,
+            &[ConnectorId::Clearnet, ConnectorId::Tor],
+            0,
+            &mut rng,
+        )
+        .unwrap();
+        if !built.is_fluffing() {
+            z = Some(built);
+            break;
+        }
+    }
+    let mut z = z.expect("a stem epoch");
+    z.on_session_established(
+        id(1),
+        PeerDirection::Outbound,
+        ConnectorId::Clearnet,
+        &mut rng,
+    );
+    let dispatch = z.plan_dispatch(Some(id(9)), false, NodeSync::Synchronised, &mut rng);
+    assert_eq!(dispatch.plan, RelayPlan::Stem(id(1)));
+    assert!(
+        matches!(dispatch.carrier, RelayCarrier::Noise { .. }),
+        "a clearnet slot rides the cover channel, got {:?}",
+        dispatch.carrier
     );
 }
 
@@ -368,6 +424,7 @@ fn an_empty_hidden_pool_does_not_refresh_the_stem_map() {
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
+        false,
         &[ConnectorId::Clearnet, ConnectorId::Tor],
         0,
         &mut rng,
@@ -405,6 +462,68 @@ fn an_empty_hidden_pool_does_not_refresh_the_stem_map() {
         z.stem_slots(),
         before.as_slice(),
         "NoOwnEdge does not refresh the stem map"
+    );
+}
+
+/// A clearnet local origin has no hidden-address pool, so its first hop is
+/// the stem slot. With the carrier on, that slot is the channel: the send
+/// waits for cadence instead of leaving off-cadence.
+#[test]
+fn a_clearnet_origin_is_slot_aligned() {
+    let mut rng = SplitMix64::new(13);
+    let mut z = Relay::new(
+        DandelionParams::inherited(),
+        2,
+        true,
+        &[ConnectorId::Clearnet],
+        0,
+        &mut rng,
+    )
+    .unwrap();
+    z.on_session_established(
+        id(1),
+        PeerDirection::Outbound,
+        ConnectorId::Clearnet,
+        &mut rng,
+    );
+    let dispatch = z.plan_dispatch(None, true, NodeSync::Synchronised, &mut rng);
+    assert_eq!(dispatch.plan, RelayPlan::Stem(id(1)));
+    assert!(
+        matches!(dispatch.carrier, RelayCarrier::Noise { .. }),
+        "on a cover-bearing link the own-edge is slot-aligned, got {:?}",
+        dispatch.carrier
+    );
+}
+
+/// A forwarded stem on Tor takes the ordinary connection even when the
+/// carrier is on. The envelope runs on the open link, not on volume cover.
+#[test]
+fn a_forwarded_tor_stem_takes_no_envelope() {
+    let mut rng = SplitMix64::new(14);
+    let mut built = None;
+    for _ in 0..10_000 {
+        let zone = Relay::new(
+            DandelionParams::inherited(),
+            2,
+            true,
+            &[ConnectorId::Clearnet, ConnectorId::Tor],
+            0,
+            &mut rng,
+        )
+        .unwrap();
+        if !zone.is_fluffing() {
+            built = Some(zone);
+            break;
+        }
+    }
+    let mut z = built.expect("a stem epoch");
+    z.on_session_established(id(1), PeerDirection::Outbound, ConnectorId::Tor, &mut rng);
+    let dispatch = z.plan_dispatch(Some(id(9)), false, NodeSync::Synchronised, &mut rng);
+    assert_eq!(dispatch.plan, RelayPlan::Stem(id(1)));
+    assert_eq!(
+        dispatch.carrier,
+        RelayCarrier::Ordinary,
+        "no cover on Tor by ruling"
     );
 }
 

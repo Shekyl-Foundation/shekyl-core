@@ -421,12 +421,6 @@ the "after" run sets it (section 17).
 
 ## 17. The send scheduler's figures (`BA-T58`)
 
-**Run 2026-12-30 to 2027-01-01; ruled 2026-12-31 (Rick).** The pace is
-removed and the stem carrier deleted (`WSZ-7`, amended 2026-12-31), so
-`link_send_start_rate` and `link_send_doubling_s` are gone from the
-ledger. `SEND_CELL_LEN` stays provisional until the CPU and platform
-tests.
-
 **Instrument.** Not built. It is the texture run repeated on the new wire
 (`WSZ-8` step 6): a watcher's own-against-other test on each connector at
 0.1 s, 1 s and 10 s (`CBS-E5`), with the CPU and platform tests of one
@@ -451,7 +445,9 @@ taken over many reads (Rick, 2026-12-25).
 
 | Constant | What the session reads |
 | --- | --- |
-| `link_send_cell_len` | what a cell of that length costs to send and read (`BA-T59`, the CPU and platform tests); `BA-T58` read the watcher at this length |
+| `link_send_cell_len` | what a watcher's window holds at one cell length, and what a cell of that length costs to send and read |
+| `link_send_start_rate` | whether a send on a link with no backlog stands out, and how long a block announcement takes a hop |
+| `link_send_doubling_s` | whether the rise of the rate with a backlog is readable, and how long a block or a sync reply takes to leave |
 | `link_floor_rate` | sustained per-session throughput on onion sessions, from the cell walker's record on the receiving node, no-pace build, sender with a backlog; the figure is set from that one reading or confirmed at 8 KiB/s |
 
 ## 18. The daemon's memory with a full pool (`BA-T57`)

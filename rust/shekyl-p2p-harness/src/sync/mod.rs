@@ -22,7 +22,7 @@ mod pool;
 pub use cells::{answer, frame, message, message_numbered, reply, request, Heard};
 pub use chain::{fork_headers, open_store, own_hasher, Chain, Corpus, OwnHasher, Step};
 pub use dial::{empty_claim, PeerDial, Silent, SyncPeer};
-pub use node::{MinerSeat, Node, Record, NETWORK_ID};
+pub use node::{MinerSeat, Node, Pace, Record, NETWORK_ID};
 pub use peer::{
     announcement, compact_announcement, listed_txs, request_headers, Bodies, HeaderChainPeer,
     MutePeer, Seen, ServingPeer,

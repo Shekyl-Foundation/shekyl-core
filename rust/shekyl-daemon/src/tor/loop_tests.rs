@@ -123,6 +123,7 @@ pub(super) fn network(dir: &std::path::Path, feeds: SupervisorFeeds) -> Network 
                 upload: None,
                 download: None,
             },
+            relay_noise: false,
             clearnet: None,
             tor: TorPlan::None,
             peers: PeerPlan {

@@ -32,7 +32,7 @@ use shekyl_mempool::owner::{
 };
 use shekyl_mempool::Pool;
 use shekyl_p2p::InboundCeiling;
-use shekyl_p2p_session::harness::{self, Loopback, Wire};
+use shekyl_p2p_session::harness::{self, Loopback, PaceDriver, Wire};
 use shekyl_p2p_session::{
     AdvertisedTip, Asks, ClaimCarrier, Command, CoreSyncData, DialEnd, Direction, Endpoint,
     Established, Intervals, Owners, Parts, PeerOwner, PerConnector, ProbeArrival, ProbeSink,
@@ -45,7 +45,7 @@ use shekyl_relay::owner::{
 };
 use shekyl_relay::{ConnectorId, NodeSync, TxId};
 use shekyl_rpc_types::wire::tx::{Rejection, Verdict};
-use shekyl_timing_engine::{EngineService, ManualClock, Tick};
+use shekyl_timing_engine::{EngineService, ManualClock, OwnerClass, Tick};
 use shekyl_transport_layer::Sockets;
 use shekyl_types::archival::SettlementEpochBlocks;
 use shekyl_types::{TxHash, UnixSeconds};
@@ -224,6 +224,9 @@ fn tip() -> CoreSyncData {
 /// pool's owner, and the owner before its files go.
 struct Composed {
     layer: SessionLayer<ManualClock>,
+    /// Moves the clock to each paced cell's instant, so a message leaves
+    /// without the test stepping for it.
+    _pace: PaceDriver,
     relay: RelayHandle,
     timing: EngineService<ManualClock>,
     submit: SubmitEngine,
@@ -280,7 +283,7 @@ impl Composed {
         let relay_gate = Arc::new(Gate::default());
         let (node_sync, node_sync_rx) = watch::channel(NodeSync::Unsynchronised);
         let Started { port, handle } = start(RelayParts {
-            config: RelayConfig::inherited(vec![ConnectorId::Clearnet]),
+            config: RelayConfig::inherited(vec![ConnectorId::Clearnet], false),
             pool: Arc::new(HeldRelay {
                 door: NodePoolDoor::new(owner.doors()),
                 gate: Arc::clone(&relay_gate),
@@ -322,10 +325,19 @@ impl Composed {
             runtime: runtime.handle().clone(),
             rng: Box::new(FixedDraw(0x5eed + 1)),
         });
+        let pace = PaceDriver::start(
+            layer.clone(),
+            clock,
+            timing
+                .handle()
+                .register(OwnerClass::Housekeeping)
+                .expect("the pace driver registers"),
+        );
         let relay = handle.clone();
         let origins: OriginHold = Arc::new(move |txid: TxHash| facts_origin(&relay, txid));
         Self {
             layer,
+            _pace: pace,
             relay: handle,
             timing,
             submit: SubmitEngine::new(HARNESS_NETWORK, Some(origins), None),

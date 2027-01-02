@@ -4630,6 +4630,7 @@ version = "3.1.0"
 dependencies = [
  "shekyl-draw-rng",
  "shekyl-levin",
+ "shekyl-link",
  "shekyl-relay-privacy",
  "shekyl-stats",
  "shekyl-tx-weight",

@@ -18,8 +18,8 @@ exemption on its command line.
 It reads the file, not a build, and an unreadable file or an unknown section
 is a failure, not a skip (rule 47: the gate asserts its own subject).
 
-Releases compare by SemVer as `docs/VERSIONING.md` defines them:
-`3.1.0-alpha.1 < 3.1.0-beta.1 < 3.1.0-rc.1 < 3.1.0`.
+Releases compare by SemVer as `docs/VERSIONING.md` defines them, with the
+precedence `check_staging_deadlines.py` implements.
 
 Usage:
   check_binding_ratchet.py <candidate-tag> [--root DIR]
@@ -32,7 +32,7 @@ Exit status: 0 = the cut is before v3.1.0, or the ratchet is empty;
 from __future__ import annotations
 
 import argparse
-import re
+import importlib.util
 import sys
 from pathlib import Path
 
@@ -41,26 +41,12 @@ RATCHET = Path("docs/design/DOMAIN_BINDING_RATCHET.tsv")
 GENESIS_RELEASE = "v3.1.0"
 SECTIONS = ("input-raw", "unframed", "pending")
 
-# The one release-tag grammar, verbatim from rust/xtask/src/version.rs
-# (scripts/ci/check_release_tag_grammar.py holds the copies to it).
-RELEASE_TAG_GRAMMAR = r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.]+)?$"
-_TAG = re.compile(RELEASE_TAG_GRAMMAR)
-
-
-def release_key(tag: str) -> tuple:
-    """SemVer precedence: the core, then a release above any pre-release,
-    then the pre-release's dot-separated identifiers (numbers numerically,
-    below words; words by ASCII)."""
-    m = _TAG.fullmatch(tag)
-    if not m:
-        raise ValueError(f"{tag!r} is not a release identifier (vMAJOR.MINOR.PATCH[-pre])")
-    core = tuple(int(x) for x in m.group(1, 2, 3))
-    suffix = m.group(4)
-    if suffix is None:
-        return core + ((1,),)
-    pre = suffix[1:]
-    ids = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split("."))
-    return core + ((0,) + ids,)
+_SPEC = importlib.util.spec_from_file_location(
+    "check_staging_deadlines", Path(__file__).resolve().parent / "check_staging_deadlines.py"
+)
+_deadlines = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(_deadlines)
+release_key = _deadlines.release_key
 
 
 def ratchet_rows(text: str) -> list[tuple[str, str]]:
@@ -97,15 +83,6 @@ _SAMPLE = _HEADER + "input-raw\tshekyl/a-v1\tno type yet\npending\tshekyl/b-v1\t
 
 
 def selftest() -> int:
-    order = ["v3.1.0-alpha.2", "v3.1.0-alpha.11", "v3.1.0-beta.1", "v3.1.0-rc.1", "v3.1.0", "v3.1.1", "v3.2.0-alpha.1"]
-    keys = [release_key(t) for t in order]
-    assert keys == sorted(keys) and len(set(keys)) == len(keys), "SemVer precedence"
-    for bad in ("3.1", "v3.1.0-", "next", "3.1.0-alpha.1", "V3.1.0-alpha.1", "v03.1.0"):
-        try:
-            release_key(bad)
-        except ValueError:
-            continue
-        raise AssertionError(f"{bad!r} parsed as a release")
     assert check("v3.1.0-rc.1", _SAMPLE) == [], "before genesis, rows may remain"
     refused = check("v3.1.0", _SAMPLE)
     assert len(refused) == 2 and "shekyl/a-v1" in refused[0], refused

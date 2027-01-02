@@ -328,7 +328,8 @@ fn taken_in_its_turn(reading: &Reading, tor: bool) {
 ///
 /// Red edits: serve no waiting stem when a place comes back (drop the
 /// `serve_waiting` call in `Actor::returned`): ours waits for its timer
-/// and is broadcast; let a
+/// and is broadcast; queue only for a covered successor (the carrier's
+/// `RelayCarrier::Noise` test in `Relay::wait_stem`): the same; let a
 /// source keep its turn while it has stems waiting (`LaneQueue::took`):
 /// ours waits behind the peer's queue and leaves at its timer.
 #[test]

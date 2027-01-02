@@ -137,7 +137,8 @@ impl<C: Clock> Deadlines<C> {
         }
     }
 
-    /// The send scheduler's first deadline.
+    /// The send scheduler's next instant: its next cell's, or its first
+    /// deadline's, whichever is sooner.
     pub(crate) fn set_send(&mut self, at: Option<Tick>) {
         if self.send != at {
             self.send = at;

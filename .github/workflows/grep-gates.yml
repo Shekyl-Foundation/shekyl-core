@@ -427,8 +427,19 @@ jobs:
           # a previous tag at a cut, so this lane holds its rule instead.
           run_one "Frozen-tuple gate self-test" \
             python3 scripts/ci/test_check_frozen_tuple.py
+          # A staging flag names a deadline release; the release-time gate
+          # refuses a cut at or past it while the flag exists (NI-R9 as
+          # amended 2026-11-04). It runs at a cut, so this lane holds its
+          # rule: precedence, refusal and an unreadable table failing.
+          run_one "Staging-deadline gate self-test" \
+            python3 scripts/release/check_staging_deadlines.py --selftest
+          # The same gate over the real table, at a tag below every
+          # deadline: a table it can no longer read fails here, per pull
+          # request, not first at a cut.
+          run_one "Staging-deadline gate reads the table" \
+            python3 scripts/release/check_staging_deadlines.py v0.0.1
           # One release-tag grammar: the xtask's is canonical, and the
-          # promotion doc, the binding gate, the genesis gate and the gitian
+          # promotion doc, the staging gate, the genesis gate and the gitian
           # workflow carry it verbatim.
           run_one "Release-tag grammar gate" \
             python3 scripts/ci/check_release_tag_grammar.py

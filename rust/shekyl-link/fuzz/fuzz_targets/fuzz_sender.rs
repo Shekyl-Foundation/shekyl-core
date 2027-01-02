@@ -8,19 +8,20 @@
 //!
 //! The input is a script. Each step does what a session does to its
 //! [`Sender`]: hand it a message to send in turn, answer a request the far
-//! side registered, or let time pass. The rig is the session: it holds
-//! the places the sender made, spends one for each message and takes it
-//! back with the message's last cell. It is also a transport that takes
-//! every cell as it is given and hands its lane's report straight back.
-//! Whatever the sender gives goes straight to a [`Receiver`] under the
-//! same command table, whose requests the far side registers with places
-//! of its own.
+//! side registered, give a carrier a message to send by windows, or let
+//! time pass. The rig is the session: it holds the places the sender
+//! made, spends one for each message and takes it back with the message's
+//! last cell. It is also a transport that takes every cell at the instant
+//! it is due and hands its lane's report straight back. Whatever the
+//! sender gives goes straight to a [`Receiver`] under the same command
+//! table, whose requests the far side registers with places of its own.
 //!
 //! What must hold for every script:
 //!
-//! - every cell is [`SEND_CELL_LEN`] bytes, whatever it carries;
+//! - every paced cell is [`SEND_CELL_LEN`] bytes and every window
+//!   [`WINDOW_LEN`], whatever they carry;
 //! - the receiver closes on nothing the sender gives: no cell is one it
-//!   refuses, and with the transport taking each cell as it is given, no
+//!   refuses, and with the transport taking each cell when due, no
 //!   message, reply or second cell is late by the receiver's own
 //!   deadlines, however many messages are open;
 //! - nor is any message late by the sender's;
@@ -39,7 +40,7 @@ use libfuzzer_sys::fuzz_target;
 use shekyl_link::{
     Cap, CapRule, CapsInForce, Command, CommandRow, CommandTable, Declared, Entitlement, Event,
     Finished, Ids, Kind, MessageId, Name, Opened, Outgoing, Place, Poll, QueueKey, Received,
-    Receiver, Sender, SEND_CELL_LEN,
+    Receiver, Sender, Spent, WindowCut, SEND_CELL_LEN, WINDOW_LEN,
 };
 
 const fn cap(bytes: u32) -> Cap {
@@ -53,8 +54,8 @@ const fn row(command: u16, kind: Kind<()>) -> CommandRow<()> {
     }
 }
 
-/// The cap of the command that follows the tip.
-const TIP_CAP: u32 = 60_000;
+/// The cap of the command the carrier sends.
+const CARRIED_CAP: u32 = 60_000;
 
 /// A table of every kind there is: the receiver target's, with caps that
 /// take a message through many cells.
@@ -92,18 +93,21 @@ const TABLE: CommandTable<()> = CommandTable::new(
 );
 
 /// The commands the sending side starts in turn, each with its cap. The
-/// handshake is done.
-const STARTED: [(u16, u32); 4] = [(1, 70_000), (2, TIP_CAP), (3, 2_000), (5, 700)];
+/// handshake is done, and command 2 is the carrier's.
+const PACED: [(u16, u32); 3] = [(1, 70_000), (3, 2_000), (5, 700)];
 
 /// The requests the far side sends, each with its answer and the most
 /// its reply may be.
 const ASKED: [(u16, u16, u32); 2] = [(3, 4, 40_000), (5, 2, 9_000)];
 
+/// The carrier's tick.
+const TICK: Duration = Duration::from_millis(500);
+
 /// Long enough for everything a script can hold to leave.
 const SETTLE: Duration = Duration::from_secs(120);
 
 fn caps() -> CapsInForce {
-    TABLE.in_force(|()| cap(TIP_CAP))
+    TABLE.in_force(|()| cap(CARRIED_CAP))
 }
 
 /// The script, read from the front.
@@ -146,6 +150,9 @@ struct Rig {
     now: Duration,
     /// The next id this side starts a message under.
     next_started: u32,
+    /// The message the carrier is sending, and its next tick.
+    carried: Option<MessageId>,
+    tick: Duration,
     /// The caps in force.
     caps: CapsInForce,
     /// What was handed over and has not arrived.
@@ -200,38 +207,79 @@ impl Rig {
         }
     }
 
-    /// A message's last cell was cut: its place comes back.
+    /// A message's last cell was cut: its places come back.
     fn place_finished(&mut self, finished: Option<Finished>) {
-        if let Some(Finished { place, .. }) = finished {
+        let Some(Finished { name, places }) = finished else {
+            return;
+        };
+        self.back(places);
+        if self.carried == Some(name.id) && !name.reply {
+            self.carried = None;
+        }
+    }
+
+    fn back(&mut self, places: Spent) {
+        let (first, second) = places.places();
+        for place in std::iter::once(first).chain(second) {
             self.pools[place.class().index()].push(place);
         }
     }
 
-    /// The transport takes every cell the sender holds, as each is given,
-    /// and then time passes to `target`.
+    /// One window at the carrier's tick. The transport takes it at this
+    /// instant, and its report goes straight back.
+    fn window(&mut self) {
+        let WindowCut { cut, finished } = self
+            .sender
+            .window(self.now, self.carried)
+            .expect("the window lane's report came back");
+        let (bytes, took) = cut.open(&self.key);
+        assert_eq!(bytes.len(), WINDOW_LEN);
+        self.feed(&bytes);
+        self.place_finished(finished);
+        self.sender.window_taken(took);
+    }
+
+    /// Time passes to `target`, the transport taking each cell at the
+    /// instant it is due and the carrier sending a window at each tick
+    /// while it has a message.
     fn run_to(&mut self, target: Duration) {
         loop {
-            match self.sender.poll(self.now) {
+            let due = match self.sender.poll(self.now) {
                 Poll::Cell { cut, finished } => {
                     let (bytes, took) = cut.open(&self.key);
                     assert_eq!(bytes.len(), SEND_CELL_LEN);
                     self.feed(&bytes);
                     self.place_finished(finished);
+                    // Taken at the instant it was due.
                     self.sender.cell_taken(took);
+                    continue;
                 }
-                Poll::Idle => break,
+                Poll::Due(at) => Some(at),
+                Poll::Idle => None,
                 Poll::Untaken => panic!("every report went straight back"),
+            };
+            let tick = self.carried.map(|_| self.tick);
+            let Some(next) = [due, tick].into_iter().flatten().min() else {
+                break;
+            };
+            if next > target {
+                break;
+            }
+            self.now = self.now.max(next);
+            self.in_time();
+            if tick == Some(next) {
+                self.window();
+                self.tick = self.now + TICK;
             }
         }
-        self.in_time();
         self.now = self.now.max(target);
         self.in_time();
     }
 
-    /// A message this side starts, when its command has a place: open, or
-    /// waiting behind the one that is.
+    /// A message of a paced command, when the command has a place: open,
+    /// or waiting behind the one that is.
     fn start(&mut self, script: &mut Script<'_>) -> Option<()> {
-        let (command, most) = STARTED[usize::from(script.byte()?) % STARTED.len()];
+        let (command, most) = PACED[usize::from(script.byte()?) % PACED.len()];
         let payload = script.payload(most)?;
         let class = TABLE
             .class(Command::new(command), false)
@@ -285,10 +333,42 @@ impl Rig {
         Some(())
     }
 
+    /// The carrier takes a message, when it has none.
+    fn carry(&mut self, script: &mut Script<'_>) -> Option<()> {
+        let payload = script.payload(CARRIED_CAP)?;
+        if self.carried.is_some() {
+            return Some(());
+        }
+        let command = Command::new(2);
+        let class = TABLE.class(command, false).expect("in the table");
+        let places = [
+            self.pools[class.index()]
+                .pop()
+                .expect("the carrier's command is its own"),
+            self.pools[class.index()].pop().expect("both of its places"),
+        ];
+        let id = MessageId::new(self.next_started);
+        self.next_started += 1;
+        let message = Outgoing::new(id, false, command, payload.clone()).expect("small");
+        self.owed.insert(message.name(), (command, payload));
+        let message = message.under(cap(CARRIED_CAP)).expect("within its cap");
+        self.sender.carry(self.now, places, message);
+        self.carried = Some(id);
+        self.tick = self.now + TICK;
+        Some(())
+    }
+
     fn step(&mut self, script: &mut Script<'_>) -> Option<()> {
         match script.byte()? {
-            0..=99 => self.start(script)?,
-            100..=149 => self.answer(script)?,
+            0..=79 => self.start(script)?,
+            80..=119 => self.answer(script)?,
+            120..=139 => self.carry(script)?,
+            // A dummy window from a carrier with nothing to send.
+            140..=149 => {
+                if self.carried.is_none() {
+                    self.window();
+                }
+            }
             150..=199 => {
                 let by = Duration::from_millis(u64::from(script.byte()?));
                 self.run_to(self.now + by);
@@ -339,6 +419,8 @@ fuzz_target!(|data: &[u8]| {
         receiver,
         now,
         next_started: 0,
+        carried: None,
+        tick: now,
         owed: BTreeMap::new(),
     };
     let mut script = Script(data);

@@ -295,6 +295,8 @@ pub struct Dev {
     pub difficulty: Option<u64>,
     /// Chain synchronisation with peers.
     pub sync: bool,
+    /// The relay's development cover carrier.
+    pub relay_cover: bool,
     /// Serve the armed test levers (`dev_block_generate`, `dev_chain_pop`) to the
     /// host's administrator (`RPC_CHANNEL.md` RT-O9.2; `DRS_X_STORE_FLIP.md`
     /// DX-Q3, Q8).
@@ -799,6 +801,7 @@ fn dev_section(r: &mut Reader<'_>) -> Dev {
     Dev {
         difficulty: r.optional_integer("dev-difficulty"),
         sync,
+        relay_cover: r.switch("dev-relay-cover"),
         rpc: r.switch("dev-rpc"),
         pow_seed_epoch_blocks: r.optional_integer("dev-pow-seed-epoch-blocks"),
         pow_seed_epoch_lag: r.optional_integer("dev-pow-seed-epoch-lag"),

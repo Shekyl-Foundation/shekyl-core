@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use shekyl_transport_layer::{CloseCause, DialEnd};
 use tokio::sync::mpsc;
 
-use crate::queue::{ByteQueue, LinkHalf, PushError, QueueRoom};
+use crate::queue::{ByteQueue, Lane, LinkHalf, PushError, QueueRoom};
 
 /// The sender the connector's reader uses, and the end that closes it.
 ///
@@ -66,22 +66,22 @@ pub struct SendHalf {
 }
 
 impl SendHalf {
-    /// Queue one buffer. A buffer that does not fit is not
+    /// Queue one buffer in `lane`. A buffer that does not fit is not
     /// stored and nothing closes: the sender offers it again after
     /// [`Self::turned`].
     ///
     /// # Errors
     ///
-    /// [`PushError::Full`]: the queue has no room for it.
+    /// [`PushError::Full`]: the lane has no room for it.
     /// [`PushError::Closed`]: the queue is closed.
-    pub fn try_send(&self, bytes: Vec<u8>) -> Result<(), PushError> {
-        self.queue.try_push(bytes)
+    pub fn try_send(&self, lane: Lane, bytes: Vec<u8>) -> Result<(), PushError> {
+        self.queue.try_push(lane, bytes)
     }
 
-    /// Whether `n` more bytes fit now.
+    /// Whether `n` more bytes fit `lane` now.
     #[must_use]
-    pub fn fits(&self, n: usize) -> bool {
-        self.queue.fits(n)
+    pub fn fits(&self, lane: Lane, n: usize) -> bool {
+        self.queue.fits(lane, n)
     }
 
     /// This half, for a link session whose sender made `key`: the queue
@@ -229,8 +229,8 @@ impl Session {
     /// # Errors
     ///
     /// As [`SendHalf::try_send`].
-    pub fn try_send(&self, bytes: Vec<u8>) -> Result<(), PushError> {
-        self.send_half().try_send(bytes)
+    pub fn try_send(&self, lane: Lane, bytes: Vec<u8>) -> Result<(), PushError> {
+        self.send_half().try_send(lane, bytes)
     }
 }
 
@@ -249,7 +249,7 @@ pub struct StreamEnds {
 }
 
 impl StreamEnds {
-    /// `room` is the outbound cap.
+    /// `room` is the outbound cap, a lane at a time.
     #[must_use]
     pub fn open(room: QueueRoom) -> Self {
         let queue = ByteQueue::new(room);

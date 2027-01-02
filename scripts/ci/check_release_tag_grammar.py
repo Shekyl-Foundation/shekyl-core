@@ -5,7 +5,7 @@
 # BSD-3-Clause
 """One release-tag grammar.
 
-A tag decides whether a build is a release, whether the binding gate
+A tag decides whether a build is a release, whether a staging or binding gate
 applies, whether the genesis gate refuses it, and whether GitHub marks it a
 pre-release. Each of those once read the tag with its own expression, and they
 disagreed on an optional `v`, on case and on leading zeros.
@@ -14,7 +14,7 @@ disagreed on an optional `v`, on case and on leading zeros.
 holds every other reader to it:
 
 - docs/RELEASE_PROMOTION.md states it verbatim;
-- scripts/release/check_binding_ratchet.py compiles it verbatim;
+- scripts/release/check_staging_deadlines.py compiles it verbatim;
 - the pre-release expression is the same grammar with its suffix restricted
   to `alpha`, `beta` or `rc` (and `RC`, the exact spelling 17 existing tags
   carry), in scripts/ci/check_fn_dsa_genesis_gate.py and in both of
@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FILES = {
     "version": "rust/xtask/src/version.rs",
     "promotion": "docs/RELEASE_PROMOTION.md",
-    "binding": "scripts/release/check_binding_ratchet.py",
+    "staging": "scripts/release/check_staging_deadlines.py",
     "genesis": "scripts/ci/check_fn_dsa_genesis_gate.py",
     "workflow": ".github/workflows/gitian.yml",
     "cases": "rust/xtask/release_tags.tsv",
@@ -80,12 +80,12 @@ def problems(src: dict[str, str]) -> list[str]:
     if pre not in src["promotion"]:
         out.append(f"{FILES['promotion']} does not state the pre-release grammar {pre}")
 
-    if one(r'^RELEASE_TAG_GRAMMAR = r"([^"]+)"$', _lines(src["binding"])) != grammar:
-        out.append(f"{FILES['binding']}: RELEASE_TAG_GRAMMAR is not the grammar verbatim")
-    if "_TAG = re.compile(RELEASE_TAG_GRAMMAR)\n" not in src["binding"]:
-        out.append(f"{FILES['binding']}: _TAG does not compile RELEASE_TAG_GRAMMAR")
-    if "_TAG.fullmatch(tag)" not in src["binding"]:
-        out.append(f"{FILES['binding']}: the tag is not matched in full")
+    if one(r'^RELEASE_TAG_GRAMMAR = r"([^"]+)"$', _lines(src["staging"])) != grammar:
+        out.append(f"{FILES['staging']}: RELEASE_TAG_GRAMMAR is not the grammar verbatim")
+    if "_TAG = re.compile(RELEASE_TAG_GRAMMAR)\n" not in src["staging"]:
+        out.append(f"{FILES['staging']}: _TAG does not compile RELEASE_TAG_GRAMMAR")
+    if "_TAG.fullmatch(tag)" not in src["staging"]:
+        out.append(f"{FILES['staging']}: the tag is not matched in full")
 
     if one(r'^PRERELEASE_ERE = r"([^"]+)"$', _lines(src["genesis"])) != pre:
         out.append(f"{FILES['genesis']}: PRERELEASE_ERE is not the restricted grammar")
@@ -152,8 +152,8 @@ def selftest() -> int:
     pre = grammar[: -len(SUFFIX)] + PRERELEASE_SUFFIX
     optional_v = grammar.replace("^v", "^v?", 1)
     planted("a promotion doc with another grammar", "promotion", grammar, optional_v)
-    planted("a binding gate with an optional v", "binding", grammar, optional_v)
-    planted("a binding gate matching a prefix", "binding", "_TAG.fullmatch(tag)", "_TAG.match(tag)")
+    planted("a staging gate with an optional v", "staging", grammar, optional_v)
+    planted("a staging gate matching a prefix", "staging", "_TAG.fullmatch(tag)", "_TAG.match(tag)")
     planted("a genesis gate with an optional v", "genesis", pre, pre.replace("^v", "^v?", 1))
     planted(
         "a genesis gate ignoring case", "genesis",

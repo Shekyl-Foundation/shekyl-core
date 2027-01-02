@@ -3,8 +3,8 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The send scheduler against `WSZ-7` as amended 2026-12-31: no pace, the
-//! one cell size, the turns, the room and the deadlines, and
+//! The send scheduler against `WSZ-7` as amended 2026-12-24: the pace, the
+//! one cell size, the turns, the windows, the room and the deadlines, and
 //! this sender against the real [`Receiver`]. Each names the edit that
 //! turns it red.
 
@@ -18,8 +18,8 @@ use crate::budget::Cap;
 use crate::cell::{decode, Decoded, Flags, CELL_HEADER_LEN};
 use crate::clock::LINK_FLOOR_RATE;
 use crate::message::MESSAGE_HEADER_LEN;
+use crate::pace::meets_deadlines;
 use crate::receive::{Close, Entitlement, Event, Received, Receiver};
-use crate::send_cell::meets_deadlines;
 use crate::table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind, PLACES_A_NOTICE};
 
 const HELLO: Command = Command::new(1);
@@ -94,8 +94,9 @@ const ROOM: usize = 64;
 /// how a command's second place waits in a session.
 const LANES: usize = 8;
 
-/// A lane that holds [`ROOM`] places, so a test can count them.
-const COUNTED: Class = Class::new(0);
+/// The lane a carried message and what follows it use. It holds [`ROOM`]
+/// places, so a test can count them.
+const CARRIED: Class = Class::new(0);
 
 /// The lane replies use. A reply never waits, so they share it.
 const REPLY_LANE: Class = Class::new(LANES);
@@ -105,7 +106,7 @@ const ANY: Class = Class::new(0);
 
 fn sender() -> Sending {
     let mut rooms = vec![2; LANES];
-    rooms[COUNTED.index()] = ROOM;
+    rooms[CARRIED.index()] = ROOM;
     rooms.push(ROOM);
     Sending::new(turns(), &rooms, START)
 }
@@ -119,6 +120,7 @@ struct Sending {
     places: Vec<Vec<Place>>,
     key: QueueKey,
     cell: Option<Took<CellLane>>,
+    window: Option<Took<WindowLane>>,
 }
 
 /// Every place of the class is out.
@@ -152,6 +154,7 @@ impl Taken {
 #[derive(Debug, PartialEq, Eq)]
 enum Poll {
     Cell(Taken),
+    Due(Duration),
     Idle,
 }
 
@@ -167,6 +170,7 @@ impl Sending {
             places,
             key,
             cell: None,
+            window: None,
         }
     }
 
@@ -182,22 +186,32 @@ impl Sending {
             .is_some_and(|pool| !pool.is_empty())
     }
 
-    /// A finished message's place, back in its pool.
-    fn back(&mut self, place: Place) {
-        self.places[place.class().index()].push(place);
+    /// A finished message's places, back in their pools.
+    fn back(&mut self, spent: Spent) {
+        let (first, second) = spent.places();
+        for place in std::iter::once(first).chain(second) {
+            self.places[place.class().index()].push(place);
+        }
     }
 
     fn finished(&mut self, finished: Option<Finished>) -> Option<Name> {
-        finished.map(|Finished { name, place }| {
-            self.back(place);
+        finished.map(|Finished { name, places }| {
+            self.back(places);
             name
         })
     }
 
-    /// The transport took the last cell: its report goes back.
+    /// The transport took the last paced cell: its report goes back.
     fn cell_taken(&mut self) -> &mut Self {
         if let Some(took) = self.cell.take() {
             self.sender.cell_taken(took);
+        }
+        self
+    }
+
+    fn window_taken(&mut self) -> &mut Self {
+        if let Some(took) = self.window.take() {
+            self.sender.window_taken(took);
         }
         self
     }
@@ -210,9 +224,21 @@ impl Sending {
                 let finished = self.finished(finished);
                 Poll::Cell(Taken { bytes, finished })
             }
+            super::Poll::Due(at) => Poll::Due(at),
             super::Poll::Idle => Poll::Idle,
             super::Poll::Untaken => panic!("the lane's report was handed back"),
         }
+    }
+
+    fn window(&mut self, now: Duration, id: Option<MessageId>) -> Taken {
+        let WindowCut { cut, finished } = self
+            .sender
+            .window(now, id)
+            .expect("the lane's report was handed back");
+        let (bytes, took) = cut.open(&self.key);
+        self.window = Some(took);
+        let finished = self.finished(finished);
+        Taken { bytes, finished }
     }
 
     /// A lane with nothing this node started still held, so `message` opens
@@ -240,6 +266,18 @@ impl Sending {
             .find(|&class| self.has_room(class) && self.sender.tail(class).is_none())
             .ok_or(Full { held: 0 })
     }
+
+    fn hand_carried(&mut self, now: Duration, message: Placed) -> Result<(), Full> {
+        let places = [self.place(CARRIED)?, self.place(CARRIED)?];
+        self.sender.carry(now, places, message);
+        Ok(())
+    }
+
+    fn drop_carried(&mut self, now: Duration, id: MessageId) {
+        if let Some(spent) = self.sender.drop_carried(now, id) {
+            self.back(spent);
+        }
+    }
 }
 
 impl std::ops::Deref for Sending {
@@ -259,6 +297,11 @@ impl std::ops::DerefMut for Sending {
 /// A small count as a `u32`.
 fn n(count: usize) -> u32 {
     u32::try_from(count).expect("a small count")
+}
+
+/// `later` less `earlier`.
+fn since(later: Duration, earlier: Duration) -> Duration {
+    later.checked_sub(earlier).expect("in order")
 }
 
 /// A payload of `len` bytes that no two messages share.
@@ -289,16 +332,20 @@ const fn name(id: u32) -> Name {
     }
 }
 
-/// Every cell the sender gives up at `now`, with a transport that takes
-/// each one as it is given: when it left, and its bytes. There is no
-/// pace, so every cell leaves at `now`.
-fn drain(sender: &mut Sending, now: Duration) -> Vec<(Duration, Vec<u8>)> {
+/// Every paced cell the sender gives up, each at the instant it is due,
+/// starting at `now`: when it left, and its bytes. The transport this
+/// drain stands in for takes each cell at that instant.
+fn drain(sender: &mut Sending, mut now: Duration) -> Vec<(Duration, Vec<u8>)> {
     let mut out = Vec::new();
     loop {
         match sender.cell_taken().poll(now) {
             Poll::Cell(cell) => {
                 out.push((now, cell.into_bytes()));
                 sender.cell_taken();
+            }
+            Poll::Due(at) => {
+                assert!(at > now, "a cell that is due was not given");
+                now = at;
             }
             Poll::Idle => return out,
         }
@@ -351,44 +398,97 @@ fn feed(
     Ok(delivered)
 }
 
-// ----- No pace -----
+// ----- The pace -----
 
-/// Nothing waits while the transport can take a cell (Rick, 2026-12-31,
-/// `BA-T58`): with messages of many cells open and the clock standing
-/// still, every cell leaves at that one instant, each as the transport
-/// takes the one before. The one thing that holds a cell is the lane: a
-/// cell the transport has not taken.
+/// The first cell of a sender that holds nothing leaves at once; the next
+/// is not given a nanosecond before it is due; and every gap is one cell
+/// at the rate of the backlog's age when the cell before it left.
 ///
-/// Red edit: put a pace back. In `Sender::poll`, give `Poll::Untaken` when
-/// a cell was already given at this same `now` (a field holding the
-/// instant of the last cell given, compared before the lane's report is
-/// taken). Only the first cell then leaves at `START`.
+/// Red edit: in `Sender::poll`, pace by
+/// `cell_interval(Duration::from_secs(self.round.len() as u64))`, the
+/// count of open messages, for `cell_interval(age)`.
 #[test]
-fn nothing_waits_while_the_transport_can_take_a_cell() {
+fn no_cell_leaves_before_the_rate_has_earned_it() {
     let mut sender = sender();
     sender.hand(START, message(1, BULK, 300_000)).expect("room");
-    sender.hand(START, message(2, TIP, 40_000)).expect("room");
-    let cells = drain(&mut sender, START);
-    assert_eq!(cells.len(), cells_for(300_000) + cells_for(40_000));
+    sender.hand(START, message(2, TIP, 300_000)).expect("room");
     assert!(
-        cells.iter().all(|(left, _)| *left == START),
-        "a cell waited with the transport free"
+        matches!(sender.cell_taken().poll(START), Poll::Cell(_)),
+        "at once"
     );
-    assert!(!sender.holds(name(1)) && !sender.holds(name(2)));
+    let first = START + cell_interval(Duration::ZERO);
+    assert_eq!(sender.cell_taken().poll(START), Poll::Due(first));
+    assert_eq!(
+        sender
+            .cell_taken()
+            .poll(since(first, Duration::from_nanos(1))),
+        Poll::Due(first)
+    );
 
-    // Handed after a long quiet, a message leaves whole at once: no
-    // credit is earned or spent.
+    let cells = drain(&mut sender, first);
+    assert_eq!(cells.len(), cells_for(300_000) * 2 - 1);
+    let mut due = first;
+    for (left, _cell) in &cells {
+        assert_eq!(*left, due, "a cell left off its instant");
+        due += cell_interval(since(*left, START));
+    }
+    // The backlog lasted through several doublings.
+    let (last, _) = cells.last().expect("cells");
+    assert!(since(*last, START) > crate::pace::DOUBLING * 4);
+}
+
+/// A sender that has held nothing for a long time has one cell's credit
+/// and no more: of two cells handed to it at once, the second waits a
+/// whole interval.
+///
+/// Red edit: in `Sender::join`, drop `self.due = self.due.max(now)`. The
+/// instants the idle time earned are then spent as a burst.
+#[test]
+fn an_idle_sender_holds_one_cells_credit() {
+    let mut sender = sender();
     let later = START + Duration::from_secs(3_600);
-    sender.hand(later, message(3, BULK, 30_000)).expect("room");
-    let cells = drain(&mut sender, later);
-    assert_eq!(cells.len(), cells_for(30_000));
-    assert!(cells.iter().all(|(left, _)| *left == later));
+    sender.hand(later, message(1, BULK, 3_000)).expect("room");
+    assert!(matches!(sender.cell_taken().poll(later), Poll::Cell(_)));
+    assert_eq!(
+        sender.cell_taken().poll(later),
+        Poll::Due(later + cell_interval(Duration::ZERO))
+    );
+}
 
-    // With a cell untaken, the lane holds the next.
-    sender.hand(later, message(4, BULK, 3_000)).expect("room");
-    assert!(matches!(sender.cell_taken().poll(later), Poll::Cell(_)));
-    assert!(matches!(sender.sender.poll(later), super::Poll::Untaken));
-    assert!(matches!(sender.cell_taken().poll(later), Poll::Cell(_)));
+/// The age rises while cells are held and falls at the same speed while
+/// none are: a message sent two seconds after a three-second backlog ended
+/// is paced as a backlog one second old.
+///
+/// Red edit: in `Sender::join`, read the age as with a backlog
+/// (`self.age.read(now, true)`), so it never falls.
+#[test]
+fn the_age_falls_while_nothing_is_held() {
+    let mut sender = sender();
+    sender.hand(START, message(1, BULK, 300_000)).expect("room");
+    let mut now = START;
+    let mut held_for = Duration::ZERO;
+    // Three seconds of backlog, then nothing more of this message.
+    while held_for < Duration::from_secs(3) {
+        match sender.cell_taken().poll(now) {
+            Poll::Cell(_) => drop(sender.cell_taken()),
+            Poll::Due(at) => now = at,
+            Poll::Idle => panic!("the message is longer than three seconds"),
+        }
+        held_for = since(now, START);
+    }
+    let rest = drain(&mut sender, now);
+    let ended = rest.last().expect("cells").0;
+    let age_at_end = since(ended, START);
+    assert_eq!(sender.cell_taken().poll(ended), Poll::Idle);
+
+    let quiet = Duration::from_secs(2);
+    let again = ended + quiet;
+    sender.hand(again, message(2, BULK, 3_000)).expect("room");
+    assert!(matches!(sender.cell_taken().poll(again), Poll::Cell(_)));
+    assert_eq!(
+        sender.cell_taken().poll(again),
+        Poll::Due(again + cell_interval(since(age_at_end, quiet)))
+    );
 }
 
 // ----- Blindness -----
@@ -397,9 +497,8 @@ fn nothing_waits_while_the_transport_can_take_a_cell() {
 /// it is. Two mixes of commands, ids and contents with the same lengths
 /// and arrival times give the same.
 ///
-/// Red edit: hold by what a message is. In `Sender::poll`, give
-/// `Poll::Idle` while the front message has opened and its command is 2:
-/// its cells after the first then wait.
+/// Red edit: pace by what a message is. In `Sender::poll`, halve the
+/// interval after a cell of a message whose command is 2.
 #[test]
 fn the_schedule_cannot_see_what_a_message_is() {
     let lengths = [40_000, 1, 17_000, 0, 250_000, 1_011, 1_012];
@@ -417,6 +516,7 @@ fn the_schedule_cannot_see_what_a_message_is() {
                         seen.push((now, cell.bytes().len()));
                         sender.cell_taken();
                     }
+                    Poll::Due(at) => now = at.min(arrives),
                     Poll::Idle => now = arrives,
                 }
             }
@@ -521,11 +621,9 @@ fn a_message_in_one_piece_is_the_senders_cells() {
 
 /// With M messages open each gets one cell a round, in the order they
 /// joined, and a message that joins takes its turn at the round's end.
-/// With no pace the turns still hold: every cell here leaves at one
-/// instant, and the order is the turns'.
 ///
-/// Red edit: in `Sender::poll`, drop `self.round.rotate_left(1)`: one
-/// message is then sent whole before the next.
+/// Red edit: in `Sender::poll`, `push_front` the unfinished message for
+/// `push_back`: one message is then sent whole before the next.
 #[test]
 fn open_messages_take_turns_one_cell_each() {
     let mut sender = sender();
@@ -534,7 +632,7 @@ fn open_messages_take_turns_one_cell_each() {
             .hand(START, message(id, BULK, 4 * SEND_CELL_BODY))
             .expect("room");
     }
-    let now = START;
+    let mut now = START;
     let mut ids = Vec::new();
     while ids.len() < 6 {
         match sender.cell_taken().poll(now) {
@@ -542,6 +640,7 @@ fn open_messages_take_turns_one_cell_each() {
                 ids.push(read(cell.bytes()).0);
                 sender.cell_taken();
             }
+            Poll::Due(at) => now = at,
             Poll::Idle => panic!("cells are held"),
         }
     }
@@ -571,8 +670,8 @@ fn a_message_that_follows_another_waits_for_its_last_cell() {
     let second = message(2, BULK, SEND_CELL_BODY);
     let other = message(3, TIP, 6 * SEND_CELL_BODY);
     // The two of one lane wait on each other. The other lane sends beside them.
-    sender.on_lane(START, COUNTED, first).expect("room");
-    sender.on_lane(START, COUNTED, second).expect("room");
+    sender.on_lane(START, CARRIED, first).expect("room");
+    sender.on_lane(START, CARRIED, second).expect("room");
     sender.hand(START, other).expect("room");
     assert!(sender.holds(name(2)));
     let cells = drain(&mut sender, START);
@@ -592,7 +691,7 @@ fn a_message_that_follows_another_waits_for_its_last_cell() {
     assert_eq!(delivered, 3);
     // The lane is empty, so the next message on it sends at once.
     sender
-        .on_lane(START, COUNTED, message(9, NOTE, 1))
+        .on_lane(START, CARRIED, message(9, NOTE, 1))
         .expect("room");
     assert_eq!(drain(&mut sender, START + Duration::from_secs(60)).len(), 1);
 }
@@ -695,6 +794,196 @@ fn a_full_link_at_the_floor_rate_meets_every_deadline() {
     );
 }
 
+// ----- The carrier -----
+
+/// The cells of one window: each one's id and flags.
+fn window_cells(window: &[u8]) -> Vec<(u32, Flags)> {
+    assert_eq!(window.len(), WINDOW_LEN, "a window is one length");
+    window.chunks(SEND_CELL_LEN).map(read).collect()
+}
+
+/// Carry a message of `len` bytes to a receiver by windows; how many
+/// windows it took.
+fn carried_whole(len: usize) -> usize {
+    let mut sender = sender();
+    let mut receiver = receiver();
+    let sent = message(5, NOTE, len);
+    sender.hand_carried(START, sent.clone()).expect("room");
+    let mut windows = 0;
+    let mut delivered = Vec::new();
+    while sender.holds(name(5)) {
+        let window = sender.window_taken().window(START, Some(MessageId::new(5)));
+        assert_eq!(window_cells(window.bytes()).len(), WINDOW_CELLS);
+        delivered.extend(feed(&mut receiver, START, window.bytes()).expect("an honest stream"));
+        sender.window_taken();
+        windows += 1;
+        assert_eq!(
+            window.finished(),
+            (!sender.holds(name(5))).then_some(name(5)),
+            "the window that cuts the last cell says so"
+        );
+    }
+    assert_eq!(sender.places[0].len(), ROOM, "both places came back");
+    assert_eq!(delivered, [(5, false, sent.message.payload.to_vec())]);
+    windows
+}
+
+/// A window is exactly [`WINDOW_CELLS`] cells of [`SEND_CELL_LEN`], a
+/// window of dummies and a window of a message alike, and a message takes
+/// the windows its cells need and no more, at every edge.
+///
+/// Red edit: in `Sender::window`, stop the fill one cell short
+/// (`cells + 1 < WINDOW_CELLS`): a window that ends a message is then a
+/// cell shorter than one that does not.
+#[test]
+fn a_window_is_one_length_whatever_it_carries() {
+    assert_eq!(WINDOW_LEN, 20_480);
+    let mut sender = sender();
+    let dummies = sender.window_taken().window(START, None);
+    assert!(window_cells(dummies.bytes())
+        .iter()
+        .all(|(id, flags)| *id == 0 && flags.contains(Flags::DUMMY)));
+    let mut receiver = receiver();
+    assert_eq!(feed(&mut receiver, START, dummies.bytes()), Ok(Vec::new()));
+
+    // What one window carries of a message, and one byte more.
+    let fills = SEND_OPENING_ROOM + (WINDOW_CELLS - 1) * SEND_CELL_BODY;
+    assert_eq!(windows_for(fills), 1);
+    assert_eq!(windows_for(fills + 1), 2);
+    for len in edges().chain([fills - 1, fills, fills + 1, 2 * fills, 2 * fills + 1_000]) {
+        assert_eq!(carried_whole(len), windows_for(len));
+    }
+}
+
+/// The stem notice's cap in bytes, the longest message a carrier takes
+/// (`shekyl-levin`'s `CAP_STEM_TRANSACTION`, which this crate cannot name;
+/// the relay holds its window count to the carrier's by a constant
+/// assertion).
+const LONGEST_CARRIED: usize = 148_632;
+
+/// The windows a carried message of `len` bytes takes, by this test's own
+/// count: the opening cell, one for each body the rest fills or starts,
+/// and a window for each [`WINDOW_CELLS`] of them or part.
+fn windows_by_count(len: usize) -> usize {
+    let rest = len.saturating_sub(SEND_OPENING_ROOM);
+    let cells = 1 + rest / SEND_CELL_BODY + usize::from(!rest.is_multiple_of(SEND_CELL_BODY));
+    cells / WINDOW_CELLS + usize::from(!cells.is_multiple_of(WINDOW_CELLS))
+}
+
+/// A carried message of every length from one byte to the stem notice's
+/// cap takes the windows its cells need and no window more, and arrives
+/// whole in them. The count is checked at every length. The carry is run
+/// where a length's cells change, the last byte a cell count holds, the
+/// first of the next and the one after, so every cell count to the cap is
+/// carried with its last cell full, one byte long and two.
+///
+/// Red edit: in `windows_for`, count a window for every [`WINDOW_CELLS`]
+/// cells and one more (`cells_for(payload) / WINDOW_CELLS + 1`): a message
+/// that fills its last window is then owed a window it never sends.
+#[test]
+fn a_carried_message_of_every_length_takes_its_windows_and_no_more() {
+    for len in 1..=LONGEST_CARRIED {
+        assert_eq!(windows_for(len), windows_by_count(len), "{len} bytes");
+    }
+    let edges = (SEND_OPENING_ROOM..LONGEST_CARRIED)
+        .step_by(SEND_CELL_BODY)
+        .flat_map(|full| [full, full + 1, full + 2]);
+    for len in [1, 2].into_iter().chain(edges).chain([LONGEST_CARRIED]) {
+        assert_eq!(carried_whole(len), windows_by_count(len), "{len} bytes");
+    }
+}
+
+/// The carried message's cells are the window's first; the rest is dummy
+/// cells.
+#[test]
+fn a_window_that_ends_a_message_is_filled_with_dummies() {
+    let mut sender = sender();
+    sender
+        .hand_carried(
+            START,
+            message(5, NOTE, SEND_OPENING_ROOM + 2 * SEND_CELL_BODY),
+        )
+        .expect("room");
+    let cells = window_cells(
+        sender
+            .window_taken()
+            .window(START, Some(MessageId::new(5)))
+            .bytes(),
+    );
+    assert_eq!(cells[0], (5, Flags::OPEN));
+    assert_eq!(cells[1], (5, Flags::NONE));
+    assert_eq!(cells[2], (5, Flags::LAST));
+    assert!(cells[3..]
+        .iter()
+        .all(|(id, flags)| *id == 0 && flags.contains(Flags::DUMMY)));
+    assert!(!sender.holds(name(5)));
+}
+
+/// A window is outside the turns and the pace: with windows taken between
+/// its cells, paced traffic leaves at the instants it leaves at without
+/// them, and the backlog's age does not read the carried message.
+///
+/// Red edit: in `Sender::carry`, `self.join(message, place, now)`: the carried
+/// message then counts as backlog.
+#[test]
+fn a_window_does_not_move_the_pace() {
+    let paced = |windows: bool| {
+        let mut sender = sender();
+        if windows {
+            sender
+                .hand_carried(START, message(5, NOTE, 60_000))
+                .expect("room");
+        }
+        // The carried message is held for two seconds before a paced one
+        // arrives: were it backlog, the pace would have quadrupled.
+        let arrives = START + Duration::from_secs(2);
+        assert_eq!(sender.cell_taken().poll(arrives), Poll::Idle);
+        sender
+            .hand(arrives, message(1, BULK, 30_000))
+            .expect("room");
+        let mut now = arrives;
+        let mut seen = Vec::new();
+        loop {
+            match sender.cell_taken().poll(now) {
+                Poll::Cell(cell) => {
+                    seen.push((now, read(cell.bytes())));
+                    sender.cell_taken();
+                    if windows {
+                        let window = sender.window_taken().window(now, Some(MessageId::new(5)));
+                        assert_eq!(window.bytes().len(), WINDOW_LEN);
+                        // Taken between the paced cells, as the carrier does.
+                        sender.window_taken();
+                    }
+                }
+                Poll::Due(at) => now = at,
+                Poll::Idle => return seen,
+            }
+        }
+    };
+    assert_eq!(paced(true), paced(false));
+}
+
+/// The carrier gives a message up: it is no longer held, and what waited
+/// for it joins the round.
+#[test]
+fn a_dropped_carried_message_frees_what_followed_it() {
+    let mut sender = sender();
+    sender
+        .hand_carried(START, message(5, NOTE, 50_000))
+        .expect("room");
+    sender
+        .on_lane(START, CARRIED, message(6, NOTE, 10))
+        .expect("room");
+    assert_eq!(sender.cell_taken().poll(START), Poll::Idle);
+    assert!(!sender.carried_open(MessageId::new(5)));
+    let _window = sender.window_taken().window(START, Some(MessageId::new(5)));
+    assert!(sender.carried_open(MessageId::new(5)));
+    sender.drop_carried(START, MessageId::new(5));
+    assert!(!sender.holds(name(5)));
+    assert_eq!(sender.places[0].len(), ROOM - 1, "its two places came back");
+    assert!(matches!(sender.cell_taken().poll(START), Poll::Cell(_)));
+}
+
 // ----- The room -----
 
 /// The table's classes are its send room, place for place: two for each
@@ -730,7 +1019,8 @@ fn the_tables_classes_are_its_send_room() {
 
 /// A sender makes every place it will have, as many of each class as it
 /// was told, and no more. A place comes back with its message's last
-/// cell, before the transport has taken it.
+/// cell, before the transport has taken it, and a carried message's two
+/// come back when it is given up.
 ///
 /// Red edit: in `Sender::open`, make `0..=most` places of each class.
 #[test]
@@ -748,11 +1038,14 @@ fn a_sender_makes_its_places_once() {
     assert!(!sender.has_room(bulk), "the class's two are out");
     // The other class's places are its own.
     assert!(sender.has_room(note));
-    let third = sender.place(note).expect("note 1");
+    let carried = [
+        sender.place(note).expect("note 1"),
+        sender.place(note).expect("note 2"),
+    ];
 
     sender.push(START, first, message(1, BULK, 10));
     sender.push(START, second, message(2, BULK, 5_000));
-    sender.push(START, third, message(3, NOTE, 5_000));
+    sender.carry(START, carried, message(3, NOTE, 5_000));
     assert_eq!(sender.held(), 3);
     assert_eq!(sender.held_bytes(), 10_010);
     assert_eq!(sender.class_bound(bulk), 2 * u64::from(CAP));
@@ -765,7 +1058,9 @@ fn a_sender_makes_its_places_once() {
     };
     assert_eq!(cut.finished(), Some(name(1)));
     assert_eq!(sender.places[0].len(), 1);
-    assert_eq!(sender.places[1].len(), 2);
+    // A carried message given up returns both its places.
+    sender.drop_carried(START, MessageId::new(3));
+    assert_eq!(sender.places[1].len(), 3);
 }
 
 /// A message is taken only within the cap it is sent under, and what the
@@ -787,12 +1082,12 @@ fn a_message_over_its_cap_is_not_taken() {
     let mut sender = sender();
     assert_eq!(sender.bound_bytes(), 0);
     sender
-        .on_lane(START, COUNTED, message(1, BULK, 10))
+        .on_lane(START, CARRIED, message(1, BULK, 10))
         .expect("1");
     sender
-        .on_lane(START, COUNTED, message(2, BULK, 20))
+        .on_lane(START, CARRIED, message(2, BULK, 20))
         .expect("2");
-    sender.hand(START, message(3, NOTE, 30)).expect("3");
+    sender.hand_carried(START, message(3, NOTE, 30)).expect("3");
     assert_eq!(sender.held_bytes(), 60);
     assert_eq!(sender.bound_bytes(), 3 * u64::from(CAP));
     // What this node starts is bounded by the caps in force.
@@ -899,7 +1194,8 @@ fn a_deadline_does_not_run_while_this_node_holds_the_bytes() {
 }
 
 /// A message that follows another cannot send, so its deadline runs from
-/// when it joins the round, not from when it was handed over.
+/// when it joins the round, not from when it was handed over. A carried
+/// message's runs from its hand-over to the carrier.
 ///
 /// Red edit: in `Sender::push`, hold a waiting message with
 /// `self.hold(message, place, now)` and expire it with the rest.
@@ -908,10 +1204,10 @@ fn a_waiting_message_has_no_deadline_until_it_can_send() {
     let mut sender = sender();
     let long = 300_000;
     sender
-        .on_lane(START, COUNTED, message(1, BULK, long))
+        .on_lane(START, CARRIED, message(1, BULK, long))
         .expect("room");
     sender
-        .on_lane(START, COUNTED, message(2, BULK, 10))
+        .on_lane(START, CARRIED, message(2, BULK, 10))
         .expect("room");
     let short_by = total_deadline(Declared::new(10), turns());
     let long_by = total_deadline(Declared::new(n(long)), turns());
@@ -920,19 +1216,30 @@ fn a_waiting_message_has_no_deadline_until_it_can_send() {
     let later = START + short_by * 2;
     assert_eq!(sender.expire(later), Ok(()));
     // The long message's last cell leaves at `later`.
+    let mut now = START;
     while sender.holds(name(1)) {
-        match sender.cell_taken().poll(later) {
+        match sender.cell_taken().poll(now.max(later)) {
             // The last cell stays untaken: its deadline still runs, and
             // the short message's is the one the assertions below read.
             Poll::Cell(_) => {}
+            Poll::Due(at) => now = at,
             Poll::Idle => panic!("cells are held"),
         }
     }
-    let joined = later;
+    let joined = now.max(later);
     assert_eq!(sender.expire(joined + short_by), Ok(()));
     assert_eq!(
         sender.expire(joined + short_by + Duration::from_nanos(1)),
         Err(Late { name: name(2) })
+    );
+
+    let mut sender = self::sender();
+    sender
+        .hand_carried(START, message(5, NOTE, 10))
+        .expect("room");
+    assert_eq!(
+        sender.expire(START + short_by + Duration::from_nanos(1)),
+        Err(Late { name: name(5) })
     );
 }
 
