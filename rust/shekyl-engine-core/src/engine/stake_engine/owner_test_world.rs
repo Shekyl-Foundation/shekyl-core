@@ -34,6 +34,7 @@ use shekyl_types::{
 use super::owner_host::HostOwner;
 use super::{ServingNow, StakeEngine, StakeEngineError, StakeEngineHandle};
 use crate::engine::drain_orchestrator::DrainCoins;
+use crate::engine::error::PersistenceError;
 use crate::engine::ledger_owner::LedgerStopped;
 use crate::engine::owner_world::claim::ClaimRound;
 use crate::engine::owner_world::reference::{NoReference, ReferenceRule};
@@ -45,7 +46,8 @@ use crate::engine::pscan::retire_order::order_retirement;
 use crate::engine::pscan::task::PScanSlot;
 use crate::engine::stake_lifecycle::{
     spawn, Done, FundingFateSeen, LedgerAsk, LoadSources, NodeAnswer, PendingAtOpen, ProofResult,
-    ReferenceBlock, Reply, SaveOutcome, SaveReport, SaveSeq, SpawnError, Tick, WorldEvent,
+    ReferenceBlock, Reply, SaveCause, SaveOutcome, SaveReport, SaveSeq, SpawnError, Tick,
+    WorldEvent,
 };
 use crate::engine::stake_services::{Boxed, FundingSent, StakeServices};
 
@@ -58,7 +60,8 @@ pub(crate) struct Asked {
 }
 
 /// A world answering from memory: the ledger answers every ask `ledger`,
-/// the scan seals every retirement, and every save is confirmed.
+/// the scan seals every retirement, and every save is confirmed unless its
+/// test says the storage confirms none ([`TestWorld::storage_confirms`]).
 pub(crate) struct TestWorld {
     alarms: OperatorAlarms,
     ledger: bool,
@@ -76,6 +79,9 @@ pub(crate) struct TestWorld {
     services: Option<Arc<dyn StakeServices>>,
     /// While set, the node gives no tip: no round's reference is read.
     no_tip: std::sync::atomic::AtomicBool,
+    /// While set, every save applies with its durability unconfirmed, as
+    /// on a volume that confirms no write.
+    unconfirmed: std::sync::atomic::AtomicBool,
     pub(crate) asked: Mutex<Asked>,
 }
 
@@ -89,6 +95,7 @@ impl TestWorld {
             claims: None,
             services: None,
             no_tip: std::sync::atomic::AtomicBool::new(false),
+            unconfirmed: std::sync::atomic::AtomicBool::new(false),
             asked: Mutex::default(),
         })
     }
@@ -104,6 +111,7 @@ impl TestWorld {
             claims: None,
             services: Some(services),
             no_tip: std::sync::atomic::AtomicBool::new(false),
+            unconfirmed: std::sync::atomic::AtomicBool::new(false),
             asked: Mutex::default(),
         })
     }
@@ -121,6 +129,7 @@ impl TestWorld {
             claims: Some(tokio::sync::Mutex::new(rounds)),
             services: None,
             no_tip: std::sync::atomic::AtomicBool::new(false),
+            unconfirmed: std::sync::atomic::AtomicBool::new(false),
             asked: Mutex::default(),
         });
         (world, answers)
@@ -130,6 +139,14 @@ impl TestWorld {
     /// world's rounds read no reference.
     pub(crate) fn node_has_tip(&self, has: bool) {
         self.no_tip.store(!has, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the wallet's storage confirms a write: while it does not,
+    /// every save applies and answers unconfirmed, with a FAT volume's
+    /// cause.
+    pub(crate) fn storage_confirms(&self, confirms: bool) {
+        self.unconfirmed
+            .store(!confirms, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// A world whose ledger answers `true` once the returned gate is
@@ -154,6 +171,7 @@ impl TestWorld {
             claims: None,
             services: None,
             no_tip: std::sync::atomic::AtomicBool::new(false),
+            unconfirmed: std::sync::atomic::AtomicBool::new(false),
             asked: Mutex::default(),
         });
         (world, gate)
@@ -191,7 +209,17 @@ impl OwnerWorld for TestWorld {
 
     fn save(&self, seq: SaveSeq, _record: Box<PendingPostBlock>) -> Boxed<'_, SaveReport> {
         self.asked().saves.push(seq);
+        let unconfirmed = self.unconfirmed.load(std::sync::atomic::Ordering::SeqCst);
         Box::pin(async move {
+            if unconfirmed {
+                return SaveReport {
+                    seq,
+                    outcome: SaveOutcome::Unconfirmed,
+                    cause: Some(SaveCause::File(PersistenceError::DurabilityUnconfirmed(
+                        shekyl_engine_file::Unconfirmed::FileSystem("FAT32".to_owned()),
+                    ))),
+                };
+            }
             SaveReport {
                 seq,
                 outcome: SaveOutcome::Confirmed,
