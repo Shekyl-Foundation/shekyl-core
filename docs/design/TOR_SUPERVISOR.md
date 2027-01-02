@@ -1790,9 +1790,11 @@ the loop and answers `done` with one of four ends:
 Tor's own fetches of the same onion (a dial that found no descriptor)
 write the same `HS_DESC` events, and one may be under way when the host
 asks. Read as this fetch's end, its `FAILED` would end the ask early and
-spend one of the requester's asks, and at its limit the redial would use
-the old descriptor. This fetch's events are told from another's by where
-the stream carries them. Once the `HSFETCH` reply is read, the
+spend one of the requester's asks. The next ask may then launch nothing,
+every responsible directory having been asked lately by this fetch and
+Tor's own, and the redial would go on the old descriptor before its
+limit. This fetch's events are told from another's by where the stream
+carries them. Once the `HSFETCH` reply is read, the
 task asks a fence, `GETINFO version`. Tor sends the `HSFETCH` reply before
 it launches (`control_cmd.c:1496-1499`) and flushes the `REQUESTED` from
 its main loop before it reads the next command (`control_events.c:449-492`),
