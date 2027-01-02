@@ -90,10 +90,11 @@ pub(super) enum OpenEvent {
     Close,
     /// `poke`.
     Poke,
-    /// `G1`, `G2`.
+    /// `G1`, `G2`, with the tip `G2`'s ending is written at.
     Gathered {
         opening: OpeningId,
         result: GatherResult,
+        at: BlockHeight,
     },
     /// `F1`, `F2`, with the tip `F2`'s ending is written at.
     FundingBuilt {

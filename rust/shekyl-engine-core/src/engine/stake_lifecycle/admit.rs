@@ -155,9 +155,11 @@ pub(super) fn admit(state: &State, event: WorldEvent) -> Vec<Work> {
                 .map(|stage| Work::Tick(std::sync::Arc::clone(&tick), *stage))
                 .collect()
         }
-        WorldEvent::Gathered { opening, result } => {
-            deliver(Delivery::Open(OpenEvent::Gathered { opening, result }))
-        }
+        WorldEvent::Gathered { opening, result } => deliver(Delivery::Open(OpenEvent::Gathered {
+            opening,
+            result,
+            at,
+        })),
         WorldEvent::FundingBuilt { funding, result } => {
             deliver(Delivery::Open(OpenEvent::FundingBuilt {
                 funding,

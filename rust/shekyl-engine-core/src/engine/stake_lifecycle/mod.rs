@@ -40,6 +40,8 @@ pub(crate) mod zero;
 #[cfg(test)]
 mod edge_tests;
 #[cfg(test)]
+mod ending_tests;
+#[cfg(test)]
 mod funding_tests;
 #[cfg(test)]
 mod hosted_tests;

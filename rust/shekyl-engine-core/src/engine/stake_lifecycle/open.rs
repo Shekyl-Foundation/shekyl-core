@@ -186,7 +186,8 @@ fn gathering(state: &mut State, open: OpenStake, event: &OpenEvent) -> Step {
         OpenEvent::Gathered {
             opening: seen,
             result,
-        } if *seen == opening => gathered(state, open, *result),
+            at,
+        } if *seen == opening => gathered(state, open, *result, *at),
         // Another opening's result (`SLO-C4`).
         OpenEvent::Gathered { .. } => {
             state.open = Open::Gathering(open);
@@ -204,7 +205,7 @@ fn gathering(state: &mut State, open: OpenStake, event: &OpenEvent) -> Step {
 }
 
 /// `G1` and `G2` of this opening at `O1`.
-fn gathered(state: &mut State, mut open: OpenStake, result: GatherResult) -> Step {
+fn gathered(state: &mut State, mut open: OpenStake, result: GatherResult, at: BlockHeight) -> Step {
     let opening = open.opening;
     match result {
         GatherResult::Held {
@@ -248,17 +249,17 @@ fn gathered(state: &mut State, mut open: OpenStake, result: GatherResult) -> Ste
                 },
             ])
         }
-        GatherResult::Unheld => {
-            let at = state.wallet.synced.unwrap_or(BlockHeight::from_raw(0));
-            end_unfunded(
-                state,
-                open,
-                UnfundedEnding::Unheld,
-                at,
-                vec![Effect::EndGather { opening }],
-                None,
-            )
-        }
+        // Written at the tip, as `F2`'s ending is. The scan's frontier is
+        // absent until its first sweep, and an ending takes no height of 0
+        // in its place.
+        GatherResult::Unheld => end_unfunded(
+            state,
+            open,
+            UnfundedEnding::Unheld,
+            at,
+            vec![Effect::EndGather { opening }],
+            None,
+        ),
     }
 }
 
