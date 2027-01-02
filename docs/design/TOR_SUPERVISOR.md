@@ -111,7 +111,7 @@ into words (`TSR-Q13`).
 | `UpgradeShekyl` | No setting: a release that updates the bundled Tor. Offered only with the version flag, on a pinned target |
 | `Operator` | `Tor::Operator`. Bridges are this route, not a managed-Tor option |
 | `ClearnetOn` | `Clearnet::On`, and Tor stays `Tor::Managed` |
-| `ClearnetOnly` | `Tor::Off` and `Clearnet::On` |
+| `ClearnetOnly` | `Tor::Off` and `Clearnet::On`. Its words say that the peers the node connects to will see the person's address and that someone watching their network line may tell when they send (Rick, 2027-01-02) |
 
 `Tor::Off` with `Clearnet::Off` is offline. The message does not offer that pair.
 
@@ -1838,15 +1838,21 @@ limit and the count, and, when a restart repeats, the last exit. The
 "Rendered from the cause" column is the one renderer's words for that cause
 and its detail (`TSR-Q13`). `ManagedTorFix` is a separate field, the
 connector acts from the posture table, and only a row where the managed Tor
-is down carries any, with one exception: the version flag carries the
-remedy for where this node's Tor comes from (Rick, 2026-12-24). Clock,
-directory and file-limit advice are that detail, not variants of
+is down carries any, with two exceptions. The version flag carries the
+remedy for where this node's Tor comes from (Rick, 2026-12-24). Tor's own
+statement that it cannot reach its network ("Outbound blocked", "No
+directory reachable") carries `Operator` and `ClearnetOnly`, after the
+version flag's remedy when the flag stands: an own transaction is held
+until Tor reaches its network, a blocked network and a Tor outage alike,
+and these are the person's two ways to send before then. Both are the
+person's act; the node applies neither (Rick, 2027-01-02; `TSR-Q11`).
+Clock, directory and file-limit advice are that detail, not variants of
 `ManagedTorFix`.
 
 | State | Source | Shown as | Rendered from the cause | `ManagedTorFix` | Remedy |
 | --- | --- | --- | --- | --- | --- |
-| Outbound blocked | `BOOTSTRAP` warn with a `REASON` other than `CLOCK_SKEW`, `NETWORK_LIVENESS DOWN`, `CIRCUIT_NOT_ESTABLISHED`, or `Input::NetworkView` reporting `network-liveness=down` while Running (§4.2) | Degraded (outbound) | this node cannot reach the Tor network; check the date and time on the computer it runs on, then its firewall or network. The clock comes first: a wrong clock stops every handshake, Tor may name nothing more specific than the handshake (`DONE`, §7, the clock-ahead VM run of 2026-10-30), the date takes ten seconds to check, and NTP is unauthenticated, so a path attacker can move it. Bridges are `Operator`, not a managed-Tor option | none | wait |
-| No directory reachable | `DIR_ALL_UNREACHABLE` | Degraded (outbound) | as above | none | wait |
+| Outbound blocked | `BOOTSTRAP` warn with a `REASON` other than `CLOCK_SKEW`, `NETWORK_LIVENESS DOWN`, `CIRCUIT_NOT_ESTABLISHED`, or `Input::NetworkView` reporting `network-liveness=down` while Running (§4.2) | Degraded (outbound) | this node cannot reach the Tor network; check the date and time on the computer it runs on, then its firewall or network. The clock comes first: a wrong clock stops every handshake, Tor may name nothing more specific than the handshake (`DONE`, §7, the clock-ahead VM run of 2026-10-30), the date takes ten seconds to check, and NTP is unauthenticated, so a path attacker can move it. Bridges are `Operator`, not a managed-Tor option. The fixes follow this advice | `Operator`, `ClearnetOnly` (Rick, 2027-01-02) | wait; the person may take either fix |
+| No directory reachable | `DIR_ALL_UNREACHABLE` | Degraded (outbound) | as above | `Operator`, `ClearnetOnly` (Rick, 2027-01-02) | wait; the person may take either fix |
 | Clock skew | `CLOCK_SKEW SKEW=±s` (`ReportedSkew::Measured`), or `MIN_SKEW=±s` (`ReportedSkew::AtLeast`). A `BOOTSTRAP` problem whose `REASON` is `CLOCK_SKEW` comes with it and names nothing else: mapped to the blocked link, it overwrote this cause at every problem (§7, the clock-behind VM run of 2026-10-30). Cleared when Tor reaches Running. The consensus check clearing does not clear it, and does not let a block take its place: the check cannot tell the clock set right from a fixed consensus aging, or from a sleep, on every OS (`TSR-M8`; the process clock counts awake time, #1352). A `CLOCK_JUMPED` after the report does let a block take its place. A repeat of the same figure inside one handshake stretch (`Policy::clock_evidence_within`) leaves it there; a repeat after that stretch, or a different figure, names the clock again, once. Otherwise, with Tor stuck before Running, the sentence stays until Running or a respawn | Degraded (outbound) | one clock sentence (Rick, 2026-11-10): this node's clock is [at least] N behind, or ahead of, the Tor network's, N in days and hours from Tor's figure; while "Clock behind the network" stands too, others may not be able to reach this node; check the date and time on the computer it runs on | none | wait |
 | Certificates out of date | §4.2's certificate lines, three or more, and `DONE` handshake problems naming three or more distinct relays, within `Policy::clock_evidence_within` (60 s), during a bootstrap. A measured `CLOCK_SKEW` stays named in its place. Once named it stands until Running, a respawn or `CLOCK_JUMPED`, however slowly Tor's lines come after (Rick, 2026-12-23) | Degraded (outbound) | Tor reports that the date or time on this node's computer looks wrong, so it cannot connect; check the date and time on the computer it runs on. While "Clock behind the network" stands too, its sentence is the one clock sentence, since it carries a figure | none | wait |
 | Waiting on the Tor directory | the last `BOOTSTRAP PROGRESS` phase and when it was reached | Bootstrapping (the phase, and since when); the pace beside it (§4.11) | none; Tor is fetching the network's directory, and a slow mirror can hold it for minutes. With the pace: advancing, slow but normal, or stalled, with the bytes over the window | none | wait |
@@ -1879,8 +1885,11 @@ its limit is refused whole, so it adds nothing.
 Rule 81 applies to every message: the words name what the operator sees and
 can do, not Tor's vocabulary. While the managed Tor is not running, the
 renderer composes this row's words with the `ManagedTorFix` values the
-posture table offers (`TSR-Q10`). It says "clearnet-only" only for the
-operator's `ClearnetOnly` act. Bridges are `ManagedTorFix::Operator`.
+posture table offers (`TSR-Q10`); while Tor says it cannot reach its
+network, with `Operator` and `ClearnetOnly`. It says "clearnet-only" only
+for the operator's `ClearnetOnly` act. Bridges are `ManagedTorFix::Operator`:
+Shekyl supports a bridge in the operator's own Tor and neither builds nor
+bundles one, so no setting names a bridge (Rick, 2027-01-02).
 
 ## 6. Rejected alternatives
 

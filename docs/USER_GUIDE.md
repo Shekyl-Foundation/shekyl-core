@@ -1144,6 +1144,33 @@ operator sees what it asks for — true of your own node too; see
   nothing hides it, a relay included (see the note at the top of this
   section).
 
+### If Tor is blocked or down
+
+When your node cannot reach the Tor network, because your network blocks
+Tor or Tor itself is down, it holds your own transactions and says so:
+"This node cannot reach the Tor network." It never moves them to the open
+network by itself: whoever could block your Tor would then choose how you
+send. First check the date and time on the computer it runs on, then its
+firewall or network. Then there are three choices:
+
+- **Wait.** The node keeps trying to reach Tor, and holds your
+  transactions until it does.
+- **Run your own Tor with a bridge**, and point the node at it with
+  `tor = operator` (see "Daemon: Tor" above). A bridge is a Tor relay that
+  is not listed publicly, so a network that blocks Tor may not block it.
+  The Tor Project's guide,
+  [using bridges with Tor](https://support.torproject.org/little-t-tor/circumvention/using-bridges/),
+  says where to get bridges and how to set them in your Tor's
+  configuration. Shekyl has no bridge settings and ships no bridges: the
+  bridge is set in your Tor, not in the node.
+- **Turn Tor off** with `tor = off` (with `clearnet = on`, the default) and
+  send over the open network. The link is encrypted, but the peers your
+  node connects to will see your address, and someone watching your network
+  line may tell when you send.
+
+The node's status offers the last two as its fixes, in the same words; it
+applies neither.
+
 ---
 
 ## Network Selection

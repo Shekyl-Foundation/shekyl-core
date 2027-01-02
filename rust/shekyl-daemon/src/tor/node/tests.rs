@@ -973,10 +973,10 @@ fn an_unmanaged_status_never_carries_an_install_cause() {
 /// takes the instance's part as it answers it, and composes the node's
 /// status. The expected fixes are what the core computed before the move
 /// (`posture::fixes` at `b021af2f7f`): restore and operator, clearnet on
-/// only while clearnet is off, then clearnet-only. Every other cause, and
-/// a Tor with no cause, offers none. The edits that make this red: offering
-/// clearnet-on while it is on, a fix for a held directory, or a dropped
-/// install row.
+/// only while clearnet is off, then clearnet-only. Every other cause but the
+/// network's (the two tests after this one), and a Tor with no cause, offers
+/// none. The edits that make this red: offering clearnet-on while it is on,
+/// a fix for a held directory, or a dropped install row.
 #[test]
 fn the_node_offers_the_install_fixes_the_core_offered() {
     use shekyl_tor_status::Fix;
@@ -1031,6 +1031,72 @@ fn the_node_offers_the_install_fixes_the_core_offered() {
             assert_eq!(fix, expected, "{row}, clearnet on: {clearnet_on}");
         }
     }
+}
+
+/// A usable Tor that then says `said`, a network cause, under clearnet on
+/// and off: the status names `cause` and offers a Tor of the person's own,
+/// then clearnet only, and the line the log and both clients render from it
+/// says them after the clock and firewall advice. The clearnet-only words
+/// say that peers see the person's address and that someone watching the
+/// line may tell when they send (Rick, 2027-01-02).
+fn offers_the_two_ways_out(said: &Input, cause: &shekyl_tor_status::TorCause) {
+    use shekyl_tor_status::{fix_sentence, Fix};
+    let operator = fix_sentence(&Fix::Operator).expect("known");
+    let clearnet_only = fix_sentence(&Fix::ClearnetOnly).expect("known");
+    assert!(
+        clearnet_only.contains("peers this node connects to will see your address")
+            && clearnet_only.contains("someone watching your network line may tell when you send"),
+        "{clearnet_only}"
+    );
+    for clearnet_on in [true, false] {
+        let mut coupled = usable(clearnet_on);
+        coupled.on_tor(said.clone(), secs(10));
+        let status = coupled.view(secs(10));
+        let tor = status.tor.clone().expect("a managed Tor's part");
+        assert_eq!(tor.cause, Some(cause.clone()), "clearnet on: {clearnet_on}");
+        assert_eq!(
+            tor.fix.into_vec(),
+            [Fix::Operator, Fix::ClearnetOnly],
+            "{cause:?}, clearnet on: {clearnet_on}"
+        );
+        let line = render(&status, None);
+        let at = |words: &str| {
+            line.find(words)
+                .unwrap_or_else(|| panic!("{words:?} in {line}"))
+        };
+        let advice =
+            at("Check the date and time on the computer it runs on, then its firewall or network.");
+        assert!(
+            advice < at(operator) && at(operator) < at(clearnet_only),
+            "{line}"
+        );
+    }
+}
+
+/// **A blocked way out to Tor offers the person's two ways out** (Rick,
+/// 2027-01-02): an own transaction is held until Tor reaches its network, so
+/// the status offers a Tor of the person's own, where a bridge goes, and
+/// clearnet only; the node applies neither (`TSR-Q11`). Red edit, run
+/// 2027-01-02: `OutboundBlocked` taken out of `fixes`' network causes (the
+/// status offers nothing).
+#[test]
+fn a_blocked_way_out_offers_the_persons_two_ways_out() {
+    offers_the_two_ways_out(
+        &Input::ExternalBlocked,
+        &shekyl_tor_status::TorCause::OutboundBlocked,
+    );
+}
+
+/// **A Tor whose directories all fail to answer offers the same two ways
+/// out** (Rick, 2027-01-02): to the person it is the same outage. Red edit,
+/// run 2027-01-02: `DirectoryUnreachable` taken out of `fixes`' network
+/// causes (the status offers nothing).
+#[test]
+fn an_unreachable_directory_offers_the_persons_two_ways_out() {
+    offers_the_two_ways_out(
+        &Input::DirectoryUnreachable,
+        &shekyl_tor_status::TorCause::DirectoryUnreachable,
+    );
 }
 
 /// **A target with no managed Tor words the bundle's remedies** (TB-14).
