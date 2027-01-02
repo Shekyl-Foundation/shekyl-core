@@ -46,6 +46,8 @@ mod hosted_tests;
 #[cfg(test)]
 mod judgment_gate_tests;
 #[cfg(test)]
+mod load_tests;
+#[cfg(test)]
 mod release_wait_tests;
 #[cfg(test)]
 mod reopen_tests;
