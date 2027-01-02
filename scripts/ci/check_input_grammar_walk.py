@@ -101,7 +101,7 @@ KEYWORD = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 KEYWORD_SURFACES = {"wallet-rpc"}
 # The names that predate the wallet's rename, and how many are left.
 OLD_NAMES_REL = "scripts/ci/wallet_names_before_rename.tsv"
-OLD_NAMES_COUNT = 184
+OLD_NAMES_COUNT = 183
 
 QUALIFIERS = {"max", "min"}
 # Value keywords a parameters cell names that are values, not names.
@@ -749,8 +749,8 @@ def selftest(doc: str, rule: str, schema: str, surfaces: dict[str, str], old_tex
         ("status: IG-Q127's line ruled while the Open list still names it",
          doc.replace("**IG-Q127 — the state's name — RECOMMENDED 2026-12-23; the name is Rick's to rule.**",
                      "**IG-Q127 — the state's name — RULED 2026-12-27 (Rick).**", 1), schema, "names [127] whose line is ruled"),
-        ("status: a partly ruled line stays open (IG-Q139 dropped from Part O's Open list)",
-         doc.replace(", IG-Q138, IG-Q139. |", ", IG-Q138. |", 1), schema, "omits [139]"),
+        ("status: a partly ruled line stays open (IG-Q131 dropped from Part O's Open list)",
+         doc.replace("Open: the rest of IG-Q131, and IG-Q134", "Open: IG-Q134", 1), schema, "omits [131]"),
         ("status: IG-Q12 defined a second time in Part B",
          doc.replace("## 15. Questions for Part B", "## 15. Questions for Part B\n\n**IG-Q12 — again — RULED.**", 1),
          schema, "IG-Q12 is defined twice"),

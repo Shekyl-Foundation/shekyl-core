@@ -315,6 +315,24 @@ pub fn load_service_table(
     load_table_under(table, binary, cli, || Ok(home.to_path_buf()), open)
 }
 
+/// [`load_table`] for a service whose default file is in a fixed
+/// directory, `dir`, and not in an account's root: the staking service's
+/// halves on Linux, FreeBSD and macOS, whose files are in `/etc/shekyl`
+/// beside the daemon's (`INPUT_GRAMMAR.md` IG-Q132, IG-Q137). A service
+/// account has no home to find a file in.
+///
+/// # Errors
+///
+/// As [`load_table`].
+pub fn load_table_in(
+    table: &Table,
+    binary: &str,
+    cli: Cli,
+    dir: &Path,
+) -> Result<TableLoaded, Vec<Diagnostic>> {
+    load_table_under(table, binary, cli, || Ok(dir.to_path_buf()), file::open)
+}
+
 /// The name of `binary`'s default file for `network`, in its root.
 #[must_use]
 pub fn table_file_name(binary: &str, network: Network) -> String {

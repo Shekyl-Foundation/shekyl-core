@@ -1,0 +1,38 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-stakerd"
+description = "The staking service's custody half (STAKING_SERVICE.md STS-Q17): it holds every persona key but the serving half's two, takes the wallet's channel and posts through its node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "shekyl-stakerd"
+path = "src/main.rs"
+
+# What this half's tree may hold is held by
+# scripts/ci/check_staking_halves_apart.py (STS-Q17).
+[dependencies]
+# The process, its options, its data directory and its root, shared with
+# the other half.
+shekyl-staking-shell = { path = "../shekyl-staking-shell" }
+shekyl-process = { path = "../shekyl-process" }
+# The option table's kinds, and the rows shared in meaning with the daemon.
+shekyl-options = { path = "../shekyl-options" }
+shekyl-daemon-config = { path = "../shekyl-daemon-config" }
+shekyl-logging = { path = "../shekyl-logging" }
+
+[dev-dependencies]
+# The audit that holds `log-category`'s keys to what the half logs under.
+shekyl-logging = { path = "../shekyl-logging", features = ["audit"] }
+# A test's data directory, where the half's real checks pass it.
+shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"] }
+
+[lints]
+workspace = true

@@ -200,7 +200,8 @@ setting `RANDOMX_V2_INSTALL_DIR` does not re-include it. The dedicated
 
 The release binaries through `cargo xtask` (it runs cargo from
 `rust/xtask/matrix.toml` and stages `shekyld`, `shekyl-cli`,
-`shekyl-wallet-rpc` and `shekyl-rpc-tunnel` in `build/bin/`; a release
+`shekyl-wallet-rpc`, `shekyl-rpc-tunnel` and the staking service's two
+halves, `shekyl-stakerd` and `shekyl-shardd`, in `build/bin/`; a release
 host's cross build is `cargo xtask dist --host <host>`):
 
 ```bash

@@ -117,9 +117,11 @@ warning = "--measurement-spans: this daemon is a measurement build, not a releas
 # docs/CHANGELOG.md).
 #
 # `binaries`: what is built and staged. Every release host ships the same
-# four, Windows included (WP-W5). `x86_64-pc-windows-msvc` is CI's native
-# build, never shipped: it links the daemon and the tunnel, and the Windows
-# job runs the wallet's binaries from its tests' own build.
+# six, Windows included (WP-W5): the daemon, the wallet's two, the tunnel,
+# and the staking service's two halves (STAKING_SERVICE.md STS-Q17).
+# `x86_64-pc-windows-msvc` is CI's native build, never shipped: it links
+# the daemon, the tunnel and the two halves, and the Windows job runs the
+# wallet's binaries from its tests' own build.
 #
 # `dist.binary_mode` and the third column of `dist.files`: the staged
 # permission bits, or `inherit` to keep what the copy carries. The Windows
@@ -132,7 +134,7 @@ warning = "--measurement-spans: this daemon is a measurement build, not a releas
 [[host]]
 name = "x86_64-linux-gnu"
 triple = "x86_64-unknown-linux-gnu"
-binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel"]
+binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel", "shekyl-stakerd", "shekyl-shardd"]
 
 [host.dist]
 target = true
@@ -159,7 +161,7 @@ env = [
 [[host]]
 name = "aarch64-linux-gnu"
 triple = "aarch64-unknown-linux-gnu"
-binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel"]
+binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel", "shekyl-stakerd", "shekyl-shardd"]
 
 [host.dist]
 target = true
@@ -186,7 +188,7 @@ env = [
 [[host]]
 name = "x86_64-w64-mingw32"
 triple = "x86_64-pc-windows-gnu"
-binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel"]
+binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel", "shekyl-stakerd", "shekyl-shardd"]
 
 [host.dist]
 target = true
@@ -218,7 +220,7 @@ env = [
 [[host]]
 name = "x86_64-apple-darwin11"
 triple = "x86_64-apple-darwin"
-binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel"]
+binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel", "shekyl-stakerd", "shekyl-shardd"]
 macos_minimum = "10.15"
 
 [host.dist]
@@ -258,7 +260,7 @@ env = [
 [[host]]
 name = "aarch64-apple-darwin11"
 triple = "aarch64-apple-darwin"
-binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel"]
+binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel", "shekyl-stakerd", "shekyl-shardd"]
 macos_minimum = "11.0"
 # depends' clang 9 rejects "11.0". 10.16 is Apple's alias for it, and the
 # spelling that compiler is handed. This line goes when depends' clang is
@@ -302,7 +304,7 @@ env = [
 [[host]]
 name = "x86_64-unknown-freebsd"
 triple = "x86_64-unknown-freebsd"
-binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel"]
+binaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel", "shekyl-stakerd", "shekyl-shardd"]
 
 [host.dist]
 target = true
@@ -335,7 +337,7 @@ env = [
 [[host]]
 name = "x86_64-pc-windows-msvc"
 triple = "x86_64-pc-windows-msvc"
-binaries = ["shekyld", "shekyl-rpc-tunnel"]
+binaries = ["shekyld", "shekyl-rpc-tunnel", "shekyl-stakerd", "shekyl-shardd"]
 
 [host.native]
 target = true

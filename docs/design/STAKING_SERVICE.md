@@ -1,14 +1,14 @@
 # Staking service: persona keys in their own service
 
 **Status:** OPEN, Round 1 (posed 2026-12-23; Rick's rulings of 2026-12-23,
-2026-12-24, 2026-12-25 and 2026-12-26 recorded). A public design round. Sixteen of its eighteen
+2026-12-24, 2026-12-25, 2026-12-26 and 2027-01-02 recorded). A public design round. Sixteen of its eighteen
 questions are ruled (§5); STS-Q3 is open, and of STS-Q11 the binary's
 name is ruled and its words are open. §7, the registered exit
 outputs, is the DRS lane's starting brief and is not ruled, and §8, the
 build order, is proposed and not ruled. Of §8, slices 1 and 3 are built
 (the derivations and the hash in `shekyl-crypto-pq`; the channel server
-and its HTTP loop), and of slice 4 the onion-key test. Nothing else is
-built.
+and its HTTP loop), of slice 4 the onion-key test and its first PR, and
+of slice 5 the two processes. Nothing else is built.
 
 **Ground:** every code anchor below was verified at `dev` `69a77dece2`,
 except in STS-F18, STS-F21, STS-F28 and STS-F29, which state their own. Where a brief and
@@ -590,7 +590,19 @@ a row that names a half is that half's alone.
 launches its Tor as its own child, under the serving half's account, and
 publishes each persona's onion through that Tor and no other
 ([`SERVE_TARGET_SOCKET.md`](SERVE_TARGET_SOCKET.md) §4.7 cites this
-line).
+line). It runs that Tor only while it holds a persona that is not stopped
+(Rick, 2027-01-02): a serving half with no such persona starts no Tor,
+and stops its Tor when its last one stops.
+
+**The handoff's order** (Rick, 2027-01-02): the custody half writes its
+block and marks the slot pending, then the serving half writes its part.
+A handoff left in part, a slot found pending, is an alarm, and the same
+handoff sent again completes it.
+
+**The slot count between the halves** (Rick, 2027-01-02): the custody
+half states its slot count to the serving half at each link open, under
+the rule the wallet's stated count follows at the custody half (§8,
+slice 5).
 
 | Step | Who | Key |
 | --- | --- | --- |
@@ -1820,10 +1832,19 @@ first:
 ## 8. Build order — PROPOSED, not ruled
 
 Slices in order, each bundled by what validates it (rule 119). Slices 1
-and 3 are built, and of slice 4 the onion-key test (STS-Q7). The first
-four slices touch none of the wallet's owners and go ahead of the
-owners packages (STS-Q1; slice 4 by Rick's ruling of 2026-12-25). Every
-later slice waits for them. STS-Q7's three measurements are done and its
+and 3 are built; of slice 4, the onion-key test (STS-Q7) and its first PR,
+the block store with the Linux stores and the key file (its Windows and
+macOS stores are its second and third PRs); and of slice 5, the two
+processes: each half's binary with the rows its process, key and log take,
+its data directory checked and never created, its key switches acting
+on the default key only after that check, its lock, the plan step and
+the arena's start, and the root that starts and stops it, held apart from
+the other half by `scripts/ci/check_staking_halves_apart.py`. Each half's
+alarm and status owners come with the channels, where the status grant
+reads them (Rick, 2027-01-02). The first five slices touch none of the
+wallet's owners and go ahead of the owners packages (STS-Q1; slice 4 by
+Rick's ruling of 2026-12-25, slice 5 by his ruling of 2027-01-02). Every
+later slice still waits for them. STS-Q7's three measurements are done and its
 four points ruled (2026-12-26). From slice 4 on, the service is two halves
 (STS-Q17).
 
@@ -1833,8 +1854,8 @@ four points ruled (2026-12-26). From slice 4 on, the service is two halves
 | 2. Registered exit outputs. The DRS lane's; the chain forge lane forges Chain L after it | §7's consensus change, in its own PR after its own design round: wire, record, schema version, the release's rule, every producer, Chain L forged again | The consensus conformance suite, the forged chains, the schema snapshot gate |
 | 3. A channel server any program can take | The listener, the enrolment store and the session index out of the daemon's crate, in `shekyl-rpc-channel-server`; grants as a vocabulary the host supplies. The daemon moves onto it with no change on the wire. The host is handed the record stream. The HTTP loop above it, one message at a time with the running call's progress records, is `shekyl-rpc-channel-http`, a crate beside the server's that both hosts call (STS-Q6) | The channel's tests and the daemon's RPC suite, unchanged; a second host with grants of its own, at the server and at the loop |
 | 4. The keystore | One encrypted format, a wrapping-key provider for each platform as STS-Q7's four points rule it, and any key set: each half has a keystore of its own (STS-Q17). The blocks are STS-Q18's: each half's seeds and the public halves they rebuild, sealed in `shekyl-crypto-pq` with the header as associated data, and the body-store key as a third kind. Three PRs (2026-12-27): the block store with the Linux stores and the key file; then Windows, in `shekyl-win-sec`; then macOS, which keeps a key file until a signed build is measured | The format's vectors; STS-Q18's label-list and rebuild tests; a run on a host of each platform, with and without a TPM, that also shows the refusal a half stays up to report, and the binding the status read names; on Linux, first, the ruled combination as a whole: a credential scoped to the half's account, bound to the TPM and the host key with no PCR, decrypted by that account; on macOS, on a signed build, a second binary in the account and the other half's account each refused the item, and an upgraded binary still reading it; a test that after `ADD_ONION` with a key from the keystore Tor's data directory holds no onion key (STS-Q7) |
-| 5. The service's shell | Both halves: their binaries, `shekyl-stakerd` and `shekyl-shardd`, with the tables `INPUT_GRAMMAR.md` Part O gives them, their two accounts, their install on Linux, macOS, Windows and FreeBSD, their stop; the serving half's runtime directory (§3) and its own Tor (the wallet's Tor manager, moved here); the custody half's channel listener with three grants; the channel between the halves, with a vocabulary of its own; the handoff key's derivation in `shekyl-crypto-pq` with its registry row and vectors, the enrolment of the wallet's two keys with the custody half, the checks of a signed handoff and a signed stop (STS-Q16); the custody block stores the slot's control public key as a carried value, inside the seal, with a layout version bump, and a restarted half checks a signed stop against it (Rick, 2026-12-27); and the words (STS-Q11); on systemd 251 to 255 the `OnFailure=` start with no credential (STS-Q7 point 1); before the custody half posts a bond, it compares the `receipt_sign_pk` and onion public key it carries with the public half the serving half reports for that slot, and refuses the post on a mismatch, naming the key (Rick, 2026-12-27); a persona the plan holds with no block is an alarm (2026-12-27); on Linux each half's unit carries `MemorySwapMax=0` and no memory limit of its own (STS-Q7, Rick, 2026-12-28); core dumps off: `shekyl_process::start` with the half's plan step first in each half's `main` (rule 135; STS-Q7, Rick, 2026-12-28; `SECRET_STORAGE.md` `LS-Q10`, Rick, 2027-01-01); the custody half's arena plan (`SECRET_STORAGE.md` §4; Rick, 2027-01-01), started after the crate's step 2a lands (`SECRET_STORAGE.md` §16.9), which the slice uses and does not change: the wallet states its slot count at each channel open, the half keeps it as a record of its own and plans for the larger of that and the slots it holds, plus 32 spares; a stated count above the current plan is recorded and the half exits with a code its service manager restarts on (one restart, not one for each 32 slots); a count it could not lock is refused when stated, and the old plan stands | The launch-recipe gate; the gate that holds the two binaries' dependency trees apart (STS-Q17); an install, a reboot and a failed exit of each half on a host of each platform, and on Linux each half's `memory.swap.max` read as 0; on each platform, each half shown not dumpable and with no core limit; a refused credential on systemd 255; a custody half started with no state, stated a count past its plan, restarted once and then holding every slot; a stated count it cannot lock refused, with the old plan standing |
-| 6. Personas in the service | `ArchivalPKeys` as the two halves' secret types in `shekyl-crypto-pq` (STS-F9), moved onto the arena after the crate's step 2b lands (`SECRET_STORAGE.md` §16.9); the slice uses the crate and does not change it. The stake engine in two: the serving half's (the keyless walk that seals shards, the body store with a key of its own, the fill, the serving host, the probe) and the custody half's (the output scan, the plan, the post, the claims and the release), each run from its own keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |
+| 5. The service's shell | Both halves: their binaries, `shekyl-stakerd` and `shekyl-shardd`, with the tables `INPUT_GRAMMAR.md` Part O gives them, their two accounts, their install on Linux, macOS, Windows and FreeBSD, their stop; the serving half's runtime directory (§3) and its own Tor (the wallet's Tor manager, moved here); the custody half's channel listener with three grants; the channel between the halves, with a vocabulary of its own; the handoff key's derivation in `shekyl-crypto-pq` with its registry row and vectors, the enrolment of the wallet's two keys with the custody half, the checks of a signed handoff and a signed stop (STS-Q16); the custody block stores the slot's control public key as a carried value, inside the seal, with a layout version bump, and a restarted half checks a signed stop against it (Rick, 2026-12-27); and the words (STS-Q11); on systemd 251 to 255 the `OnFailure=` start with no credential (STS-Q7 point 1); before the custody half posts a bond, it compares the `receipt_sign_pk` and onion public key it carries with the public half the serving half reports for that slot, and refuses the post on a mismatch, naming the key (Rick, 2026-12-27); a persona the plan holds with no block is an alarm (2026-12-27); on Linux each half's unit carries `MemorySwapMax=0` and no memory limit of its own (STS-Q7, Rick, 2026-12-28); core dumps off: `shekyl_process::start` with the half's plan step first in each half's `main` (rule 135; STS-Q7, Rick, 2026-12-28; `SECRET_STORAGE.md` `LS-Q10`, Rick, 2027-01-01); the custody half's arena plan (`SECRET_STORAGE.md` §4; Rick, 2027-01-01), started after the crate's step 2a lands (`SECRET_STORAGE.md` §16.9) and built after the persona halves' key types move onto the arena, the crypto audit lane's next PR after step 2a and ahead of step 2b (Rick, 2027-01-02); the slice uses the crate and those types and changes neither: the wallet states its slot count at each channel open, the half keeps it as a record of its own and plans for the larger of that and the slots it holds, plus 32 spares; a stated count above the current plan is recorded and the half exits with a code its service manager restarts on (one restart, not one for each 32 slots); a count it could not lock is refused when stated, and the old plan stands | The launch-recipe gate; the gate that holds the two binaries' dependency trees apart (STS-Q17); an install, a reboot and a failed exit of each half on a host of each platform, and on Linux each half's `memory.swap.max` read as 0; on each platform, each half shown not dumpable and with no core limit; a refused credential on systemd 255; a custody half started with no state, stated a count past its plan, restarted once and then holding every slot; a stated count it cannot lock refused, with the old plan standing |
+| 6. Personas in the service | `ArchivalPKeys` as the two halves' secret types in `shekyl-crypto-pq` (STS-F9), already on the arena: the crypto audit lane moves them after the crate's step 2a and ahead of step 2b (Rick, 2027-01-02), and the slice uses them and the crate and changes neither. The stake engine in two: the serving half's (the keyless walk that seals shards, the body store with a key of its own, the fill, the serving host, the probe) and the custody half's (the output scan, the plan, the post, the claims and the release), each run from its own keystore. Every owed claim before the release (STS-Q14). The no-bond transfer to the exit keys, and the stop and transfer of a fully slashed persona (STS-Q15) | The stake engine's suite moved with it; the local Chain L walk through the service; a regtest that slashes a real persona |
 | 7. The wallet's side | The signed handoff to the custody half and its record, the signed stop, the funding from the service's shard list, the check of the posted hash, the exit-key scan and the drain from the exit keys. In the same change, the wallet's own staking paths, its unit and its two options go, and so does the wallet's Tor manager: it existed so that the wallet could serve shards, and it moves to the service (Rick, 2026-12-23) | The wallet's suite; the local walk end to end with no state made by hand |
 | 8. Reading staking state | `staking_info` and the alarms over the channel, for the CLI and, in a paired change, the graphical wallet. The custody half answers, and asks the serving half for its counters and its alarms | The wallet RPC contract's tests; the graphical wallet's |
 | 9. One persona, one service | STS-Q10's three checks, the third in the serving half, and the restores of §4.9 | A second service and a cloned one on the testnet |

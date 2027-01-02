@@ -1,0 +1,42 @@
+# Copyright (c) 2026, The Shekyl Foundation
+#
+# All rights reserved.
+# BSD-3-Clause
+
+[package]
+name = "shekyl-staking-shell"
+description = "What the staking service's two halves, shekyl-stakerd and shekyl-shardd, share as processes: the reading of their options, their data directory's checks and lock, the plan step and the arena's start, and the root that starts and stops them (STAKING_SERVICE.md section 8, slice 5)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Nothing here holds a persona key, runs Tor, builds a transaction or serves
+# a shard: each half's own crate adds what only it holds, and the gate that
+# holds the two trees apart (scripts/ci/check_staking_halves_apart.py) reads
+# this crate as part of both.
+[dependencies]
+# The option table, its readers and the typed diagnostic (IG-9, IG-11),
+# and the daemon's resolution and logging section, so a row shared with the
+# daemon means the same thing here.
+shekyl-options = { path = "../shekyl-options" }
+shekyl-daemon-config = { path = "../shekyl-daemon-config" }
+shekyl-process = { path = "../shekyl-process" }
+shekyl-logging = { path = "../shekyl-logging" }
+shekyl-version = { path = "../shekyl-version" }
+# The data directory's checks, read without following a link.
+shekyl-os-account = { path = "../shekyl-os-account" }
+# The half's client key: made, shown and read as every channel client's is.
+shekyl-rpc-transport = { path = "../shekyl-rpc-transport" }
+# The arena, started from the plan step's counts (SECRET_STORAGE.md LS-Q10).
+shekyl-locked-pages = { path = "../shekyl-locked-pages" }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "time", "sync"] }
+tracing = "0.1"
+
+[dev-dependencies]
+# A test's data directory, where the real checks pass it.
+shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"] }
+
+[lints]
+workspace = true

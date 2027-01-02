@@ -3,11 +3,14 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The exit statuses for a refusal and a failure (IG-11), shared by the
-//! daemon and the wallet server. The one way the daemon's start refusal
+//! The exit statuses for success, a refusal and a failure (IG-11), shared
+//! by the daemon, the wallet server and the staking service's halves. The one way the daemon's start refusal
 //! reaches the operator is `shekyl-daemon`'s `run::StartEnd`: standard
 //! error, and the log file when it can be opened.
 
+/// A run that did what it was asked, a service's stopped by its first
+/// stop included.
+pub const EXIT_OK: i32 = 0;
 /// A configuration refusal.
 pub const EXIT_REFUSED: i32 = 2;
 /// A runtime failure.

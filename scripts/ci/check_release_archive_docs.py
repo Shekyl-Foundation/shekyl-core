@@ -85,8 +85,8 @@ def selftest() -> int:
         ("a host that ships the README is refused",
          bool(check_matrix(matrix.replace('["LICENSE", "LICENSE", "644"],', '["README.md", "README.md", "644"],', 1)))),
         ("a missing host row is refused",
-         bool(check_matrix(matrix.replace('name = "x86_64-unknown-freebsd"\ntriple = "x86_64-unknown-freebsd"\nbinaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel"]\n\n[host.dist]',
-                                          'name = "x86_64-unknown-freebsd"\ntriple = "x86_64-unknown-freebsd"\nbinaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel"]\n\n[host.unused]', 1)))),
+         bool(check_matrix(matrix.replace('name = "x86_64-unknown-freebsd"\ntriple = "x86_64-unknown-freebsd"\nbinaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel", "shekyl-stakerd", "shekyl-shardd"]\n\n[host.dist]',
+                                          'name = "x86_64-unknown-freebsd"\ntriple = "x86_64-unknown-freebsd"\nbinaries = ["shekyld", "shekyl-cli", "shekyl-wallet-rpc", "shekyl-rpc-tunnel", "shekyl-stakerd", "shekyl-shardd"]\n\n[host.unused]', 1)))),
     ]
     failures = 0
     for label, ok in cases:

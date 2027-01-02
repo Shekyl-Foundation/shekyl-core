@@ -4,7 +4,8 @@
 // BSD-3-Clause
 
 //! The data-directory lock (DC-N1, DC-Q15): `shekyld.lock` at the data
-//! directory's root, held through the operating system's file lock for the
+//! directory's root (or, for a service whose installer made its directory,
+//! the file it names there: [`Lock::take_installed`]), held through the operating system's file lock for the
 //! life of the process and released by the kernel when the process ends,
 //! however it ends. The file is never deleted.
 
@@ -170,6 +171,47 @@ impl Lock {
         }
         Ok(Self {
             _held: file,
+            data_dir: data_dir.to_path_buf(),
+        })
+    }
+}
+
+/// Why [`Lock::take_installed`] took no lock.
+#[derive(Debug)]
+pub enum InstalledLockRefusal {
+    /// Another process holds it.
+    Held,
+    /// The lock file could not be opened or locked.
+    Io(std::io::Error),
+}
+
+impl Lock {
+    /// The lock file `file` in `data_dir`, a directory a service's installer
+    /// made and its start has already checked
+    /// ([`crate::directory::require_installed_dir`]): the file is opened, or
+    /// made, there, and the directory never is. The staking service's
+    /// halves hold their directories this way (`INPUT_GRAMMAR.md` IG-Q132,
+    /// IG-Q137), with the same lock as the daemon's, released by the kernel
+    /// when the process ends.
+    ///
+    /// # Errors
+    ///
+    /// [`InstalledLockRefusal::Held`] when another process holds the lock,
+    /// and [`InstalledLockRefusal::Io`] when the file cannot be opened or
+    /// locked.
+    pub fn take_installed(data_dir: &Path, file: &str) -> Result<Self, InstalledLockRefusal> {
+        let held = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(data_dir.join(file))
+            .map_err(InstalledLockRefusal::Io)?;
+        if !try_lock(&held).map_err(InstalledLockRefusal::Io)? {
+            return Err(InstalledLockRefusal::Held);
+        }
+        Ok(Self {
+            _held: held,
             data_dir: data_dir.to_path_buf(),
         })
     }

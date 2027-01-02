@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use shekyl_options::{Code, Diagnostic, Source};
 
 #[cfg(unix)]
-use crate::directory::{require_service_account, DirectoryFacts, OWNER_ONLY_DIR_MODE};
+use crate::directory::require_service_account;
 use crate::network::Network;
 use shekyl_rpc_rendezvous::SERVICE_DATA_HOME;
 
@@ -250,14 +250,9 @@ fn require_installer_directory(
     sddl: &str,
     refuse: &impl Fn(&Path, String) -> Diagnostic,
 ) -> Result<(), Diagnostic> {
-    use shekyl_win_sec::install::{canonical_sddl, path_kind, path_sddl, PathKind};
+    use shekyl_win_sec::install::{canonical_sddl, path_sddl};
 
-    match path_kind(path).map_err(|error| refuse(path, error.to_string()))? {
-        PathKind::Directory => {}
-        PathKind::Missing => return Err(refuse(path, "is not there".to_owned())),
-        PathKind::ReparsePoint => return Err(refuse(path, "is a reparse point".to_owned())),
-        PathKind::File => return Err(refuse(path, "is a file".to_owned())),
-    }
+    crate::directory::require_installed_dir_kind(path).map_err(|found| refuse(path, found))?;
     let found = path_sddl(path).map_err(|error| refuse(path, error.to_string()))?;
     let asked = canonical_sddl(sddl).map_err(|error| refuse(path, error.to_string()))?;
     if found == asked {
@@ -290,7 +285,7 @@ fn check_service_data_home_as(
             .param("found", found)
     };
     require_service_account(me).map_err(|found| refuse(&home, found))?;
-    service_owned(&home, me).map_err(|found| refuse(&home, found))?;
+    crate::directory::require_installed_dir(&home, me).map_err(|found| refuse(&home, found))?;
     // The network directory is the console's socket directory. It is the
     // account-alone fact, not the home's exact 0700: a set-id bit the home
     // refuses is not another account entering. Only a directory that is not
@@ -304,24 +299,6 @@ fn check_service_data_home_as(
             data_dir,
             fault.clause(Some(&data_dir.display().to_string())),
         )),
-    }
-}
-
-/// `dir` is a directory, not a link, owned by `me`, mode 0700; otherwise the
-/// clause naming what it is instead.
-#[cfg(unix)]
-fn service_owned(dir: &Path, me: u32) -> Result<(), String> {
-    let shown = dir.display().to_string();
-    let facts = DirectoryFacts::inspect(dir)
-        .and_then(|facts| facts.require_owner(me))
-        .map_err(|fault| fault.clause(Some(&shown)))?;
-    if facts.is_owner_only_mode() {
-        Ok(())
-    } else {
-        Err(format!(
-            "{shown} has mode {:04o}, not {OWNER_ONLY_DIR_MODE:04o}",
-            facts.mode()
-        ))
     }
 }
 

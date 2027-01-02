@@ -20,8 +20,7 @@ pub mod account;
 mod acl;
 pub mod announce;
 pub mod command;
-#[cfg(unix)]
-mod directory;
+pub mod directory;
 pub mod docs;
 pub mod exit;
 pub mod file;
@@ -42,8 +41,8 @@ pub mod sections;
 pub mod table;
 
 pub use load::{
-    after_file, load, load_default_file_unread, load_service_table, load_table, table_file_name,
-    AfterFile, ConfigFileFate, Loaded, TableLoaded,
+    after_file, load, load_default_file_unread, load_service_table, load_table, load_table_in,
+    table_file_name, AfterFile, ConfigFileFate, Loaded, TableLoaded,
 };
 pub use lock::Lock;
 pub use marker::{MarkerOutcome, MarkerRead, NetworkId};
