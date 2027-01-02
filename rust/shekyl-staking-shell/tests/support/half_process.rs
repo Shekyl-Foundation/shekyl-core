@@ -66,10 +66,17 @@ pub fn make_owner_only(dir: &PathBuf) {
 }
 
 /// An empty configuration file, named on the command line so no host's
-/// own file is read.
+/// own file is read. It is set to mode 0600, as an operator's file would
+/// be: the loader refuses a file its group can write, and the mode a
+/// plain write leaves depends on the umask of whoever runs the test.
 pub fn config_file(parent: &Path) -> PathBuf {
     let file = parent.join("empty.toml");
     std::fs::write(&file, b"").expect("the file");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("its mode");
+    }
     file
 }
 
@@ -169,6 +176,71 @@ pub fn finish(mut child: Child) -> (i32, String, String) {
     (status.code().unwrap_or(-1), out, err)
 }
 
+/// `child`'s exit status and the rest of its two streams, for a run that
+/// must be refused. Its output is read to the end; a line saying the half
+/// runs stops it and fails the test, so a start the half should have
+/// refused ends the test with that line instead of running on.
+#[cfg(unix)]
+pub fn finish_refused(mut child: Child) -> (i32, String, String) {
+    let stdout = child.stdout.take().expect("the child's output");
+    let mut out = String::new();
+    for line in BufReader::new(stdout).lines() {
+        let line = line.expect("a line");
+        if line.contains("running for") {
+            terminate(&child);
+            let (status, _, err) = finish(child);
+            panic!(
+                "the run started when it should have been refused, \
+                 and ended with {status} when stopped:\n{out}{line}\n{err}"
+            );
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    let (status, _, err) = finish(child);
+    (status, out, err)
+}
+
+/// A child that is meant to keep running until the test stops it. If the
+/// test fails first, dropping this kills the child, so a failed assertion
+/// leaves no half running on the host.
+pub struct Running(Option<Child>);
+
+impl Running {
+    /// `child`, killed when this is dropped.
+    pub fn new(child: Child) -> Self {
+        Self(Some(child))
+    }
+
+    /// The child, to read its output.
+    pub fn child(&mut self) -> &mut Child {
+        self.0.as_mut().expect("the child is held until stopped")
+    }
+
+    /// Send the child a stop, as a service manager does; its exit status
+    /// and the rest of its two streams.
+    #[cfg(unix)]
+    pub fn stop(mut self) -> (i32, String, String) {
+        let child = self.0.take().expect("the child is held until stopped");
+        terminate(&child);
+        finish(child)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(child) = self.0.as_mut() {
+            // Dropped while a test unwinds: say what failed, never panic.
+            if let Err(error) = child.kill() {
+                eprintln!("the child was not killed: {error}");
+            }
+            if let Err(error) = child.wait() {
+                eprintln!("the child was not reaped: {error}");
+            }
+        }
+    }
+}
+
 /// Send `child` a stop, as a service manager does.
 #[cfg(unix)]
 pub fn terminate(child: &Child) {
@@ -245,8 +317,8 @@ pub fn a_run_holds_its_directory_and_stops_cleanly(half: &Half, child_test: &str
     let (parent, data) = installed(half);
     let file = config_file(parent.path());
     let run = args(&file, &[]);
-    let mut first = spawn_child(child_test, parent.path(), &run, "");
-    let lines = wait_for_line(&mut first, "running for regtest");
+    let mut first = Running::new(spawn_child(child_test, parent.path(), &run, ""));
+    let lines = wait_for_line(first.child(), "running for regtest");
     assert!(
         lines
             .last()
@@ -256,7 +328,7 @@ pub fn a_run_holds_its_directory_and_stops_cleanly(half: &Half, child_test: &str
     );
 
     let second = spawn_child(child_test, parent.path(), &run, "");
-    let (status, _, err) = finish(second);
+    let (status, _, err) = finish_refused(second);
     assert_eq!(status, shekyl_daemon_config::exit::EXIT_REFUSED, "{err}");
     assert!(err.contains("config.service.locked"), "{err}");
     assert!(
@@ -269,8 +341,7 @@ pub fn a_run_holds_its_directory_and_stops_cleanly(half: &Half, child_test: &str
         "{err}"
     );
 
-    terminate(&first);
-    let (status, out, err) = finish(first);
+    let (status, out, err) = first.stop();
     assert_eq!(status, EXIT_OK, "{out}\n{err}");
     assert!(out.contains("stopped by SIGTERM"), "{out}");
 }
@@ -284,12 +355,11 @@ pub fn an_arena_it_cannot_lock_refuses_the_start(half: &Half, child_test: &str) 
     let (parent, _data) = installed(half);
     let file = config_file(parent.path());
     let child = spawn_child(child_test, parent.path(), &args(&file, &[]), "ulimit -l 0");
-    let (status, out, err) = finish(child);
+    let (status, out, err) = finish_refused(child);
     assert_eq!(
         status,
         shekyl_daemon_config::exit::EXIT_REFUSED,
         "{out}\n{err}"
     );
     assert!(err.contains("not starting"), "{err}");
-    assert!(!out.contains("running for"), "{out}");
 }
