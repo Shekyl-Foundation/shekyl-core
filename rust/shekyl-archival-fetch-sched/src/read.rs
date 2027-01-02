@@ -36,6 +36,14 @@
 //!   answered; a second is a failed read;
 //! - a **miss** or a **failed read** draws the next holder.
 //!
+//! A view read ([`FetchScheduler::read_view`]) adds one move. A holder it
+//! leaves on a failed dial ([`Stall::DialTimeout`], [`Stall::Dial`]) has
+//! its descriptor asked for, and the read does not wait for the ask: the
+//! next read of that holder dials a current descriptor, and the view's
+//! budget and timing are those of a read with no ask (Rick, 2027-01-01).
+//! At most one ask is out for a holder's onion, and no more than the
+//! client has slots; an ask past either is dropped, never queued.
+//!
 //! Every redial presents the read's username and a new password
 //! ([`Dial`]), so it takes a circuit of its own and closes none: a dial
 //! that waited on a dead holder's old introduction point leaves that
@@ -45,8 +53,9 @@
 //! holders, without replacement within this need, with no memory of any
 //! other.
 
+use std::collections::HashSet;
 use std::num::NonZeroUsize;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use shekyl_archival_retention::{
@@ -275,6 +284,9 @@ pub struct FetchScheduler<F, H> {
     facts: Arc<F>,
     holders: Arc<H>,
     client: PFetchClient,
+    /// The onions a view read's descriptor ask is out for
+    /// ([`Self::read_view`]).
+    asks_out: Arc<Mutex<HashSet<String>>>,
 }
 
 impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
@@ -284,6 +296,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
             facts,
             holders,
             client,
+            asks_out: Arc::default(),
         }
     }
 
@@ -316,7 +329,63 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
         sink: Arc<dyn TxSink>,
         budget: NeedBudget,
     ) -> Result<Read, ReadFailure> {
-        self.drive(shard_id, sink, budget, None, None).await
+        self.drive(shard_id, sink, Terms::read(budget), None, None)
+            .await
+    }
+
+    /// [`Self::read`] for the shard view (`shard_fetch`, `shard_show`): a
+    /// holder this need leaves on a failed dial has its descriptor asked
+    /// for, and the read does not wait for the ask (Rick, 2027-01-01). The
+    /// ask runs on a task of its own, so a view that ends, or is dropped,
+    /// leaves it running to [`DESCRIPTOR_FETCH_LIMIT`]; it holds no slot.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::read`].
+    pub async fn read_view(
+        &self,
+        shard_id: ShardId,
+        sink: Arc<dyn TxSink>,
+        budget: NeedBudget,
+    ) -> Result<Read, ReadFailure> {
+        self.drive(shard_id, sink, Terms::view(budget), None, None)
+            .await
+    }
+
+    /// Ask this node's Tor for `holder`'s descriptor without waiting for
+    /// the answer, unless an ask for its onion is out or as many are out as
+    /// the client has slots. Each ask's end is logged on its own task.
+    fn ask_descriptor(&self, holder: &Holder) -> AskSent {
+        let endpoint = &holder.target.endpoint;
+        let Some(fetch) = self.client.descriptor_fetch_owned(endpoint) else {
+            return AskSent::NoFetch;
+        };
+        let onion = endpoint.onion_address();
+        {
+            let mut out = self.asks_out.lock().unwrap_or_else(PoisonError::into_inner);
+            if out.contains(&onion) {
+                return AskSent::AlreadyOut;
+            }
+            if out.len() >= self.client.slots().get() {
+                return AskSent::Full;
+            }
+            out.insert(onion.clone());
+        }
+        let out = AskOut {
+            asks_out: Arc::clone(&self.asks_out),
+            onion,
+        };
+        let holder = holder.id;
+        tokio::spawn(async move {
+            let _out = out;
+            let fetched = fetch.await;
+            tracing::info!(
+                holder = %holder,
+                descriptor = ?fetched,
+                "shard view: the descriptor asked for after a failed dial was fetched"
+            );
+        });
+        AskSent::Sent
     }
 
     /// Read shard `shard_id` from an assigned holder first — a challenge's
@@ -337,7 +406,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
         sink: Arc<dyn TxSink>,
         budget: NeedBudget,
     ) -> Result<Read, ReadFailure> {
-        self.drive(shard_id, sink, budget, Some(assigned), None)
+        self.drive(shard_id, sink, Terms::read(budget), Some(assigned), None)
             .await
     }
 
@@ -374,7 +443,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                 assigned,
                 &closed.expected,
                 sink,
-                budget,
+                Terms::read(budget),
                 Some(nonce),
                 &mut 0,
             )
@@ -402,7 +471,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
         &self,
         shard_id: ShardId,
         sink: Arc<dyn TxSink>,
-        budget: NeedBudget,
+        terms: Terms,
         assigned: Option<&Holder>,
         nonce: Option<SuppliedNonce>,
     ) -> Result<Read, ReadFailure> {
@@ -428,7 +497,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
         let mut tried = 0usize;
         // Dialled before the urn, then cleared so every later holder is drawn.
         let mut first = assigned.cloned();
-        while tried < budget.holders.get() {
+        while tried < terms.budget.holders.get() {
             let holder = if let Some(holder) = first.take() {
                 holder
             } else if let Some(holder) = urn.draw()? {
@@ -447,7 +516,7 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                     &holder,
                     &closed.expected,
                     Arc::clone(&sink),
-                    budget,
+                    terms,
                     nonce,
                     &mut dials,
                 )
@@ -519,12 +588,12 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
         holder: &Holder,
         expected: &ExpectedShard,
         sink: Arc<dyn TxSink>,
-        budget: NeedBudget,
+        terms: Terms,
         nonce: Option<SuppliedNonce>,
         dials: &mut usize,
     ) -> Result<HolderOutcome, ReadFailure> {
         let mut header = self.fresh_header(nonce)?;
-        let mut retries = HolderRetries::new(budget);
+        let mut retries = HolderRetries::new(terms.budget);
         let mut errors = Vec::new();
         let mut dial = Dial::FIRST;
         loop {
@@ -548,6 +617,10 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                 Err(error) => error,
             };
             let next = retries.after(&error);
+            let dial_failed = matches!(
+                error,
+                FetchError::Stall(Stall::DialTimeout | Stall::Dial(_))
+            );
             errors.push(Attempt {
                 holder: holder.id,
                 error,
@@ -576,10 +649,84 @@ impl<F: ShardFacts, H: HolderSource> FetchScheduler<F, H> {
                         nonce: *header.nonce(),
                     }))?;
                 }
-                Retry::Stop => return Ok(HolderOutcome::Spent(errors)),
+                Retry::Stop => {
+                    if dial_failed && terms.failed_dial == FailedDial::AskDescriptor {
+                        let sent = self.ask_descriptor(holder);
+                        tracing::info!(
+                            shard = expected.shard_id().to_raw(),
+                            holder = %holder.id,
+                            ask = ?sent,
+                            "shard view: asked for the holder's descriptor after a failed dial, without waiting"
+                        );
+                    }
+                    return Ok(HolderOutcome::Spent(errors));
+                }
             }
             dial = dial.next();
         }
+    }
+}
+
+/// What a need may spend, and what it does with a holder it leaves on a
+/// failed dial.
+#[derive(Clone, Copy, Debug)]
+struct Terms {
+    budget: NeedBudget,
+    failed_dial: FailedDial,
+}
+
+impl Terms {
+    /// Every read but the view's.
+    const fn read(budget: NeedBudget) -> Self {
+        Self {
+            budget,
+            failed_dial: FailedDial::Leave,
+        }
+    }
+
+    /// The view's read ([`FetchScheduler::read_view`]).
+    const fn view(budget: NeedBudget) -> Self {
+        Self {
+            budget,
+            failed_dial: FailedDial::AskDescriptor,
+        }
+    }
+}
+
+/// What a need does with a holder it leaves on a failed dial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FailedDial {
+    /// Nothing: every read but the view's.
+    Leave,
+    /// Ask for its descriptor and do not wait ([`FetchScheduler::read_view`]).
+    AskDescriptor,
+}
+
+/// What [`FetchScheduler::ask_descriptor`] did. Logged, never waited on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AskSent {
+    /// A task of its own waits for the ask.
+    Sent,
+    /// An ask for this onion is out: no second one.
+    AlreadyOut,
+    /// As many asks are out as the client has slots: this one is dropped.
+    Full,
+    /// The client has no descriptor fetch: an operator's Tor.
+    NoFetch,
+}
+
+/// One onion's ask, out until its task ends however it ends.
+struct AskOut {
+    asks_out: Arc<Mutex<HashSet<String>>>,
+    onion: String,
+}
+
+impl Drop for AskOut {
+    fn drop(&mut self) {
+        self.asks_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.onion);
     }
 }
 

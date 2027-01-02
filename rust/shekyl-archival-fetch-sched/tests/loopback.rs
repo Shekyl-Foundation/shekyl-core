@@ -1835,9 +1835,28 @@ enum Step {
 
 type Steps = Arc<Mutex<Vec<Step>>>;
 
+/// What a test proxy does with the CONNECT that follows the greeting.
+#[derive(Clone, Copy, Debug)]
+enum Connect {
+    /// Answers nothing: the dial ends at its bound ([`Stall::DialTimeout`]).
+    Silent,
+    /// Answers "host unreachable", as Tor does when the rendezvous fails
+    /// ([`Stall::Dial`]).
+    Refuse,
+    /// Answers success and then sends nothing: the dial is done and the
+    /// head never comes ([`Stall::HeadTimeout`]).
+    Accept,
+}
+
 /// A proxy that takes the greeting, records the dial's credentials, and
 /// then answers nothing: every dial ends as a stall at the dial bound.
 async fn silent_after_greeting(steps: Steps) -> std::net::SocketAddr {
+    socks_after_greeting(steps, Connect::Silent).await
+}
+
+/// A proxy that takes the greeting, records the dial's credentials, and
+/// answers the CONNECT as `connect` says.
+async fn socks_after_greeting(steps: Steps, connect: Connect) -> std::net::SocketAddr {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy = listener.local_addr().unwrap();
@@ -1867,8 +1886,28 @@ async fn silent_after_greeting(steps: Steps) -> std::net::SocketAddr {
                     break Some(credentials);
                 }
             };
-            if let Some(credentials) = credentials {
-                steps.lock().unwrap().push(Step::Dial(credentials));
+            let Some(credentials) = credentials else {
+                continue;
+            };
+            steps.lock().unwrap().push(Step::Dial(credentials));
+            let reply = match connect {
+                Connect::Silent => None,
+                Connect::Refuse => Some(0x04),
+                Connect::Accept => Some(0x00),
+            };
+            if let Some(reply) = reply {
+                // `05 01 00 03 len host port`: read it whole, then answer
+                // with a bound IPv4 address of zeros.
+                let mut request = Vec::new();
+                while request.len() < 5 || request.len() < 7 + usize::from(request[4]) {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _answered = socket
+                    .write_all(&[0x05, reply, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                    .await;
             }
             held.push(socket);
         }
@@ -2234,4 +2273,244 @@ async fn a_fetch_the_limit_cuts_is_unanswered_and_no_fetch_is_none() {
         Some(DescriptorFetched::Failed),
         "every ask that ended failed, and the limit then passed"
     );
+}
+
+/// Yield until the tasks a view spawned have run to their first await.
+async fn settle() {
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// A view over one scheduler of `client` and `holders`, reading one holder
+/// at a time with no stall redial, as the node's view budget does.
+fn view_desk(
+    client: PFetchClient,
+    holders: Arc<Holders>,
+    holders_a_read: usize,
+) -> ViewDesk<Facts, Holders> {
+    let scheduler = Arc::new(FetchScheduler::new(Arc::new(Facts::new()), holders, client));
+    ViewDesk::new(scheduler, budget(holders_a_read, 0))
+}
+
+/// The longest a view that dials one silent proxy may take here: its dial
+/// bound many times over, and far short of the descriptor fetch's limit.
+const VIEW_ENDS_WITHIN: Duration = Duration::from_secs(10);
+
+/// **A view read that leaves a holder on a failed dial asks this node's
+/// Tor for that holder's descriptor, and does not wait for it** (Rick,
+/// 2027-01-01): the dial that timed out and the dial Tor refused each
+/// bring one ask for the holder's onion, and the view's refusal comes at
+/// the dial's bound, not the ask's, with an ask that never ends.
+///
+/// Red edits: drop the ask (no fetch in the steps); await the ask in the
+/// read in place of spawning it (the view outlasts [`VIEW_ENDS_WITHIN`]).
+#[tokio::test]
+async fn a_view_left_on_a_failed_dial_asks_for_the_descriptor_and_does_not_wait() {
+    for (connect, dialled) in [(Connect::Silent, "DialTimeout"), (Connect::Refuse, "Dial")] {
+        let steps: Steps = Arc::default();
+        let proxy = socks_after_greeting(Arc::clone(&steps), connect).await;
+        let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
+            .with_descriptor_fetch(recorded_fetch(&steps, None));
+        let key = placeholder_key();
+        let holders = Arc::new(Holders::new(1, &key));
+        let onion = holders.holders.lock().unwrap()[0]
+            .target
+            .endpoint
+            .onion_address();
+        let desk = view_desk(client, holders, 1);
+        let refusal = tokio::time::timeout(VIEW_ENDS_WITHIN, desk.view(SHARD, ViewCaller::Host))
+            .await
+            .unwrap_or_else(|_| panic!("{connect:?}: the view waited for the ask"))
+            .unwrap_err();
+        let ViewRefusal::Unavailable { attempts, .. } = &refusal else {
+            panic!("{connect:?}: expected unavailable, got {refusal:?}");
+        };
+        let [attempt] = attempts.as_slice() else {
+            panic!("{connect:?}: one dial, got {attempts:?}");
+        };
+        let FetchError::Stall(stall) = &attempt.error else {
+            panic!("{connect:?}: a stall, got {:?}", attempt.error);
+        };
+        assert!(
+            format!("{stall:?}").starts_with(dialled),
+            "{connect:?}: the dial failed as {dialled}, got {stall:?}"
+        );
+        settle().await;
+        let steps = steps.lock().unwrap().clone();
+        assert_eq!(shape(&steps), ["dial", "fetch"], "{connect:?}: {steps:?}");
+        assert_eq!(
+            steps[1],
+            Step::Fetch(onion),
+            "{connect:?}: the holder's onion"
+        );
+    }
+}
+
+/// **One ask is out for a holder's onion at a time, and it is out until it
+/// ends.** A second view of the same holder while its ask is out asks
+/// nothing; a view after the ask ended asks again.
+///
+/// Red edits: skip the check for an ask already out (the second view
+/// asks); keep the onion out after its ask ends (the third view asks
+/// nothing).
+#[tokio::test]
+async fn a_holder_has_one_descriptor_ask_out_at_a_time() {
+    let out_for = Duration::from_secs(5);
+    let steps: Steps = Arc::default();
+    let proxy = silent_after_greeting(Arc::clone(&steps)).await;
+    let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
+        .with_descriptor_fetch(scripted_fetch(&steps, &[DescriptorAsk::Received], out_for));
+    let key = placeholder_key();
+    let desk = view_desk(client, Arc::new(Holders::new(1, &key)), 1);
+    let view = || async {
+        tokio::time::timeout(VIEW_ENDS_WITHIN, desk.view(SHARD, ViewCaller::Host))
+            .await
+            .expect("the view ends at its dial")
+            .unwrap_err()
+    };
+    view().await;
+    settle().await;
+    view().await;
+    settle().await;
+    assert_eq!(
+        shape(&steps.lock().unwrap()),
+        ["dial", "fetch", "dial"],
+        "the second view found the first ask out"
+    );
+    tokio::time::sleep(out_for + Duration::from_secs(1)).await;
+    view().await;
+    settle().await;
+    assert_eq!(
+        shape(&steps.lock().unwrap()),
+        ["dial", "fetch", "dial", "dial", "fetch"],
+        "the ask ended, and the next view asked again"
+    );
+}
+
+/// **No more asks are out than the client has slots; one past that is
+/// dropped, not queued.** A client of one slot, a view of two holders at
+/// two onions, both dials failing, an ask that never ends: the first
+/// holder's ask goes out and the second's does not.
+///
+/// Red edit: skip the slot check (the second holder is asked for too).
+#[tokio::test]
+async fn descriptor_asks_out_are_bounded_by_the_clients_slots() {
+    let steps: Steps = Arc::default();
+    let proxy = silent_after_greeting(Arc::clone(&steps)).await;
+    let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
+        .with_slots(std::num::NonZeroUsize::MIN)
+        .with_descriptor_fetch(recorded_fetch(&steps, None));
+    let key = placeholder_key();
+    let holders = Holders::new(2, &key);
+    for (tag, holder) in (1u8..).zip(holders.holders.lock().unwrap().iter_mut()) {
+        holder.target.endpoint = ServingEndpoint::from_record_bytes([tag; 32]);
+    }
+    let desk = view_desk(client, Arc::new(holders), 2);
+    let refusal = tokio::time::timeout(VIEW_ENDS_WITHIN, desk.view(SHARD, ViewCaller::Host))
+        .await
+        .expect("the view ends at its dials")
+        .unwrap_err();
+    assert!(
+        matches!(&refusal, ViewRefusal::Unavailable { attempts, .. } if attempts.len() == 2),
+        "{refusal:?}"
+    );
+    settle().await;
+    assert_eq!(shape(&steps.lock().unwrap()), ["dial", "fetch", "dial"]);
+}
+
+/// **Only a view, and only a failed dial, asks.** A read that is not a
+/// view leaves a holder on a failed dial and asks nothing; a view whose
+/// dial succeeded and whose holder then stalled before the head, or
+/// answered 404, asks nothing; a view refused before any dial, this
+/// node's own Tor being down, asks nothing.
+///
+/// Red edits: ask on every read (the plain read asks); ask after any stall,
+/// or whenever a holder is left (the head stall asks, before the 404 does).
+#[tokio::test]
+async fn only_a_view_left_on_a_failed_dial_asks() {
+    let key = placeholder_key();
+
+    // A read that is not a view, on a dial that times out.
+    let steps: Steps = Arc::default();
+    let proxy = silent_after_greeting(Arc::clone(&steps)).await;
+    let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
+        .with_descriptor_fetch(recorded_fetch(&steps, None));
+    let scheduler = FetchScheduler::new(
+        Arc::new(Facts::new()),
+        Arc::new(Holders::new(1, &key)),
+        client,
+    );
+    let err = scheduler
+        .read(SHARD, Arc::new(DiscardTxs), budget(1, 0))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ReadFailure::Exhausted { .. }), "{err:?}");
+    settle().await;
+    assert_eq!(
+        shape(&steps.lock().unwrap()),
+        ["dial"],
+        "a read that is not a view"
+    );
+
+    // A view whose dial succeeded and whose head never came.
+    let steps: Steps = Arc::default();
+    let proxy = socks_after_greeting(Arc::clone(&steps), Connect::Accept).await;
+    let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
+        .with_descriptor_fetch(recorded_fetch(&steps, None));
+    let desk = view_desk(client, Arc::new(Holders::new(1, &key)), 1);
+    let refusal = desk.view(SHARD, ViewCaller::Host).await.unwrap_err();
+    assert!(
+        matches!(
+            &refusal,
+            ViewRefusal::Unavailable { attempts, .. }
+                if matches!(attempts.as_slice(), [Attempt { error: FetchError::Stall(Stall::HeadTimeout), .. }])
+        ),
+        "{refusal:?}"
+    );
+    settle().await;
+    assert_eq!(
+        shape(&steps.lock().unwrap()),
+        ["dial"],
+        "a stall after the dial"
+    );
+
+    // A view whose holder answered 404.
+    let signer = Arc::new(TestReceiptKeySigner::ephemeral(BlockHeight::from_raw(
+        OWN_HEIGHT,
+    )));
+    let endpoint = test_support::bind(
+        one_shard(FIXTURE_SHARD_ID + 1, fixture_body()),
+        Arc::clone(&signer) as Arc<dyn PassSigner>,
+    )
+    .await;
+    let steps: Steps = Arc::default();
+    let client = client_for(&endpoint, ephemeral_timeouts())
+        .await
+        .with_descriptor_fetch(recorded_fetch(&steps, None));
+    let desk = view_desk(client, Arc::new(Holders::new(1, signer.public_key())), 1);
+    let refusal = desk.view(SHARD, ViewCaller::Host).await.unwrap_err();
+    assert!(
+        matches!(
+            &refusal,
+            ViewRefusal::Unavailable { attempts, .. }
+                if matches!(attempts.as_slice(), [Attempt { error: FetchError::Miss, .. }])
+        ),
+        "{refusal:?}"
+    );
+    settle().await;
+    assert!(steps.lock().unwrap().is_empty(), "a 404");
+
+    // A view refused before any dial: this node's own Tor is down.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed = listener.local_addr().unwrap();
+    drop(listener);
+    let steps: Steps = Arc::default();
+    let client = PFetchClient::with_timeouts(closed, ephemeral_timeouts())
+        .with_descriptor_fetch(recorded_fetch(&steps, None));
+    let desk = view_desk(client, Arc::new(Holders::new(1, &key)), 1);
+    let refusal = desk.view(SHARD, ViewCaller::Host).await.unwrap_err();
+    assert!(matches!(refusal, ViewRefusal::TorDown), "{refusal:?}");
+    settle().await;
+    assert!(steps.lock().unwrap().is_empty(), "this node's own Tor");
 }

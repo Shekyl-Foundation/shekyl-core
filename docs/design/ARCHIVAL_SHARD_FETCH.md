@@ -1734,6 +1734,26 @@ redials with the read's username and a new password. No circuit is closed.
   at least 8 minutes in another, upper bound not known. The managed Tor
   does not have this limit.
 
+**A view read after a failed dial** (Rick, 2027-01-01). A `shard_fetch`
+or `shard_show` read runs on the view budget, two holders and no stall
+redial, so the rule above never fires for it. When such a read leaves a
+holder on a failed dial (`Stall::DialTimeout`, `Stall::Dial`), the node
+asks its managed Tor for that holder's descriptor and does not wait for
+the ask: the next read of that holder dials a current descriptor. The view
+budget, its ceiling and its timing do not change.
+
+- **Only a failed dial asks.** A stall after the dial (the holder was
+  reached through the descriptor), a 400 or a 404, and this node's own Tor
+  being down ask nothing; nor does any read that is not a view.
+- **The ask runs on a task of its own** (`FetchScheduler::read_view`),
+  the same series of asks as the fetch before a redial, to the same
+  limit. A view that ends, or is dropped, leaves it running, and it holds
+  no fetch slot. Its end is logged.
+- **The asks are bounded.** At most one is out for a holder's onion, and
+  no more are out than the fetch client has slots. An ask past either is
+  dropped, never queued.
+- **On an operator's own Tor** there is no ask, as above.
+
 **Where the fetch is asked.** The scheduler's attempt loop
 (`shekyl-archival-fetch-sched`) asks it on a stall redial, through the
 fetch client (`PFetchClient::fetch_descriptor`), which a node with the
@@ -1855,7 +1875,17 @@ own in `shekyl-p-fetch`):
   any ask ends is `Unanswered`; asks that failed until the limit are
   `Failed` (red edit: return `None` for the cut fetch);
 - a 400 redials with a new password and fetches nothing;
-- each dial of one read shares the username and not the password.
+- each dial of one read shares the username and not the password;
+- a view left on a dial that timed out, and one Tor refused, asks for the
+  holder's descriptor, and ends at the dial's bound with an ask that never
+  ends (red edits: drop the ask; await it in the read);
+- one ask is out for a holder's onion until it ends (red edits: skip the
+  check; keep the onion out after its ask ends); no more are out than the
+  client has slots (red edit: skip the slot check);
+- a read that is not a view, a stall after the dial, a 404, and this
+  node's own Tor down ask nothing (red edits: ask on every read; ask
+  after any stall, or whenever a holder is left, which the head stall
+  fails first).
 
 **The live test** (ruled 2027-01-01): the daemon's own managed Tor and
 its descriptor fetch, a scheduler on the challenge budget reading
