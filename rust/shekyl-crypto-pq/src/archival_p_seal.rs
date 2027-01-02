@@ -48,7 +48,7 @@ use zeroize::Zeroizing;
 
 use super::{
     InArena, PersonaCustodyBlock, PersonaCustodyPublic, PersonaCustodySeeds, PersonaHeld,
-    PersonaKey, PersonaServingBlock, PersonaServingPublic, PersonaServingSeeds,
+    PersonaHeldMint, PersonaKey, PersonaServingBlock, PersonaServingPublic, PersonaServingSeeds,
     PERSONA_CUSTODY_SEED_BYTES, PERSONA_SERVING_SEED_BYTES,
 };
 use crate::account::Network;
@@ -479,12 +479,17 @@ trait PersonaSlotBlock<S: PersonaHeld>: Sized {
     fn plaintext_into(&self, out: &mut [u8]) -> Result<(), PersonaBlockError>;
 
     /// Read a plaintext, each seed into storage drawn from `draw`.
+    ///
+    /// `S: PersonaHeldMint` because reading a seed calls this crate's
+    /// loader. Writing a block does not.
     fn from_plaintext(
         plaintext: &[u8],
         net: Network,
         p_slot: u32,
         draw: &mut S::Draw,
-    ) -> Result<Self, PersonaBlockError>;
+    ) -> Result<Self, PersonaBlockError>
+    where
+        S: PersonaHeldMint;
 
     /// The handoff form: the header, then the plaintext written straight
     /// into the form's own buffer, so the seeds have no second heap copy.
@@ -503,7 +508,10 @@ trait PersonaSlotBlock<S: PersonaHeld>: Sized {
         net: Network,
         p_slot: u32,
         draw: &mut S::Draw,
-    ) -> Result<Self, PersonaBlockError> {
+    ) -> Result<Self, PersonaBlockError>
+    where
+        S: PersonaHeldMint,
+    {
         let id = Self::id_for(p_slot);
         Self::from_plaintext(handoff_plaintext(form, id, net)?, net, p_slot, draw)
     }
@@ -535,7 +543,10 @@ trait PersonaSlotBlock<S: PersonaHeld>: Sized {
         p_slot: u32,
         plaintext: &mut [u8],
         draw: &mut S::Draw,
-    ) -> Result<Self, PersonaBlockError> {
+    ) -> Result<Self, PersonaBlockError>
+    where
+        S: PersonaHeldMint,
+    {
         let id = Self::id_for(p_slot);
         open(bytes, wrapping_key, id, net, plaintext)?;
         Self::from_plaintext(plaintext, net, p_slot, draw)
@@ -635,7 +646,10 @@ impl<S: PersonaHeld> PersonaSlotBlock<S> for PersonaServingBlock<S> {
         net: Network,
         p_slot: u32,
         draw: &mut S::Draw,
-    ) -> Result<Self, PersonaBlockError> {
+    ) -> Result<Self, PersonaBlockError>
+    where
+        S: PersonaHeldMint,
+    {
         let (seeds, public) = read_seeds_and_public(
             plaintext,
             PersonaBlockKind::Serving,
@@ -657,75 +671,6 @@ impl<S: PersonaHeld> PersonaServingBlock<S> {
     #[must_use]
     pub fn to_handoff(&self) -> PersonaHandoff {
         PersonaSlotBlock::to_handoff(self).expect("the serving public half encodes")
-    }
-}
-
-impl PersonaServingBlock<InArena> {
-    /// The one slot opening or sealing a serving block draws, which its
-    /// plaintext is decrypted or encrypted in; it is wiped when it is given
-    /// back.
-    pub const PLAINTEXT_NEED: Need = Need::new("PersonaServingBlock plaintext")
-        .bytes::<{ PersonaBlockKind::Serving.plaintext_bytes() }>(1);
-
-    /// Read a handoff form of network `net` and slot `p_slot`, each seed
-    /// into a slot drawn from `reservation` ([`Self::NEED`]).
-    ///
-    /// # Errors
-    ///
-    /// [`PersonaBlockError`]: the header, the length or a public key.
-    pub fn from_handoff(
-        form: &PersonaHandoff,
-        net: Network,
-        p_slot: u32,
-        reservation: &mut Reservation,
-    ) -> Result<Self, PersonaBlockError> {
-        PersonaSlotBlock::from_handoff(form, net, p_slot, reservation)
-    }
-
-    /// The sealed form, under a fresh nonce. The plaintext is written and
-    /// encrypted in a slot drawn from `plaintext` ([`Self::PLAINTEXT_NEED`]).
-    ///
-    /// # Errors
-    ///
-    /// [`PersonaBlockError::Random`] or [`PersonaBlockError::Seal`].
-    pub fn seal(
-        &self,
-        wrapping_key: &PersonaWrappingKey,
-        plaintext: &mut Reservation,
-    ) -> Result<Vec<u8>, PersonaBlockError> {
-        let nonce = fresh_nonce()?;
-        let mut buffer =
-            LockedBytes::<{ PersonaBlockKind::Serving.plaintext_bytes() }>::zeroed_in(plaintext);
-        self.seal_in(wrapping_key, &nonce, buffer.as_array_mut())
-    }
-
-    /// Open a sealed serving block of network `net`, asked for as slot
-    /// `p_slot`'s. The plaintext is decrypted in a slot drawn from
-    /// `plaintext` ([`Self::PLAINTEXT_NEED`]) and each seed read into a slot
-    /// drawn from `reservation` ([`Self::NEED`]).
-    ///
-    /// # Errors
-    ///
-    /// [`PersonaBlockError`]: the header, the length, the tag or a public
-    /// key.
-    pub fn open(
-        bytes: &[u8],
-        wrapping_key: &PersonaWrappingKey,
-        net: Network,
-        p_slot: u32,
-        plaintext: &mut Reservation,
-        reservation: &mut Reservation,
-    ) -> Result<Self, PersonaBlockError> {
-        let mut buffer =
-            LockedBytes::<{ PersonaBlockKind::Serving.plaintext_bytes() }>::zeroed_in(plaintext);
-        Self::open_in(
-            bytes,
-            wrapping_key,
-            net,
-            p_slot,
-            buffer.as_array_mut(),
-            reservation,
-        )
     }
 }
 
@@ -756,7 +701,10 @@ impl<S: PersonaHeld> PersonaSlotBlock<S> for PersonaCustodyBlock<S> {
         net: Network,
         p_slot: u32,
         draw: &mut S::Draw,
-    ) -> Result<Self, PersonaBlockError> {
+    ) -> Result<Self, PersonaBlockError>
+    where
+        S: PersonaHeldMint,
+    {
         let (seeds, public) = read_seeds_and_public(
             plaintext,
             PersonaBlockKind::Custody,
@@ -784,75 +732,98 @@ impl<S: PersonaHeld> PersonaCustodyBlock<S> {
     }
 }
 
-impl PersonaCustodyBlock<InArena> {
-    /// The one slot opening or sealing a custody block draws, which its
-    /// plaintext is decrypted or encrypted in; it is wiped when it is given
-    /// back.
-    pub const PLAINTEXT_NEED: Need = Need::new("PersonaCustodyBlock plaintext")
-        .bytes::<{ PersonaBlockKind::Custody.plaintext_bytes() }>(1);
+/// The arena surface of one slot-block: its plaintext slot, and open, seal
+/// and handoff reading through [`PersonaSlotBlock`]. Serving and custody
+/// differ by kind and by the name of the slot; the steps are these.
+macro_rules! arena_slot_block {
+    ($block:ident, $kind:ident, $need:literal) => {
+        impl $block<InArena> {
+            /// The one slot opening or sealing this block draws, which its
+            /// plaintext is decrypted or encrypted in; it is wiped when it
+            /// is given back.
+            pub const PLAINTEXT_NEED: Need =
+                Need::new($need).bytes::<{ PersonaBlockKind::$kind.plaintext_bytes() }>(1);
 
-    /// Read a handoff form of network `net` and slot `p_slot`, each seed
-    /// into a slot drawn from `reservation` ([`Self::NEED`]).
-    ///
-    /// # Errors
-    ///
-    /// [`PersonaBlockError`]: the header, the length or a public key.
-    pub fn from_handoff(
-        form: &PersonaHandoff,
-        net: Network,
-        p_slot: u32,
-        reservation: &mut Reservation,
-    ) -> Result<Self, PersonaBlockError> {
-        PersonaSlotBlock::from_handoff(form, net, p_slot, reservation)
-    }
+            /// Read a handoff form of network `net` and slot `p_slot`, each
+            /// seed into a slot drawn from `reservation` ([`Self::NEED`]).
+            ///
+            /// # Errors
+            ///
+            /// [`PersonaBlockError`]: the header, the length or a public key.
+            pub fn from_handoff(
+                form: &PersonaHandoff,
+                net: Network,
+                p_slot: u32,
+                reservation: &mut Reservation,
+            ) -> Result<Self, PersonaBlockError> {
+                PersonaSlotBlock::from_handoff(form, net, p_slot, reservation)
+            }
 
-    /// The sealed form, under a fresh nonce. The plaintext is written and
-    /// encrypted in a slot drawn from `plaintext` ([`Self::PLAINTEXT_NEED`]).
-    ///
-    /// # Errors
-    ///
-    /// [`PersonaBlockError`]: the random source, a public key, or the
-    /// cipher.
-    pub fn seal(
-        &self,
-        wrapping_key: &PersonaWrappingKey,
-        plaintext: &mut Reservation,
-    ) -> Result<Vec<u8>, PersonaBlockError> {
-        let nonce = fresh_nonce()?;
-        let mut buffer =
-            LockedBytes::<{ PersonaBlockKind::Custody.plaintext_bytes() }>::zeroed_in(plaintext);
-        self.seal_in(wrapping_key, &nonce, buffer.as_array_mut())
-    }
+            /// The sealed form, under a fresh nonce. The plaintext is written
+            /// and encrypted in a slot drawn from `plaintext`
+            /// ([`Self::PLAINTEXT_NEED`]).
+            ///
+            /// # Errors
+            ///
+            /// [`PersonaBlockError`]: the random source, a public key that
+            /// does not encode, the length, or the cipher.
+            pub fn seal(
+                &self,
+                wrapping_key: &PersonaWrappingKey,
+                plaintext: &mut Reservation,
+            ) -> Result<Vec<u8>, PersonaBlockError> {
+                let nonce = fresh_nonce()?;
+                let mut buffer =
+                    LockedBytes::<{ PersonaBlockKind::$kind.plaintext_bytes() }>::zeroed_in(
+                        plaintext,
+                    );
+                self.seal_in(wrapping_key, &nonce, buffer.as_array_mut())
+            }
 
-    /// Open a sealed custody block of network `net`, asked for as slot
-    /// `p_slot`'s. The plaintext is decrypted in a slot drawn from
-    /// `plaintext` ([`Self::PLAINTEXT_NEED`]) and each seed read into a slot
-    /// drawn from `reservation` ([`Self::NEED`]).
-    ///
-    /// # Errors
-    ///
-    /// [`PersonaBlockError`]: the header, the length, the tag or a public
-    /// key.
-    pub fn open(
-        bytes: &[u8],
-        wrapping_key: &PersonaWrappingKey,
-        net: Network,
-        p_slot: u32,
-        plaintext: &mut Reservation,
-        reservation: &mut Reservation,
-    ) -> Result<Self, PersonaBlockError> {
-        let mut buffer =
-            LockedBytes::<{ PersonaBlockKind::Custody.plaintext_bytes() }>::zeroed_in(plaintext);
-        Self::open_in(
-            bytes,
-            wrapping_key,
-            net,
-            p_slot,
-            buffer.as_array_mut(),
-            reservation,
-        )
-    }
+            /// Open a sealed block of network `net`, asked for as slot
+            /// `p_slot`'s. The plaintext is decrypted in a slot drawn from
+            /// `plaintext` ([`Self::PLAINTEXT_NEED`]) and each seed read into
+            /// a slot drawn from `reservation` ([`Self::NEED`]).
+            ///
+            /// # Errors
+            ///
+            /// [`PersonaBlockError`]: the header, the length, the tag or a
+            /// public key.
+            pub fn open(
+                bytes: &[u8],
+                wrapping_key: &PersonaWrappingKey,
+                net: Network,
+                p_slot: u32,
+                plaintext: &mut Reservation,
+                reservation: &mut Reservation,
+            ) -> Result<Self, PersonaBlockError> {
+                let mut buffer =
+                    LockedBytes::<{ PersonaBlockKind::$kind.plaintext_bytes() }>::zeroed_in(
+                        plaintext,
+                    );
+                Self::open_in(
+                    bytes,
+                    wrapping_key,
+                    net,
+                    p_slot,
+                    buffer.as_array_mut(),
+                    reservation,
+                )
+            }
+        }
+    };
 }
+
+arena_slot_block!(
+    PersonaServingBlock,
+    Serving,
+    "PersonaServingBlock plaintext"
+);
+arena_slot_block!(
+    PersonaCustodyBlock,
+    Custody,
+    "PersonaCustodyBlock plaintext"
+);
 
 // --- the shared body ---------------------------------------------------------------
 

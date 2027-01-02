@@ -802,6 +802,7 @@ pub fn derive_slot_intermediate_for_tests<const N: usize>(
 #[path = "archival_p_held.rs"]
 mod held;
 
+pub(crate) use held::PersonaHeldMint;
 pub use held::{Heap, InArena, PersonaHeld};
 
 #[path = "archival_p_slot.rs"]

@@ -37,11 +37,11 @@ use shekyl_onion_key::{OnionKeyRef, OnionKeypair, ONION_PUBLIC_KEY_BYTES};
 use super::slot::{ExitDestination, ExitKeys, ReleaseTxKeySeed, SlotClaimAnchors};
 use super::{
     p_expand, p_expand_key, ArchivalPLabelRef, BondPostKeys, Heap, InArena, PaymentKeys,
-    PersonaDestination, PersonaHeld, ARCHIVAL_P_ACCOUNT_SIGN_INFO, ARCHIVAL_P_BOND_SPEND_ED_INFO,
-    ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO, ARCHIVAL_P_HS_ID_INFO, ARCHIVAL_P_KEM_INFO,
-    ARCHIVAL_P_ML_DSA_INFO, ARCHIVAL_P_RECEIPT_ED_INFO, ARCHIVAL_P_RECEIPT_FN_DSA_INFO,
-    ARCHIVAL_P_RELEASE_TX_SEED_INFO, ARCHIVAL_P_SPEND_INFO, ARCHIVAL_P_VIEW_INFO, SEED_LABEL_BYTES,
-    WIDE_LABEL_BYTES,
+    PersonaDestination, PersonaHeld, PersonaHeldMint, ARCHIVAL_P_ACCOUNT_SIGN_INFO,
+    ARCHIVAL_P_BOND_SPEND_ED_INFO, ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO, ARCHIVAL_P_HS_ID_INFO,
+    ARCHIVAL_P_KEM_INFO, ARCHIVAL_P_ML_DSA_INFO, ARCHIVAL_P_RECEIPT_ED_INFO,
+    ARCHIVAL_P_RECEIPT_FN_DSA_INFO, ARCHIVAL_P_RELEASE_TX_SEED_INFO, ARCHIVAL_P_SPEND_INFO,
+    ARCHIVAL_P_VIEW_INFO, SEED_LABEL_BYTES, WIDE_LABEL_BYTES,
 };
 use crate::account::{KeyBytes, Network, SaltForKey, MASTER_SEED_BYTES};
 use crate::claim_key::{ClaimAnchor, CLAIM_ANCHOR_LEN};
@@ -181,7 +181,14 @@ macro_rules! persona_seed_set {
                 )+
                 debug_assert!(rest.is_empty());
             }
+        }
 
+        // The seed set is public so a wallet names it. This reader is
+        // private, and the mint that fills it is crate-private; the bound
+        // does not leave the crate. A concrete impl per storage makes
+        // `Type::read_from` ambiguous under the default type parameter.
+        #[allow(private_bounds)]
+        impl<S: PersonaHeldMint> $name<S> {
             /// Read the fixed-width form from the front of `cursor`, each
             /// row into storage drawn from `draw`. Every value of a row's
             /// width is a seed, so only the length can be wrong; `None` when
@@ -681,7 +688,7 @@ impl PersonaServingKeys<InArena> {
         block: &PersonaServingBlock<InArena>,
         reservation: &mut Reservation,
     ) -> Result<Self, PersonaHalfError> {
-        let keys = build_serving::<InArena, InArena>(&block.seeds, reservation)?;
+        let keys = build_serving(&block.seeds, reservation)?;
         match block.public.first_differing(&keys) {
             Some(key) => Err(PersonaHalfError::Mismatch(key)),
             None => Ok(keys),
@@ -804,7 +811,7 @@ impl PersonaCustodyKeys<InArena> {
         block: &PersonaCustodyBlock<InArena>,
         reservation: &mut Reservation,
     ) -> Result<Self, PersonaHalfError> {
-        let keys = build_custody::<InArena, InArena>(
+        let keys = build_custody(
             &block.seeds,
             reservation,
             block.net,
@@ -954,12 +961,12 @@ impl<S: PersonaHeld> PersonaCustodyKeys<S> {
 
 // --- the builders: the one key-generation path --------------------------------
 
-/// The serving keys from their seeds, in storage `S` drawn from `draw`;
-/// the seeds are in `T`. The one serving builder: the wallet's derivation
-/// builds heap keys from heap seeds, the staking service arena keys from an
-/// opened block's arena seeds.
-fn build_serving<T: PersonaHeld, S: PersonaHeld>(
-    seeds: &PersonaServingSeeds<T>,
+/// The serving keys from their seeds, drawn from the same storage the
+/// seeds live in. The one serving builder: the wallet's derivation builds
+/// heap keys from heap seeds, and the staking service builds arena keys
+/// from an opened block's arena seeds.
+fn build_serving<S: PersonaHeldMint>(
+    seeds: &PersonaServingSeeds<S>,
     draw: &mut S::Draw,
 ) -> Result<PersonaServingKeys<S>, CryptoError> {
     let onion = S::onion(draw, KeyBytes::bytes(&seeds.hs_id));
@@ -986,10 +993,10 @@ struct Carried<'a> {
 
 /// The custody keys from their seeds, with the serving half's public keys,
 /// the persona anchor and the exit destination carried beside them. The
-/// keys are in storage `S` drawn from `draw`, the seeds in `T`; the one
-/// custody builder, as [`build_serving`] is the serving half's.
-fn build_custody<T: PersonaHeld, S: PersonaHeld>(
-    seeds: &PersonaCustodySeeds<T>,
+/// keys are drawn from the same storage the seeds live in: the one custody
+/// builder, as [`build_serving`] is the serving half's.
+fn build_custody<S: PersonaHeldMint>(
+    seeds: &PersonaCustodySeeds<S>,
     draw: &mut S::Draw,
     net: Network,
     serving: &PersonaServingPublic,
@@ -1076,9 +1083,9 @@ fn derive_persona(
 ) -> Result<PersonaDerivation, CryptoError> {
     let (net, p_slot) = (exit.net(), exit.p_slot());
     let serving_seeds = PersonaServingSeeds::derive(master_seed, net, p_slot);
-    let serving = build_serving::<Heap, Heap>(&serving_seeds, &mut ())?;
+    let serving = build_serving(&serving_seeds, &mut ())?;
     let custody_seeds = PersonaCustodySeeds::derive(master_seed, net, p_slot);
-    let custody = build_custody::<Heap, Heap>(
+    let custody = build_custody(
         &custody_seeds,
         &mut (),
         net,

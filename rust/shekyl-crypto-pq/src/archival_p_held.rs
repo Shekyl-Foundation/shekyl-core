@@ -8,10 +8,11 @@
 //! the persona PR).
 //!
 //! A persona's seed sets, its blocks and its two halves' keys are generic
-//! over [`PersonaHeld`]. Each key is generated once, by one function that
-//! writes into the storage its caller hands it (the hybrid and payment-key
-//! cores in `archival_p`, the FN-DSA and onion keygens, and the `salt_for`
-//! mint); the two storages differ only in what they hand it.
+//! over [`PersonaHeld`], which names where the bytes live. [`PersonaHeldMint`]
+//! is how this crate fills that storage. Each key is generated once, by one
+//! function that writes into the storage its caller hands it (the hybrid and
+//! payment-key cores in `archival_p`, the FN-DSA and onion keygens, and the
+//! `salt_for` mint); the two storages differ only in what they hand it.
 //! The builders of the two halves are written once, over `S`.
 //!
 //! [`Heap`] is the wallet's: its derivation and the handoff it makes. The
@@ -43,8 +44,10 @@ mod sealed {
 /// Where a persona's secrets live. Sealed: [`Heap`] and [`InArena`] are
 /// the only two.
 ///
-/// Each method is one storage's side of a key generation the crate writes
-/// once; none generates a key itself.
+/// The associated types are the storage. Filling them is
+/// [`PersonaHeldMint`], which this crate alone can call: a public trait
+/// method would let another crate load a 64-byte [`SaltForKey`] from
+/// bytes it chose.
 pub trait PersonaHeld: sealed::Sealed + Sized {
     /// What a build draws its storage from: nothing on the heap, the
     /// caller's reservation in the arena.
@@ -64,12 +67,22 @@ pub trait PersonaHeld: sealed::Sealed + Sized {
     /// The ML-KEM-768 decapsulation key.
     type Kem;
 
+    /// The onion keypair's public key.
+    fn onion_public(onion: &Self::Onion) -> [u8; ONION_PUBLIC_KEY_BYTES];
+}
+
+/// How this crate fills a [`PersonaHeld`] storage. Crate-private.
+///
+/// Each method is one storage's side of a key generation the crate writes
+/// once; none generates a key itself. [`Self::custody_d_z`] is the one
+/// place a 64-byte [`SaltForKey`] is read from bytes.
+pub(crate) trait PersonaHeldMint: PersonaHeld {
     /// `bytes`, copied into storage drawn from `draw`: a seed read from a
     /// block.
     fn secret<const N: usize>(draw: &mut Self::Draw, bytes: &[u8; N]) -> Self::Secret<N>;
 
     /// A custody block's ML-KEM `d_z`, loaded into storage drawn from
-    /// `draw` (the one place a 64-byte [`SaltForKey`] is read from bytes).
+    /// `draw`.
     fn custody_d_z(draw: &mut Self::Draw, bytes: &[u8; 64]) -> SaltForKey<64, Self::Secret<64>>;
 
     /// A persona's hedge key from its wide spend seed.
@@ -81,9 +94,6 @@ pub trait PersonaHeld: sealed::Sealed + Sized {
 
     /// The onion keypair from its seed.
     fn onion(draw: &mut Self::Draw, seed: &[u8; 32]) -> Self::Onion;
-
-    /// The onion keypair's public key.
-    fn onion_public(onion: &Self::Onion) -> [u8; ONION_PUBLIC_KEY_BYTES];
 
     /// The receipt key from its two seeds.
     ///
@@ -141,6 +151,12 @@ impl PersonaHeld for Heap {
     type View = ViewSecret;
     type Kem = MlKem768DecapKey;
 
+    fn onion_public(onion: &OnionKeypair) -> [u8; ONION_PUBLIC_KEY_BYTES] {
+        onion.public_key()
+    }
+}
+
+impl PersonaHeldMint for Heap {
     fn secret<const N: usize>((): &mut (), bytes: &[u8; N]) -> HeapSecret<N> {
         HeapSecret::copied_from(bytes)
     }
@@ -155,10 +171,6 @@ impl PersonaHeld for Heap {
 
     fn onion((): &mut (), seed: &[u8; 32]) -> OnionKeypair {
         OnionKeypair::from_seed(seed)
-    }
-
-    fn onion_public(onion: &OnionKeypair) -> [u8; ONION_PUBLIC_KEY_BYTES] {
-        onion.public_key()
     }
 
     fn receipt(
@@ -209,6 +221,12 @@ impl PersonaHeld for InArena {
     type View = Locked<ViewSecret>;
     type Kem = Locked<MlKem768DecapKey>;
 
+    fn onion_public(onion: &OnionKeypairInArena) -> [u8; ONION_PUBLIC_KEY_BYTES] {
+        onion.public_key()
+    }
+}
+
+impl PersonaHeldMint for InArena {
     fn secret<const N: usize>(
         draw: &mut Reservation,
         bytes: &[u8; N],
@@ -229,10 +247,6 @@ impl PersonaHeld for InArena {
 
     fn onion(draw: &mut Reservation, seed: &[u8; 32]) -> OnionKeypairInArena {
         OnionKeypairInArena::from_seed_in(draw, seed)
-    }
-
-    fn onion_public(onion: &OnionKeypairInArena) -> [u8; ONION_PUBLIC_KEY_BYTES] {
-        onion.public_key()
     }
 
     fn receipt(
