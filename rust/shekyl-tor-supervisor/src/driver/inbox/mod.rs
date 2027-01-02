@@ -91,13 +91,16 @@ pub(super) enum Arrival {
         onion: ServiceId,
         done: oneshot::Sender<DescriptorFetched>,
     },
-    /// The `HSFETCH` for fetch `id` and the fence behind it were answered:
-    /// `window` is the events routed before each reply
+    /// The `HSFETCH` for fetch `id` and the fence behind it were answered.
+    /// `window` is where each reply fell in the stream
     /// ([`ControlReply::events_before`]), or `None` when Tor refused the
     /// `HSFETCH` or the connection ended first.
     ///
     /// [`ControlReply::events_before`]: shekyl_tor_control_client::control::ControlReply::events_before
-    Fenced { id: u64, window: Option<(u64, u64)> },
+    Fenced {
+        id: u64,
+        window: Option<super::fetch::Window>,
+    },
     /// A line a task said (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 8),
     /// said when the loop takes it.
     Said(Said),

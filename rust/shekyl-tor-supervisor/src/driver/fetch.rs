@@ -50,10 +50,13 @@
 //!
 //! [`ControlReply::events_before`]: shekyl_tor_control_client::control::ControlReply::events_before
 
-use shekyl_tor_control_client::control::{HsDescAction, HsDescEvent, RelayFingerprint, ServiceId};
+use shekyl_tor_control_client::control::{
+    Command, HsDescAction, HsDescEvent, RelayFingerprint, ServiceId,
+};
 use tokio::sync::oneshot;
 
-use crate::DescriptorFetched;
+use super::inbox::{Arrival, Poster};
+use crate::{ControlAsker, DescriptorFetched};
 
 /// The key the fence asks: side-effect free, and answered by every Tor.
 pub(super) const FENCE_KEY: &str = "version";
@@ -239,5 +242,43 @@ impl Fetches {
         for open in std::mem::take(&mut self.open) {
             open.end(DescriptorFetched::NotAsked);
         }
+    }
+
+    /// A host asks for `onion`'s descriptor (§4.13): `HSFETCH`, then the
+    /// fence once its reply is read, off the loop. With no Tor running the
+    /// host hears at once that nothing was asked. A fetch of this onion
+    /// already open takes the host onto that one, and nothing is sent.
+    pub(super) fn launch(
+        &mut self,
+        asker: Option<ControlAsker>,
+        poster: Poster,
+        generation: u64,
+        onion: ServiceId,
+        done: oneshot::Sender<DescriptorFetched>,
+    ) {
+        let Some(asker) = asker else {
+            let _unheard = done.send(DescriptorFetched::NotAsked);
+            return;
+        };
+        let Some(id) = self.ask(onion.clone(), done, generation) else {
+            return;
+        };
+        tokio::spawn(async move {
+            let window = match asker.ask(Command::HsFetch(onion)).await {
+                // Asked only now, with the `HSFETCH` reply read: pipelined,
+                // Tor would answer it before the fetch's `REQUESTED`. Any
+                // reply to the fence marks the window's end.
+                Ok(asked) if asked.status() == 250 => asker
+                    .ask(Command::GetInfo(vec![FENCE_KEY.to_owned()]))
+                    .await
+                    .ok()
+                    .map(|fenced| Window {
+                        asked: asked.events_before(),
+                        fenced: fenced.events_before(),
+                    }),
+                Ok(_) | Err(_) => None,
+            };
+            poster.post(Arrival::Fenced { id, window });
+        });
     }
 }

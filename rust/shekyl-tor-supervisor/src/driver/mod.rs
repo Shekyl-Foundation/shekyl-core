@@ -39,8 +39,8 @@ use shekyl_draw_rng::RelayRng;
 use shekyl_timing_engine::{Asleep, Clock, MonotonicClock, OwnerClass};
 use shekyl_tor_control_client::binary::TorBinaryError;
 use shekyl_tor_control_client::control::{
-    parse_event, BootstrapState, Command, ControlReply, EventSink, ServiceId, SocksTimeout,
-    TorEvent, UploadRounds,
+    parse_event, BootstrapState, ControlReply, EventSink, ServiceId, SocksTimeout, TorEvent,
+    UploadRounds,
 };
 use shekyl_tor_control_client::directory_cache::GuardState;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
@@ -50,14 +50,14 @@ use shekyl_tor_control_client::supervisor::{
 };
 use shekyl_tor_control_client::vanguard_rotation::{VanguardsActive, VanguardsMode};
 use shekyl_tor_status::ManagedTor;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::{
     space_needed, sweep_stale_data_dirs, Beside, ClaimedRoot, DaemonTorControl,
-    DaemonTorStartError, DataDirs, DescriptorFetched, FreeSpace, InstanceEnd, InstanceHost,
-    InstanceRoot, IsolationPair, KeptDataDir, OnionPorts, OnionSource, PinSource, RootRefused,
-    RouteDown, RouteMark, Said, Start, TorDeath,
+    DaemonTorStartError, DataDirs, FreeSpace, InstanceEnd, InstanceHost, InstanceRoot,
+    IsolationPair, KeptDataDir, OnionPorts, OnionSource, PinSource, RootRefused, RouteDown,
+    RouteMark, Said, Start, TorDeath,
 };
 
 mod fetch;
@@ -752,11 +752,14 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             Arrival::Reply { number, answer } => inputs.extend(self.answered(number, *answer)),
             // A line a task said: said now, in the order it was posted.
             Arrival::Said(said) => self.say(said),
-            Arrival::Fetch { onion, done } => self.fetch_descriptor(onion, done),
-            Arrival::Fenced { id, window } => self.fetches.fenced(
-                id,
-                window.map(|(asked, fenced)| fetch::Window { asked, fenced }),
+            Arrival::Fetch { onion, done } => self.fetches.launch(
+                self.asker(),
+                self.poster.clone(),
+                self.generation,
+                onion,
+                done,
             ),
+            Arrival::Fenced { id, window } => self.fetches.fenced(id, window),
             Arrival::View(reply) => {
                 // Answered from the one place that holds this Tor's state, at
                 // once: nothing on this loop waits on Tor. Every age is taken
@@ -839,34 +842,6 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             }
         }
         inputs
-    }
-
-    /// A host asks for `onion`'s descriptor (§4.13): `HSFETCH`, then the
-    /// fence once its reply is read, off the loop. With no Tor running the
-    /// host hears at once that nothing was asked.
-    fn fetch_descriptor(&mut self, onion: ServiceId, done: oneshot::Sender<DescriptorFetched>) {
-        let Some(asker) = self.asker() else {
-            let _unheard = done.send(DescriptorFetched::NotAsked);
-            return;
-        };
-        let Some(id) = self.fetches.ask(onion.clone(), done, self.generation) else {
-            return;
-        };
-        let poster = self.poster.clone();
-        tokio::spawn(async move {
-            let window = match asker.ask(Command::HsFetch(onion)).await {
-                // Asked only now, with the `HSFETCH` reply read: pipelined,
-                // Tor would answer it before the fetch's `REQUESTED`. Any
-                // reply to the fence marks the window's end.
-                Ok(asked) if asked.status() == 250 => asker
-                    .ask(Command::GetInfo(vec![fetch::FENCE_KEY.to_owned()]))
-                    .await
-                    .ok()
-                    .map(|fenced| (asked.events_before(), fenced.events_before())),
-                Ok(_) | Err(_) => None,
-            };
-            poster.post(Arrival::Fenced { id, window });
-        });
     }
 
     fn watch_state(&self) -> Option<Input> {
