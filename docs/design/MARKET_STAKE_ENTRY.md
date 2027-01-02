@@ -1102,7 +1102,7 @@ One line each, with the reason the ruling gave.
 | SL-D16 | A waiting plan when no shard exists: accept the stake and pick when one appears | It would draw after the approval, against SL-D11, and hold the wallet's stake for a case that only exists at launch |
 | SL-D16 | Reusing `-29505` for the new refusal | That code meant "shard assignment is not built", a different failure with a different remedy. Reusing the number would leave a client unable to tell which failure, or which wallet version, it is talking to |
 | SL-D17 | Posting at the first admissible block with no fresh draw | Posts bunch at that block and reveal which shard was waited on |
-| SL-D17 | Anchoring the fresh draw to SV-Q7 | SV-Q7 is still unruled, and BD-Q2's window and constant, both ruled, are all the draw needs. Using BD-Q2 lets SL-D17 stand whatever SV-Q7 becomes |
+| SL-D17 | Anchoring the fresh draw to SV-Q7 | BD-Q2's window and constant are all the draw needs, so SL-D17 does not depend on SV-Q7, which was ruled after it (2027-01-01) |
 | SL-D13 | A consensus rule binding each public amount to its commitment | It protects nothing: value is conserved in sum, and only the split between the persona's own outputs is unchecked |
 | SL-D17 | A boolean `priced` flag beside `served_count` | It would still carry "no row" as `0` (rule 43) |
 | SL-D18 | Paging the handoff's reply | The daemon would have to hold the shard between pages, against WSS-Q9 |
