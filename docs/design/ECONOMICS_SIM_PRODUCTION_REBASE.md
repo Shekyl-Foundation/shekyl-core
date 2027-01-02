@@ -8453,7 +8453,8 @@ takes the larger one. A score below 1 is inside the tolerance.
 Every run is a row of [`data/bundle_wait/packed.tsv`](data/bundle_wait/packed.tsv). The six
 largest free-entry populations (139,100,160 to 279,915,915 pairs) ran the
 four production corners only, so their sections have no uniform-lag
-run to compare with.
+run to compare with; their largest sections are the TSV's
+`peak_section_bytes`.
 
 The uniform lag row at 324,000 pairs is §5.41's default. It
 reproduces §5.41's short counts (1,285–1,451 per seed), peak section
@@ -8530,7 +8531,7 @@ The published figures that depend on the delay:
 | [`FOLLOWUPS.md`](../FOLLOWUPS.md) 349 kB | free entry | bytes |
 | [ZONE](ZONE_DECISION_TABLE.md) section kB, combined GB/day, 349,456 B, receipts and seconds; `data/zone/staking.tsv` columns `draws`, `retained_B`, `prunable_B`, `section_B`, `peak_B`, `section_pct`, `combined_GB_day` | free entry `issued_service` | issued and bundling |
 | `data/volume/ceilings.tsv` column `section_B` | free entry `issued_service` | issued and bundling |
-| `data/goal6/placement-firsts.tsv`, the 270 rows above zero cost; §5.44's zero-margin and overflow counts, §5.46's reversals at 1/16, §5.47's 1/32 and 1/16 entry years, and their digests | `--goal6`, `--gate7` | issued × read price |
+| `data/goal6/placement-firsts.tsv`, the 270 rows above zero cost; §5.44's zero-margin and overflow counts where their cells are priced above zero, §5.46's reversals at 1/16, §5.47's 1/32 and 1/16 entry years, and their digests | `--goal6`, `--gate7` | issued × read price |
 
 These do not depend on it: every ceiling and ten-floor net at a
 ceiling, the floor-probe traffic, `data/goal6/placement.tsv`,
@@ -8556,14 +8557,25 @@ matching fixed delay is 410–416 blocks with no stall and instant
 reads, 428–434 with a 19-block read, 473–476 when every draw stalls
 with instant reads and 492–495 when every draw stalls with a
 19-block read. Each matches its corner within a score of 0.06. No
-measurement here says which corner production runs at. This PR
+measurement here says which corner production runs at. This commit
 changes no default; the corner goes to a ruling.
+
+**One delay for every population, computed after the runs.** The
+projected profile takes one delay whatever the pair count. The single
+delay whose largest score over all thirteen populations is smallest
+is 413 blocks with no stall and instant reads (largest score 0.27),
+431 with a 19-block read (0.26), 474 when every draw stalls with
+instant reads (0.155) and 493 when every draw stalls with a 19-block
+read (0.14). Each is inside the tolerance at every population. The
+brief's other choice is production's schedule itself in place of a
+fixed delay.
 
 **Predictions, pending review.** Graded against the list above.
 
 | # | Prediction | Result |
 | --- | --- | --- |
-| 1 | 250 reproduces today's output bit for bit, "3.61805 … and 0.440% short" | Held, but misstated. The test pins today's output bit for bit. The short share it pins is 0.448% (0.0044816), not 0.440%. |
+| 1 | 250 reproduces today's output bit for bit, 3.61805 issued | Held. The test pins today's output bit for bit. |
+| 1 | Today's output is 0.440% short | Wrong as written. Today's output is 0.448% short (0.0044816); I summed the probe wrongly before the runs. |
 | 1 | One block: under 0.05% short, 3.45–3.55 issued | Short missed: 0.078%. Issued held: 3.532. |
 | 1 | 500 blocks: 0.80–1.00% short, 3.70–3.80 issued | Both missed: 1.328% and 3.687. |
 | 1 | The same at every population | Held, to 6.1 × 10⁻⁶ issued and 5.9 × 10⁻⁷ short. |
@@ -8574,14 +8586,20 @@ changes no default; the corner goes to a ruling.
 | 3 | Filing at `h + 470`: none without stalls; most at 324,000 and nearly all above with every stall and instant reads; none with a read time; none at `h + 499` | Held: 0%; 96.4% and 100%; 0% (all past 470); 0%. |
 | 4 | No stall and instant reads: 0.65–0.80% short, 0.02–0.08 more issued | Short missed: 0.941–0.966%. Issued held: +0.0476 to +0.0482. |
 | 4 | The other corners lie further out; every corner outside the tolerance | Held. |
-| 5 | The matching delay within 5 blocks of the corner's mean, inside the tolerance | Held: 1.0–5.0 blocks above the mean, scores at most 0.06. |
+| 5 | The matching delay within 5 blocks of the corner's mean, inside the tolerance | Held, at the edge: 0.98–4.997 blocks above the mean (the largest, 416 against 411.0032 at 1,191,462 pairs), scores at most 0.06. |
 | 6 | The default changes | Held under the rule. Which corner is open. |
 | 7 | Largest section at 324,000 pairs within 10% of 831,812 | Held with no stall (830,414). Missed with every stall: 730,738, 12.2% below. |
 | 7 | Deferrals within 102–129 ± 50 | Held with no stall at the edge (52–72). Missed with every stall: none. |
 | 8 | More than half of the short pairs with a draw had their last one in the final 1,000 blocks | Missed: 22.4–24.1% in the production corners and 24.6–25.0% under the uniform lag, against 10% if the last draws were spread evenly. |
-| 9 | Free entry pays every pair; overstated pair-epochs are the short share, 0.440% at the control; production's total pay is the same | Held, but misstated as in 1: the control's share is 0.448%, or 0.450% of production's paid pair-epochs. |
+| 9 | Free entry pays every pair; overstated pair-epochs are the short share; production's total pay is the same | Held. The overstatement is `s / (1 − s)` of production's paid pair-epochs, 0.450% at the control. |
+| 9 | The control's short share is 0.440% | Wrong as written, as in 1: 0.448%. |
 
-**Checks, pending review.**
+**Checks, pending review.** Predictions were committed at
+`69273721be`, the sweep at `cb72868657` and the packed arm at
+`8dedf77ca3`. The runs used a release build of the same source but
+for the census file. After merging `dev` the sweep, the default
+report at 324,000 pairs and seed 1, and the no-stall instant-read
+cell at the same pairs and seed were rerun and matched byte for byte.
 
 1. At 250 the projected profile matches the output before B bit
    for bit. The test pins 324,000 and 1,202,955 pairs with the values
@@ -8602,19 +8620,27 @@ changes no default; the corner goes to a ruling.
    block's lag against plans drawn by hand from the same stream.
    Nothing files before its last draw settles.
 5. The narration pins for the four Stage 2 fixtures (with ESR-10,
-   EUP-4 and the JG grid) passed in 1,582 seconds. This PR changes no
-   default, so no placement cell moves.
+   EUP-4 and the JG grid) passed in 1,582 seconds. At this commit no
+   placement cell can move, since no default has changed and a
+   zero-cost placement cell does not read the profile. The zero-cost
+   placement run is owed with the default change.
 6. `one_block_with_two_draws_from_plan_to_payment` follows one block
-   with two draws at 4,000 pairs from its plans through the reads,
-   the filing, the inclusion and the visible count to
-   `SettlementRow::settle`.
+   with two draws at 4,000 pairs, seed 5, no stall and instant reads,
+   and pins what follows. Block 0 draws pairs 3,108 and 3,314. Their
+   plans put the first reads at heights 129 and 112, so the last draw
+   settles at 129 and the block files there. Inclusion is three blocks
+   later, at 132, inside the window. From block 133 each pair's
+   visible count is one higher. By the epoch's end each pair has three
+   admitted draws, and `SettlementRow::settle(3, 3)` is `Served`: both
+   are paid. Over the run 9 pairs end on one draw, 12 on two and 3,979
+   on three or more.
 
 **Run times, pending review.** On a build VM with 16 cores, four
 runs at a time at lower priority: 6.7–9.3 seconds per run at 324,000
 pairs, 25–39 at the year-10 controls, 2–2.7 minutes at 5,268,980 and 5,935,330, 7–8 minutes at
 18,524,500, 54–60 minutes at the two wire-maximum controls of years
 10 and 30, 83–87 at the claim-capacity populations of years 10 and
-30, and 107–116 at the two of year 1. The 94 runs took 8 hours 47 minutes. The sweep took 12.7
+30, and 107–116 at the two of year 1. The 94 runs took 8 hours 44 minutes. The sweep took 12.7
 seconds. PR CI runs only small cases (512 to 4,000 pairs). The
 CI profile on both sims took 461.99, 463.56 and 478.53 seconds
 before (464 tests) and 479.47, 468.38 and 473.19 after (473 tests).

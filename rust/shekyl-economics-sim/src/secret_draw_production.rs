@@ -2214,6 +2214,19 @@ mod tests {
             hist[n.min(3)] += 1;
         }
         assert_eq!(hist, run.issued_hist);
+        // The block §5.55 works by hand: the first block, first reads
+        // planned 129 and 112 blocks up, filed at 129, included at 132,
+        // both pairs on three draws by the epoch's end.
+        assert_eq!(
+            (h, first_reads.as_slice(), lag, at),
+            (0, &[129, 112][..], 129, 132)
+        );
+        assert_eq!(pairs.as_slice(), [3_108, 3_314]);
+        assert_eq!(
+            pairs.iter().map(|&p| count[p as usize]).collect::<Vec<_>>(),
+            [3, 3]
+        );
+        assert_eq!(hist, [0, 9, 12, 3_979]);
         for &pair in pairs {
             let n = count[pair as usize];
             let paid = shekyl_types::archival::SettlementRow::settle(if n >= 3 { 3 } else { 0 }, n)
