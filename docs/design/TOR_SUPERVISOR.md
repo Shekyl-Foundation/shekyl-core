@@ -1842,9 +1842,10 @@ is down carries any, with two exceptions. The version flag carries the
 remedy for where this node's Tor comes from (Rick, 2026-12-24). Tor's own
 statement that it cannot reach its network ("Outbound blocked", "No
 directory reachable") carries `Operator` and `ClearnetOnly`, after the
-version flag's remedy when the flag stands: an own transaction is held
-until Tor reaches its network, a blocked network and a Tor outage alike,
-and these are the person's two ways to send before then. Both are the
+version flag's remedy when the flag stands: once the connections Tor has
+open are gone, an own transaction is held (`OwnTx`) until Tor reaches its
+network, a blocked network and a Tor outage alike, and these are the
+person's two ways to send before then. Both are the
 person's act; the node applies neither (Rick, 2027-01-02; `TSR-Q11`).
 Clock, directory and file-limit advice are that detail, not variants of
 `ManagedTorFix`.

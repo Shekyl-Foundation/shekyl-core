@@ -1076,9 +1076,10 @@ fn offers_the_two_ways_out(said: &Input, cause: &shekyl_tor_status::TorCause) {
 }
 
 /// **A blocked way out to Tor offers the person's two ways out** (Rick,
-/// 2027-01-02): an own transaction is held until Tor reaches its network, so
-/// the status offers a Tor of the person's own, where a bridge goes, and
-/// clearnet only; the node applies neither (`TSR-Q11`). Red edit, run
+/// 2027-01-02): once the connections Tor has open are gone, an own
+/// transaction is held until Tor reaches its network, so the status offers a
+/// Tor of the person's own, where a bridge goes, and clearnet only; the node
+/// applies neither (`TSR-Q11`). Red edit, run
 /// 2027-01-02: `OutboundBlocked` taken out of `fixes`' network causes (the
 /// status offers nothing).
 #[test]

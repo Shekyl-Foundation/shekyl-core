@@ -398,9 +398,10 @@ impl TorSource {
 /// clearnet on (only while it is off), clearnet only. A network cause (the
 /// way out blocked, or no directory answering) carries a Tor of the
 /// operator's, which is where a bridge goes, then clearnet only, after the
-/// version flag's remedy when the flag stands: an own transaction is held
-/// until Tor reaches its network, and these are the two ways to send before
-/// then. Neither is applied by the node (Rick, 2027-01-02; `TSR-Q11`).
+/// version flag's remedy when the flag stands: once the connections Tor
+/// has open are gone, an own transaction is held until Tor reaches its
+/// network, and these are the two ways to send before then. Neither is
+/// applied by the node (Rick, 2027-01-02; `TSR-Q11`).
 /// The version flag (IG-Q70), with neither, carries
 /// [`TorSource::version_fix`] alone.
 fn fixes(tor: &ManagedTor, source: TorSource, clearnet_on: bool) -> Vec<wire::Fix> {

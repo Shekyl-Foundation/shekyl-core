@@ -1147,14 +1147,18 @@ operator sees what it asks for — true of your own node too; see
 ### If Tor is blocked or down
 
 When your node cannot reach the Tor network, because your network blocks
-Tor or Tor itself is down, it holds your own transactions and says so:
-"This node cannot reach the Tor network." It never moves them to the open
-network by itself: whoever could block your Tor would then choose how you
-send. First check the date and time on the computer it runs on, then its
-firewall or network. Then there are three choices:
+Tor or Tor itself is down, it says so: "This node cannot reach the Tor
+network." Connections Tor already has open may still carry your
+transactions for a while, and the node says when they do; once none is
+left, it holds your own transactions and says that instead. A transaction
+already handed to a Tor peer goes on as "Key behaviours" above describes.
+The node never changes its own settings to send another way: whoever could
+block your Tor would then choose how you send. First check the date and
+time on the computer it runs on, then its firewall or network. Then there
+are three choices:
 
-- **Wait.** The node keeps trying to reach Tor, and holds your
-  transactions until it does.
+- **Wait.** The node keeps trying to reach Tor. A transaction it holds
+  waits until Tor is back.
 - **Run your own Tor with a bridge**, and point the node at it with
   `tor = operator` (see "Daemon: Tor" above). A bridge is a Tor relay that
   is not listed publicly, so a network that blocks Tor may not block it.
