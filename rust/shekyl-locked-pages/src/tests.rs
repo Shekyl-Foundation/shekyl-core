@@ -564,6 +564,22 @@ fn a_desk_wallets_reservation_in_ordinary_memory_refuses_a_draw_past_its_need() 
     let _past = HeapSecret::<32>::zeroed_in(&mut reservation);
 }
 
+/// A need whose lengths' counts sum past `usize` is admitted to ordinary
+/// memory without allocating, and reading what is left of it saturates, as
+/// the need's own count does: neither `undrawn` nor `Debug` overflows.
+#[test]
+fn an_ordinary_reservation_past_usize_slots_reads_saturated() {
+    let need = Need::new("a unit past usize")
+        .bytes::<32>(usize::MAX)
+        .bytes::<64>(1);
+    assert_eq!(need.slots(), usize::MAX);
+    let arena = kept(&Plan::new(), OnRefusal::RunUnlocked);
+    let capability = Unprotected::new();
+    let reservation = arena.reserve_or_unprotected(&need, &capability);
+    assert_eq!(reservation.undrawn(), usize::MAX);
+    assert!(format!("{reservation:?}").contains(&usize::MAX.to_string()));
+}
+
 /// The production `start`, under `RunUnlocked`: one arena per process, and
 /// the desk wallet's capability with it. `Refuse`, which gives no
 /// capability, is its own process's start
@@ -1137,6 +1153,16 @@ fn child_started_refusing() {
             assert!(started.unprotected().is_none(), "Refuse gives none");
             let mut reservation = started.arena().reserve(&TOY_UNIT).expect("room");
             drop(HeapSecret::<32>::zeroed_in(&mut reservation));
+        }
+        // Windows: the dump step also reads the host's `LocalDumps` policy,
+        // which a test does not control. A policy that captures the arena
+        // refuses the start, and a refused start gives no capability either.
+        #[cfg(windows)]
+        Err(StartError::Refused(refusal))
+            if refusal.step == Step::ExcludeFromDump
+                && !matches!(refusal.dump, None | Some(DumpCause::NotHardened { .. })) =>
+        {
+            println!("this host's LocalDumps policy refused the start: {refusal}");
         }
         Err(StartError::Refused(refusal)) => {
             panic!("the host refused a one-page arena: {refusal}")

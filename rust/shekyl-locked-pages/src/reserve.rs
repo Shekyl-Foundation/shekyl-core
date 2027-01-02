@@ -173,12 +173,20 @@ impl Reservation {
 
     /// The slots not yet drawn. A unit's gate builds one unit through its
     /// production constructor against a reservation of exactly its need,
-    /// and asserts this is 0 (`LS-Q12`).
+    /// and asserts this is 0 (`LS-Q12`). It saturates at `usize::MAX`, as
+    /// [`Need::slots`] does: a reservation in ordinary memory holds counts,
+    /// not slots, so its lengths' counts can sum past `usize`.
     #[must_use]
     pub fn undrawn(&self) -> usize {
         match &self.from {
-            From::Arena { held, .. } => held.iter().map(|(_, free)| free.len()).sum(),
-            From::Ordinary { left } => left.iter().map(|(_, count)| count).sum(),
+            From::Arena { held, .. } => held
+                .iter()
+                .map(|(_, free)| free.len())
+                .fold(0, usize::saturating_add),
+            From::Ordinary { left } => left
+                .iter()
+                .map(|(_, count)| *count)
+                .fold(0, usize::saturating_add),
         }
     }
 
