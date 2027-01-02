@@ -28,6 +28,7 @@ use std::time::Duration;
 use shekyl_link::PLACES_A_NOTICE;
 use shekyl_p2p_session::harness::Wire;
 use shekyl_p2p_session::Command;
+use shekyl_relay::owner::RelayConfig;
 use shekyl_relay::{embargo_fire_wait_secs, transit_ms, ConnectorId, WINDOW};
 use shekyl_relay_privacy::params::DandelionParams;
 use shekyl_relay_privacy::schedule::EmbargoTimer;
@@ -1120,5 +1121,14 @@ fn a_timer_that_comes_round_mid_send_neither_re_stems_nor_broadcasts() {
     assert!(
         !rig.pool.shown().contains(&id_of(&long)),
         "and it was not broadcast"
+    );
+    // One stem map throughout: a rollover redraws the successors and the
+    // phase. The relay's first epoch ends no earlier than its floor after
+    // the clock's origin.
+    let floor = RelayConfig::inherited(vec![ConnectorId::Clearnet], true).min_epoch_secs;
+    assert!(
+        rig.elapsed() < Duration::from_secs(u64::from(floor)),
+        "fixture: the test ran {:?}, past the first epoch's floor of {floor} s",
+        rig.elapsed()
     );
 }
