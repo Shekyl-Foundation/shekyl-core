@@ -263,7 +263,18 @@ one entry per live pending record, in no meaningful order.
 
 - **`kind`**: `stake`, `claim`, `drain` or `exit`.
 - **`state`**, one of:
-  - `pending`: sealed, not yet sent;
+  - `pending`: sealed, not yet sent. A stake the send would offer now,
+    held because its persona's onion is not confirmed
+    (`SINGLE_STAKE_ENTRY.md` SV-Q4), carries a `reason`: "Your stake is
+    due and signed. It is sent once this wallet can serve it over Tor,
+    which takes a few minutes after it starts; if it takes longer, the
+    wallet's alarms say why." "Now" is the send's own gate on the
+    daemon-claimed tip: due, at the canonical reference, and still able
+    to land. A stake that is not yet due, whose reference must be signed
+    again, or read while the node has not claimed a tip, stays `pending`
+    with no such sentence. The sentence names no cause, and shows whether
+    or not an alarm is raised: why the wallet cannot serve is the serving
+    alarms' to say (Rick, 2027-01-01, the seed-post walk);
   - `dispatched`, with `dispatched_at_height` and `attempts`;
   - `expired`, with `funds_return_at`: the end date has passed, so the
     transaction can never be mined. SUPERSEDED 2026-12-30 for a stake:
@@ -306,12 +317,18 @@ mean that (rule 43). A new required list is additive for a reader that
 ignores unknown keys; a reader that refuses unknown keys updates in the
 same change.
 
-**Every state comes from sealed records.** `pending` and `dispatched` are
+**Sealed states come from the records.** `pending` and `dispatched` are
 the record's `PendingPostState`. `refused` is the terminal verdict
 recorded on the record (its `TerminalErrorKind`) while the end date has
 not passed. `expired` is the record's durable `reference_height` (WR-Q3)
-against the clock below. No state is read
-from the in-memory alarm sets (§2), so each one survives a restart.
+against the clock below. None of those is read from the in-memory alarm
+sets (§2), so each of them survives a restart.
+
+The serve sentence on a `pending` stake does not. Each read re-derives it
+from the daemon-claimed tip and from whether the persona's onion is
+confirmed (`engine/staking_outcomes.rs`, `InFlightState::AwaitingServe`).
+A restart asks again: the lane is down until the host confirms, and the
+sentence shows until then. The sealed record stays `pending`.
 
 **The clock is the wallet ledger's synced height**, the one
 `get_wallet_info` already reads (`queries.rs:258-259`), for `refused`
@@ -974,6 +991,7 @@ and the review rulings of 2026-10-17 (§7.3).
 | §7.3: a stake with every input spent holds; a partly spent one releases | `the_release_outcome_follows_the_precedence_table`; `a_stake_with_every_input_spent_reads_held` (ledger at the end date while the frontier is still behind it); the alarm from the two seals, `the_pending_outcomes_leg_re_derives_the_integrity_alarm_from_the_seal` |
 | §7.3: `spent-elsewhere` clears only on acknowledgement | `spent_elsewhere_survives_a_new_seal_and_a_new_ending`; its alarm survives a new seal in `the_pending_outcomes_leg_re_derives_the_integrity_alarm_from_the_seal` |
 | WR-Q6: an entry's `reserved` is what its reserved inputs still hold; `null` with no scan evidence | `staking_outcomes::tests::an_in_flight_record_reports_what_it_still_holds`; `staking::tests::an_in_flight_entry_carries_what_it_holds`; `types::tests::staking_info_refuses_a_reply_missing_a_required_member`; the CLI's `an_in_flight_line_says_what_it_holds`; `staking_outcomes::tests::reasons_are_user_sentences_and_linkage_follows_the_send` (no `refused` reason claims funds) |
+| WR-Q1: a stake sealed at its due and waiting for its onion reads `pending` with its sentence | `staking_outcomes::tests::a_post_waiting_on_its_onion_says_so`; the wire, `staking::tests::an_in_flight_entry_names_its_state_and_end_date`; on a real daemon, `onion_hold::e2e_a_post_held_for_its_onion_under_a_peerless_daemon_says_why` and `onion_hold::e2e_a_post_held_for_its_onion_with_no_tor_found_says_why` |
 | WR-Q5: no persona, slot, delay or funding output on the wire; `p_slot` refused | `types::tests::staking_outcome_wire_names_no_persona_slot_or_funding_output`, `staking_reads_on_fresh_wallet_at_the_tip_are_zero` |
 
 ### 7.3 Review rulings — RULED 2026-10-17 (Rick, on #1109 at `c9ac6bf52`)

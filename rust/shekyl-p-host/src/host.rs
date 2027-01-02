@@ -155,10 +155,11 @@ impl fmt::Debug for PersonaServing {
 /// causes, in the order `serve_health` documents: the key refused, lookups
 /// failed, the listener failed to accept, and connections turned away at
 /// the in-flight cap (`refused`). A quiet tick clears the row. `served` and
-/// `not_held` are not causes. Nor are `stall_cuts` and `whole_response_cuts`:
-/// they count requesters, and a probe that stops reading moves them as
-/// surely as a slow circuit. `serve_health::apply` does not read them, so a
-/// tick whose only movement is those two clears. An operator reads them at
+/// `not_held` are not causes. Nor are `pause_cuts`, `slow_cuts` and
+/// `whole_response_cuts`: they count requesters, and a probe that stops
+/// reading moves them as surely as a slow circuit. `serve_health::apply`
+/// does not read them, so a tick whose only movement is those three clears.
+/// An operator reads them at
 /// the detailed level of the staking service's status read, under the
 /// status grant (`STAKING_SERVICE.md` STS-Q8; Rick, 2026-12-25), and nowhere
 /// else; neither is logged when it moves (invariant 5). Until the service's
@@ -186,21 +187,25 @@ pub struct ServeCounters {
     pub late_sign_failures: u64,
     /// Accept-loop errors.
     pub accept_errors: u64,
-    /// Connections the write-stall rule ended: one write found no room
-    /// for `WRITE_STALL_TIMEOUT`. Not an alarm cause.
-    pub stall_cuts: u64,
+    /// Connections the pause limit ended: the socket accepted none of the
+    /// response for `PAUSE_LIMIT` (`SERVE_TARGET_SOCKET.md` §5.5). Not an
+    /// alarm cause.
+    pub pause_cuts: u64,
+    /// Connections the pace line ended: the response fell behind it after
+    /// the start allowance (§5.5). Not an alarm cause.
+    pub slow_cuts: u64,
     /// Connections the whole-response bound ended: the response write was
-    /// still running when `WRITE_TIMEOUT` elapsed. Never also a stall cut.
-    /// Not an alarm cause.
+    /// still running when `WRITE_TIMEOUT` elapsed. Never also a pause or
+    /// slow cut. Not an alarm cause.
     pub whole_response_cuts: u64,
 }
 
 impl ServeCounters {
-    /// One reading of the nine totals through a detached reader.
+    /// One reading of the ten totals through a detached reader.
     ///
     /// The one place the endpoint's getters are gathered into this struct:
     /// [`PersonaServingHost::counters`] reads through it, and so does a
-    /// probe holding only the [`ServeCounterReader`]. The nine loads are
+    /// probe holding only the [`ServeCounterReader`]. The ten loads are
     /// not one atomic snapshot; each total is monotone and the consumer
     /// windows them, so a request landing between two loads moves the
     /// next window rather than this one.
@@ -214,7 +219,8 @@ impl ServeCounters {
             sign_failures: reader.sign_failure_count(),
             late_sign_failures: reader.late_sign_failure_count(),
             accept_errors: reader.accept_error_count(),
-            stall_cuts: reader.stall_cut_count(),
+            pause_cuts: reader.pause_cut_count(),
+            slow_cuts: reader.slow_cut_count(),
             whole_response_cuts: reader.whole_response_cut_count(),
         }
     }
@@ -239,7 +245,8 @@ impl ServeCounters {
                 .late_sign_failures
                 .saturating_sub(earlier.late_sign_failures),
             accept_errors: self.accept_errors.saturating_sub(earlier.accept_errors),
-            stall_cuts: self.stall_cuts.saturating_sub(earlier.stall_cuts),
+            pause_cuts: self.pause_cuts.saturating_sub(earlier.pause_cuts),
+            slow_cuts: self.slow_cuts.saturating_sub(earlier.slow_cuts),
             whole_response_cuts: self
                 .whole_response_cuts
                 .saturating_sub(earlier.whole_response_cuts),
@@ -896,8 +903,9 @@ mod counters_tests {
             sign_failures: base + 5,
             late_sign_failures: base + 6,
             accept_errors: base + 7,
-            stall_cuts: base + 8,
-            whole_response_cuts: base + 9,
+            pause_cuts: base + 8,
+            slow_cuts: base + 9,
+            whole_response_cuts: base + 10,
         }
     }
 
@@ -914,7 +922,8 @@ mod counters_tests {
             sign_failures: 505,
             late_sign_failures: 606,
             accept_errors: 707,
-            stall_cuts: 808,
+            pause_cuts: 808,
+            slow_cuts: 858,
             whole_response_cuts: 909,
         };
         assert_eq!(
@@ -927,8 +936,9 @@ mod counters_tests {
                 sign_failures: 500,
                 late_sign_failures: 600,
                 accept_errors: 700,
-                stall_cuts: 800,
-                whole_response_cuts: 900,
+                pause_cuts: 800,
+                slow_cuts: 849,
+                whole_response_cuts: 899,
             }
         );
     }

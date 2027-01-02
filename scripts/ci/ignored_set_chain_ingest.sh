@@ -22,7 +22,7 @@
 # shard's coverage read either side of its final height, the
 # captured-chain replay under the production proof-of-work boundary, and the
 # measurements (the switch at the genesis cap, the miner's rate, the H19
-# batch cost). An `#[ignore]`d test no scheduled lane runs is a deleted
+# batch cost, the slash scan on Chain L's slash wave, BA-I27). An `#[ignore]`d test no scheduled lane runs is a deleted
 # test with a comment on it. Before this job none of these ran, and its
 # first run found five red on `dev`: the four switch-timing tests asserted
 # an alt table the death rule (0999f8726) had since emptied, and the
@@ -94,6 +94,7 @@ subjects=(
   'resident_tests::a_held_fork_past_its_seed_point_is_warm_until_it_leaves_the_cap'
   'scenario::scenario_tests::a_chain_mines_under_the_production_pow'
   'service::service_tests::a_run_across_a_seed_boundary_lands_in_one_commit'
+  'slash_wave_bench_tests::the_slash_wave_connect_against_its_epochs_ordinary_ones'
   'scenario_emission_tests::a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slashed'
   'scenario_emission_tests::the_drivers_emission_claim_connects_and_pays_the_persona'
   'scenario_join_tests::a_join_is_written_and_the_blocks_after_it_read_the_record'
