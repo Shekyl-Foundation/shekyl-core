@@ -16,7 +16,8 @@ mechanics	E/baseline.rs::const_str_eq	i:0 +=:1
 mechanics	E/baseline.rs::number_moves	places:0
 mechanics	E/baseline.rs::numbers	i:0 starts.+:1 starts.==:0 starts.-:1 +=:1 +:1 +=:1 +=:1
 mechanics	E/baseline.rs::stage2_common	macro_rules!:850_000 macro_rules!:1_250_000 macro_rules!:60 macro_rules!:450_000 macro_rules!:850_000 macro_rules!:200_000 macro_rules!:4_200_000_000_000_000_000 macro_rules!:21 macro_rules!:250_000_000 macro_rules!:180 macro_rules!:500_000 macro_rules!:350_000 macro_rules!:120_000 macro_rules!:850_000 macro_rules!:6 macro_rules!:3_000_000 macro_rules!:600_000 macro_rules!:800_000_000 macro_rules!:8_000 macro_rules!:30 macro_rules!:10 macro_rules!:12
-pins	E/baseline.rs::tests::every_declared_reader_moves_its_report	index.-:1 base.vec!:0 base.vec!:1
+pins	E/baseline.rs::tests::every_declared_reader_moves_its_report	base.vec!:0 base.vec!:1 open:0 stages:0 0 ==:0
+pins	E/baseline.rs::tests::stage_moved	+=:1 +=:1 0
 mechanics	E/block_space.rs::BlockSpace::admit	==:0 0 tip:1 reference:0 arrival.count:0 victims.>:0 admitted.==:0 over.==:0 over:0 ==:0 taken.==:0 debug_assert_eq!:0
 mechanics	E/block_space.rs::BlockSpace::drop_empty	>:0
 mechanics	E/block_space.rs::BlockSpace::expire	expired_weight:0
@@ -546,11 +547,12 @@ work	E/stage2.rs::a4_decompose	capture_frac.==:0 capture_frac:0.0 proportional_f
 work	E/stage2.rs::a4_print_decomposition	writeln!:20 writeln!:100.0 0.0_f64 writeln!:0.0_f64
 work	E/stage2.rs::a4_stuffing_report	writeln!:100. writeln!:0 writeln!:2 writeln!:0 writeln!:2 last.-:1 worst_real:0 worst_real:0 worst_large_roi:0.0_f64 writeln!:20 writeln!:0 writeln!:0 writeln!:0.0_f64
 work	E/stage2.rs::deep_chain_leaves	2
+work	E/stage2.rs::narrate	writeln!:1 writeln!:1.0e6 final_outputs:0 final_gb:0.0 final_gb./:1.0e9 oq2_n:0 >:0 20_000 format!:18 forfeit./:2
 work	E/stage2.rs::oq2_corpus_samples	n_at:0 last:1 vec!:0 vec!:2
 work	E/stage2.rs::oq4_deletion_recheck	>:0 10_000u64 10u64 writeln!:20 0 2 d:0.
 work	E/stage2.rs::print_escalation_family	writeln!:100 write!:100.0 write!:100.0 write!:100.0
 work	E/stage2.rs::print_stuffer_cost_curve	shape0:1 shape0:1 writeln!:1 writeln!:1.0e6 n_shards:1
-work	E/stage2.rs::run_stage2	writeln!:1 writeln!:1.0e6 final_outputs:0 final_gb:0.0 final_gb./:1.0e9 oq2_n:0 >:0 20_000 format!:18 forfeit./:2
+pins	E/stage2.rs::run_stage2_scenario	assert_eq!:1
 work	E/stage2.rs::statistical_median	0 0.0 %:2 ==:1 /:2 0.5 /:2 -:1 /:2
 pins	E/stage2.rs::tests::knee_band_by_definition	3 baseline:0 low.==:10
 work	E/stage2.rs::trajectory_from	final_closed_shards:0
