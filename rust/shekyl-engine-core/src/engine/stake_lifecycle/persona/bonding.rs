@@ -294,7 +294,7 @@ pub(super) fn proving(
     state: &mut State,
     slot: PSlot,
     persona: Persona,
-    mut plan: PendingBondPlan,
+    plan: PendingBondPlan,
     round: super::super::event::RoundId,
     started_at: ChainCount,
     due_at: ChainCount,
@@ -369,14 +369,7 @@ pub(super) fn proving(
                     // The undo is `P2`, the plan with its reservation.
                     Change::new(slot, persona).save()
                 }
-                ProofResult::Wait(wait) => {
-                    plan.wait = Some(wait);
-                    if wait == PlanWait::PredecessorServing {
-                        plan.entry_gap = Some(EntryGap::AwaitingDrop);
-                    }
-                    set_stage(state, slot, Stage::Planned(plan));
-                    Change::new(slot, persona).save()
-                }
+                ProofResult::Wait(wait) => plan_waits(state, slot, persona, plan, wait),
                 ProofResult::Unbondable => end_plan(
                     state,
                     slot,
@@ -387,9 +380,7 @@ pub(super) fn proving(
                     None,
                 ),
                 ProofResult::Failed => {
-                    plan.wait = Some(PlanWait::AssemblyFailed);
-                    set_stage(state, slot, Stage::Planned(plan));
-                    Change::new(slot, persona).save()
+                    plan_waits(state, slot, persona, plan, PlanWait::AssemblyFailed)
                 }
                 ProofResult::NoneOwed { .. } | ProofResult::NotReady(_) => {
                     set_stage(state, slot, Stage::Planned(plan));
@@ -528,6 +519,51 @@ pub(super) fn unsent(
 }
 
 /// `P6 Resigning`.
+/// A post's round answered that the plan waits: the plan is `P2` again with
+/// the reason on it, saved. A reason the plan already carries is in the
+/// file already and is not written again: a due plan is proved again on
+/// every tick it waits, and the file is not written once a sweep for it.
+fn plan_waits(
+    state: &mut State,
+    slot: PSlot,
+    prior: Persona,
+    mut plan: PendingBondPlan,
+    wait: PlanWait,
+) -> Step {
+    let gap = if wait == PlanWait::PredecessorServing {
+        Some(EntryGap::AwaitingDrop)
+    } else {
+        plan.entry_gap
+    };
+    let written = plan.wait == Some(wait) && plan.entry_gap == gap;
+    plan.wait = Some(wait);
+    plan.entry_gap = gap;
+    set_stage(state, slot, Stage::Planned(plan));
+    if written {
+        return Step::none();
+    }
+    Change::new(slot, prior).save()
+}
+
+/// A re-sign's round answered that the post waits: the post is `P5` again
+/// with the reason on it, saved, and not written again while the reason is
+/// the one it carries ([`plan_waits`]).
+fn post_waits(
+    state: &mut State,
+    slot: PSlot,
+    prior: Persona,
+    mut post: PendingBondPost,
+    wait: PlanWait,
+) -> Step {
+    let written = post.wait == Some(wait);
+    post.wait = Some(wait);
+    set_stage(state, slot, Stage::Unsent(post));
+    if written {
+        return Step::none();
+    }
+    Change::new(slot, prior).save()
+}
+
 pub(super) fn resigning(
     state: &mut State,
     slot: PSlot,
@@ -579,15 +615,9 @@ pub(super) fn resigning(
                     set_stage(state, slot, Stage::Unsent(post));
                     Change::new(slot, prior).save()
                 }
-                ProofResult::Wait(wait) => {
-                    post.wait = Some(wait);
-                    set_stage(state, slot, Stage::Unsent(post));
-                    Change::new(slot, persona).save()
-                }
+                ProofResult::Wait(wait) => post_waits(state, slot, persona, post, wait),
                 ProofResult::Failed => {
-                    post.wait = Some(PlanWait::AssemblyFailed);
-                    set_stage(state, slot, Stage::Unsent(post));
-                    Change::new(slot, persona).save()
+                    post_waits(state, slot, persona, post, PlanWait::AssemblyFailed)
                 }
                 ProofResult::Unbondable => {
                     end_unsent(state, slot, persona, &post, UnsentEnding::Unbondable, at)

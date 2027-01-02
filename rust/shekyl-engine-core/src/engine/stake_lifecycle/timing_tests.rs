@@ -14,8 +14,8 @@ use shekyl_types::ChainCount;
 use super::event::{SaveOutcome, WorldEvent};
 use super::state::Stage;
 use super::tests::{
-    acts, answer_save, empty, funded, plan_tick, planned, post_round, proving_post, signed, DUE,
-    SLOT,
+    acts, answer_save, empty, funded, plan_tick, planned, post_round, proving_post, saved_record,
+    signed, DUE, SLOT,
 };
 use super::*;
 use crate::engine::bond_plan::PLAN_MAX_WAIT;
@@ -193,5 +193,117 @@ fn a_signed_post_is_not_sent_while_the_tip_is_below_its_due() {
     assert!(matches!(
         lifecycle.state.personas[&SLOT].stage,
         Stage::Sent(_)
+    ));
+}
+
+/// A round's wait is written on the plan once. A post's round that answers
+/// that the plan waits puts the plan back (`P2`) with the reason on it,
+/// saved. A due plan is proved again on every tick it waits, and the same
+/// answer then writes nothing: the file is not written once a sweep while a
+/// stake waits. Another reason is written.
+///
+/// Red edit: save on every answer in `persona::bonding::plan_waits` (drop
+/// the `written` return), and the second answer starts a save.
+#[test]
+fn a_plans_wait_is_written_once_and_again_only_when_it_changes() {
+    let (mut lifecycle, round) = proving_post();
+    let waits = |lifecycle: &mut Lifecycle, round, wait| {
+        lifecycle.handle(WorldEvent::Proved {
+            round,
+            result: ProofResult::Wait(wait),
+            reading: None,
+        })
+    };
+    let proved_again = |lifecycle: &mut Lifecycle, tip: u64| {
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(tip))));
+        post_round(&effects).expect("a waiting plan is proved again")
+    };
+
+    let effects = waits(&mut lifecycle, round, PlanWait::NodeSyncing);
+    assert_eq!(
+        saved_record(&effects).plans()[0].wait,
+        Some(PlanWait::NodeSyncing)
+    );
+    answer_save(&mut lifecycle, &effects, true);
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Planned(_)
+    ));
+
+    let round = proved_again(&mut lifecycle, DUE + 1);
+    let effects = waits(&mut lifecycle, round, PlanWait::NodeSyncing);
+    assert!(
+        !effects.iter().any(|e| matches!(e, Effect::Save { .. })),
+        "the file already holds this wait: {effects:?}"
+    );
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Planned(_)
+    ));
+
+    let round = proved_again(&mut lifecycle, DUE + 2);
+    let effects = waits(&mut lifecycle, round, PlanWait::NodeUnreachable);
+    assert_eq!(
+        saved_record(&effects).plans()[0].wait,
+        Some(PlanWait::NodeUnreachable)
+    );
+}
+
+/// The same for a post signed again: the re-sign's wait is written on the
+/// unsent post once, and the same answer to the next re-sign writes
+/// nothing.
+///
+/// Red edit: save on every answer in `persona::bonding::post_waits`.
+#[test]
+fn a_re_signs_wait_is_written_once_on_the_unsent_post() {
+    let (mut lifecycle, round) = proving_post();
+    let effects = lifecycle.handle(WorldEvent::Proved {
+        round,
+        result: signed(11),
+        reading: None,
+    });
+    answer_save(&mut lifecycle, &effects, true);
+    // The onion is down, so the aged post is signed again and not sent.
+    let re_sign = |lifecycle: &mut Lifecycle, tip: u64| {
+        let mut tick = plan_tick(tip);
+        tick.onion_up.clear();
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(tick)));
+        effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::StartRound {
+                    round,
+                    what: RoundKind::Resign { .. },
+                    ..
+                } => Some(*round),
+                _ => None,
+            })
+            .expect("an aged post is signed again")
+    };
+    let waits = |lifecycle: &mut Lifecycle, round| {
+        lifecycle.handle(WorldEvent::Proved {
+            round,
+            result: ProofResult::Wait(PlanWait::NodeSyncing),
+            reading: None,
+        })
+    };
+
+    let round = re_sign(&mut lifecycle, DUE + 2);
+    let effects = waits(&mut lifecycle, round);
+    assert_eq!(
+        saved_record(&effects).posts()[0].wait,
+        Some(PlanWait::NodeSyncing)
+    );
+    answer_save(&mut lifecycle, &effects, true);
+
+    let round = re_sign(&mut lifecycle, DUE + 3);
+    let effects = waits(&mut lifecycle, round);
+    assert!(
+        !effects.iter().any(|e| matches!(e, Effect::Save { .. })),
+        "the file already holds this wait: {effects:?}"
+    );
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Unsent(_)
     ));
 }
