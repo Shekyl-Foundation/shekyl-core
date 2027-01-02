@@ -11,7 +11,7 @@
 //! entries (IG-10): never accepted, never in help, and never deleted as dead.
 
 use shekyl_logging::subsystem::{names, Subsystem, NAMES};
-use shekyl_network::Lever;
+use shekyl_network::{Lever, Staging};
 use shekyl_options::{
     Default, DevGate, Dimension, EndpointRule, Grant, Kind, MapKeys, NameRule, PeerRule, Row,
     Surface, Table, Takes, Visibility,
@@ -361,7 +361,7 @@ const ROWS: &[Row] = &[
     rejected("in-peers", Takes::Value, "no operator inbound cap: the descriptor safety bound is the only inbound bound, and the rate rows bound what an operator pays (INPUT_GRAMMAR.md IG-Q40)"),
     rejected("tos-flag", Takes::Value, "a traffic-class marking is a label any on-path observer can classify Shekyl traffic by"),
     dev("dev-sync", Kind::OneOf(&["on", "off"]), Default::Value("on"), DevGate::Lever(Lever::Sync), "Chain synchronisation with peers."),
-    rejected("dev-relay-cover", Takes::Nothing, "the relay's cover carrier is deleted: it did not lower how often a watcher catches a node's own sends (BA-T58)"),
+    dev("dev-relay-cover", Kind::Switch, Default::Unset, DevGate::Staging(Staging::RelayCover), "The relay's development cover carrier."),
     dev("dev-rpc", Kind::Switch, Default::Unset, DevGate::Lever(Lever::DevRpc), "Serve the armed test levers to the host's administrator."),
     // Core, pool, notify, mine
     dev("dev-difficulty", COUNT, Default::Unset, DevGate::Lever(Lever::Difficulty), "A fixed difficulty."),
@@ -433,6 +433,27 @@ pub const TABLE: Table = Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The relay's development cover carrier is a `dev-` lever: absent from
+    /// the public help (only `Public` rows render), refused on mainnet,
+    /// never an operator setting (COVER_TRAFFIC_RESTORATION.md §3.1). This
+    /// is the gate `scripts/ci/check_carrier_flag_hidden.sh` was for the
+    /// C++ flag.
+    #[test]
+    fn the_relay_cover_lever_is_a_dev_row_off_mainnet() {
+        let row = TABLE
+            .rows
+            .iter()
+            .find(|r| r.name == "dev-relay-cover")
+            .expect("the row");
+        match row.visibility {
+            shekyl_options::Visibility::Dev { gate } => {
+                assert_eq!(gate, DevGate::Staging(Staging::RelayCover));
+                assert!(!gate.admits(shekyl_network::Network::Mainnet));
+            }
+            other => panic!("dev-relay-cover is a dev row, not {other:?}"),
+        }
+    }
 
     /// IG-10: `name` is refused from the command line and from a file, with
     /// `reason`, and the rendered text carries that reason.
@@ -510,19 +531,19 @@ mod tests {
         assert_eq!(TABLE.defects(), Vec::<String>::new());
     }
 
-    /// `INPUT_GRAMMAR.md` §5 counts 53 live names, the four environment
+    /// `INPUT_GRAMMAR.md` §5 counts 54 live names, the four environment
     /// levers among them. A row added or removed without the grammar fails
     /// here first.
     #[test]
     fn the_live_count_is_the_grammars() {
         let live = TABLE.rows.iter().filter(|r| r.is_live()).count();
-        assert_eq!(live, 53);
+        assert_eq!(live, 54);
         let levers = TABLE
             .rows
             .iter()
             .filter(|r| matches!(r.visibility, Visibility::Dev { .. }))
             .count();
-        assert_eq!(levers, 7);
+        assert_eq!(levers, 8);
     }
 
     #[test]
@@ -693,7 +714,10 @@ mod tests {
         for (i, gate) in gates.iter().enumerate() {
             assert!(!gates[..i].contains(gate), "{gate:?} has two rows");
         }
-        let configurable = Lever::ALL.into_iter().map(DevGate::Lever);
+        let configurable = Lever::ALL
+            .into_iter()
+            .map(DevGate::Lever)
+            .chain(Staging::ALL.into_iter().map(DevGate::Staging));
         for gate in configurable {
             assert!(gates.contains(&gate), "{gate:?} has no row");
         }

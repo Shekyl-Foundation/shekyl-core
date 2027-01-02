@@ -48,7 +48,7 @@ regtest path is **not** a free pass on V3 consensus rules.
 **Network type.** Regtest is a network like the others
 (`NETWORK_IDENTITY.md` NI-Q8): a row of the network table with its own
 genesis, network id, address prefixes and ports
-(`rust/shekyl-network/src/lib.rs:507-516`). It shares no constant with
+(`rust/shekyl-network/src/lib.rs:570-579`). It shares no constant with
 mainnet. The daemon is all Rust (`P2P_3_REMNANT_CUTOVER_BRIEF.md` §1):
 there is no C++ core and no second copy of the table.
 

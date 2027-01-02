@@ -34,7 +34,7 @@
 //! The send side (slice 4):
 //!
 //! - [`sender`]: [`Sender`], the scheduler: one cell size, turns, the
-//!   room and the deadlines;
+//!   carrier's windows, the room and the deadlines;
 //! - [`send_cell`]: the size of the cells this node sends.
 //!
 //! Every refusal a cell shows on its own is one variant of [`CellRefusal`]
@@ -78,7 +78,8 @@ pub use message::{Command, Declared, MessageHeader, MESSAGE_HEADER_LEN};
 pub use receive::{Charged, Close, Entitlement, Event, Message, Received, Receiver};
 pub use send_cell::{SEND_CELL_BODY, SEND_CELL_LEN, SEND_OPENING_ROOM};
 pub use sender::{
-    cells_for, CellLane, Class, Cut, CutError, Finished, Fresh, Ids, Late, Name, Opened, Outgoing,
-    Place, Placed, Poll, QueueKey, Sender, Took,
+    cells_for, windows_for, CellLane, Class, Cut, CutError, Finished, Fresh, Ids, Late, Name,
+    Opened, Outgoing, Place, Placed, Poll, QueueKey, Sender, Spent, Took, Window, WindowCut,
+    WindowLane, WINDOW_CELLS, WINDOW_LEN,
 };
 pub use table::{CapRule, CapsInForce, CommandRow, CommandTable, Kind, Request, PLACES_A_NOTICE};

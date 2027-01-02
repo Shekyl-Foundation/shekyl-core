@@ -3,7 +3,7 @@
 **Status:** RULED. Rick ruled `LO-1` (places) and `LO-2` (how a reply finds
 its asker) on 2026-12-26, then `LO-3` to `LO-9` with changes and `LO-Q1` the
 same day, read against `0ca580b220`. Each answer below states the ruling.
-Built in #2088. **Amended 2027-01-01 (`BA-T58`):** the pace is removed (Rick, 2027-01-01), and the stem carrier is deleted, and with it the window token, the give-up, the window lane of `Took` and `SESSION_INBOX`'s two carrier slots (31 to 29).
+Built in #2088.
 
 **Read at:** dev `5f4c56be14`. Every `path:N` is at that commit, relative to
 `rust/` unless it names another root.
@@ -34,7 +34,7 @@ registers package D there (the link budget and the socket table, no build).
 ## 2. The code today
 
 - **The state.** `Link` holds `state: Mutex<LinkState>`, `rearm: Notify` and
-  the queue to the writer (`shekyl-p2p-session/src/link.rs:143-149`).
+  the queue to the writer (`shekyl-p2p-session/src/link.rs:147-153`).
   `LinkState` holds the receive side, the caps in force, the last id, the
   send scheduler, the time the session started and the upload limiter's
   state (`link.rs:183`). The module's own doc says it: "The session's task
@@ -171,7 +171,7 @@ So the bound falls by 1,006,130 bytes, most of it 2010's second place. The
 code that changes: `CommandTable::send_room`, `rooms` and
 `CapsInForce::started_bound` (`shekyl-link/src/table.rs`), the two
 assertions above, and `shekyl-link`'s sender fuzz target, which asserts
-`PLACES_A_COMMAND` per command (`fuzz/fuzz_targets/fuzz_sender.rs:228`).
+`PLACES_A_COMMAND` per command (`fuzz/fuzz_targets/fuzz_sender.rs:272`).
 
 **What the type removes.** A request that holds a `RequestPlace` has room in
 the table and in the scheduler. `Full` and `IdInUse` cannot be written, and
@@ -249,10 +249,10 @@ depth is counted from its own source (Rick, 2026-12-26):
 | --- | --- | --- |
 | A hand-over (notice or request) | the places owners hold | 18 |
 | An answer from an owner | the reply places owed, less the session's own answers to 1001 and 1002 | 10 |
-| A window — DELETED with the stem carrier | the session's one window token, which the relay held | 0 |
+| A window | the session's one window token, which the relay holds | 1 |
 | A lease's end | the session's one read lease | 1 |
-| A carried stem given up — DELETED with the stem carrier | one slot: it could cross with its places coming back | 0 |
-| **The inbox** | | **29** (31 with the carrier) |
+| A carried stem given up | one slot: it can cross with its places coming back | 1 |
+| **The inbox** | | **31** |
 
 The figure is its own constant, `SESSION_INBOX`, summed from those sources
 and asserted at compile time. It is not tied to `SEND_ROOM`. A send that
@@ -286,7 +286,7 @@ One residue stays for package 8: the relay's port still takes the relay's
 **Changed 2026-12-27 (package 8):** both locks are gone; the session's
 task posts to the relay task and takes nothing of the relay's (#2113).
 
-### LO-5. The carrier, and a stem's verdict — **ruled, 2026-12-26; the carrier half DELETED with the carrier (`BA-T58`): a stem's verdict stays the session's**
+### LO-5. The carrier, and a stem's verdict — **ruled, 2026-12-26**
 
 **A stem's verdict is the session's** (Rick, 2026-12-26). The relay never
 decides that a stem was not sent. Giving one up is a message to the
@@ -300,7 +300,7 @@ session, and the session answers "finished" or "not sent".
 - When a carried message's last cell is cut, the session answers
   "finished", with the time of that cut. The relay draws the embargo at
   that time, not when it hears the answer
-  (`shekyl-relay/src/graph/embargo.rs:400`).
+  (`shekyl-relay/src/graph/embargo.rs:397`).
 - The case the test holds: a stem whose last window is the grace's last
   window. The relay's due step sends that window and releases the lane in
   one step. Today's shape then reports the stem `Discarded` and sends it to
@@ -376,7 +376,7 @@ even while the session is busy.
 - Places make `Full { held: 0 }` and `PastTable { owed: 0 }` unwritable, and
   `unmint` goes (`LO-1`, `LO-2`).
 - `decode` returns the bytes left over, not a count
-  (`shekyl-link/src/cell.rs:553`). Its callers stop re-slicing.
+  (`shekyl-link/src/cell.rs:564`). Its callers stop re-slicing.
 
 ## 5. Delay
 

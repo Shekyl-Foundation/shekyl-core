@@ -5,11 +5,7 @@ Tor.** The redesign was ruled the same day in the cover-traffic lane's
 Round 0; this document records those rulings with the lane's build.
 **That build (#1431) is on hold, unmerged (Rick, 2026-11-19): a second
 approach, cover by shape, is in Round 0 in
-[`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md).** **UPDATE
-(`BA-T58`): the stem carrier is deleted whole with its parameters, its
-lane and the `dev-relay-cover` flag. Every line below that retains the
-carrier no longer holds; the relay posture (§4, §5's non-exit rule,
-separate process and Tor's own path selection) stands.**
+[`COVER_BY_SHAPE.md`](COVER_BY_SHAPE.md).**
 §8 step 3 is met. TRC-1's guard-connection reading
 ([`trc1_guard_connection_20261112.md`](../benchmarks/trc1_guard_connection_20261112.md),
 #1388) watched the relay's three
@@ -31,8 +27,7 @@ one relay and one daemon on a quiet testnet, kernel counters read every
   with a relay. Without one, a client's guard connections carry only its
   own traffic, so the same follows by reasoning, not by measurement.
 - **Stands:** §4. The relay is Tor payback and nothing more. §2's
-  retention of the carrier machinery no longer holds (the carrier is
-  deleted). §5's non-exit
+  retention of the carrier machinery stands. §5's non-exit
   rule, its separate process from `shekyld`, and path selection staying
   Tor's also stand.
 - **Not Tor only** (Rick, 2026-11-15): encryption hides content, not when
@@ -116,11 +111,10 @@ Three consequences follow immediately:
 - **The anon embargo loses its largest inherited term.** The ~50-minute figure
   was an artifact of a cadence constant, not a derived requirement.
 
-## 2. What is preserved — NO LONGER HOLDS: the carrier machinery is deleted (banner)
+## 2. What is preserved — the machinery stands; its "other than Tor" scope is REOPENED 2026-11-15 (banner)
 
-**NO LONGER HOLDS — the carrier mechanism was retained here.**
-`shekyl-relay-privacy`'s `params::carrier`, the noise-slot machinery and
-their tests are deleted (`BA-T58`).
+**The carrier mechanism is retained.** `shekyl-relay-privacy`, `params::carrier`,
+the noise-slot machinery and its tests stay in the tree and stay maintained.
 
 This ruling **narrows the carrier's scope**; it does not abandon it.
 **REOPENED 2026-11-15:** the narrowing to layers other than Tor no longer
@@ -131,7 +125,7 @@ available construction. A future encrypted zone that ships without a
 volume-cover story inherits the carrier as built.
 
 Because the mechanism is retained,
-[`COVER_TRAFFIC_RESTORATION.md`](../completed/COVER_TRAFFIC_RESTORATION.md) §1.6's
+[`COVER_TRAFFIC_RESTORATION.md`](COVER_TRAFFIC_RESTORATION.md) §1.6's
 abandonment clause is **not** triggered by this ruling. The carrier's
 do-not-delete argument stands, with its scope restated. What must change in that
 document and its neighbours is the claim that the carrier is the Tor zone's
@@ -139,7 +133,7 @@ cover mechanism — see §10.
 
 ### 2.1 What this reopens — COVER_TRAFFIC §1.7 Axis 3 — REOPENED 2026-11-15: the Tor-zone withdrawal no longer holds (banner)
 
-[`COVER_TRAFFIC_RESTORATION.md`](../completed/COVER_TRAFFIC_RESTORATION.md) §1.7 Axis 3
+[`COVER_TRAFFIC_RESTORATION.md`](COVER_TRAFFIC_RESTORATION.md) §1.7 Axis 3
 (**Ruled 2026-08-23**) said relay cover cannot substitute for the carrier at
 any measured relay traffic level, because a guarantee that holds only for
 operators who relay is **privacy as a setting**, which mission priority 2
@@ -343,7 +337,7 @@ advertised-and-listed is the only configuration that works.
 **Exit relay.** Rejected. Abuse-handling and legal exposure the project does not
 ask of operators, for no additional cover.
 
-**Carrier on the Tor zone. REOPENED 2026-11-15** (§8 step 3 met, banner); **moot: the carrier is deleted.**
+**Carrier on the Tor zone. REOPENED 2026-11-15** (§8 step 3 met, banner).
 Rejected as the Tor-zone mechanism. Cover by
 substitution forces fixed slots, which force fragmentation, which produced the
 cadence, `MAX_FRAGMENTS`, epoch-miss, the discard-on-rebind defect, the length
@@ -374,7 +368,7 @@ Discharged in the 2026-09-12 recording change that landed this document.
 
 - Register `TRC-1…TRC-n` in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md)
   at birth (rule 194 §1), after the prefix uniqueness gate.
-- [`COVER_TRAFFIC_RESTORATION.md`](../completed/COVER_TRAFFIC_RESTORATION.md): restate the
+- [`COVER_TRAFFIC_RESTORATION.md`](COVER_TRAFFIC_RESTORATION.md): restate the
   carrier's scope as encrypted zones other than Tor. §1.6 is **not** triggered;
   the do-not-delete argument stands with narrowed scope. Correct any text
   presenting the carrier as the Tor zone's cover mechanism. §1.7 Axis 3 is
@@ -398,7 +392,7 @@ claim and does not restate the design:
 - This document's banner and line-local REOPENED statuses; the TRC index
   rows; [`docs/TOR_RELAY.md`](../TOR_RELAY.md), the user guide,
   [`ANONYMITY_NETWORKS.md`](../ANONYMITY_NETWORKS.md) and the docs index.
-- [`COVER_TRAFFIC_RESTORATION.md`](../completed/COVER_TRAFFIC_RESTORATION.md) and
+- [`COVER_TRAFFIC_RESTORATION.md`](COVER_TRAFFIC_RESTORATION.md) and
   [`DAEMON_RELAY_PRIVACY.md`](DAEMON_RELAY_PRIVACY.md): REOPENED banners, and
   a marker on each Tor-zone SUPERSEDED note; `DAEMON_RELAY_PRIVACY.md` §96
   item 4 met on its second branch.
@@ -409,8 +403,9 @@ claim and does not restate the design:
   for the carrier's reliance on Tor's classical encryption.
 
 What replaces the withdrawn text was ruled 2026-11-15 in the cover-traffic lane's Round 0, and
-this document records it with that lane's build. `CoverClass` and its
-Rust doc comments are deleted with the carrier.
+this document records it with that lane's build. The Rust doc comments
+that describe `CoverClass::Volume` go with that class, which the build
+deletes.
 
 ## 11. A complete-tree fetch can show a holding set — reported 2026-10-22
 

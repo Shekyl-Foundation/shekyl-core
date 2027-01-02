@@ -299,6 +299,7 @@ pub enum Draws {
 
 #[derive(Clone, Copy)]
 pub struct Build {
+    pub noise: bool,
     pub node_sync: SyncPosition,
     /// Build the relay with no connector: a node with no network.
     pub offline: bool,
@@ -318,6 +319,7 @@ pub struct Build {
 impl Default for Build {
     fn default() -> Self {
         Self {
+            noise: false,
             node_sync: SyncPosition::Synced,
             offline: false,
             hidden: false,
@@ -402,13 +404,16 @@ impl Rig {
         let pool = FakePool::new();
         let (node_sync, node_sync_rx) = watch::channel(build.node_sync);
         let Started { port, handle } = start(RelayParts {
-            config: RelayConfig::inherited(if build.offline {
-                Vec::new()
-            } else if build.hidden {
-                vec![ConnectorId::Clearnet, ConnectorId::Tor]
-            } else {
-                vec![ConnectorId::Clearnet]
-            }),
+            config: RelayConfig::inherited(
+                if build.offline {
+                    Vec::new()
+                } else if build.hidden {
+                    vec![ConnectorId::Clearnet, ConnectorId::Tor]
+                } else {
+                    vec![ConnectorId::Clearnet]
+                },
+                build.noise,
+            ),
             pool: pool.clone(),
             node_sync: node_sync_rx,
             timing: timing.clone(),
@@ -614,6 +619,13 @@ impl Rig {
             .ok()
     }
 
+    /// Whatever `wire` has to read by now, after [`SETTLE`]: the whole
+    /// messages in it. What is still open across windows stays with the
+    /// wire ([`Wire::unfinished`]), and its pushes and dummies are counted.
+    pub fn settled(&self, wire: &mut Wire) -> Vec<Heard> {
+        self.runtime.block_on(wire.read_settled())
+    }
+
     /// Whether `wire` reads nothing within [`SETTLE`].
     pub fn quiet(&self, wire: &mut Wire) -> bool {
         self.read_within(wire, SETTLE).is_none()
@@ -776,3 +788,18 @@ impl Drop for Rig {
 /// One second: shorter than the carrier's fastest cadence, so a drive in
 /// these steps sees every window a channel emits.
 pub const STEP: Duration = Duration::from_secs(1);
+
+pub fn carrier_rig() -> Rig {
+    carrier_rig_from(Build::default())
+}
+
+pub fn carrier_rig_from(build: Build) -> Rig {
+    let rig = Rig::build(Build {
+        noise: true,
+        ..build
+    });
+    wait_until("fixture: the zone must run the carrier", || {
+        rig.snapshot().noise
+    });
+    rig
+}

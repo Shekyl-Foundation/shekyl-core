@@ -6,16 +6,17 @@
 //! The outbound cap. Bytes stay counted until the writer finishes them,
 //! so a peer that stops reading cannot grow the queue past the cap.
 //!
-//! The queue holds at most its room ([`QueueRoom`]) in bytes. A send that
-//! does not fit is refused and nothing else happens: the sender keeps the
-//! bytes and offers them again when [`ByteQueue::turned`] says the writer
-//! finished some.
+//! The queue has two lanes, each with its own room ([`QueueRoom`]): one
+//! for the cells a session's send scheduler cuts, and one for a carrier
+//! window, which leaves at its own tick whatever the cell lane holds. A send that does not fit its lane is refused and nothing else
+//! happens: the sender keeps the bytes and offers them again when
+//! [`ByteQueue::turned`] says the writer finished some.
 //!
-//! A link session queues through a [`LinkHalf`] instead: each cell its
-//! sender cut carries the cell lane's report, the queue alone opens the
-//! cell with the sender's key, and the report comes back once the writer
-//! has released the cell. The queue then holds one cell, and nothing a
-//! link session queues is refused for room.
+//! A link session queues through a [`LinkHalf`] instead: each unit its
+//! sender cut carries its lane's report, the queue alone opens the unit
+//! with the sender's key, and the report comes back once the writer has
+//! released the unit. A lane then holds one cell or one window, and
+//! nothing a link session queues is refused for room.
 //!
 //! A queue closes once, and **why** it closed is recorded in the same
 //! step, under its lock: a writer that finds it closed reads the reason
@@ -24,56 +25,85 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 
-use shekyl_link::{CellLane, Cut, QueueKey, Took};
+use shekyl_link::{CellLane, Cut, QueueKey, Took, WindowLane};
 use shekyl_transport_layer::{CloseCause, CloseKind, MessageClass};
 use tokio::sync::Notify;
 
 struct Item {
     class: MessageClass,
+    lane: Lane,
     bytes: Vec<u8>,
     report: Option<Report>,
 }
 
-/// A link cell's report: what the sender cut the cell with, back to it
-/// once the writer has taken the cell.
+/// A link unit's report: what the sender cut the unit with, back to it once
+/// the writer has taken the unit.
 #[derive(Debug)]
-struct Report(Took<CellLane>);
+enum Report {
+    Cell(Took<CellLane>),
+    Window(Took<WindowLane>),
+}
 
 impl PartialEq for Report {
-    fn eq(&self, _: &Self) -> bool {
-        true
+    fn eq(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Cell(_), Self::Cell(_)) | (Self::Window(_), Self::Window(_))
+        )
     }
 }
 
 impl Eq for Report {}
 
 /// What the writer has done since the session last asked
-/// ([`LinkHalf::collect`]): the cell lane's report, when the cell it held
-/// was taken, and whether the writer waits on this node's own upload
-/// limiter.
+/// ([`LinkHalf::collect`]): each lane's report, when the unit it held was
+/// taken, and whether the writer waits on this node's own upload limiter.
 #[derive(Debug)]
 pub struct Reported {
     /// The cell lane's report: the cell it held was taken.
     pub cell: Option<Took<CellLane>>,
+    /// The window lane's report: the window it held was taken.
+    pub window: Option<Took<WindowLane>>,
     /// Whether the writer waits on the upload limiter now.
     pub limited: bool,
 }
 
-/// The bytes a queue holds at most.
+/// Which of a queue's two rooms a buffer is counted in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct QueueRoom {
-    /// The room, in bytes.
-    pub bytes: usize,
+pub enum Lane {
+    /// A cell the send scheduler cut.
+    Cell,
+    /// A carrier window.
+    Window,
 }
 
-/// One buffer taken from a queue. Its bytes stay counted until
-/// [`ByteQueue::release`] is given it back.
+impl Lane {
+    const fn at(self) -> usize {
+        match self {
+            Self::Cell => 0,
+            Self::Window => 1,
+        }
+    }
+}
+
+/// The bytes a queue holds in each lane at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueueRoom {
+    /// The cell lane's room.
+    pub cell: usize,
+    /// The window lane's room.
+    pub window: usize,
+}
+
+/// One buffer taken from a queue. Its bytes stay counted in its lane
+/// until [`ByteQueue::release`] is given it back.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Taken {
     /// The class the sender named.
     pub class: MessageClass,
     /// The buffer.
     pub bytes: Vec<u8>,
+    lane: Lane,
     report: Option<Report>,
 }
 
@@ -92,8 +122,8 @@ pub struct ByteQueue {
 }
 
 struct ByteQueueInner {
-    limit: usize,
-    used: usize,
+    limit: [usize; 2],
+    used: [usize; 2],
     /// Whether the writer is waiting on this node's own upload limiter.
     limited: bool,
     /// Whether [`ByteQueue::discard`] dropped the tail.
@@ -102,8 +132,9 @@ struct ByteQueueInner {
     /// reason stands.
     closed: Option<CloseReason>,
     items: VecDeque<Item>,
-    /// The cell lane's report, once its cell was released.
+    /// Each lane's report, once its unit was released.
     returned_cell: Option<Took<CellLane>>,
+    returned_window: Option<Took<WindowLane>>,
 }
 
 /// Why a [`ByteQueue`] stopped taking bytes — what a writer that finds it
@@ -132,7 +163,7 @@ impl CloseReason {
 /// A push could not store the buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PushError {
-    /// `bytes` would pass the queue's room. Nothing was stored, and the
+    /// `bytes` would pass the lane's room. Nothing was stored, and the
     /// queue is as it was.
     Full,
     /// The queue was closed. Nothing was stored.
@@ -143,13 +174,14 @@ impl ByteQueue {
     pub(crate) fn new(room: QueueRoom) -> Self {
         Self {
             inner: Arc::new(Mutex::new(ByteQueueInner {
-                limit: room.bytes,
-                used: 0,
+                limit: [room.cell, room.window],
+                used: [0; 2],
                 limited: false,
                 discarded: false,
                 closed: None,
                 items: VecDeque::new(),
                 returned_cell: None,
+                returned_window: None,
             })),
             data: Arc::new(Notify::new()),
             parked: Arc::new(Condvar::new()),
@@ -158,8 +190,8 @@ impl ByteQueue {
     }
 
     /// Wait until something a sender waits for changed since the last
-    /// wait returned: the writer finished a buffer, so the queue may
-    /// have room, or [`Self::limited`] changed. One waiter.
+    /// wait returned: the writer finished a buffer, so a lane may have
+    /// room, or [`Self::limited`] changed. One waiter.
     pub async fn turned(&self) {
         self.turn.notified().await;
     }
@@ -208,11 +240,11 @@ impl ByteQueue {
         self.inner.lock().expect("outbound").closed.is_some()
     }
 
-    /// Whether `n` more bytes fit now.
+    /// Whether `n` more bytes fit `lane` now.
     #[must_use]
-    pub fn fits(&self, n: usize) -> bool {
+    pub fn fits(&self, lane: Lane, n: usize) -> bool {
         let inner = self.inner.lock().expect("outbound");
-        inner.closed.is_none() && inner.fits(n)
+        inner.closed.is_none() && inner.fits(lane, n)
     }
 
     fn wake(&self) {
@@ -220,7 +252,7 @@ impl ByteQueue {
         self.parked.notify_all();
     }
 
-    pub(crate) fn try_push(&self, bytes: Vec<u8>) -> Result<(), PushError> {
+    pub(crate) fn try_push(&self, lane: Lane, bytes: Vec<u8>) -> Result<(), PushError> {
         let n = bytes.len();
         let mut inner = self.inner.lock().expect("outbound");
         if inner.closed.is_some() {
@@ -229,12 +261,13 @@ impl ByteQueue {
         if n == 0 {
             return Ok(());
         }
-        if !inner.fits(n) {
+        if !inner.fits(lane, n) {
             return Err(PushError::Full);
         }
-        inner.used += n;
+        inner.used[lane.at()] += n;
         inner.items.push_back(Item {
             class: MessageClass::Session,
+            lane,
             bytes,
             report: None,
         });
@@ -244,18 +277,19 @@ impl ByteQueue {
         Ok(())
     }
 
-    /// Queue one cell a link sender cut, opened with its key. Its report
+    /// Queue one unit a link sender cut, opened with its key. Its report
     /// rides with it to the writer. Nothing is refused for room: the
-    /// report proves the cell lane empty. A closed queue drops it, report
-    /// and all: the session has ended.
-    fn push_unit(&self, bytes: Vec<u8>, report: Report) {
+    /// report proves its lane empty. A closed queue drops it, report and
+    /// all: the session has ended.
+    fn push_unit(&self, lane: Lane, bytes: Vec<u8>, report: Report) {
         let mut inner = self.inner.lock().expect("outbound");
         if inner.closed.is_some() {
             return;
         }
-        inner.used = inner.used.saturating_add(bytes.len());
+        inner.used[lane.at()] = inner.used[lane.at()].saturating_add(bytes.len());
         inner.items.push_back(Item {
             class: MessageClass::Session,
+            lane,
             bytes,
             report: Some(report),
         });
@@ -264,24 +298,27 @@ impl ByteQueue {
         self.parked.notify_all();
     }
 
-    /// Return a buffer's bytes to the room after the writer finishes it,
+    /// Return a buffer's bytes to its lane after the writer finishes it,
     /// and tell the sender.
     pub fn release(&self, taken: Taken) {
         let mut inner = self.inner.lock().expect("outbound");
-        inner.used = inner.used.saturating_sub(taken.bytes.len());
-        if let Some(Report(took)) = taken.report {
-            inner.returned_cell = Some(took);
+        let used = &mut inner.used[taken.lane.at()];
+        *used = used.saturating_sub(taken.bytes.len());
+        match taken.report {
+            Some(Report::Cell(took)) => inner.returned_cell = Some(took),
+            Some(Report::Window(took)) => inner.returned_window = Some(took),
+            None => {}
         }
         drop(inner);
         self.turn.notify_one();
     }
 
-    /// The cell lane's report the writer released, and the limiter's
-    /// state.
+    /// Each lane's report the writer released, and the limiter's state.
     fn collect(&self) -> Reported {
         let mut inner = self.inner.lock().expect("outbound");
         Reported {
             cell: inner.returned_cell.take(),
+            window: inner.returned_window.take(),
             limited: inner.limited,
         }
     }
@@ -320,7 +357,7 @@ impl ByteQueue {
         inner.closed.get_or_insert(CloseReason::Local);
         inner.items.clear();
         inner.discarded = true;
-        inner.used = 0;
+        inner.used = [0; 2];
         drop(inner);
         self.wake();
     }
@@ -370,10 +407,10 @@ impl ByteQueue {
 }
 
 impl ByteQueueInner {
-    fn fits(&self, n: usize) -> bool {
-        self.used
+    fn fits(&self, lane: Lane, n: usize) -> bool {
+        self.used[lane.at()]
             .checked_add(n)
-            .is_some_and(|next| next <= self.limit)
+            .is_some_and(|next| next <= self.limit[lane.at()])
     }
 
     /// What a pop takes now: the next buffer, or the close reason once the
@@ -383,11 +420,13 @@ impl ByteQueueInner {
         match self.items.pop_front() {
             Some(Item {
                 class,
+                lane,
                 bytes,
                 report,
             }) => Some(Ok(Taken {
                 class,
                 bytes,
+                lane,
                 report,
             })),
             None => self.closed.map(Err),
@@ -397,8 +436,8 @@ impl ByteQueueInner {
 
 /// The send half a link session drives: its queue, with the key that
 /// opens its sender's units. Only [`crate::SendHalf::link`] makes one, and
-/// the key never leaves it, so the cell lane's report comes back to the
-/// session only through the writer taking the cell ([`Self::collect`]).
+/// the key never leaves it, so a lane's report comes back to the session
+/// only through the writer taking the unit ([`Self::collect`]).
 pub struct LinkHalf {
     queue: ByteQueue,
     key: QueueKey,
@@ -412,7 +451,14 @@ impl LinkHalf {
     /// Queue one cell.
     pub fn push_cell(&self, cut: Cut<CellLane>) {
         let (bytes, took) = cut.open(&self.key);
-        self.queue.push_unit(bytes, Report(took));
+        self.queue.push_unit(Lane::Cell, bytes, Report::Cell(took));
+    }
+
+    /// Queue one carrier window.
+    pub fn push_window(&self, cut: Cut<WindowLane>) {
+        let (bytes, took) = cut.open(&self.key);
+        self.queue
+            .push_unit(Lane::Window, bytes, Report::Window(took));
     }
 
     /// The reports the writer released since the last call, and whether
@@ -422,7 +468,7 @@ impl LinkHalf {
         self.queue.collect()
     }
 
-    /// Wait until the writer released a cell or the limiter's state moved.
+    /// Wait until the writer released a unit or the limiter's state moved.
     /// One waiter.
     pub async fn turned(&self) {
         self.queue.turned().await;
@@ -446,77 +492,59 @@ mod tests {
 
     use std::time::Duration;
 
-    use std::sync::Arc;
+    use shekyl_link::{Sender, SEND_CELL_LEN, WINDOW_LEN};
 
-    use shekyl_link::{Cap, Command, Declared, MessageId, Outgoing, Poll, Sender, SEND_CELL_LEN};
+    use super::{ByteQueue, CloseReason, Lane, LinkHalf, PushError, QueueRoom};
 
-    use super::{ByteQueue, CloseReason, LinkHalf, PushError, QueueRoom};
-
-    fn queue(bytes: usize) -> ByteQueue {
-        ByteQueue::new(QueueRoom { bytes })
+    fn queue(cell: usize, window: usize) -> ByteQueue {
+        ByteQueue::new(QueueRoom { cell, window })
     }
 
-    /// A link cell's report comes back to the session only once the
-    /// writer has released the cell: not when it is queued, nor when the
+    /// A link unit's report comes back to the session only once the
+    /// writer has released the unit: not when it is queued, nor when the
     /// writer has popped it and not yet written it. Until then the sender
-    /// cuts nothing more (`LO-7`, Rick 2026-12-26).
+    /// cuts nothing more on that lane (`LO-7`, Rick 2026-12-26).
     ///
-    /// Red edit: in `ByteQueue::release`, keep the report in the queue
-    /// (drop the `inner.returned_cell = Some(took)` line).
+    /// Red edit: in `ByteQueue::release`, keep a window's report in the
+    /// queue (`Some(Report::Window(_)) => {}`).
     #[test]
-    fn a_cells_report_comes_back_when_the_writer_releases_it() {
+    fn a_units_report_comes_back_when_the_writer_releases_it() {
         let now = Duration::ZERO;
-        let queue = queue(SEND_CELL_LEN);
-        let mut opened = Sender::open(1, &[2], now);
+        let queue = queue(SEND_CELL_LEN, WINDOW_LEN);
+        let mut opened = Sender::open(1, &[], now);
         let half = LinkHalf::new(queue.clone(), opened.key);
-        for id in [1, 2] {
-            let place = opened.places[0].pop().expect("a place");
-            let message = Outgoing::new(
-                MessageId::new(id),
-                false,
-                Command::new(1),
-                Arc::from(vec![0u8; 10]),
-            )
-            .expect("a small payload")
-            .under(Cap::new(Declared::new(1_000)))
-            .expect("under its cap");
-            opened.sender.push(now, place, message);
-        }
-        let Poll::Cell { cut, .. } = opened.sender.poll(now) else {
-            panic!("a cell is held and the lane is empty");
-        };
-        half.push_cell(cut);
-        assert!(
-            matches!(opened.sender.poll(now), Poll::Untaken),
-            "one at a time"
-        );
-        assert!(half.collect().cell.is_none(), "queued, not taken");
-        let taken = queue.pop_now().expect("the cell");
-        assert_eq!(taken.bytes.len(), SEND_CELL_LEN);
-        assert!(half.collect().cell.is_none(), "taken, not yet written");
+        let window = opened.sender.window(now, None).expect("an empty lane");
+        half.push_window(window.cut);
+        assert!(opened.sender.window(now, None).is_none(), "one at a time");
+        assert!(half.collect().window.is_none(), "queued, not taken");
+        let taken = queue.pop_now().expect("the window");
+        assert_eq!(taken.bytes.len(), WINDOW_LEN);
+        assert!(half.collect().window.is_none(), "taken, not yet written");
         queue.release(taken);
+        let reported = half.collect();
+        assert!(reported.cell.is_none());
         opened
             .sender
-            .cell_taken(half.collect().cell.expect("the cell's report"));
-        assert!(half.collect().cell.is_none(), "collected once");
+            .window_taken(reported.window.expect("the window's report"));
+        assert!(half.collect().window.is_none(), "collected once");
         assert!(
-            matches!(opened.sender.poll(now), Poll::Cell { .. }),
+            opened.sender.window(now, None).is_some(),
             "the lane is free"
         );
     }
 
     #[test]
     fn the_cap_counts_bytes_and_holds_more_than_one_buffer() {
-        let queue = queue(4);
-        queue.try_push(b"ab".to_vec()).expect("first");
+        let queue = queue(4, 0);
+        queue.try_push(Lane::Cell, b"ab".to_vec()).expect("first");
         let first = queue.pop_now().expect("queued");
         queue.release(first);
         queue
-            .try_push(b"cdef".to_vec())
+            .try_push(Lane::Cell, b"cdef".to_vec())
             .expect("the release freed the cap");
     }
 
-    /// A send that does not fit is refused and the queue is as
+    /// A send that does not fit its lane is refused and the queue is as
     /// it was: open, holding what it held, and taking the next send that
     /// fits. Bytes a writer took stay counted until it gives them back.
     ///
@@ -524,25 +552,54 @@ mod tests {
     /// (`inner.closed = Some(CloseReason::Local)` before the return).
     #[test]
     fn a_send_that_does_not_fit_is_refused_and_closes_nothing() {
-        let queue = queue(4);
-        queue.try_push(b"ab".to_vec()).expect("fits");
-        assert_eq!(queue.try_push(b"cde".to_vec()), Err(PushError::Full));
-        assert!(queue.fits(2));
-        assert!(!queue.fits(3));
-        queue.try_push(b"cd".to_vec()).expect("fits");
+        let queue = queue(4, 0);
+        queue.try_push(Lane::Cell, b"ab".to_vec()).expect("fits");
+        assert_eq!(
+            queue.try_push(Lane::Cell, b"cde".to_vec()),
+            Err(PushError::Full)
+        );
+        assert!(queue.fits(Lane::Cell, 2));
+        assert!(!queue.fits(Lane::Cell, 3));
+        queue.try_push(Lane::Cell, b"cd".to_vec()).expect("fits");
         let first = queue.pop_now().expect("queued");
         assert_eq!(first.bytes, b"ab");
-        assert!(!queue.fits(1), "taken, not yet written");
+        assert!(!queue.fits(Lane::Cell, 1), "taken, not yet written");
         queue.release(first);
-        assert!(queue.fits(2));
+        assert!(queue.fits(Lane::Cell, 2));
+    }
+
+    /// Each lane has its own room: a full cell lane does not refuse a
+    /// window, and a window does not take a cell's place.
+    ///
+    /// Red edit: in `Lane::at`, give both lanes index 0.
+    #[test]
+    fn the_lanes_have_their_own_room() {
+        let queue = queue(2, 6);
+        queue.try_push(Lane::Cell, b"ab".to_vec()).expect("cell");
+        assert_eq!(
+            queue.try_push(Lane::Cell, b"c".to_vec()),
+            Err(PushError::Full)
+        );
+        queue
+            .try_push(Lane::Window, b"window".to_vec())
+            .expect("a window beside a full cell lane");
+        assert_eq!(
+            queue.try_push(Lane::Window, b"w".to_vec()),
+            Err(PushError::Full)
+        );
+        let cell = queue.pop_now().expect("first in, first out");
+        assert_eq!(cell.bytes, b"ab");
+        queue.release(cell);
+        assert!(queue.fits(Lane::Cell, 2));
+        assert!(!queue.fits(Lane::Window, 1));
     }
 
     /// A release and a change of the limiter's hold each ring the
     /// sender's wait; a hold that does not change rings nothing.
     #[tokio::test]
     async fn a_release_and_a_limiter_change_wake_the_sender() {
-        let queue = queue(4);
-        queue.try_push(b"ab".to_vec()).expect("fits");
+        let queue = queue(4, 0);
+        queue.try_push(Lane::Cell, b"ab".to_vec()).expect("fits");
         let taken = queue.pop_now().expect("queued");
         queue.release(taken);
         queue.turned().await;
@@ -559,10 +616,13 @@ mod tests {
 
     #[test]
     fn a_local_close_is_local() {
-        let queue = queue(4);
-        queue.try_push(b"ab".to_vec()).expect("fits");
+        let queue = queue(4, 0);
+        queue.try_push(Lane::Cell, b"ab".to_vec()).expect("fits");
         queue.close();
-        assert_eq!(queue.try_push(b"c".to_vec()), Err(PushError::Closed));
+        assert_eq!(
+            queue.try_push(Lane::Cell, b"c".to_vec()),
+            Err(PushError::Closed)
+        );
         assert_eq!(queue.pop_blocking().map(|t| t.bytes), Ok(b"ab".to_vec()));
         assert_eq!(queue.pop_blocking(), Err(CloseReason::Local));
         assert_eq!(CloseReason::Local.kind(), CloseKind::LocalClose);
@@ -572,8 +632,8 @@ mod tests {
     /// bytes that were queued.
     #[test]
     fn a_discard_drops_the_tail() {
-        let queue = queue(8);
-        queue.try_push(b"ab".to_vec()).expect("fits");
+        let queue = queue(8, 0);
+        queue.try_push(Lane::Cell, b"ab".to_vec()).expect("fits");
         queue.discard();
         assert_eq!(queue.pop_blocking(), Err(CloseReason::Local));
     }

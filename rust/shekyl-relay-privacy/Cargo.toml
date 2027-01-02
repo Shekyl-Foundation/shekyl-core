@@ -39,13 +39,18 @@ shekyl-draw-rng = { path = "../shekyl-draw-rng", features = ["splitmix"] }
 # moves is to compare against the cap as the code enforces it: the computed
 # `MAX_FCMP_INPUTS`, which the wire's `validate` and CEN-I4 both read.
 shekyl-wire = { path = "../shekyl-wire" }
-# TEST-ONLY, same rule. `verify_cell_sizes` checks each verify-cost cell's
-# message size against a real stem notice carrying a real transaction, so the
-# test asks the two crates that own those facts instead of re-typing either:
-# `predict_size_and_weight` for the transaction and the notice's own encoder
-# for the message.
+# TEST-ONLY, same rule. These two are
+# what let `carrier::WINDOW_BYTES` be ENFORCED rather than performed. The
+# window has to hold a real stem notice carrying a real
+# transaction, so the test asks the two crates that own those facts instead of
+# re-typing either — `predict_size_and_weight` for the transaction and the
+# notice's own encoder for the message. A build-time derivation would absorb a proof-size change
+# silently and shift the window; a test reds with the constant named.
 shekyl-tx-weight = { path = "../shekyl-tx-weight" }
 shekyl-levin = { path = "../shekyl-levin" }
+# TEST-ONLY, same rule: the window count of a message is the link layer's
+# cutting rule, asked of the crate that owns it.
+shekyl-link = { path = "../shekyl-link" }
 
 [lints]
 workspace = true

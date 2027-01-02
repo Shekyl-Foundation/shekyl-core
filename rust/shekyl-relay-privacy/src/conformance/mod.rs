@@ -36,6 +36,7 @@ pub mod composition;
 pub mod epoch_traffic;
 pub mod flood;
 pub mod grade;
+pub mod linkage;
 pub mod reshape;
 pub mod selection;
 pub mod stem;

@@ -6,7 +6,8 @@
 //! The byte cap and the socket copy under every connector.
 //!
 //! A connector frames bytes. This crate does not. [`ByteQueue`] is the
-//! outbound cap: a send that does not fit is refused and closes nothing, and the queue's discard cancels a write that
+//! outbound cap, in two lanes: a send that does not fit its lane is
+//! refused and closes nothing, and the queue's discard cancels a write that
 //! has already started. [`read_capped`] and
 //! [`write_capped`] are that copy. Clearnet passes its seam as the
 //! frame functions. Tor passes the bytes through. In a measurement build
@@ -35,7 +36,7 @@ pub use accept::accept_error_is_transient;
 pub use copy::{read_capped, write_capped, write_granted, READ_CHUNK_BYTES};
 pub use gap::SilenceGap;
 pub use gate::{node_gate, LinkGate};
-pub use queue::{ByteQueue, CloseReason, LinkHalf, PushError, QueueRoom, Reported, Taken};
+pub use queue::{ByteQueue, CloseReason, Lane, LinkHalf, PushError, QueueRoom, Reported, Taken};
 pub use read::{read_granted, read_socket, ReadStop, ReadyRead, SocketStop};
 pub use session::{
     FrameSender, InboundEnd, QueueHold, SendHalf, Session, StreamEnds, UNREAD_FRAMES,

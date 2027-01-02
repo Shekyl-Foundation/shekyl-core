@@ -65,9 +65,10 @@ pub use owners::{
     RelayOwner, SessionFacts, SessionsSink, SyncInbound, SyncOwner, Taken,
 };
 pub use place::{
-    AnswerBound, Asking, Bodies, BodiesAsk, Bundle, BundleBodies, BundleBodiesAsk, CompactBlock,
-    Complement, Encoded, Fluff, Handed, Headers, MissingTxs, NoticeKind, NoticePlace, PlainNotice,
-    RelayPlace, RelayPlaces, RequestKind, RequestPlace, Stem, StemVerdict, SyncPlace, SyncPlaces,
+    AnswerBound, Asking, Bodies, BodiesAsk, Bundle, BundleBodies, BundleBodiesAsk, Carried,
+    CompactBlock, Complement, Encoded, Fluff, Handed, Headers, MissingTxs, NoticeKind, NoticePlace,
+    PlainNotice, RelayPlace, RelayPlaces, RequestKind, RequestPlace, Stem, StemVerdict, SyncPlace,
+    SyncPlaces, WindowOutcome, WindowToken,
 };
 pub use timing::{Intervals, OwnerClass, TIMED_SYNC_JITTER, TIMED_SYNC_MIN};
 

@@ -171,7 +171,10 @@ fn two_listeners_share_the_linger_cap() {
             gap_within: None,
             tally: Arc::new(super::super::zero_tally()),
             on_cause: Arc::clone(&on_cause),
-            send_queue: QueueRoom { bytes: 65_536 },
+            send_queue: QueueRoom {
+                cell: 65_536,
+                window: 65_536,
+            },
             admitted: super::super::publish_on(admitted_tx.clone()),
             linger: linger.clone(),
             backoff: Duration::from_millis(1),

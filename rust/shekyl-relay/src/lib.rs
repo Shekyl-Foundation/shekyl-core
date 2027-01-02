@@ -38,14 +38,21 @@
 //! makes that move a non-event. So the inventory is an invariant this crate
 //! maintains rather than a check it passed once:
 //!
-//! - Relay state — peer fluff queues, the stem map, and the epoch role — is
-//!   owned **here**, mutated only through `&mut Relay`. Connection events
-//!   do not mutate it; they arrive as calls into the owner. There is no
-//!   cover carrier.
+//! - Relay state — peer fluff queues, the stem map, the epoch role, and the
+//!   noise schedule — is owned **here**, mutated only through `&mut Relay`.
+//!   C++ connection events do not mutate it; they arrive as calls into the
+//!   owner. Noise **schedule** is owned here. Noise **buffers** live here
+//!   (`NoiseQueues`) as the §2.9 step-2 executor. C++ enables the carrier
+//!   only behind a development opt-in that defaults off, and performs its
+//!   transport — as it does for stem and fluff — until step 5 deletes that
+//!   file. The inherited covert branch in `send_txs` is already deleted
+//!   (§2.9 step 4).
 //! - `connection_count` was the one genuine straddle in the inherited code
 //!   (*"only update in strand, can be read at any time"*). It stays derived
 //!   here and is published by the boundary as a single-writer atomic.
-//! - Stem bindings never cross as an array. Nothing pulls the map: a
+//! - Stem bindings never cross as an array. Post-§20.3 each
+//!   [`Effect::NoiseSend`] carries its peer, and an unbound slot clears via
+//!   [`Effect::NoiseUnbind`] at its own cadence. C++ never pulls the map: a
 //!   caller-initiated read would race this crate's mutations (§18.5 finding 3).
 //!
 //! Any new shared state is a new inventory line that must resolve to
@@ -69,17 +76,23 @@
 pub mod driver;
 pub mod floor_diag;
 pub mod graph;
+mod noise_queue;
 pub mod owner;
 pub mod stem_watch;
 
 pub use driver::{Driver, Effect};
 pub use floor_diag::{AchievedOutConnections, FloorSnapshot, FloorTransition, FloorWatch};
 pub use graph::{
-    address_hidden_from_peer, any_hides_address_from_peer, any_link_encrypted,
-    embargo_fire_wait_secs, embargo_quiet_wait_secs, link_encrypted, longest_transit,
-    origin_publication_budget_ms, transit_ms, ConnectorId, EmbargoWork, OriginPublication,
-    OriginVerdict, PeerFluff, Relay, RelayNewError, RelayPlan, StanceTurn, StemWork, SyncPosition,
-    SyncStance, TxBlob, FIRE_WAIT_MISS_ONE_IN, NEVER_SENT_RETRY_MS,
+    address_hidden_from_peer, any_hides_address_from_peer, any_link_encrypted, any_open_link,
+    cover_class, embargo_fire_wait_secs, embargo_quiet_wait_secs, link_encrypted, longest_transit,
+    origin_publication_budget_ms, transit_ms, ConnectorId, CoverClass, EmbargoWork,
+    OriginPublication, OriginVerdict, PeerFluff, Relay, RelayCarrier, RelayDispatch, RelayNewError,
+    RelayPlan, StanceTurn, StemWork, SyncPosition, SyncStance, TxBlob, FIRE_WAIT_MISS_ONE_IN,
+    NEVER_SENT_RETRY_MS,
 };
-pub use shekyl_relay_privacy::{ConnectionId, MAX_TABLE_INPUTS};
+pub use noise_queue::{
+    CarrierLink, CarrierToken, NoiseQueues, Unsent, LONGEST_RUN, NOISE_EPOCH_WINDOWS, REBIND_GRACE,
+    WINDOW,
+};
+pub use shekyl_relay_privacy::{ConnectionId, SlotIndex, MAX_TABLE_INPUTS};
 pub use stem_watch::{StemOutcome, StemTally, StemTallySnapshot, StemWatch, TxId};

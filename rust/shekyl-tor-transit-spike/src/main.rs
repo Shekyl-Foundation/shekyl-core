@@ -80,8 +80,8 @@ use tokio::net::{TcpListener, TcpStream};
 // `shekyl_tx_weight::predict_size_and_weight` — pinned to
 // `Transaction::write` — the smallest transaction the wire admits is
 // **13,042 B** and the structural maximum is **97,964 B** at a realistic fee
-// (97,969 B at `u64::MAX` — the fee is a varint, so its width moves with its
-// value). Either way the
+// (97,969 B at `u64::MAX`, which is the basis `carrier::WINDOW_BYTES` is bounded
+// at — the fee is a varint, so its width moves with its value). Either way the
 // labels were off by 1.55× and 5.9×.
 //
 // **The values are deliberately NOT corrected.** §94.2(b) froze the payload

@@ -17,8 +17,8 @@
 //!
 //! Everything the C++ `levin_notify.cpp` hosted around `shekyl-relay`'s
 //! zone is one task here, [`actor`]: the dispatch (`dandelionpp_notify`),
-//! the effects a poll releases (`on_stem`, `on_fluff`), the stem
-//! verdicts, the floor watch, the reads it answers. The callbacks
+//! the effects a poll releases (`on_stem`, `on_fluff`, `on_noise`), the
+//! carrier verdicts, the floor watch, the reads it answers. The callbacks
 //! are direct calls; the connection registry is the owner's own map from
 //! [`ConnectionId`] to `Established`; the wake is a timing-engine owner
 //! under `OwnerClass::Relay` (brief §2 rule 7), armed at the zone's

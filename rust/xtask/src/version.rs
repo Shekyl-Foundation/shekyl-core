@@ -24,7 +24,7 @@ use std::path::Path;
 use crate::spawn::{self, GitQuery};
 
 /// The one release-tag grammar. `docs/RELEASE_PROMOTION.md` §3 and
-/// `scripts/release/check_binding_ratchet.py` carry this text verbatim
+/// `scripts/release/check_staging_deadlines.py` carry this text verbatim
 /// (`scripts/ci/check_release_tag_grammar.py`); [`release_version`] is its
 /// std-only matcher, and `release_tags.tsv` holds the two to one answer.
 pub const RELEASE_TAG_GRAMMAR: &str =

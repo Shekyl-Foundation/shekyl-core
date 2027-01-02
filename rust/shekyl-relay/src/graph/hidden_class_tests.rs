@@ -23,7 +23,7 @@ fn id(byte: u8) -> ConnectionId {
 }
 
 fn relay(configured: &[ConnectorId], rng: &mut SplitMix64) -> Relay {
-    Relay::new(DandelionParams::inherited(), 2, configured, 0, rng)
+    Relay::new(DandelionParams::inherited(), 2, false, configured, 0, rng)
         .expect("width two is legal with a hidden connector and noise off")
 }
 

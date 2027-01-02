@@ -4,7 +4,7 @@
 // BSD-3-Clause
 
 //! The send scheduler against `WSZ-7` with no pace (Rick, 2027-01-01): the
-//! one cell size, the turns, the room and the deadlines, and
+//! one cell size, the turns, the windows, the room and the deadlines, and
 //! this sender against the real [`Receiver`]. Each names the edit that
 //! turns it red.
 
@@ -94,8 +94,9 @@ const ROOM: usize = 64;
 /// how a command's second place waits in a session.
 const LANES: usize = 8;
 
-/// A lane that holds [`ROOM`] places, so a test can count them.
-const COUNTED: Class = Class::new(0);
+/// The lane a carried message and what follows it use. It holds [`ROOM`]
+/// places, so a test can count them.
+const CARRIED: Class = Class::new(0);
 
 /// The lane replies use. A reply never waits, so they share it.
 const REPLY_LANE: Class = Class::new(LANES);
@@ -105,7 +106,7 @@ const ANY: Class = Class::new(0);
 
 fn sender() -> Sending {
     let mut rooms = vec![2; LANES];
-    rooms[COUNTED.index()] = ROOM;
+    rooms[CARRIED.index()] = ROOM;
     rooms.push(ROOM);
     Sending::new(turns(), &rooms, START)
 }
@@ -119,6 +120,7 @@ struct Sending {
     places: Vec<Vec<Place>>,
     key: QueueKey,
     cell: Option<Took<CellLane>>,
+    window: Option<Took<WindowLane>>,
 }
 
 /// Every place of the class is out.
@@ -167,6 +169,7 @@ impl Sending {
             places,
             key,
             cell: None,
+            window: None,
         }
     }
 
@@ -182,14 +185,17 @@ impl Sending {
             .is_some_and(|pool| !pool.is_empty())
     }
 
-    /// A finished message's place, back in its pool.
-    fn back(&mut self, place: Place) {
-        self.places[place.class().index()].push(place);
+    /// A finished message's places, back in their pools.
+    fn back(&mut self, spent: Spent) {
+        let (first, second) = spent.places();
+        for place in std::iter::once(first).chain(second) {
+            self.places[place.class().index()].push(place);
+        }
     }
 
     fn finished(&mut self, finished: Option<Finished>) -> Option<Name> {
-        finished.map(|Finished { name, place }| {
-            self.back(place);
+        finished.map(|Finished { name, places }| {
+            self.back(places);
             name
         })
     }
@@ -198,6 +204,13 @@ impl Sending {
     fn cell_taken(&mut self) -> &mut Self {
         if let Some(took) = self.cell.take() {
             self.sender.cell_taken(took);
+        }
+        self
+    }
+
+    fn window_taken(&mut self) -> &mut Self {
+        if let Some(took) = self.window.take() {
+            self.sender.window_taken(took);
         }
         self
     }
@@ -213,6 +226,17 @@ impl Sending {
             super::Poll::Idle => Poll::Idle,
             super::Poll::Untaken => panic!("the lane's report was handed back"),
         }
+    }
+
+    fn window(&mut self, now: Duration, id: Option<MessageId>) -> Taken {
+        let WindowCut { cut, finished } = self
+            .sender
+            .window(now, id)
+            .expect("the lane's report was handed back");
+        let (bytes, took) = cut.open(&self.key);
+        self.window = Some(took);
+        let finished = self.finished(finished);
+        Taken { bytes, finished }
     }
 
     /// A lane with nothing this node started still held, so `message` opens
@@ -239,6 +263,18 @@ impl Sending {
             .map(Class::new)
             .find(|&class| self.has_room(class) && self.sender.tail(class).is_none())
             .ok_or(Full { held: 0 })
+    }
+
+    fn hand_carried(&mut self, now: Duration, message: Placed) -> Result<(), Full> {
+        let places = [self.place(CARRIED)?, self.place(CARRIED)?];
+        self.sender.carry(now, places, message);
+        Ok(())
+    }
+
+    fn drop_carried(&mut self, now: Duration, id: MessageId) {
+        if let Some(spent) = self.sender.drop_carried(now, id) {
+            self.back(spent);
+        }
     }
 }
 
@@ -511,11 +547,11 @@ fn a_message_in_one_piece_is_the_senders_cells() {
     for len in edges() {
         let mut sender = sender();
         sender.hand(START, message(7, BULK, len)).expect("room");
-        let paced: Vec<u8> = drain(&mut sender, START)
+        let sent: Vec<u8> = drain(&mut sender, START)
             .into_iter()
             .flat_map(|(_, cell)| cell)
             .collect();
-        assert_eq!(message(7, BULK, len).message.cells(), paced);
+        assert_eq!(message(7, BULK, len).message.cells(), sent);
     }
 }
 
@@ -573,8 +609,8 @@ fn a_message_that_follows_another_waits_for_its_last_cell() {
     let second = message(2, BULK, SEND_CELL_BODY);
     let other = message(3, TIP, 6 * SEND_CELL_BODY);
     // The two of one lane wait on each other. The other lane sends beside them.
-    sender.on_lane(START, COUNTED, first).expect("room");
-    sender.on_lane(START, COUNTED, second).expect("room");
+    sender.on_lane(START, CARRIED, first).expect("room");
+    sender.on_lane(START, CARRIED, second).expect("room");
     sender.hand(START, other).expect("room");
     assert!(sender.holds(name(2)));
     let cells = drain(&mut sender, START);
@@ -594,7 +630,7 @@ fn a_message_that_follows_another_waits_for_its_last_cell() {
     assert_eq!(delivered, 3);
     // The lane is empty, so the next message on it sends at once.
     sender
-        .on_lane(START, COUNTED, message(9, NOTE, 1))
+        .on_lane(START, CARRIED, message(9, NOTE, 1))
         .expect("room");
     assert_eq!(drain(&mut sender, START + Duration::from_secs(60)).len(), 1);
 }
@@ -697,6 +733,152 @@ fn a_full_link_at_the_floor_rate_meets_every_deadline() {
     );
 }
 
+// ----- The carrier -----
+
+/// The cells of one window: each one's id and flags.
+fn window_cells(window: &[u8]) -> Vec<(u32, Flags)> {
+    assert_eq!(window.len(), WINDOW_LEN, "a window is one length");
+    window.chunks(SEND_CELL_LEN).map(read).collect()
+}
+
+/// Carry a message of `len` bytes to a receiver by windows; how many
+/// windows it took.
+fn carried_whole(len: usize) -> usize {
+    let mut sender = sender();
+    let mut receiver = receiver();
+    let sent = message(5, NOTE, len);
+    sender.hand_carried(START, sent.clone()).expect("room");
+    let mut windows = 0;
+    let mut delivered = Vec::new();
+    while sender.holds(name(5)) {
+        let window = sender.window_taken().window(START, Some(MessageId::new(5)));
+        assert_eq!(window_cells(window.bytes()).len(), WINDOW_CELLS);
+        delivered.extend(feed(&mut receiver, START, window.bytes()).expect("an honest stream"));
+        sender.window_taken();
+        windows += 1;
+        assert_eq!(
+            window.finished(),
+            (!sender.holds(name(5))).then_some(name(5)),
+            "the window that cuts the last cell says so"
+        );
+    }
+    assert_eq!(sender.places[0].len(), ROOM, "both places came back");
+    assert_eq!(delivered, [(5, false, sent.message.payload.to_vec())]);
+    windows
+}
+
+/// A window is exactly [`WINDOW_CELLS`] cells of [`SEND_CELL_LEN`], a
+/// window of dummies and a window of a message alike, and a message takes
+/// the windows its cells need and no more, at every edge.
+///
+/// Red edit: in `Sender::window`, stop the fill one cell short
+/// (`cells + 1 < WINDOW_CELLS`): a window that ends a message is then a
+/// cell shorter than one that does not.
+#[test]
+fn a_window_is_one_length_whatever_it_carries() {
+    assert_eq!(WINDOW_LEN, 20_480);
+    let mut sender = sender();
+    let dummies = sender.window_taken().window(START, None);
+    assert!(window_cells(dummies.bytes())
+        .iter()
+        .all(|(id, flags)| *id == 0 && flags.contains(Flags::DUMMY)));
+    let mut receiver = receiver();
+    assert_eq!(feed(&mut receiver, START, dummies.bytes()), Ok(Vec::new()));
+
+    // What one window carries of a message, and one byte more.
+    let fills = SEND_OPENING_ROOM + (WINDOW_CELLS - 1) * SEND_CELL_BODY;
+    assert_eq!(windows_for(fills), 1);
+    assert_eq!(windows_for(fills + 1), 2);
+    for len in edges().chain([fills - 1, fills, fills + 1, 2 * fills, 2 * fills + 1_000]) {
+        assert_eq!(carried_whole(len), windows_for(len));
+    }
+}
+
+/// The stem notice's cap in bytes, the longest message a carrier takes
+/// (`shekyl-levin`'s `CAP_STEM_TRANSACTION`, which this crate cannot name;
+/// the relay holds its window count to the carrier's by a constant
+/// assertion).
+const LONGEST_CARRIED: usize = 148_632;
+
+/// The windows a carried message of `len` bytes takes, by this test's own
+/// count: the opening cell, one for each body the rest fills or starts,
+/// and a window for each [`WINDOW_CELLS`] of them or part.
+fn windows_by_count(len: usize) -> usize {
+    let rest = len.saturating_sub(SEND_OPENING_ROOM);
+    let cells = 1 + rest / SEND_CELL_BODY + usize::from(!rest.is_multiple_of(SEND_CELL_BODY));
+    cells / WINDOW_CELLS + usize::from(!cells.is_multiple_of(WINDOW_CELLS))
+}
+
+/// A carried message of every length from one byte to the stem notice's
+/// cap takes the windows its cells need and no window more, and arrives
+/// whole in them. The count is checked at every length. The carry is run
+/// where a length's cells change, the last byte a cell count holds, the
+/// first of the next and the one after, so every cell count to the cap is
+/// carried with its last cell full, one byte long and two.
+///
+/// Red edit: in `windows_for`, count a window for every [`WINDOW_CELLS`]
+/// cells and one more (`cells_for(payload) / WINDOW_CELLS + 1`): a message
+/// that fills its last window is then owed a window it never sends.
+#[test]
+fn a_carried_message_of_every_length_takes_its_windows_and_no_more() {
+    for len in 1..=LONGEST_CARRIED {
+        assert_eq!(windows_for(len), windows_by_count(len), "{len} bytes");
+    }
+    let edges = (SEND_OPENING_ROOM..LONGEST_CARRIED)
+        .step_by(SEND_CELL_BODY)
+        .flat_map(|full| [full, full + 1, full + 2]);
+    for len in [1, 2].into_iter().chain(edges).chain([LONGEST_CARRIED]) {
+        assert_eq!(carried_whole(len), windows_by_count(len), "{len} bytes");
+    }
+}
+
+/// The carried message's cells are the window's first; the rest is dummy
+/// cells.
+#[test]
+fn a_window_that_ends_a_message_is_filled_with_dummies() {
+    let mut sender = sender();
+    sender
+        .hand_carried(
+            START,
+            message(5, NOTE, SEND_OPENING_ROOM + 2 * SEND_CELL_BODY),
+        )
+        .expect("room");
+    let cells = window_cells(
+        sender
+            .window_taken()
+            .window(START, Some(MessageId::new(5)))
+            .bytes(),
+    );
+    assert_eq!(cells[0], (5, Flags::OPEN));
+    assert_eq!(cells[1], (5, Flags::NONE));
+    assert_eq!(cells[2], (5, Flags::LAST));
+    assert!(cells[3..]
+        .iter()
+        .all(|(id, flags)| *id == 0 && flags.contains(Flags::DUMMY)));
+    assert!(!sender.holds(name(5)));
+}
+
+/// The carrier gives a message up: it is no longer held, and what waited
+/// for it joins the round.
+#[test]
+fn a_dropped_carried_message_frees_what_followed_it() {
+    let mut sender = sender();
+    sender
+        .hand_carried(START, message(5, NOTE, 50_000))
+        .expect("room");
+    sender
+        .on_lane(START, CARRIED, message(6, NOTE, 10))
+        .expect("room");
+    assert_eq!(sender.cell_taken().poll(START), Poll::Idle);
+    assert!(!sender.carried_open(MessageId::new(5)));
+    let _window = sender.window_taken().window(START, Some(MessageId::new(5)));
+    assert!(sender.carried_open(MessageId::new(5)));
+    sender.drop_carried(START, MessageId::new(5));
+    assert!(!sender.holds(name(5)));
+    assert_eq!(sender.places[0].len(), ROOM - 1, "its two places came back");
+    assert!(matches!(sender.cell_taken().poll(START), Poll::Cell(_)));
+}
+
 // ----- The room -----
 
 /// The table's classes are its send room, place for place: two for each
@@ -732,7 +914,8 @@ fn the_tables_classes_are_its_send_room() {
 
 /// A sender makes every place it will have, as many of each class as it
 /// was told, and no more. A place comes back with its message's last
-/// cell, before the transport has taken it.
+/// cell, before the transport has taken it, and a carried message's two
+/// come back when it is given up.
 ///
 /// Red edit: in `Sender::open`, make `0..=most` places of each class.
 #[test]
@@ -750,11 +933,14 @@ fn a_sender_makes_its_places_once() {
     assert!(!sender.has_room(bulk), "the class's two are out");
     // The other class's places are its own.
     assert!(sender.has_room(note));
-    let third = sender.place(note).expect("note 1");
+    let carried = [
+        sender.place(note).expect("note 1"),
+        sender.place(note).expect("note 2"),
+    ];
 
     sender.push(START, first, message(1, BULK, 10));
     sender.push(START, second, message(2, BULK, 5_000));
-    sender.push(START, third, message(3, NOTE, 5_000));
+    sender.carry(START, carried, message(3, NOTE, 5_000));
     assert_eq!(sender.held(), 3);
     assert_eq!(sender.held_bytes(), 10_010);
     assert_eq!(sender.class_bound(bulk), 2 * u64::from(CAP));
@@ -767,7 +953,9 @@ fn a_sender_makes_its_places_once() {
     };
     assert_eq!(cut.finished(), Some(name(1)));
     assert_eq!(sender.places[0].len(), 1);
-    assert_eq!(sender.places[1].len(), 2);
+    // A carried message given up returns both its places.
+    sender.drop_carried(START, MessageId::new(3));
+    assert_eq!(sender.places[1].len(), 3);
 }
 
 /// A message is taken only within the cap it is sent under, and what the
@@ -789,12 +977,12 @@ fn a_message_over_its_cap_is_not_taken() {
     let mut sender = sender();
     assert_eq!(sender.bound_bytes(), 0);
     sender
-        .on_lane(START, COUNTED, message(1, BULK, 10))
+        .on_lane(START, CARRIED, message(1, BULK, 10))
         .expect("1");
     sender
-        .on_lane(START, COUNTED, message(2, BULK, 20))
+        .on_lane(START, CARRIED, message(2, BULK, 20))
         .expect("2");
-    sender.hand(START, message(3, NOTE, 30)).expect("3");
+    sender.hand_carried(START, message(3, NOTE, 30)).expect("3");
     assert_eq!(sender.held_bytes(), 60);
     assert_eq!(sender.bound_bytes(), 3 * u64::from(CAP));
     // What this node starts is bounded by the caps in force.
@@ -901,7 +1089,8 @@ fn a_deadline_does_not_run_while_this_node_holds_the_bytes() {
 }
 
 /// A message that follows another cannot send, so its deadline runs from
-/// when it joins the round, not from when it was handed over.
+/// when it joins the round, not from when it was handed over. A carried
+/// message's runs from its hand-over to the carrier.
 ///
 /// Red edit: in `Sender::push`, hold a waiting message with
 /// `self.hold(message, place, now)` and expire it with the rest.
@@ -910,10 +1099,10 @@ fn a_waiting_message_has_no_deadline_until_it_can_send() {
     let mut sender = sender();
     let long = 300_000;
     sender
-        .on_lane(START, COUNTED, message(1, BULK, long))
+        .on_lane(START, CARRIED, message(1, BULK, long))
         .expect("room");
     sender
-        .on_lane(START, COUNTED, message(2, BULK, 10))
+        .on_lane(START, CARRIED, message(2, BULK, 10))
         .expect("room");
     let short_by = total_deadline(Declared::new(10), turns());
     let long_by = total_deadline(Declared::new(n(long)), turns());
@@ -935,6 +1124,15 @@ fn a_waiting_message_has_no_deadline_until_it_can_send() {
     assert_eq!(
         sender.expire(joined + short_by + Duration::from_nanos(1)),
         Err(Late { name: name(2) })
+    );
+
+    let mut sender = self::sender();
+    sender
+        .hand_carried(START, message(5, NOTE, 10))
+        .expect("room");
+    assert_eq!(
+        sender.expire(START + short_by + Duration::from_nanos(1)),
+        Err(Late { name: name(5) })
     );
 }
 

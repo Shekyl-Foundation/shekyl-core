@@ -27,11 +27,23 @@ fn id(byte: u8) -> ConnectionId {
 }
 
 fn hidden_column(transit: Assessment<DerivationMs>) -> Declaration {
-    Declaration::synthetic(Assessment::Assessed(YesNo::Yes), transit)
+    Declaration::synthetic(
+        Assessment::Assessed(YesNo::Yes),
+        transit,
+        Assessment::Assessed(CoverClass::Volume),
+    )
 }
 
 fn relay(rng: &mut SplitMix64) -> Relay {
-    Relay::new(DandelionParams::inherited(), 2, &[ConnectorId::Tor], 0, rng).unwrap()
+    Relay::new(
+        DandelionParams::inherited(),
+        2,
+        false,
+        &[ConnectorId::Tor],
+        0,
+        rng,
+    )
+    .unwrap()
 }
 
 #[test]

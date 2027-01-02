@@ -1065,7 +1065,7 @@ line):
 | Claim | Where | Holds? |
 | --- | --- | --- |
 | The address union is one type with three variants | `shekyl-net-address/src/lib.rs:19` `NetworkAddress::{Ipv4, Ipv6, Tor}`; `ip()` at `:49` is `None` for Tor | yes |
-| The connector is derived from the address type, not stored | `shekyl-transport-layer/src/declaration.rs:457` `connector_for(&NetworkAddress) -> Option<ConnectorId>`; `addressing_of` at `:123` | yes. `None` is "no local connector serves this type", §2's refusal at admit |
+| The connector is derived from the address type, not stored | `shekyl-transport-layer/src/declaration.rs:487` `connector_for(&NetworkAddress) -> Option<ConnectorId>`; `addressing_of` at `:123` | yes. `None` is "no local connector serves this type", §2's refusal at admit |
 | The ban list is the transport layer's and is read, never written, by the peer list | `shekyl-transport-layer/src/ban.rs:151` `BanList`; `is_banned(&mut self, IpAddr, Tick)` at `:240`, hosts and IPv4 subnets, expiry on lookup | yes. The crate takes a ban query at every white read (D4); it never holds a `BanList` |
 | Only clearnet addresses can be banned | `is_banned` takes an `IpAddr`; `NetworkAddress::Tor::ip()` is `None` | yes (D7). The Tor partition never demotes on a ban |
 | The clock is `Tick`, nanoseconds, with a hand-moved test clock | `shekyl-timing-engine/src/lib.rs:26` `Tick(u64)`; `ManualClock` `:46` | yes. `last_observed`, the window and the intake span are `Tick`s; `EXPIRATION_PERIOD` is 24 h in nanoseconds |

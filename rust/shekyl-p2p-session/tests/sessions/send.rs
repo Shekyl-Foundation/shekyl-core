@@ -509,56 +509,76 @@ async fn until(
 
 // The session's own delay, read in the in-memory harness before and after
 // the session became an owner (`SESSION_OWNER_ROUND.md` §5): from a
-// block announcement's hand-over to its first cell on the wire, on an idle
-// link and on a busy one (`hop`'s load). The spread is printed and is a
-// reading, not a pass mark; what is asserted is only that it arrives
-// within a second.
+// block announcement's hand-over to its first cell on the wire, and from a
+// carrier's tick to its window on the wire, on an idle link and on a busy
+// one (`hop`'s load). The spread is printed and is a reading, not a pass
+// mark; what is asserted is only that each arrives within a second.
 //
-// Red edit: in `Task::serve_inbox`, take a notice's hand-over and drop it
-// (its first cell never arrives).
-session_test!(a_hand_over_reaches_the_wire_in_these_times, async {
-    const READINGS: usize = 20;
-    let mut port = 80;
-    for busy in [false, true] {
-        port += 1;
-        let mut rig = Rig::new(no_sync());
-        let (mut wire, _gap) = rig.accept(inbound_clearnet(port));
-        let session = rig.establish_inbound(&mut wire).await;
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        if busy {
-            load(&mut rig, &mut wire, &session).await;
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        let mut first = Vec::with_capacity(READINGS);
-        let id = session.id();
-        let announcement = block(4_000);
-        for _ in 0..READINGS {
-            let from = std::time::Instant::now();
-            let mut heard = Vec::new();
-            announce(&rig, id, &announcement);
-            first.push(
-                until(&mut wire, &mut heard, from, |wire, heard| {
+// Red edit: in `LinkState::window`, cut the window and do not push it (the
+// window never arrives), or in `Task::serve_inbox`, take a notice's
+// hand-over and drop it (its first cell never arrives).
+session_test!(
+    a_hand_over_and_a_window_reach_the_wire_in_these_times,
+    async {
+        const READINGS: usize = 20;
+        let mut port = 80;
+        for busy in [false, true] {
+            port += 1;
+            let mut rig = Rig::new(no_sync());
+            let (mut wire, _gap) = rig.accept(inbound_clearnet(port));
+            let session = rig.establish_inbound(&mut wire).await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if busy {
+                load(&mut rig, &mut wire, &session).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            let mut first = Vec::with_capacity(READINGS);
+            let mut windows = Vec::with_capacity(READINGS);
+            let id = session.id();
+            let announcement = block(4_000);
+            for _ in 0..READINGS {
+                let from = std::time::Instant::now();
+                let mut heard = Vec::new();
+                announce(&rig, id, &announcement);
+                first.push(
+                    until(&mut wire, &mut heard, from, |wire, heard| {
+                        heard.iter().any(|m| m.command == Command::NewCompactBlock)
+                            || wire.unfinished().contains(&Command::NewCompactBlock)
+                    })
+                    .await,
+                );
+                until(&mut wire, &mut heard, from, |_, heard| {
                     heard.iter().any(|m| m.command == Command::NewCompactBlock)
-                        || wire.unfinished().contains(&Command::NewCompactBlock)
                 })
-                .await,
-            );
-            until(&mut wire, &mut heard, from, |_, heard| {
-                heard.iter().any(|m| m.command == Command::NewCompactBlock)
-            })
-            .await;
-            assert_eq!(rig.returned(Command::NewCompactBlock).await, Handed::Sent);
+                .await;
+                assert_eq!(rig.returned(Command::NewCompactBlock).await, Handed::Sent);
+                let pushed = wire.pushes().len();
+                let token = rig.take(id, |p| p.window.take());
+                let from = std::time::Instant::now();
+                token.send(None);
+                windows.push(
+                    until(&mut wire, &mut heard, from, |wire, _| {
+                        wire.pushes()[pushed..].contains(&shekyl_link::WINDOW_LEN)
+                    })
+                    .await,
+                );
+                assert!(rig.window_back().await, "the window was cut");
+            }
+            let link = if busy { "busy" } else { "idle" };
+            for (what, took) in [
+                ("hand-over to first cell", first),
+                ("tick to window", windows),
+            ] {
+                assert!(
+                    took.iter().all(|t| *t < Duration::from_secs(1)),
+                    "{what}: {took:?}"
+                );
+                let (median, p99, most) = spread(took);
+                println!("delay: {what}, {link} link: median {median} us, p99 {p99} us, most {most} us ({READINGS} readings)");
+            }
         }
-        let link = if busy { "busy" } else { "idle" };
-        let what = "hand-over to first cell";
-        assert!(
-            first.iter().all(|t| *t < Duration::from_secs(1)),
-            "{what}: {first:?}"
-        );
-        let (median, p99, most) = spread(first);
-        println!("delay: {what}, {link} link: median {median} us, p99 {p99} us, most {most} us ({READINGS} readings)");
     }
-});
+);
 
 /// A header reply of `bytes` bytes of blob.
 fn headers_reply(bytes: usize) -> shekyl_p2p_session::EncodedReply {
