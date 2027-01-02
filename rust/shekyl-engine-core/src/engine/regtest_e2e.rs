@@ -9425,3 +9425,6 @@ mod genesis;
 
 #[path = "regtest_e2e_never_landed.rs"]
 mod never_landed;
+
+#[path = "regtest_e2e_two_stake.rs"]
+mod two_stake;
