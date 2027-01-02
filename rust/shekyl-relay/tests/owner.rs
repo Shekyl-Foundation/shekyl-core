@@ -570,9 +570,9 @@ fn a_relayed_stem_is_held_to_its_embargo_deadline_then_re_stemmed() {
     a_stem_is_held_to_its_deadline_then_re_stemmed(false);
 }
 
-/// Whose the transaction a broadcast or a stem probe brings is, in
-/// [`a_broadcast_shows_it_and_the_node_broadcasts_it`] and
-/// [`a_stem_probe`].
+/// Whose the transaction a broadcast brings is, in
+/// [`a_broadcast_shows_it_and_the_node_broadcasts_it`], and whose the
+/// transaction the node stems before [`a_stem_probe`].
 #[derive(Clone, Copy, Debug)]
 enum Whose {
     /// A stranger's, seen here for the first time.
@@ -768,18 +768,19 @@ struct ProbeTrace {
 
 /// One inbound peer, the prober, sends a transaction as a stem twice, of
 /// five peers: two outbound, the inbound peer a relayed stem came from, the
-/// prober, and one more inbound peer. For [`Whose::Own`] and
-/// [`Whose::Relayed`] the node already holds it, stemmed and under its
-/// embargo, so the prober's stems loop back; for [`Whose::Stranger`] the
-/// first is its first receipt. The pool verifies the first again and
-/// answers it as the first receipt it is to the peer ([`Admit::Admitted`]),
-/// as the node's pool does (F41).
+/// prober, and one more inbound peer. First the node stems one transaction
+/// of `whose`, this node's own or relayed, and holds it under its embargo:
+/// the probed one when `held`, so the prober's stems loop back, and
+/// another one otherwise, so the first is its first receipt. Either way
+/// the stem map has pinned the same source before the probe. The pool
+/// verifies the probe's first stem and answers it as a first receipt
+/// ([`Admit::Admitted`]), as the node's pool answers a held one too (F41).
 ///
 /// The first is sent on as one stem to one outbound peer and shows
 /// nothing; the hold's embargo stands. The second closes the loop: it is
 /// broadcast to every peer but the prober, without the pool seeing it
 /// again (Rick, 2027-01-02, item 2).
-fn a_stem_probe(whose: Whose) -> ProbeTrace {
+fn a_stem_probe(whose: Whose, held: bool) -> ProbeTrace {
     let rig = Rig::build(Build {
         draws: Draws::Fixed(FIXED_WORD),
         ..Build::default()
@@ -793,26 +794,31 @@ fn a_stem_probe(whose: Whose) -> ProbeTrace {
     rig.freeze();
     rig.advance(Duration::from_secs(1));
     let tx = id_of(&blob(6));
+    let first = if held { blob(6) } else { blob(7) };
     match whose {
-        Whose::Stranger => {}
-        Whose::Own => assert!(rig.relay.relay_local(tx, blob(6)), "the owner took it"),
+        Whose::Stranger => panic!("fixture: the node stems one first"),
+        Whose::Own => assert!(
+            rig.relay.relay_local(id_of(&first), first.clone()),
+            "the owner took it"
+        ),
         Whose::Relayed => {
-            source.inject_blocking(new_transactions(vec![blob(6)], false));
+            source.inject_blocking(new_transactions(vec![first.clone()], false));
             support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
         }
     }
-    if !matches!(whose, Whose::Stranger) {
-        support::wait_until("the stem was recorded", || {
-            rig.snapshot().stem_in_flight == 1
-        });
-        let read = rig.batches_after_one(&mut [&mut one, &mut two], "the stem");
-        assert_eq!(
-            read.iter().flatten().count(),
-            1,
-            "{whose:?}: one stem to one successor"
-        );
-    }
+    support::wait_until("the stem was recorded", || {
+        rig.snapshot().stem_in_flight == 1
+    });
+    let read = rig.batches_after_one(&mut [&mut one, &mut two], "the stem");
+    assert_eq!(
+        read.iter().flatten().count(),
+        1,
+        "{whose:?}: one stem to one successor"
+    );
     let offers = rig.pool.admits().len();
+    // The holds under an embargo: the first stem's, and the probe's own
+    // when it was a first receipt.
+    let holds = if held { 1 } else { 2 };
 
     prober.inject_blocking(new_transactions(vec![blob(6)], false));
     support::wait_until("the probe reached the pool", || {
@@ -838,8 +844,8 @@ fn a_stem_probe(whose: Whose) -> ProbeTrace {
     );
     assert_eq!(
         rig.snapshot().stem_in_flight,
-        1,
-        "{whose:?}: one hold, under its embargo"
+        holds,
+        "{whose:?}: each hold under its one embargo"
     );
     for (name, wire) in [
         ("stem source", &mut source),
@@ -878,8 +884,8 @@ fn a_stem_probe(whose: Whose) -> ProbeTrace {
     );
     assert_eq!(
         rig.snapshot().stem_in_flight,
-        0,
-        "{whose:?}: the hold ended"
+        holds - 1,
+        "{whose:?}: the probed hold ended"
     );
     ProbeTrace {
         sent_on_to,
@@ -903,7 +909,7 @@ fn a_stem_probe(whose: Whose) -> ProbeTrace {
 #[test]
 fn an_own_and_a_relayed_stem_that_loop_back_are_sent_on_and_broadcast_on_a_second_return() {
     for whose in [Whose::Own, Whose::Relayed] {
-        let trace = a_stem_probe(whose);
+        let trace = a_stem_probe(whose, true);
         assert_eq!(trace.broadcast_to.len(), 4, "{whose:?}: {trace:?}");
     }
 }
@@ -913,7 +919,11 @@ fn an_own_and_a_relayed_stem_that_loop_back_are_sent_on_and_broadcast_on_a_secon
 /// peer that sends a transaction as a stem, twice, sees this node send the
 /// first on to the same successor and broadcast the second to the same
 /// peers, whether the node held it (its own, or a stem it relayed) or
-/// received it first from that peer. Nothing it reads tells it which.
+/// received it first from that peer. Nothing it reads tells it which. The
+/// non-holder has stemmed another transaction from the same source first,
+/// so both nodes' stem maps have pinned the same sources: which successor
+/// a source is pinned to depends on the pins before it, and not on what
+/// the node holds.
 ///
 /// What edit reds this: the same as for
 /// [`an_own_and_a_relayed_stem_that_loop_back_are_sent_on_and_broadcast_on_a_second_return`],
@@ -922,12 +932,11 @@ fn an_own_and_a_relayed_stem_that_loop_back_are_sent_on_and_broadcast_on_a_secon
 /// broadcast, where the non-holder's goes on as a stem.
 #[test]
 fn a_stem_probe_reads_the_same_from_a_holder_and_a_non_holder() {
-    let stranger = a_stem_probe(Whose::Stranger);
     for whose in [Whose::Own, Whose::Relayed] {
         assert_eq!(
-            a_stem_probe(whose),
-            stranger,
-            "{whose:?} against a stranger"
+            a_stem_probe(whose, true),
+            a_stem_probe(whose, false),
+            "{whose:?}: a holder against a non-holder"
         );
     }
 }
