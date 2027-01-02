@@ -383,6 +383,67 @@ fn a_reoffer_enters_the_stem_entry_a_submission_takes() {
     assert!(listed, "the shown entry is in the broadcast listing");
 }
 
+/// **A peer's copy of a spend this node holds unshown is a first receipt
+/// at the relay's door** (F41; Rick, 2027-01-02, #2205 item 1). The node
+/// stands on Chain L ([`ChainL`]) and holds a spend L's chain keeps,
+/// unshown, as a stem it originated or relayed is held. A peer's session
+/// offers the same bytes through the node's pool door, as the relay
+/// offers a stem it received. The pool verifies the copy in full and
+/// answers it concealed, and the door gives the relay
+/// [`shekyl_relay::owner::Admit::Admitted`], the answer a first receipt
+/// gets, so the relay routes it as one. Once the relay has shown the
+/// spend, the same copy is a known duplicate:
+/// [`shekyl_relay::owner::Admit::Held`].
+///
+/// Red edit: map a concealed answer to `Admit::Held` in
+/// `RelayReply::answered` (the door as it was). The held copy is then
+/// answered Held, and the relay drops a stem that loops back.
+#[test]
+fn a_peers_copy_of_an_unshown_spend_is_a_first_receipt_at_the_relays_door() {
+    use shekyl_relay::owner::{Admit, Arrival, PoolDoor};
+    let chain_l = ChainL::ready();
+    let dir = tempfile::tempdir().expect("temp");
+    let node = chain_l.open(dir.path());
+    let spend = chain_l.kept_spend(&node);
+    let blob = spend.serialize();
+    let doors = node.pool_doors().expect("the pool's owner runs");
+    let planted = plant_body(&doors, spend, false);
+    let tx = shekyl_relay::TxId::from_bytes(planted.to_bytes());
+    let door = crate::pool_door::NodePoolDoor::new(doors.clone());
+    let socket = shekyl_p2p_session::SocketId::from_ffi(9).expect("an id");
+    // A stem from one session, as the relay offers it: the session's door
+    // is held until the answer comes.
+    let offer = |arrival: Arrival| {
+        let (open, intake) = door.session(socket);
+        let charged = intake
+            .take(&blob)
+            .unwrap_or_else(|admit| panic!("taken at the door, not {admit:?}"));
+        assert_eq!(charged.id(), tx, "the copy's id");
+        let (told, answer) = std::sync::mpsc::channel();
+        charged.offer(
+            arrival,
+            Box::new(move |admit| {
+                let _gone = told.send(admit);
+            }),
+        );
+        let admit = answer.recv_timeout(HELD_READ).expect("the pool answers");
+        drop(open);
+        admit
+    };
+    let unshown = [offer(Arrival::Stem), offer(Arrival::Fluff)];
+    door.shown(&tx);
+    let shown = offer(Arrival::Stem);
+    drop(door);
+    drop(doors);
+    node.stop();
+    assert_eq!(
+        unshown,
+        [Admit::Admitted(tx), Admit::Admitted(tx)],
+        "a held copy is a first receipt, as a stem and as a broadcast"
+    );
+    assert_eq!(shown, Admit::Held(tx), "a shown one is a known duplicate");
+}
+
 /// A held entry the host re-offers turns public at once on a node with no
 /// network: `PoolBridge::relay` hands it to the offline stem entry, which
 /// shows it at the pool's owner (RX-2). Before the re-offer the broadcast

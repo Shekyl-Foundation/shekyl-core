@@ -906,7 +906,10 @@ fn an_arrival_resolves_the_observation_as_propagated() {
 
     let tx = TxId::from_bytes([9u8; 32]);
     d.zone_mut().record_stem_at(&[tx], id(1), None, 5_000);
-    d.zone_mut().record_arrival(&[tx], Some(id(2)));
+    assert!(
+        d.zone_mut().record_broadcast(&[tx], id(2)).ids().is_empty(),
+        "an observation with no hold has no bytes to broadcast"
+    );
 
     let t = d.zone().stem_tally(&id(1)).expect("arrival resolved it");
     assert_eq!(
@@ -919,13 +922,25 @@ fn an_arrival_resolves_the_observation_as_propagated() {
     // resolve. Armed second observation, echoed by its own successor.
     let echo = TxId::from_bytes([0x0E; 32]);
     d.zone_mut().record_stem_at(&[echo], id(1), None, 5_000);
-    d.zone_mut().record_arrival(&[echo], Some(id(1)));
+    assert!(
+        d.zone_mut()
+            .record_broadcast(&[echo], id(1))
+            .ids()
+            .is_empty(),
+        "an observation with no hold has no bytes to broadcast"
+    );
     assert_eq!(
         d.zone().stem_observations_in_flight(),
         1,
         "the successor's own echo resolves nothing — it stays in flight"
     );
-    d.zone_mut().record_arrival(&[echo], Some(id(2)));
+    assert!(
+        d.zone_mut()
+            .record_broadcast(&[echo], id(2))
+            .ids()
+            .is_empty(),
+        "an observation with no hold has no bytes to broadcast"
+    );
     assert_eq!(
         d.zone().stem_observations_in_flight(),
         0,

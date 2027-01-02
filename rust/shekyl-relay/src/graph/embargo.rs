@@ -284,9 +284,18 @@ pub(super) struct Held {
     /// the session's verdict. In that time the transaction is committed to
     /// that session: no fire acts on it and it is not queued again. A row
     /// exists from hand-over, a first-sent stem's too, so an arrival from
-    /// another peer in that time ends it ([`Relay::record_arrival`]) and
+    /// another peer in that time ends it ([`Relay::record_broadcast`]) and
     /// the verdict finds nothing to act on.
     pub(super) in_flight: Option<ConnectionId>,
+    /// The peers that sent it back as a stem while it was held, each once
+    /// ([`Relay::stem_came_from`]). A peer's second stem of it closes the
+    /// loop. At most one entry a session.
+    pub(super) looped_from: Vec<ConnectionId>,
+    /// The peers a looped stem of it was sent on to
+    /// ([`Relay::forwarded`]). Each was handed it by this node, as a first
+    /// receipt's successor is, so its broadcast of it ends nothing (F-10).
+    /// At most one entry a session.
+    pub(super) forwarded_to: Vec<ConnectionId>,
 }
 
 /// An originated transaction that was never sent.
@@ -298,6 +307,12 @@ pub(super) struct Unsent {
     /// When this node first held the transaction. Stemming later copies
     /// this onto the held row, so the budget does not start over.
     pub(super) armed_at: Millis,
+    /// The peers that sent it as a stem while it was held unsent, as on a
+    /// held row ([`Held::looped_from`]); stemming later carries them over.
+    pub(super) looped_from: Vec<ConnectionId>,
+    /// The peers a looped stem of it was sent on to, as on a held row
+    /// ([`Held::forwarded_to`]); stemming later carries them over.
+    pub(super) forwarded_to: Vec<ConnectionId>,
 }
 
 /// The zone's per-transaction relay state.
@@ -317,13 +332,42 @@ pub(super) struct Embargoes {
     /// window of blocks at the block weight limit, 400 MB at the largest
     /// block weight there is, on the floor device as on any other.
     pub(super) lanes: HashMap<ConnectionId, LaneQueue>,
+    /// The looped stems waiting to be sent on, by the lane that waits
+    /// for them and the transaction ([`Relay::wait_forward`]). Each has
+    /// its entry in that lane's queue, under the source it came from, and
+    /// leaves with it, so the lane bounds bound these too. The bytes are
+    /// the held row's, shared.
+    pub(super) forwards: HashMap<(ConnectionId, TxId), StemWork>,
 }
 
 impl Embargoes {
-    /// Take `tx` out of whichever lane's queue holds it.
+    /// Take the held row's own stem of `tx` out of whichever lane's queue
+    /// holds it. A looped stem of it waiting to be sent on keeps its place:
+    /// the hold moving on does not end it ([`Self::forget`] does).
     fn leave_lane(&mut self, tx: &TxId) {
+        for (lane, queue) in &mut self.lanes {
+            if !self.forwards.contains_key(&(*lane, *tx)) {
+                queue.remove(tx);
+            }
+        }
+    }
+
+    /// The hold of `tx` ended: it leaves every lane's queue, and the looped
+    /// stems of it waiting to be sent on go with it.
+    fn forget(&mut self, tx: &TxId) {
+        self.forwards.retain(|(_, waiting), _| waiting != tx);
         for queue in self.lanes.values_mut() {
             queue.remove(tx);
+        }
+    }
+
+    /// Drop the looped stem of `tx` waiting for `lane`, and its place in
+    /// that lane's queue.
+    fn drop_forward(&mut self, lane: ConnectionId, tx: &TxId) {
+        if self.forwards.remove(&(lane, *tx)).is_some() {
+            if let Some(queue) = self.lanes.get_mut(&lane) {
+                queue.remove(tx);
+            }
         }
     }
 }
@@ -336,6 +380,29 @@ pub struct EmbargoWork {
     /// Transactions the zone published (fluffed): the pool's shown bit is
     /// set for each.
     pub published: Vec<TxId>,
+}
+
+/// Transactions a broadcast showed this node while it held them unshown,
+/// each with the node's own bytes ([`Relay::record_broadcast`]). It is
+/// spent only by broadcasting them, which also shows them: the one step
+/// that makes a transaction shown from a broadcast arrival.
+#[derive(Debug, Default)]
+#[must_use = "a held transaction a broadcast showed is broadcast, or it is shown without being relayed"]
+pub struct Circulating {
+    pub(super) txs: Vec<(TxId, TxBlob)>,
+}
+
+impl Circulating {
+    /// The transactions, for the broadcast that shows them.
+    pub fn into_broadcast(self) -> Vec<(TxId, TxBlob)> {
+        self.txs
+    }
+
+    /// Their ids, in the order they arrived.
+    #[must_use]
+    pub fn ids(&self) -> Vec<TxId> {
+        self.txs.iter().map(|(tx, _)| *tx).collect()
+    }
 }
 
 /// One stem the zone asks for.
@@ -582,6 +649,9 @@ impl Relay {
         // The queue for the closed session's own lane goes with the lane:
         // what waited for it waits under its timer alone.
         self.embargoes.lanes.remove(&session);
+        self.embargoes
+            .forwards
+            .retain(|(lane, _), _| *lane != session);
         let lanes: Vec<ConnectionId> = self.embargoes.lanes.keys().copied().collect();
         for lane in lanes {
             let moved = self
@@ -593,6 +663,14 @@ impl Relay {
             for tx in moved {
                 // `session` has left the registry, so it queues under the
                 // one source every closed session shares.
+                if self.embargoes.forwards.contains_key(&(lane, tx)) {
+                    // A looped stem has no hold of its own to fire: past
+                    // the bound it is dropped ([`Self::wait_forward`]).
+                    if !self.queue_forward(lane, Some(session), tx) {
+                        self.embargoes.forwards.remove(&(lane, tx));
+                    }
+                    continue;
+                }
                 self.admit_or_fire(lane, Some(session), tx, now, rng, &mut work);
             }
         }
@@ -609,11 +687,13 @@ impl Relay {
         successor: ConnectionId,
         now: Millis,
     ) -> ConnectionId {
-        let prior_armed = self
+        let (prior_armed, prior_loops) = self
             .embargoes
             .unsent
             .remove(&tx)
-            .map(|unsent| unsent.armed_at);
+            .map(|unsent| (unsent.armed_at, (unsent.looped_from, unsent.forwarded_to)))
+            .unzip();
+        let (looped_from, forwarded_to) = prior_loops.unwrap_or_default();
         let alternate = self.map.alternate_for(source, successor);
         self.embargoes
             .held
@@ -626,6 +706,8 @@ impl Relay {
                 restemmed: false,
                 armed_at: prior_armed.unwrap_or(now),
                 in_flight: None,
+                looped_from,
+                forwarded_to,
             })
             .first_successor
     }
@@ -677,6 +759,7 @@ impl Relay {
             .collect();
         for peer in gone {
             self.embargoes.lanes.remove(&peer);
+            self.embargoes.forwards.retain(|(lane, _), _| *lane != peer);
         }
     }
 
@@ -750,6 +833,9 @@ impl Relay {
     #[must_use]
     pub fn next_waiting(&self, peer: ConnectionId) -> Option<StemWork> {
         let tx = self.embargoes.lanes.get(&peer)?.next()?;
+        if let Some(forward) = self.embargoes.forwards.get(&(peer, tx)) {
+            return Some(forward.clone());
+        }
         let held = self.embargoes.held.get(&tx)?;
         Some(StemWork {
             peer,
@@ -773,6 +859,12 @@ impl Relay {
         if let Some(queue) = self.embargoes.lanes.get_mut(&peer) {
             queue.took(tx);
         }
+        if self.embargoes.forwards.remove(&(peer, *tx)).is_some() {
+            // A looped stem sent on: the hold it came back to is not this
+            // lane's, and stands as it was.
+            self.forwarded(tx, peer);
+            return;
+        }
         if let Some(held) = self.embargoes.held.get_mut(tx) {
             held.in_flight = Some(peer);
             let (earlier, source) = (held.first_successor, held.source);
@@ -785,6 +877,60 @@ impl Relay {
     /// under its embargo alone.
     pub fn leave_lane(&mut self, tx: &TxId) {
         self.embargoes.leave_lane(tx);
+    }
+
+    /// `peer`'s lane cannot take `tx`, the stem [`Self::next_waiting`]
+    /// named: it leaves that queue. A held row's own stem waits under its
+    /// embargo alone ([`Self::leave_lane`]); a looped stem waiting to be
+    /// sent on is dropped, and the hold's embargo covers the transaction.
+    pub fn lane_refused(&mut self, peer: ConnectionId, tx: &TxId) {
+        if self.embargoes.forwards.contains_key(&(peer, *tx)) {
+            self.embargoes.drop_forward(peer, tx);
+        } else {
+            self.embargoes.leave_lane(tx);
+        }
+    }
+
+    /// Whether the stem [`Self::next_waiting`] names for `peer` is a
+    /// looped stem sent on ([`Self::wait_forward`]), whose verdict records
+    /// nothing here.
+    #[must_use]
+    pub fn forwarding(&self, peer: ConnectionId, tx: &TxId) -> bool {
+        self.embargoes.forwards.contains_key(&(peer, *tx))
+    }
+
+    /// A looped stem of a held transaction, sent on as on a first receipt
+    /// (Rick, 2027-01-02, item 2), could not be handed to `stem.peer` now.
+    /// It waits for that successor as a first receipt's stem would
+    /// ([`Self::wait_stem`]): in its queue, at the end of its source's
+    /// stems, within the same bounds. The hold it came back to is not
+    /// touched, and no embargo is drawn: the hold's stands and covers it.
+    ///
+    /// A successor that carries no stems has no queue, and a queue at its
+    /// bound takes no more. A first receipt's stem would then wait under
+    /// its own timer, or fire at once; a looped one has no timer of its own
+    /// and no hold to fire, so it is not sent on. The transaction it is
+    /// already waiting on that lane goes once.
+    pub fn wait_forward(&mut self, stem: &StemWork) {
+        if self.carries_stems(stem.peer) && self.queue_forward(stem.peer, stem.source, stem.tx) {
+            self.embargoes
+                .forwards
+                .insert((stem.peer, stem.tx), stem.clone());
+        }
+    }
+
+    /// Queue a looped stem of `tx` from `from` on `lane`, within the
+    /// bounds a first receipt's stem meets there. `false` when it did not
+    /// join: the lane is at a bound, or `tx` already waits on it.
+    fn queue_forward(&mut self, lane: ConnectionId, from: Option<ConnectionId>, tx: TxId) -> bool {
+        let source = self.queued_under(from);
+        let (per_source, total) = (self.source_bound(lane), self.lane_total(lane));
+        self.embargoes
+            .lanes
+            .entry(lane)
+            .or_default()
+            .admit(source, tx, per_source, total)
+            == Admit::Queued
     }
 
     /// How many stems wait for `peer`'s lane. A witness reads it.
@@ -876,6 +1022,7 @@ impl Relay {
                     .held
                     .remove(&tx)
                     .expect("held checked present above");
+                self.embargoes.forget(&tx);
                 self.queue_fluff(&[held.blob], held.source, now, rng);
                 work.published.push(tx);
             }
@@ -894,6 +1041,8 @@ impl Relay {
                 blob: TxBlob::clone(blob),
                 due: now.saturating_add(NEVER_SENT_RETRY_MS),
                 armed_at: now,
+                looped_from: Vec::new(),
+                forwarded_to: Vec::new(),
             });
         }
     }
@@ -1010,7 +1159,7 @@ impl Relay {
     pub fn release(&mut self, tx: &TxId) {
         self.embargoes.held.remove(tx);
         self.embargoes.unsent.remove(tx);
-        self.embargoes.leave_lane(tx);
+        self.embargoes.forget(tx);
         self.stem_watch.drop_waiting(tx);
     }
 
@@ -1033,29 +1182,162 @@ impl Relay {
         self.embargoes.held.get(tx).and_then(|held| held.alternate)
     }
 
-    /// `txs` arrived from somewhere other than where this node sent them:
-    /// each one's embargo is disarmed and its state dropped. An arrival from
-    /// a peer of a transaction this node holds unsent means it circulates
-    /// already; that state goes too. Returns the ids now known to circulate,
-    /// for the FFI to mark shown (Q9).
-    pub(super) fn disarm(
-        &mut self,
-        propagated: Vec<TxId>,
-        txs: &[TxId],
-        from: Option<ConnectionId>,
-    ) -> Vec<TxId> {
-        let mut circulating = propagated;
-        for tx in &circulating {
-            self.embargoes.held.remove(tx);
-            self.embargoes.leave_lane(tx);
-        }
-        if from.is_some() {
-            for tx in txs {
-                if self.embargoes.unsent.remove(tx).is_some() {
-                    circulating.push(*tx);
-                }
+    /// A broadcast of `txs` arrived from `from`. Each one this node holds
+    /// unshown, in any state of the hold (sent and under its embargo,
+    /// waiting for a lane, in flight on a session, or this node's own not
+    /// yet sent), ends its hold here and comes back with the node's own
+    /// bytes, to be broadcast as on a first receipt: to every peer but
+    /// `from`, on the batch timers, and shown in the same step. Nothing
+    /// here reads whose it is.
+    ///
+    /// An arrival from a peer this node handed the transaction to resolves
+    /// nothing and releases nothing (F-10): the hold stands, and a third
+    /// peer's broadcast or the embargo's own fire ends it.
+    pub(super) fn release_held(&mut self, txs: &[TxId], from: ConnectionId) -> Vec<(TxId, TxBlob)> {
+        let mut released = Vec::new();
+        for tx in txs {
+            if self.handed(tx, from) {
+                continue;
+            }
+            self.stem_watch.seen(tx, Some(from));
+            if let Some(blob) = self.take_hold(tx) {
+                released.push((*tx, blob));
             }
         }
-        circulating
+        released
+    }
+
+    /// End this node's hold of `tx`, sent or unsent, with every lane entry
+    /// and looped stem of it: its bytes, if it held it.
+    fn take_hold(&mut self, tx: &TxId) -> Option<TxBlob> {
+        let blob = match self.embargoes.held.remove(tx) {
+            Some(held) => Some(held.blob),
+            None => self.embargoes.unsent.remove(tx).map(|unsent| unsent.blob),
+        };
+        self.embargoes.forget(tx);
+        blob
+    }
+
+    /// `from` was handed `tx`: the stem watch's record of its successors
+    /// (F-10), or, with no observation open, the held row's own, the
+    /// session that holds its notice now or the first successor once a
+    /// re-stem moved away from it.
+    fn handed(&self, tx: &TxId, from: ConnectionId) -> bool {
+        if self.stem_watch.echoes(tx, Some(from)) {
+            return true;
+        }
+        if let Some(unsent) = self.embargoes.unsent.get(tx) {
+            return unsent.forwarded_to.contains(&from);
+        }
+        self.embargoes.held.get(tx).is_some_and(|held| {
+            held.in_flight == Some(from)
+                || (held.restemmed && held.first_successor == from)
+                || held.forwarded_to.contains(&from)
+        })
+    }
+
+    /// A looped stem of `tx` was handed to `peer`'s session: `peer` was
+    /// handed it by this node, as a first receipt's successor is (F-10).
+    pub fn forwarded(&mut self, tx: &TxId, peer: ConnectionId) {
+        let sent = if let Some(held) = self.embargoes.held.get_mut(tx) {
+            &mut held.forwarded_to
+        } else if let Some(unsent) = self.embargoes.unsent.get_mut(tx) {
+            &mut unsent.forwarded_to
+        } else {
+            return;
+        };
+        if !sent.contains(&peer) {
+            sent.push(peer);
+        }
+    }
+
+    /// Whether this node holds `tx` unshown: sent or waiting to be, or its
+    /// own not yet sent.
+    #[must_use]
+    pub fn holds(&self, tx: &TxId) -> bool {
+        self.embargoes.held.contains_key(tx) || self.embargoes.unsent.contains_key(tx)
+    }
+
+    /// Whether `from` has sent `tx` to this node as a stem while it held
+    /// it: the stem this node first received it on, or a stem since
+    /// ([`Self::loop_arrived`]). A peer's second stem of a held transaction
+    /// closes the loop ([`Self::close_loop`]). Nothing here reads whose the
+    /// transaction is: this node's own has no first stem from anyone.
+    #[must_use]
+    pub fn stem_came_from(&self, tx: &TxId, from: ConnectionId) -> bool {
+        if let Some(held) = self.embargoes.held.get(tx) {
+            return held.source == Some(from) || held.looped_from.contains(&from);
+        }
+        self.embargoes
+            .unsent
+            .get(tx)
+            .is_some_and(|unsent| unsent.looped_from.contains(&from))
+    }
+
+    /// `from` sent `tx`, which this node holds unshown, as a stem for the
+    /// first time. The hold and its embargo stand; `from` is recorded, so
+    /// its next stem of it closes the loop. Returns the node's own bytes,
+    /// to route it as on a first receipt, or `None` when nothing is held.
+    pub fn loop_arrived(&mut self, tx: &TxId, from: ConnectionId) -> Option<TxBlob> {
+        if let Some(held) = self.embargoes.held.get_mut(tx) {
+            if !held.looped_from.contains(&from) {
+                held.looped_from.push(from);
+            }
+            return Some(TxBlob::clone(&held.blob));
+        }
+        let unsent = self.embargoes.unsent.get_mut(tx)?;
+        if !unsent.looped_from.contains(&from) {
+            unsent.looped_from.push(from);
+        }
+        Some(TxBlob::clone(&unsent.blob))
+    }
+
+    /// A stem of `txs` from `from` closed a loop, or was routed to a
+    /// broadcast: each hold ends, and its bytes come back to be broadcast
+    /// on the one path that shows them. Unlike a broadcast's arrival
+    /// ([`Self::release_held`]) this is this node's own decision to
+    /// broadcast, so a peer it handed the transaction to ends the hold too;
+    /// only the stem watch still ignores that peer (F-10), so its charge
+    /// stands.
+    pub(super) fn end_holds(&mut self, txs: &[TxId], from: ConnectionId) -> Vec<(TxId, TxBlob)> {
+        let mut ended = Vec::new();
+        for tx in txs {
+            self.stem_watch.seen(tx, Some(from));
+            if let Some(blob) = self.take_hold(tx) {
+                ended.push((*tx, blob));
+            }
+        }
+        ended
+    }
+
+    /// Whether an arrival of `tx` from `from` is one F-10 ignores: `from`
+    /// was handed it by this node.
+    #[must_use]
+    pub fn was_handed(&self, tx: &TxId, from: ConnectionId) -> bool {
+        self.handed(tx, from)
+    }
+
+    /// A refill answer from `from` held `txs`: each is in that peer's shown
+    /// pool, so it circulates. The observations it resolves and this node's
+    /// holds of it end, and the returned ids are shown without being
+    /// relayed: a refill is never relayed. An arrival from a peer this node
+    /// handed the transaction to ends nothing (F-10).
+    pub(super) fn refill_shows(&mut self, txs: &[TxId], from: ConnectionId) -> Vec<TxId> {
+        let mut shown = Vec::new();
+        for tx in txs {
+            if self.handed(tx, from) {
+                continue;
+            }
+            let resolved = self.stem_watch.seen(tx, Some(from));
+            let held = self.embargoes.held.remove(tx).is_some();
+            let unsent = self.embargoes.unsent.remove(tx).is_some();
+            if held || unsent {
+                self.embargoes.forget(tx);
+            }
+            if resolved || held || unsent {
+                shown.push(*tx);
+            }
+        }
+        shown
     }
 }

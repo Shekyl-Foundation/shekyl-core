@@ -34,7 +34,9 @@ use shekyl_relay::owner::{
     start, Port, RefillKey, RelayConfig, RelayHandle, RelayParts, RelaySnapshot, Started,
 };
 use shekyl_relay::{ConnectorId, SyncPosition, SyncStance, TxId};
-use shekyl_timing_engine::{EngineService, Handle, ManualClock, OwnerClass, OwnerHandle, Tick};
+use shekyl_timing_engine::{
+    Clock, EngineService, Handle, ManualClock, OwnerClass, OwnerHandle, Tick,
+};
 use shekyl_transport_layer::Sockets;
 use tokio::sync::watch;
 
@@ -297,6 +299,9 @@ pub enum Draws {
     Fixed(u64),
 }
 
+/// The manual clock's reading when a rig is built.
+pub const CLOCK_ORIGIN: Tick = Tick::new(1_000_000);
+
 #[derive(Clone, Copy)]
 pub struct Build {
     pub noise: bool,
@@ -395,7 +400,7 @@ impl Rig {
             .enable_all()
             .build()
             .expect("the rig's runtime");
-        let clock = ManualClock::new(Tick::new(1_000_000));
+        let clock = ManualClock::new(CLOCK_ORIGIN);
         // No accept-rate gate: the loopback admits at a fixed tick.
         let sockets = Sockets::with_clearnet_gate(None);
         let (loopback, dialed) = Loopback::new(sockets.clone(), CEILING);
@@ -516,6 +521,14 @@ impl Rig {
     /// before the traffic the test reads.
     pub fn freeze(&self) {
         drop(self.pace.lock().expect("the pace driver").take());
+    }
+
+    /// How far the manual clock has moved since the rig built it, by
+    /// [`Self::advance`] and by the pace driver alike. Nothing of the relay
+    /// started before [`CLOCK_ORIGIN`], so its first epoch ends no earlier
+    /// than its floor after it.
+    pub fn elapsed(&self) -> Duration {
+        Duration::from_nanos(self.clock.now().get().saturating_sub(CLOCK_ORIGIN.get()))
     }
 
     /// Advance the manual clock by `by` and let the engine fire what is

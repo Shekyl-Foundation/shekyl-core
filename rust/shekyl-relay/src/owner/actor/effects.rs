@@ -87,7 +87,7 @@ impl CarrierLink for Wire<'_> {
         let carried = stem_notice(&stem.blob)
             .filter(|encoded| shekyl_link::windows_for(encoded.len()) <= LONGEST_RUN);
         let Some(encoded) = carried else {
-            self.zone.leave_lane(&stem.tx);
+            self.zone.lane_refused(peer, &stem.tx);
             return None;
         };
         // A carried stem holds both of the session's 2019 places, so
@@ -102,12 +102,14 @@ impl CarrierLink for Wire<'_> {
         let key = self.keys.mint();
         match first.carry(second, &encoded, key) {
             Ok(carried) => {
+                let forward = self.zone.forwarding(peer, &stem.tx);
                 self.zone.lane_took(peer, &stem.tx, self.now);
                 self.out.insert(
                     key,
                     Out {
                         stem,
                         session: peer,
+                        forward,
                     },
                 );
                 Some((carried, lane_token(key)))
@@ -230,11 +232,21 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         if let Some(lanes) = self.noise.as_mut() {
             lanes.settled(lane_token(key));
         }
-        let Some(Out { stem, .. }) = self.out.remove(&key) else {
+        let Some(Out { stem, forward, .. }) = self.out.remove(&key) else {
             // The zone moved the transaction on while it was out.
             tracing::debug!("a stem's verdict named a stem nothing holds");
             return;
         };
+        if forward {
+            // A looped stem sent on: the hold it came back to keeps its
+            // own embargo, and nothing is recorded. One that was not sent
+            // waits for its successor again, as any stem that was not sent
+            // does; a closed session's is dropped there.
+            if verdict == StemVerdict::NotSent {
+                self.driver.zone_mut().wait_forward(&stem);
+            }
+            return;
+        }
         match verdict {
             StemVerdict::Finished { at } => {
                 tracing::debug!(
@@ -296,6 +308,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                     Out {
                         stem: stem.clone(),
                         session: stem.peer,
+                        forward: false,
                     },
                 );
             }
@@ -325,18 +338,21 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             }
             match self.write_stem(&stem) {
                 Some(key) => {
+                    let forward = self.driver.zone().forwarding(peer, &stem.tx);
                     self.driver.zone_mut().lane_took(peer, &stem.tx, now);
                     self.out.insert(
                         key,
                         Out {
                             stem,
                             session: peer,
+                            forward,
                         },
                     );
                 }
                 // With a place free, a stem that is not handed cannot be:
-                // it waits under its timer alone.
-                None => self.driver.zone_mut().leave_lane(&stem.tx),
+                // it waits under its timer alone, or, sent on from a loop,
+                // is dropped.
+                None => self.driver.zone_mut().lane_refused(peer, &stem.tx),
             }
         }
     }
@@ -386,6 +402,94 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         };
         tracing::warn!(count = txs.len(), "{line}");
         self.driver.zone_mut().hold_origin(txs, now);
+    }
+
+    /// A transaction this node holds unshown came back from `source` as a
+    /// stem, for the first time from that peer (a second closes the loop
+    /// before the pool sees it: [`Self::close_loops`]). It is routed as on
+    /// a first receipt (Rick, 2027-01-02, item 2): in a broadcasting epoch,
+    /// or with no successor, it is broadcast on the one path that shows
+    /// it; otherwise it goes to the successor the stem map gives for
+    /// `source`, and the hold and its embargo stand. A peer this node
+    /// handed it to is routed the same. Nothing here reads whose it is.
+    pub(super) fn route_loop(&mut self, tx: TxId, source: ConnectionId, now: Millis) {
+        if self.driver.zone().stem_came_from(&tx, source) {
+            // Two stems of it from `source` reached the pool together: the
+            // second closes the loop here, as it would at the door.
+            self.close_loops(&[tx], source, now);
+            return;
+        }
+        let node_sync = *self.node_sync.borrow();
+        let RelayDispatch { plan, .. } = self.driver.zone_mut().plan_dispatch_with_refresh(
+            Some(source),
+            false,
+            node_sync,
+            &mut *self.rng,
+        );
+        match plan {
+            RelayPlan::OwnEdge(peer) | RelayPlan::Stem(peer) => {
+                let Some(blob) = self.driver.zone_mut().loop_arrived(&tx, source) else {
+                    return;
+                };
+                self.forward_stem(&StemWork {
+                    peer,
+                    tx,
+                    blob,
+                    source: Some(source),
+                });
+            }
+            RelayPlan::NoRoute | RelayPlan::FluffEpoch => {
+                let ended = self
+                    .driver
+                    .zone_mut()
+                    .close_loop(&[tx], source)
+                    .into_broadcast();
+                if !ended.is_empty() {
+                    self.fluff_and_record(&ended, Some(source), now);
+                }
+            }
+            // A relayed stem plans neither: they are a local origin's.
+            RelayPlan::AwaitSync | RelayPlan::NoOwnEdge => {
+                let _held = self.driver.zone_mut().loop_arrived(&tx, source);
+            }
+        }
+    }
+
+    /// A stem from `source` closed the loop for each of `txs`: the same
+    /// peer sent it as a stem before, and this node broadcasts it now on
+    /// the one path that shows it, without verifying it again. That also
+    /// bounds what a peer can make this node verify: one stem of a held
+    /// transaction, then a broadcast.
+    pub(super) fn close_loops(&mut self, txs: &[TxId], source: ConnectionId, now: Millis) {
+        let ended = self
+            .driver
+            .zone_mut()
+            .close_loop(txs, source)
+            .into_broadcast();
+        if !ended.is_empty() {
+            self.fluff_and_record(&ended, Some(source), now);
+        }
+    }
+
+    /// Send a looped stem on as a first receipt's stem goes: at once on a
+    /// free place, or waiting in its successor's queue, a covered one's
+    /// lane included ([`Relay::wait_forward`]). The hold it came back to
+    /// is unchanged, and its verdict records nothing.
+    fn forward_stem(&mut self, stem: &StemWork) {
+        match self.write_stem(stem) {
+            Some(key) => {
+                self.driver.zone_mut().forwarded(&stem.tx, stem.peer);
+                self.out.insert(
+                    key,
+                    Out {
+                        stem: stem.clone(),
+                        session: stem.peer,
+                        forward: true,
+                    },
+                );
+            }
+            None => self.driver.zone_mut().wait_forward(stem),
+        }
     }
 
     /// Plan, then stem each transaction to the successor the plan names,

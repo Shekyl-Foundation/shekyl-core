@@ -255,12 +255,17 @@ struct RelayReply {
 impl OfferReply for RelayReply {
     fn answered(self: Box<Self>, answer: Answer, _facts: Option<Facts<'_, '_, '_>>) {
         let admit = match answer {
-            Answer::Settled(Admission::Admitted { .. }) => Admit::Admitted(self.id),
-            // A transaction the pool holds, unshown or not: the relay
-            // treats both alike, so a peer learns nothing from which.
-            Answer::Settled(Admission::Duplicate(_) | Admission::Concealed(_)) => {
-                Admit::Held(self.id)
+            // A concealed answer is one the pool verified again in full, as
+            // it verifies a first receipt (F41): a transaction it holds
+            // unshown, or one that conflicts with such. The relay takes it as
+            // the first receipt it is to the peer (Rick, 2027-01-02), so what
+            // the node then does reads nothing of what it holds.
+            Answer::Settled(Admission::Admitted { .. } | Admission::Concealed(_)) => {
+                Admit::Admitted(self.id)
             }
+            // A transaction the pool shows, or the chain holds: nothing to
+            // relay, and it is public.
+            Answer::Settled(Admission::Duplicate(_)) => Admit::Held(self.id),
             // A rule no state could change: the peer's fault.
             Answer::Settled(Admission::Refused(Judged::Stateless(_))) => Admit::RefusedForm,
             Answer::Settled(Admission::Refused(_) | Admission::PoolFull) => {

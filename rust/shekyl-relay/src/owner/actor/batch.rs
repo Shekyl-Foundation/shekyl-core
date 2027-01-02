@@ -138,6 +138,32 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 None
             }
         };
+        // A stem of a held transaction from a peer that already sent it as
+        // a stem closes the loop: it is broadcast now, without the pool
+        // verifying it again (Rick, 2027-01-02, item 2b). Its charge goes
+        // back as it drops here.
+        let source = connection_id(id);
+        let mut closed = Vec::new();
+        let received: Vec<Received> = if arrival == Arrival::Stem {
+            received
+                .into_iter()
+                .filter(|one| match one {
+                    Ok((charged, _))
+                        if self.driver.zone().stem_came_from(&charged.id(), source) =>
+                    {
+                        closed.push(charged.id());
+                        false
+                    }
+                    _ => true,
+                })
+                .collect()
+        } else {
+            received
+        };
+        if !closed.is_empty() {
+            let now = self.now();
+            self.close_loops(&closed, source, now);
+        }
         let handed = received
             .into_iter()
             .map(|one| one.map(|(charged, relayed)| (charged, Some(relayed))))
@@ -304,7 +330,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                         txs = TxId::measured_list(&batch.parsed).as_deref(),
                         "transactions received"
                     );
-                    self.arrived(source, &batch.parsed, &stem, &fluffed);
+                    self.arrived(source, arrival, &batch.parsed, &stem, &fluffed);
                 }
                 // The session reads its next frame once the arrival is in
                 // the zone.

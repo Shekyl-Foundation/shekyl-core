@@ -2005,11 +2005,16 @@ the spy-recall floor alone, not a q-channel.
 
 ### 10.7 Verification items surfaced by the sources (named, not yet closed)
 
-- **Loop handling.** The Dandelion++ prototype enters fluff mode on a stem loop.
-  If the inherited code instead drops a duplicate stem receipt silently, a loop
-  is a self-inflicted black hole recovered only at embargo latency — both a
-  liveness event and a preemption-class fluff the model does not count. Needs a
-  `tx_pool.cpp` duplicate-stem-receipt check before RP-4.
+- **Loop handling — CLOSED 2027-01-02 (§103.3).** The Dandelion++ prototype
+  enters fluff mode on a stem loop. A relay that drops a duplicate stem receipt
+  makes a loop a self-inflicted black hole recovered only at embargo latency —
+  both a liveness event and a preemption-class fluff the model does not count.
+  Under pinned routes with two successors and 20 % broadcasting nodes, such a
+  relay drops 53 % of stems at 8 nodes, 30 % at 30, 14 % at 100 and 2 % at
+  1,000 (`scripts/sim/stem_loops.py`; Rick's own run gives 54, 30, 12 and 2 %).
+  The Rust relay routes a looped stem as a first receipt from the peer that
+  sent it, and broadcasts it at that peer's second stem (§103.3). In the same
+  model no stem is dropped.
 - **Per-epoch determinism.** The fluff decision is per-node-per-epoch and
   forwarding is one-to-one, so a given origin's stem path and terminal are fixed
   within an epoch. The crate's i.i.d.-per-tx geometric is the correct
@@ -4068,7 +4073,9 @@ answers them — which is the point of re-censusing before building.
   Dandelion++ prototype behaviour the item asks for. The loop-black-hole failure
   mode does not exist, and RP-4 is therefore unblocked. (This mattered more after
   the cut than before: lengthening the embargo 39 s → 144 s would have *amplified*
-  the stall had the code been dropping.)
+  the stall had the code been dropping.) This discharge was of the C++ pool. The
+  Rust relay that replaced it sent a looped stem nowhere, so the item reopened;
+  it is closed in §103.3 (2027-01-02).
 - **§15.4 / Q-8 timer reconciliation — discharged.** The concern: at 144 s the
   origin-alone black-hole recovery p90 (~331 s) now *exceeds* `MIN_RELAY_TIME`
   (300 s), where at 39 s it did not, so "a black-holed origin's first
@@ -18941,6 +18948,15 @@ a timer; it would need a round of its own).
 A real node with only two peers still strands an entry after a fire, with
 the cost above and no loss.
 
+Under §103's rule (2027-01-02) the strand is the same. The first
+successor's broadcast goes only to the other peer. That peer, as the
+alternate, holds the re-stem; the broadcast shows it the transaction, and
+it broadcasts to every peer but the first successor: to the origin. The
+origin handed the transaction to that peer, so the arrival resolves nothing,
+and the entry still waits for the second fire. What §103 adds on this mesh
+is that the alternate's broadcast now reaches the origin at all, and the
+origin must not count it.
+
 ### 102.2 The gap: the first successor was forgotten at the re-stem
 
 The watch kept one peer for each transaction. A re-stem replaced the
@@ -18960,11 +18976,15 @@ wording, "the peer I gave it to gave it back" is nothing. The embargo's
 held row keeps the first successor and names it to the watch at each later
 record of that transaction.
 
-It costs an honest peer nothing. An honest first successor never returns
-a transaction to the node that stemmed it: it fluffs to every peer but
-its source, and it does not relay what it already holds. Any arrival from
-it is an echo. The three-node strand is no worse for it, since that
-successor never returned the transaction there.
+It costs an honest peer one return. An honest first successor's own
+broadcast goes to every peer but its source, so it does not come back
+that way. But a node that holds a transaction unshown broadcasts it when
+a broadcast shows it to them, to every peer but that broadcast's source,
+the node that stemmed it included (§103). So an honest first successor does
+return it, and this node does not count that return: it waits for a third
+peer's broadcast, or for its own second fire. On a production node with
+twelve outbound peers a third peer's broadcast comes. The three-node strand
+is unchanged (§102.1).
 
 ### 102.3 Tests
 
@@ -18976,3 +18996,216 @@ and its fluff still come after an echo from either handed peer; a third
 peer's arrival still disarms). Red edit for both: compare against the
 current successor only.
 
+## 103. Showing and broadcasting are one transition — IMPLEMENTED 2027-01-02
+
+**Status: IMPLEMENTED 2027-01-02 (Rick's ruling of that day, part A, and
+its two additions on #2205: the timing of a held copy, §103.5, and a
+stem that loops back, §103.3).**
+
+### 103.1 The defect
+
+A node never broadcast a transaction it had stemmed, its own included.
+When a broadcast brought it back, the node's pool door answered Held: it
+mapped the pool's concealed answer (F41) to Held. The relay then marked
+the transaction shown and sent it to nobody (`owner/actor/mod.rs`,
+`arrived`, through `record_arrival` and the embargo's `disarm`). A
+transaction seen for the first time goes to every peer but its source.
+So a peer learned which transactions this node had originated or
+stemmed: about five nodes a transaction, the sender among them. Default
+nodes were affected: an own send over Tor comes back on clearnet.
+
+`BA-T58`'s node logs show it (its record,
+`docs/benchmarks/ba_t58_cover_reading_20261228.md`, the node-log reading
+of 2027-01-02): 2,269 of 3,625 own sends came back
+by broadcast, and none was broadcast by its node afterwards.
+
+### 103.2 The rule
+
+**An arrival is handled the same whether or not this node already holds
+the transaction.** The pool verifies a held copy as it verifies a first
+receipt (§103.5), and the node's pool door answers it as one
+(`Admit::Admitted`). A duplicate of a shown or mined transaction is
+still Held: it is public.
+
+**Showing and broadcasting are one transition.** When a broadcast shows
+this node a transaction it holds unshown, the node broadcasts it as on a
+first receipt: to every peer but the broadcast's source, on the same batch
+timers. The rule covers every held state:
+
+- sent and under its embargo;
+- waiting for a lane;
+- in flight on a session;
+- this node's own transaction not yet sent.
+
+One path, and it reads nothing of whose the transaction is.
+`Relay::record_broadcast` ends each such hold and returns the node's own
+bytes in `Circulating`. That type gives them up only to be broadcast, and
+the actor sends them in one `fluff_and_record` with the batch's admitted
+transactions, each once, which also shows them. Nothing else marks a
+transaction shown from a broadcast arrival.
+
+F-10 stands (§49, §102). An arrival from a peer this node handed the
+transaction to resolves nothing and broadcasts nothing, though the pool
+answers it as a first receipt. A refill answer still shows without
+relaying (`Relay::record_refill`).
+
+### 103.3 A stem that loops back
+
+A stem is not circulation: nothing public has the transaction yet. A
+stem that comes back to a node holding the transaction ends nothing, and
+is sent on as a first receipt's stem would be (Rick, 2027-01-02, item
+2):
+
+- **The first stem of it from a given peer** is verified again as in
+  §103.5 and routed as a first receipt from that peer. In a broadcasting
+  epoch, or with no successor, it is broadcast on the one path that shows
+  it. Otherwise it goes to the successor the stem map pins for that peer
+  (`Actor::route_loop`): at once on a free place, or waiting in that
+  successor's queue under that peer's source and within the same bounds
+  as a first receipt's stem, a covered successor's carrier lane included
+  (`Relay::wait_forward`). The hold and its embargo are unchanged: the
+  forward draws no embargo, and its verdict records nothing. Its target
+  was handed the transaction by this node, so a broadcast from it ends
+  nothing (F-10).
+- **The same peer's second stem** closes the loop. It is broadcast on the
+  one path that shows it, before the pool sees it, without verifying
+  again (`Actor::close_loops`). The peer this node first received the
+  transaction from counts: its next stem is its second. So a peer can make
+  this node verify a held transaction once more, then it is broadcast.
+- Nothing here reads whose the transaction is.
+- A loop is never broadcast at once. A holder that broadcast a prober's
+  first stem would tell it, by the reply a non-holder does not give,
+  that it held the transaction (§50). A non-holder that has the first
+  stem from the prober holds it by the second, and closes the loop the
+  same way.
+
+**A stem from a peer this node handed the transaction to** (F-10) is
+routed the same. The arrival ends no hold. In a broadcasting epoch the
+node's own broadcast ends it, as a non-holder's broadcast of a first
+receipt would. The close gives such a peer one power it lacks otherwise:
+by sending the transaction back twice as a stem, it makes this node
+broadcast it before its embargo fires. It already holds the transaction
+and can publish it itself at any time, and its stem watch observation
+is not resolved by the close, so it is still charged as silent when the
+observation's deadline passes.
+
+**The first fire, when the alternate already had the looped copy.** The
+forward goes to the successor pinned for the looping peer. With two
+successors that is the hold's first successor or its alternate. If it is
+the first successor, that node has now had two stems of it from this
+node, and it broadcasts the transaction at once. If it is the
+alternate, the embargo's first fire re-stems to a node that already had
+one stem of it from this node: that is its second, so it closes the loop
+and broadcasts, without verifying again. The first fire then ends in a
+broadcast one hop away, not a second stem phase.
+
+**What still differs.**
+
+- A first receipt's stem that finds its successor's queue at a bound
+  fires at once: it is re-stemmed or broadcast. A looped stem has no hold
+  of its own to fire, so it is not sent on, and the hold's embargo
+  covers the transaction. The same holds for a successor with no stem
+  path, a forward whose session closes before its verdict, and a
+  forward too long for the successor's carrier lane. A first receipt's
+  stem in those cases waits under an embargo of its own, whose fire
+  re-stems it to the alternate its source's pin names.
+- A forward the successor's session did not send (a carrier drop) waits
+  for that successor again, as any stem that was not sent does.
+- One hop on: when the forward lands on the hold's first successor, that
+  node has had two stems of it from this node and broadcasts it at once.
+  A non-holder's forward goes to a node seeing it first, which stems it
+  on. A prober that sends a held transaction can so see it broadcast
+  sooner from a holder than from a non-holder, when the map pins the
+  prober to the hold's first successor. With two successors and
+  least-used pinning, that is about one probe in two.
+
+**How often a loop happens.** `scripts/sim/stem_loops.py` draws pinned
+routes, two successors a node, and 20 % broadcasting nodes, 400,000 stems
+a size. A relay that drops a looped stem leaves it to its embargo; a relay
+that routes it as above ends every stem in a broadcast:
+
+| Nodes | Dropped at a loop | Back to the sender | Closed by a second stem | Mean hops |
+|---|---|---|---|---|
+| 8 | 53.2 % | 26.7 % | 40.3 % | 3.89 |
+| 16 | 40.4 % | 15.8 % | 29.0 % | 4.25 |
+| 30 | 29.7 % | 9.7 % | 19.8 % | 4.50 |
+| 100 | 13.8 % | 3.5 % | 8.0 % | 4.82 |
+| 1,000 | 1.9 % | 0.4 % | 0.9 % | 4.98 |
+
+"Dropped" and "back to the sender" are for the dropping relay. Rick's
+own simulation of the same model gives 54, 30, 12 and 2 % dropped at 8,
+30, 100 and 1,000 nodes, and 26 % back to the sender at 8. The two agree
+within a point except at 100 nodes, 13.8 % against 12 %. `BA-T58`
+read 28 % of own sends coming back as a stem. So loops are the likely
+cause of most of that run's first embargo fires.
+
+### 103.4 Traffic
+
+Each node that held a transaction now broadcasts it once more, to every
+peer but the source. That is about four extra broadcasts a transaction
+across the network: the stem path's nodes besides the one that
+broadcast it first. At network size `N`, a transaction's broadcast copies
+grow by the factor `N / (N − 4)`. That is under 1 % at 400 nodes or more,
+and larger on a small test mesh. Most of the extra
+copies reach a peer that already shows the transaction, which drops
+them as known.
+
+A looped stem sent on is one stem notice more on the stem path. In the
+model of §103.3, a stem now takes 4.98 hops on average at 1,000 nodes and
+3.89 at 8, where a dropped loop ended it earlier.
+
+### 103.5 Timing
+
+A held transaction that comes back, as a stem or a broadcast, goes
+through the pool's verification again, in full, as a first receipt does
+(F41, `POOL_OWNER_ROUND.md` §5f). Judged against what a peer may know,
+the pool treats an entry it holds unshown as absent, walks the offer as
+fresh and answers it concealed. No proof result is kept for it: the
+kept results (RV-8) hold only a peer's broadcast refused on chain state
+or for a full pool. The
+node's pool door answers a concealed offer as admitted, and the relay
+acts only on that answer. So a held copy and a first receipt take one
+path, and the second verification takes as long as the first.
+
+The one arrival answered without verifying is a loop's close (§103.3).
+A non-holder that has the first stem from that peer closes it the same
+way.
+
+### 103.6 Tests
+
+`shekyl-relay` `tests/owner.rs`, through the running owner:
+
+- `a_stranger_an_own_and_a_relayed_transaction_go_to_the_same_peers`;
+- `a_broadcast_from_the_successor_broadcasts_nothing` (F-10);
+- `an_own_transaction_never_sent_is_broadcast_when_a_broadcast_shows_it`;
+- `an_own_and_a_relayed_stem_that_loop_back_are_sent_on_and_broadcast_on_a_second_return`
+  (§103.3);
+- `a_stem_probe_reads_the_same_from_a_holder_and_a_non_holder` (§103.3,
+  §50);
+- `in_a_mesh_with_loops_every_stem_ends_in_a_broadcast_before_any_embargo`:
+  three nodes, each with an outbound session to each other, every notice
+  carried between them, every clock short of the shortest embargo.
+
+`tests/carrier.rs`: `a_looped_stem_rides_the_carrier_on_and_its_hold_stands`
+and `a_looped_stem_with_no_place_waits_for_its_successor`.
+
+`shekyl-node` (`tests/pool.rs`), the node's pool door over its running
+pool owner on Chain L:
+`a_peers_copy_of_an_unshown_spend_is_a_first_receipt_at_the_relays_door`.
+
+`shekyl-chain-ingest` `pool_owner_tests.rs`:
+`a_peers_copy_of_an_unshown_transaction_pays_in_full_every_time`
+(§103.5).
+
+The red edit for the first, third and fourth is the relay as it was: a
+held transaction shown on any arrival and not broadcast, and a stem of a
+held transaction dispatched as a fresh one. The red edit for the second
+is dropping the handed-peer check in `release_held`. The probe test reds
+when a looped stem is broadcast at once. The mesh test reds under the
+relay as it was, and under the node's pool door as it was, answering a
+held stem as Held. The carrier tests red when a looped stem that cannot
+be handed now is dropped. The node's door test reds when the door maps a
+concealed answer to Held. The pool test reds when a proof result is kept
+for a concealed answer. The graph's tests (`embargo_tests.rs`,
+`lane_tests.rs`) return the node's bytes from each held state: in
+flight, waiting for a lane, and sent.

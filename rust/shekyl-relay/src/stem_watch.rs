@@ -474,10 +474,11 @@ impl StemWatch {
     /// that drops the stem could otherwise wait for this node's embargo to
     /// fire, then echo the bytes back and disarm the second fire: the
     /// last-resort fluff would never happen, on the word of a peer the
-    /// transaction was given to. An honest first successor never returns a
-    /// transaction to the node that stemmed it (it fluffs to every peer but
-    /// its source and does not relay what it already holds), so the
-    /// exclusion costs an honest peer nothing.
+    /// transaction was given to. An honest first successor does return it:
+    /// when a broadcast shows it a transaction it holds unshown, it
+    /// broadcasts it to every peer but that broadcast's source, the node
+    /// that stemmed it included. The exclusion costs that return: the node
+    /// waits for a third peer's broadcast, or for its own second fire.
     ///
     /// **The exclusion is the whole signal.** Without it the successor
     /// holding `O`'s stem slot drops the transaction, echoes the same bytes
@@ -514,18 +515,28 @@ impl StemWatch {
     /// silence. A caller disarming on `true` therefore keeps retrying through
     /// all three, which is the conservative direction.
     pub fn seen(&mut self, tx: &TxId, from: Option<ConnectionId>) -> bool {
+        if !self.pending.contains_key(tx) || self.echoes(tx, from) {
+            return false;
+        }
+        let p = self.pending.remove(tx).expect("checked present above");
+        self.resolve(p, StemOutcome::Propagated);
+        true
+    }
+
+    /// `from` is a peer this node handed `tx` to: its successor once the
+    /// stem was handed over, or the successor a re-stem moved away from.
+    /// An arrival from it is an echo (F-10): it resolves nothing and, by the
+    /// relay's rule, broadcasts nothing. `false` for a transaction with no
+    /// observation.
+    #[must_use]
+    pub fn echoes(&self, tx: &TxId, from: Option<ConnectionId>) -> bool {
         let Some(p) = self.pending.get(tx) else {
             return false;
         };
         // A successor the stem still waits for was handed nothing, so its
         // arrival is someone else's copy like any other peer's.
         let handed = p.charge != Charge::NotSent;
-        if from.is_some_and(|f| (handed && f == p.successor) || p.earlier == Some(f)) {
-            return false;
-        }
-        let p = self.pending.remove(tx).expect("checked present above");
-        self.resolve(p, StemOutcome::Propagated);
-        true
+        from.is_some_and(|f| (handed && f == p.successor) || p.earlier == Some(f))
     }
 
     /// Resolve every observation whose deadline has passed as

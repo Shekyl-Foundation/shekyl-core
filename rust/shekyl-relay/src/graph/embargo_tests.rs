@@ -251,7 +251,7 @@ fn no_embargo_fires_before_a_stem_could_return() {
             .find(|peer| *peer != successor)
             .expect("two outbound peers");
         assert_eq!(
-            z.record_arrival(&[sent.0], Some(other)),
+            z.record_broadcast(&[sent.0], other).ids(),
             vec![sent.0],
             "seed {seed}: the fluff returning inside the floor is counted"
         );
@@ -548,7 +548,7 @@ fn a_relay_position_re_stems_to_its_own_alternate() {
 
 /// §92.5c item 1: an arrival from somewhere other than the successor disarms
 /// the embargo, and no fire follows; the charged successor's echo disarms
-/// nothing (F-10). Red edit: drop the disarm from `record_arrival`.
+/// nothing (F-10). Red edit: drop the hold's removal from `release_held`.
 #[test]
 fn circulation_disarms_and_an_echo_does_not() {
     let mut rng = SplitMix64::new(0xE4);
@@ -557,7 +557,7 @@ fn circulation_disarms_and_an_echo_does_not() {
     let successor = originate(&mut z, &sent, &mut rng);
 
     assert!(
-        z.record_arrival(&[sent.0], Some(successor)).is_empty(),
+        z.record_broadcast(&[sent.0], successor).ids().is_empty(),
         "the successor's echo resolves nothing"
     );
     let other = [1, 2, 3]
@@ -566,7 +566,7 @@ fn circulation_disarms_and_an_echo_does_not() {
         .find(|peer| *peer != successor)
         .expect("three peers");
     assert_eq!(
-        z.record_arrival(&[sent.0], Some(other)),
+        z.record_broadcast(&[sent.0], other).ids(),
         vec![sent.0],
         "an arrival from elsewhere circulates"
     );
@@ -604,7 +604,7 @@ fn after_a_re_stem_neither_handed_peer_disarms_the_embargo() {
 
         let echo = if echo_from_first { first } else { alternate };
         assert!(
-            z.record_arrival(&[sent.0], Some(echo)).is_empty(),
+            z.record_broadcast(&[sent.0], echo).ids().is_empty(),
             "an arrival from a peer the transaction was handed to resolves nothing"
         );
         let second = z.stem_observation_deadline().expect("still armed");
@@ -625,7 +625,7 @@ fn after_a_re_stem_neither_handed_peer_disarms_the_embargo() {
 
         // A third peer has it: that is circulation.
         let (mut z, sent, _, other, _) = run(echo_from_first);
-        assert_eq!(z.record_arrival(&[sent.0], Some(other)), vec![sent.0]);
+        assert_eq!(z.record_broadcast(&[sent.0], other).ids(), vec![sent.0]);
         assert_eq!(z.relay_state_len(), 0);
     }
 }
@@ -1134,7 +1134,7 @@ fn a_first_sent_stem_seen_while_out_is_shown_and_its_verdict_arms_nothing() {
     let stem = stem_of(&sent, id(1), Some(id(7)));
     z.stem_out(&stem, 0);
     assert_eq!(
-        z.record_arrival(&[sent.0], Some(id(2))),
+        z.record_broadcast(&[sent.0], id(2)).ids(),
         vec![sent.0],
         "an arrival from another peer while it is out shows it"
     );
@@ -1158,7 +1158,7 @@ fn the_successors_echo_while_out_ends_nothing() {
     let sent = tx(9);
     let stem = stem_of(&sent, id(1), Some(id(7)));
     z.stem_out(&stem, 0);
-    assert!(z.record_arrival(&[sent.0], Some(id(1))).is_empty());
+    assert!(z.record_broadcast(&[sent.0], id(1)).ids().is_empty());
     assert!(z.in_flight(&sent.0));
     z.commit_stem(&stem, 30, &mut rng);
     assert_eq!(z.relay_state_len(), 1, "finished: recorded and armed");
@@ -1184,7 +1184,7 @@ fn a_waited_stem_seen_while_out_is_shown_and_neither_verdict_holds_it() {
         assert!(work.stems.is_empty() && work.published.is_empty());
         assert_eq!(z.relay_state_len(), 1, "fixture: it waits, held");
         z.stem_out(&stem, 5);
-        assert_eq!(z.record_arrival(&[sent.0], Some(id(2))), vec![sent.0]);
+        assert_eq!(z.record_broadcast(&[sent.0], id(2)).ids(), vec![sent.0]);
         assert_eq!(z.relay_state_len(), 0);
         if finished {
             z.commit_stem(&stem, 30, &mut rng);

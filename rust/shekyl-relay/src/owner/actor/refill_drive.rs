@@ -135,9 +135,9 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         }
     }
 
-    /// The pool has answered every transaction of a refill batch: the
-    /// arrivals are recorded (a refill entry propagated), nothing is
-    /// relayed, and the next request goes only now.
+    /// The pool has answered every transaction of a refill batch: a refill
+    /// entry propagated, so a hold it ends is shown; nothing is relayed,
+    /// and the next request goes only now.
     pub(super) fn on_refill_taken(
         &mut self,
         session: &Established,
@@ -146,8 +146,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         severed: bool,
     ) {
         let id = connection_id(session.id());
-        let propagated = self.driver.zone_mut().record_arrival(parsed, Some(id));
-        for tx in &propagated {
+        for tx in &self.driver.zone_mut().record_refill(parsed, id) {
             self.pool.shown(tx);
         }
         if severed {
