@@ -28,6 +28,15 @@
 //! worktree-aware, and both `HEAD` and the branch ref are watched — plus
 //! `packed-refs`, since a packed branch has no loose ref file to watch.
 //!
+//! Only a file that exists is watched. Cargo reruns a script whose watched
+//! file is missing on every build, and rebuilds every crate above this one;
+//! a clone fetched at depth 1, as `actions/checkout` makes one, has no
+//! `packed-refs`. When a branch is packed later, its loose ref goes
+//! missing, and that reruns the script. A packed branch's ref is watched
+//! through the nearest directory above it that exists, since the next
+//! commit writes the loose ref there. A repository that keeps its refs in
+//! `reftable` has that directory watched instead.
+//!
 //! ## This stamp is the FALLBACK, not the pin
 //!
 //! Even watching the right files, a build script cannot close the window:
@@ -39,6 +48,7 @@
 //! capture cannot: a binary built elsewhere and copied to the rig without the
 //! repo. `revision_source` in the record says which one a reader is holding.
 
+use std::path::Path;
 use std::process::Command;
 
 fn main() {
@@ -52,16 +62,12 @@ fn main() {
 
     // `--git-path` resolves against the real gitdir, so this is correct in a
     // worktree, a submodule, and a plain clone alike.
-    for path in ["HEAD", "packed-refs"] {
-        if let Some(resolved) = git(&["rev-parse", "--git-path", path]) {
-            println!("cargo:rerun-if-changed={resolved}");
-        }
+    for path in ["HEAD", "packed-refs", "reftable"] {
+        watch(path);
     }
     if let Some(branch_ref) = git(&["symbolic-ref", "--quiet", "HEAD"]) {
         // The ref whose TARGET moves on every commit to this branch.
-        if let Some(resolved) = git(&["rev-parse", "--git-path", &branch_ref]) {
-            println!("cargo:rerun-if-changed={resolved}");
-        }
+        watch_ref(&branch_ref);
     }
 
     let Some(rev) = git(&["rev-parse", "--short=9", "HEAD"]) else {
@@ -74,6 +80,38 @@ fn main() {
     let dirty = git(&["status", "--porcelain"]).is_some_and(|s| !s.is_empty());
     let suffix = if dirty { "-dirty" } else { "" };
     println!("cargo:rustc-env=SHEKYL_GIT_REVISION={rev}{suffix}");
+}
+
+/// Watch a git file by its `--git-path`, if it exists.
+fn watch(path: &str) {
+    if let Some(resolved) = git(&["rev-parse", "--git-path", path]) {
+        if Path::new(&resolved).exists() {
+            println!("cargo:rerun-if-changed={resolved}");
+        }
+    }
+}
+
+/// Watch a branch ref, or the nearest directory above it that exists.
+///
+/// A packed branch has no loose ref, and the next commit writes one without
+/// changing `HEAD` or `packed-refs`. Cargo reruns a script when anything
+/// under a watched directory changes, so the directory the ref will be
+/// written into sees that commit. The walk ends at `refs`: above it the
+/// whole git directory would be watched.
+fn watch_ref(name: &str) {
+    let mut at = Some(Path::new(name));
+    while let Some(name) = at.filter(|name| !name.as_os_str().is_empty()) {
+        if let Some(resolved) = name
+            .to_str()
+            .and_then(|name| git(&["rev-parse", "--git-path", name]))
+        {
+            if Path::new(&resolved).exists() {
+                println!("cargo:rerun-if-changed={resolved}");
+                return;
+            }
+        }
+        at = name.parent();
+    }
 }
 
 fn git(args: &[&str]) -> Option<String> {

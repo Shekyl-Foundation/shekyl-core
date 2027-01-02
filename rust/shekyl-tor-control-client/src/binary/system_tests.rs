@@ -179,6 +179,9 @@ mod on_disk {
 
     const BOUND: Duration = Duration::from_secs(5);
 
+    /// The root is root's and no one else's. On a root that keeps no access
+    /// lists (UFS without ACLs, as the FreeBSD CI image is) that is the mode
+    /// alone, never an error.
     #[test]
     fn the_root_directory_is_the_systems() {
         assert_eq!(owned_by(Path::new("/"), SYSTEM_OWNER), Ok(()));
@@ -215,7 +218,7 @@ mod on_disk {
         let granted = shekyl_spawn::spawn_lock::status(&mut cmd).expect("run setfacl");
         assert!(
             granted.success(),
-            "setfacl on {}: {granted}",
+            "setfacl on {}: {granted}; the scratch directory must be on a file system that keeps access lists (ZFS, or UFS with ACLs)",
             path.display()
         );
         let mode = std::fs::metadata(path).expect("stat").mode();
