@@ -13,12 +13,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_engine_state::PendingPostBlock;
-use shekyl_types::ChainCount;
+use shekyl_types::{ChainCount, PSlot};
 
+use super::hosted_tests::settle;
 use super::state::{Drained, Stage};
 use super::tests::{answer_save, persona, planned, saved_record, SLOT};
 use super::*;
 use crate::engine::pscan::end_date::test_scan::scanned_through;
+use crate::engine::stake_engine::owner_test_world::{host, TestSources, TestWorld};
+use crate::engine::stake_engine::test_fixtures::spawn_over;
 
 /// A released persona at [`SLOT`], loaded from the ledger and the scan: it
 /// is bonded, stopped, its release is matched, and the scan at open still
@@ -239,5 +242,73 @@ fn an_ended_plan_whose_retirement_a_crash_interrupted_is_finished() {
     assert!(
         dropped.into_parts().ended_plans.is_empty(),
         "the ended plan leaves the file"
+    );
+}
+
+/// Crash table, the rows after the ledger's save (before the wipe, and
+/// before the file save), through the stake engine. The ledger lists no
+/// bond for the slot, so the stake engine holds no keys for it; the file
+/// still holds the ended plan. The owner loads it at `P14` and asks the
+/// ledger again, and on its answer the file save drops the plan. The scan's
+/// record is not ordered again, the wipe of a slot the engine does not
+/// hold changes nothing, and the slot held beside it keeps its keys.
+///
+/// Red edit: drop `C6`'s delivery from `admit::tick_stage`
+/// (`TickStage::Retired`), and the ended plan stays in the file.
+#[tokio::test]
+async fn an_ended_plan_the_ledger_already_retired_leaves_the_file_at_the_next_open() {
+    const BESIDE: PSlot = PSlot::from_raw(0);
+    let mut lifecycle = planned();
+    let effects = lifecycle.handle(WorldEvent::Unstake {
+        ask: AskId(7),
+        slot: SLOT,
+    });
+    let block = saved_record(&effects);
+    assert_eq!(
+        block.ended_plans().len(),
+        1,
+        "the file holds the ended plan"
+    );
+
+    let stake = spawn_over(&[BESIDE.index()], &[], None);
+    let world = TestWorld::new(true);
+    let sources = TestSources {
+        pending: Some(block),
+        retired: BTreeSet::from([persona(3)]),
+        snapshot: tick(200, false, true),
+        ..TestSources::default()
+    };
+    host(&stake, &sources, Arc::clone(&world)).await;
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        loop {
+            settle().await;
+            if stake
+                .written()
+                .is_some_and(|file| file.ended_plans().is_empty())
+            {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the ended plan leaves the file within a minute");
+
+    {
+        let asked = world.asked.lock().expect("the test world's record");
+        assert_eq!(
+            asked.ledger,
+            vec![(SLOT, LedgerAsk::Retire)],
+            "the ledger is asked once, to retire the slot"
+        );
+        assert!(
+            asked.retirements.is_empty(),
+            "the scan's record is not ordered again: {:?}",
+            asked.retirements
+        );
+    }
+    assert!(
+        stake.persona_canonical_id(BESIDE).await.is_ok(),
+        "the slot held beside it keeps its keys"
     );
 }
