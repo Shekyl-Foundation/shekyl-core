@@ -2011,10 +2011,10 @@ the spy-recall floor alone, not a q-channel.
   both a liveness event and a preemption-class fluff the model does not count.
   Under pinned routes with two successors and 20 % broadcasting nodes, such a
   relay drops 53 % of stems at 8 nodes, 30 % at 30, 14 % at 100 and 2 % at
-  1,000 (`scripts/sim/stem_loops.py`; Rick's own run agrees). The Rust relay
-  routes a looped stem as a first receipt from the peer that sent it, and
-  broadcasts it at that peer's second stem (§103.3). In the same model no stem
-  is dropped.
+  1,000 (`scripts/sim/stem_loops.py`; Rick's own run gives 54, 30, 12 and 2 %).
+  The Rust relay routes a looped stem as a first receipt from the peer that
+  sent it, and broadcasts it at that peer's second stem (§103.3). In the same
+  model no stem is dropped.
 - **Per-epoch determinism.** The fluff decision is per-node-per-epoch and
   forwarding is one-to-one, so a given origin's stem path and terminal are fixed
   within an epoch. The crate's i.i.d.-per-tx geometric is the correct
@@ -19099,12 +19099,25 @@ one stem of it from this node: that is its second, so it closes the loop
 and broadcasts, without verifying again. The first fire then ends in a
 broadcast one hop away, not a second stem phase.
 
-**What still differs.** A first receipt's stem that finds its
-successor's queue at a bound fires at once: it is re-stemmed or
-broadcast. A looped stem has no hold of its own to fire, so it is not
-sent on, and the hold's embargo covers the transaction. The same holds
-for a successor with no stem path, and a forward whose session closes
-before its verdict. Each needs a full queue or a lost session.
+**What still differs.**
+
+- A first receipt's stem that finds its successor's queue at a bound
+  fires at once: it is re-stemmed or broadcast. A looped stem has no hold
+  of its own to fire, so it is not sent on, and the hold's embargo
+  covers the transaction. The same holds for a successor with no stem
+  path, a forward whose session closes before its verdict, and a
+  forward too long for the successor's carrier lane. A first receipt's
+  stem in those cases waits under an embargo of its own, whose fire
+  re-stems it to the alternate its source's pin names.
+- A forward the successor's session did not send (a carrier drop) waits
+  for that successor again, as any stem that was not sent does.
+- One hop on: when the forward lands on the hold's first successor, that
+  node has had two stems of it from this node and broadcasts it at once.
+  A non-holder's forward goes to a node seeing it first, which stems it
+  on. A prober that sends a held transaction can so see it broadcast
+  sooner from a holder than from a non-holder, when the map pins the
+  prober to the hold's first successor. With two successors and
+  least-used pinning, that is about one probe in two.
 
 **How often a loop happens.** `scripts/sim/stem_loops.py` draws pinned
 routes, two successors a node, and 20 % broadcasting nodes, 400,000 stems
@@ -19121,7 +19134,8 @@ that routes it as above ends every stem in a broadcast:
 
 "Dropped" and "back to the sender" are for the dropping relay. Rick's
 own simulation of the same model gives 54, 30, 12 and 2 % dropped at 8,
-30, 100 and 1,000 nodes, and 26 % back to the sender at 8. `BA-T58`
+30, 100 and 1,000 nodes, and 26 % back to the sender at 8. The two agree
+within a point except at 100 nodes, 13.8 % against 12 %. `BA-T58`
 read 28 % of own sends coming back as a stem. So loops are the likely
 cause of most of that run's first embargo fires.
 
@@ -19172,7 +19186,12 @@ way.
   three nodes, each with an outbound session to each other, every notice
   carried between them, every clock short of the shortest embargo.
 
-`tests/carrier.rs`: `a_looped_stem_rides_the_carrier_on_and_its_hold_stands`.
+`tests/carrier.rs`: `a_looped_stem_rides_the_carrier_on_and_its_hold_stands`
+and `a_looped_stem_with_no_place_waits_for_its_successor`.
+
+`shekyl-node` (`tests/pool.rs`), the node's pool door over its running
+pool owner on Chain L:
+`a_peers_copy_of_an_unshown_spend_is_a_first_receipt_at_the_relays_door`.
 
 `shekyl-chain-ingest` `pool_owner_tests.rs`:
 `a_peers_copy_of_an_unshown_transaction_pays_in_full_every_time`
@@ -19184,8 +19203,9 @@ held transaction dispatched as a fresh one. The red edit for the second
 is dropping the handed-peer check in `release_held`. The probe test reds
 when a looped stem is broadcast at once. The mesh test reds under the
 relay as it was, and under the node's pool door as it was, answering a
-held stem as Held. The carrier test reds when a looped stem that cannot
-be handed now is dropped. The pool test reds when a proof result is kept
+held stem as Held. The carrier tests red when a looped stem that cannot
+be handed now is dropped. The node's door test reds when the door maps a
+concealed answer to Held. The pool test reds when a proof result is kept
 for a concealed answer. The graph's tests (`embargo_tests.rs`,
 `lane_tests.rs`) return the node's bytes from each held state: in
 flight, waiting for a lane, and sent.

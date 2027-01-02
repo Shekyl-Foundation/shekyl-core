@@ -239,7 +239,12 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         };
         if forward {
             // A looped stem sent on: the hold it came back to keeps its
-            // own embargo, which covers it either way.
+            // own embargo, and nothing is recorded. One that was not sent
+            // waits for its successor again, as any stem that was not sent
+            // does; a closed session's is dropped there.
+            if verdict == StemVerdict::NotSent {
+                self.driver.zone_mut().wait_forward(&stem);
+            }
             return;
         }
         match verdict {

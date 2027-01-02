@@ -883,6 +883,12 @@ fn a_stem_probe(whose: Whose, held: bool) -> ProbeTrace {
     }
 
     prober.inject_blocking(new_transactions(vec![blob(6)], false));
+    thread::sleep(SETTLE);
+    assert_eq!(
+        rig.pool.admits().len(),
+        offers + 2,
+        "{whose:?}: the second stem is not verified again"
+    );
     let mut broadcast_to = Vec::new();
     for (name, wire) in [
         ("outbound 1", &mut one),
@@ -903,11 +909,6 @@ fn a_stem_probe(whose: Whose, held: bool) -> ProbeTrace {
         rig.pool.shown(),
         vec![tx],
         "{whose:?}: the broadcast shows it"
-    );
-    assert_eq!(
-        rig.pool.admits().len(),
-        offers + 2,
-        "{whose:?}: the second stem is not verified again"
     );
     assert_eq!(
         rig.snapshot().stem_in_flight,

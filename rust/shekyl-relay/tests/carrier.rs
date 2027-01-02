@@ -729,6 +729,89 @@ fn a_stem_its_session_refuses_waits_and_takes_the_first_place_back() {
     drop((sender, successor, other));
 }
 
+/// **A looped stem whose successor has no place waits for it, as a first
+/// receipt's stem does** (Rick, 2027-01-02, item 2; the carrier is off).
+/// A relayed stem is held under its embargo, its successor pinned for its
+/// source. Then another inbound peer, pinned to the other outbound peer
+/// (the less used), fills that successor's places with stems of its own
+/// while the successor takes no bytes. The same peer then sends the held
+/// transaction back as a stem. It finds no place and waits in that
+/// successor's queue, under an embargo it does not add: nothing is shown
+/// and no other peer is tried. When the successor reads again, it reads
+/// the stems that had places, then the looped one.
+///
+/// What edit reds this: drop a looped stem that cannot be handed now
+/// (`forward_stem` not calling `Relay::wait_forward`): the successor
+/// never reads it. Or serve no looped stem when a place comes back
+/// (`Actor::serve_waiting` leaving a forward's queue entry unserved).
+#[test]
+fn a_looped_stem_with_no_place_waits_for_its_successor() {
+    let rig = Rig::build(Build::default());
+    let mut first = rig.outbound(1);
+    let mut second = rig.outbound(2);
+    let sender = rig.inbound(1);
+    let looped = rig.inbound(2);
+    sender.inject_blocking(new_transactions(vec![blob(1)], false));
+    let mut read = rig.batches_after_one(&mut [&mut first, &mut second], "the first stem");
+    let (to_second, to_first) = (read.pop().expect("two"), read.pop().expect("two"));
+    // The sender's source is pinned to one peer; the looped peer's, the
+    // next source, to the less used other one.
+    let (mut held_by, successor) = match (to_first.len(), to_second.len()) {
+        (1, 0) => (first, second),
+        (0, 1) => (second, first),
+        other => panic!("one stem to one successor, read {other:?}"),
+    };
+
+    // The successor takes no more bytes. The looped peer's first stem is
+    // cut into the connector's queue; the next two take the session's two
+    // places.
+    successor.stall(true);
+    let own = u8::try_from(PLACES_A_NOTICE).expect("small") + 1;
+    for tag in 2..=1 + own {
+        looped.inject_blocking(new_transactions(vec![blob(tag)], false));
+    }
+    support::wait_until("the blobs were admitted", || {
+        rig.pool.admits().len() == usize::from(1 + own)
+    });
+    thread::sleep(SETTLE);
+    let watched = rig.snapshot().stem_in_flight;
+    assert_eq!(
+        watched,
+        usize::from(1 + own),
+        "fixture: the held stem and the looped peer's own are each watched"
+    );
+
+    looped.inject_blocking(new_transactions(vec![blob(1)], false));
+    support::wait_until("the looped stem reached the pool", || {
+        rig.pool.admits().len() == usize::from(2 + own)
+    });
+    thread::sleep(SETTLE);
+    assert!(rig.pool.shown().is_empty(), "a looped stem shows nothing");
+    assert_eq!(
+        rig.snapshot().stem_in_flight,
+        watched,
+        "the looped stem adds no embargo"
+    );
+    assert!(rig.quiet(&mut held_by), "no other peer was tried");
+
+    successor.stall(false);
+    let mut successor = successor;
+    let sent: Vec<Vec<u8>> = rig
+        .batches(&mut successor)
+        .into_iter()
+        .flat_map(|batch| batch.txs)
+        .collect();
+    let mut placed: Vec<Vec<u8>> = (2..=1 + own).map(blob).collect();
+    placed.push(blob(1));
+    assert_eq!(
+        sent, placed,
+        "the session sent what it took, then the looped stem that waited"
+    );
+    assert!(rig.pool.shown().is_empty(), "nothing is shown");
+    assert!(rig.quiet(&mut held_by), "no other peer was tried");
+    drop((sender, looped));
+}
+
 /// **A stem in flight on a session that closes as a stalled send returns
 /// to waiting** (Rick, 2026-12-24). The successor takes no bytes, so the
 /// stem notice is never taken from this node's connector. At the notice's
