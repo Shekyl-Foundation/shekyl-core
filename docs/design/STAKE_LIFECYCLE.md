@@ -813,7 +813,7 @@ persona the scan holds a record of.
 | after the scan's seal, before the ledger's save (step 3) | The scan's retired record and its prune, which took the persona's pending release. | The open's reconcile drops the slot from the ledger as it reads the retired record (SP-R0 arm #2), so the stake engine derives no keys for it. `L1` reads `retired` before the stops and the pending releases: an ended plan or a slashed exit still in the file loads at `P14`, and a bonded persona the ledger still lists loads at `P14` too, never at `P10`. The first tick's `C6` asks the ledger (step 3). |
 | after the ledger's save, before the wipe (step 4) | The scan's record and the ledger's retirement. | The ledger lists no bonded slot for it, so no keys are derived. An ended plan or a slashed exit still in the file loads at `P14`, and `C6` asks the ledger again; its answer drops the record. |
 | after the wipe, before the file save (step 5) | As the row above; the wipe held nothing durable. | As the row above. |
-| after the file save | Every step. | Nothing of the persona loads. Its exit keys are still derived from the probe-id cache, so what its release paid them is still collected. |
+| after the file save | Every step. | Nothing of the persona loads. Its exit keys are still derived from the probe-id cache, so what its release paid them is still collected: by the wallet's own drain, and by `collect_unstaked`, which answers from the exit rows when the retirement left the wallet with no stake engine. |
 
 #### Spawn
 

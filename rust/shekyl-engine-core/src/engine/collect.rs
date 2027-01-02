@@ -351,17 +351,13 @@ where
     pub async fn collect_unstaked(
         engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
     ) -> Result<CollectOutcome, CollectUnstakedError> {
-        // A wallet with no stake engine has staked nothing, and answers
-        // `NotStaker` (-29513) as `unstake` does.
-        let (gate, ledger, readiness) = {
+        let (gate, ledger, readiness, staker) = {
             let g = engine.read().await;
-            if !g.has_stake_engine() {
-                return Err(CollectUnstakedError::NotStaker);
-            }
             (
                 g.pending_gate.clone(),
                 g.ledger.clone(),
                 g.curve_tree.published_readiness(),
+                g.has_stake_engine(),
             )
         };
         // User work always wins (`ENGINE_CADENCE_DRIVER.md` §3): while this
@@ -371,6 +367,14 @@ where
         // The tree's readiness is read before the question, as the balance
         // reads it: a block merged in between counts as still syncing.
         let holdings = holdings_by_slot(ledger.exit_holdings(readiness).await?);
+        // A wallet with no stake engine and no exit row has staked nothing,
+        // and answers `NotStaker` (-29513) as `unstake` does. A wallet whose
+        // last persona was retired runs no stake engine after its next open
+        // either (`stake_persist::retire_bonded_slot_in`), and what that
+        // persona's release paid is still on its exit keys: its rows answer.
+        if !staker && holdings.is_empty() {
+            return Err(CollectUnstakedError::NotStaker);
+        }
         drive(&holdings, |slot| {
             let engine = Arc::clone(&engine);
             async move { engine.read().await.drain_exit_slot(slot).await }
