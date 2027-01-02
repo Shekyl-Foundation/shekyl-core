@@ -65,7 +65,7 @@ mod stamping;
 #[cfg(unix)]
 pub use inode::socket_descriptors;
 pub use seam::ChannelChoice;
-pub use shekyl_capped_stream::{Lane, PushError, QueueRoom, Session};
+pub use shekyl_capped_stream::{PushError, QueueRoom, Session};
 
 pub use drive::{
     accept_inbound, accept_one, dial_one, publish_on, zero_tally, Accept, Admitted, Dial, Inbound,
@@ -134,10 +134,9 @@ pub struct Config {
     pub handshake_within: Tick,
     /// Passed to [`Pool::shutdown`](shekyl_runtime::Pool::shutdown).
     pub shutdown_timeout: Duration,
-    /// Bytes of session plaintext the writer will hold, a lane at a time.
-    /// PWD-T6's session-established limit plus measurement. Unmeasured
-    /// until that derivation is a number. A send that does not fit its
-    /// lane is refused ([`PushError::Full`]) and nothing closes.
+    /// Bytes of session plaintext the writer will hold. PWD-T6's
+    /// session-established limit plus measurement. Unmeasured until that
+    /// derivation is a number. A send that does not fit is refused ([`PushError::Full`]) and nothing closes.
     pub send_queue: QueueRoom,
     /// Pause after a transient `accept` error, so the loop does not spin.
     /// Not a protocol deadline.

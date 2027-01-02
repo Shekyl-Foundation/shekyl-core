@@ -77,8 +77,6 @@ pub struct Reassembly {
     /// it is half of them, so a long stream is not moved once a cell.
     read: usize,
     open: BTreeMap<(u32, bool), (MessageHeader, Vec<u8>)>,
-    /// Dummy cells read, by the whole cell's length.
-    dummies: Vec<usize>,
 }
 
 impl Reassembly {
@@ -120,9 +118,8 @@ impl Reassembly {
                     let key = (header.id().get(), header.flags().contains(Flags::REPLY));
                     let last = header.flags().contains(Flags::LAST);
                     match cell.body() {
-                        CellBody::Dummy => {
-                            self.dummies.push(consumed);
-                        }
+                        // This node sends none; a dummy carries nothing.
+                        CellBody::Dummy => {}
                         CellBody::Opening { message, payload } => {
                             if self.open.insert(key, (message, payload.to_vec())).is_some() {
                                 return Err(format!("{key:?} opened twice"));
@@ -188,22 +185,15 @@ pub struct Wire {
 
 impl Wire {
     /// The length of each piece the session has queued and the far side
-    /// has read so far, in order. One message sent whole is one piece, and
-    /// so is one window of the relay's carrier.
+    /// has read so far, in order. Each cell is one piece.
     #[must_use]
     pub fn pushes(&self) -> &[usize] {
         &self.pushes
     }
 
-    /// The whole length of each dummy cell read so far, in order.
-    #[must_use]
-    pub fn dummies(&self) -> &[usize] {
-        &self.reader.dummies
-    }
-
     /// The commands of the messages the session has opened and not yet
-    /// finished, as read so far: a message sent one window at a time shows
-    /// here between its first window and its last.
+    /// finished, as read so far: a message whose cells take turns with
+    /// another's shows here between its first cell and its last.
     ///
     /// # Panics
     /// The session opened a message of a command outside the set.
@@ -389,18 +379,6 @@ impl Wire {
             self.pushes.push(bytes.len());
             self.reader.feed(&bytes);
         }
-    }
-
-    /// Read whatever the session has queued by now, after [`SETTLE`], and
-    /// return the whole messages in it. For a test that counts windows, or
-    /// that expects dummies and no message.
-    pub async fn read_settled(&mut self) -> Vec<Heard> {
-        tokio::time::sleep(SETTLE).await;
-        while let Ok(bytes) = self.out.try_recv() {
-            self.pushes.push(bytes.len());
-            self.reader.feed(&bytes);
-        }
-        std::iter::from_fn(|| self.reader.next()).collect()
     }
 
     /// `true` once the session's queue closed with nothing more to read.

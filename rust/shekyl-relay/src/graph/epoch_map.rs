@@ -11,9 +11,7 @@
 //! not have.
 
 use shekyl_draw_rng::RelayRng;
-use shekyl_relay_privacy::stem_map::{
-    ConnectionId, ReservedSlot, SlotIndex, SourceId, StemMap, UniformSlots,
-};
+use shekyl_relay_privacy::stem_map::{ConnectionId, ReservedSlot, SourceId, StemMap, UniformSlots};
 
 /// The epoch's stem map.
 #[derive(Debug)]
@@ -74,15 +72,6 @@ impl EpochMap {
         match self {
             Self::Uniform(map) => map.usage(),
             Self::Reserved(map) => map.usage(),
-        }
-    }
-
-    /// The slot currently holding `peer`, if any.
-    #[must_use]
-    pub(super) fn slot_of(&self, peer: ConnectionId) -> Option<SlotIndex> {
-        match self {
-            Self::Uniform(map) => map.slot_of(peer),
-            Self::Reserved(map) => map.slot_of(peer),
         }
     }
 

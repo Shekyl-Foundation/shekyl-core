@@ -37,7 +37,6 @@ pub(super) fn stem_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
         let mut z = Relay::new(
             DandelionParams::inherited(),
             2,
-            false,
             &[ConnectorId::Clearnet],
             0,
             rng,
@@ -730,7 +729,6 @@ fn no_own_edge_holds_until_an_own_edge_appears() {
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
-        false,
         &[ConnectorId::Clearnet, ConnectorId::Tor],
         0,
         &mut rng,
@@ -995,7 +993,6 @@ fn the_unsent_hold_is_for_await_sync_and_no_own_edge_and_never_for_a_busy_lane()
     let mut hidden = Relay::new(
         DandelionParams::inherited(),
         2,
-        false,
         &[ConnectorId::Clearnet, ConnectorId::Tor],
         0,
         &mut rng,
@@ -1033,7 +1030,6 @@ pub(super) fn lane_zone(peers: &[u8], rng: &mut SplitMix64) -> Relay {
         let mut z = Relay::new(
             DandelionParams::inherited(),
             2,
-            true,
             &[ConnectorId::Clearnet],
             0,
             rng,

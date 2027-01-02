@@ -26,15 +26,8 @@ fn originate(relay: &mut Relay, rng: &mut SplitMix64) -> RelayPlan {
 }
 
 fn wide_relay(configured: &[ConnectorId], rng: &mut SplitMix64) -> Relay {
-    Relay::new(
-        DandelionParams::inherited(),
-        WIDE_STEMS,
-        false,
-        configured,
-        0,
-        rng,
-    )
-    .expect("width above the noise count is legal with noise off")
+    Relay::new(DandelionParams::inherited(), WIDE_STEMS, configured, 0, rng)
+        .expect("width above the noise count is legal with noise off")
 }
 
 fn id(byte: u8) -> ConnectionId {
@@ -58,7 +51,6 @@ fn the_origin_pin_walks_to_its_alternate_and_then_holds_until_the_epoch() {
         let mut z = Relay::new(
             DandelionParams::inherited(),
             2,
-            false,
             &[ConnectorId::Clearnet, ConnectorId::Tor],
             0,
             &mut rng,
@@ -167,7 +159,6 @@ fn an_alternate_that_dropped_first_leaves_the_origin_holding_at_the_primary_drop
         let mut z = Relay::new(
             DandelionParams::inherited(),
             2,
-            false,
             &[ConnectorId::Clearnet, ConnectorId::Tor],
             0,
             &mut rng,
@@ -228,7 +219,6 @@ fn an_all_hidden_node_whose_slot_zero_died_before_the_pin_rides_the_survivor() {
         let mut z = Relay::new(
             DandelionParams::inherited(),
             2,
-            false,
             &[ConnectorId::Tor],
             0,
             &mut rng,
@@ -282,7 +272,6 @@ fn a_mixed_node_with_its_only_hidden_session_in_slot_one_still_plans_own_edge() 
         let mut z = Relay::new(
             DandelionParams::inherited(),
             2,
-            false,
             &[ConnectorId::Clearnet, ConnectorId::Tor],
             0,
             &mut rng,
@@ -340,7 +329,6 @@ fn a_boot_pin_over_one_hidden_session_holds_after_it_drops() {
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
-        false,
         &[ConnectorId::Clearnet, ConnectorId::Tor],
         0,
         &mut rng,
@@ -384,7 +372,6 @@ fn an_origination_with_no_hidden_session_makes_no_pin() {
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
-        false,
         &[ConnectorId::Clearnet, ConnectorId::Tor],
         0,
         &mut rng,
@@ -418,7 +405,6 @@ fn relayed_sources_reach_both_slots_under_a_hidden_connector() {
         let built = Relay::new(
             DandelionParams::inherited(),
             2,
-            false,
             &[ConnectorId::Clearnet, ConnectorId::Tor],
             0,
             &mut rng,
@@ -468,7 +454,6 @@ fn stem_candidates_are_established_outbound_sessions_with_an_assessed_transit() 
     let mut relay = Relay::new(
         DandelionParams::inherited(),
         inherited::NOISE_CHANNELS,
-        false,
         &[ConnectorId::Clearnet, ConnectorId::Tor],
         0,
         &mut rng,
@@ -494,11 +479,7 @@ fn stem_candidates_are_established_outbound_sessions_with_an_assessed_transit() 
         id(4),
         PeerDirection::Outbound,
         ConnectorId::Tor,
-        Declaration::synthetic(
-            Assessment::Assessed(YesNo::Yes),
-            Assessment::NotAssessed,
-            Assessment::Assessed(CoverClass::Volume),
-        ),
+        Declaration::synthetic(Assessment::Assessed(YesNo::Yes), Assessment::NotAssessed),
     );
 
     let (hidden, rest) = relay.partitioned_outbound_ids();
@@ -636,7 +617,6 @@ fn the_origin_verdict_follows_the_class_and_the_pin() {
         let mut z = Relay::new(
             DandelionParams::inherited(),
             2,
-            false,
             &[ConnectorId::Clearnet, ConnectorId::Tor],
             0,
             &mut rng,
@@ -707,7 +687,6 @@ fn the_origin_verdict_is_false_without_an_address_hiding_connector() {
     let mut z = Relay::new(
         DandelionParams::inherited(),
         2,
-        false,
         &[ConnectorId::Clearnet],
         0,
         &mut rng,

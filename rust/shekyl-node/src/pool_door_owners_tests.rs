@@ -280,7 +280,7 @@ impl Composed {
         let relay_gate = Arc::new(Gate::default());
         let (node_sync, node_sync_rx) = watch::channel(SyncPosition::Behind);
         let Started { port, handle } = start(RelayParts {
-            config: RelayConfig::inherited(vec![ConnectorId::Clearnet], false),
+            config: RelayConfig::inherited(vec![ConnectorId::Clearnet]),
             pool: Arc::new(HeldRelay {
                 door: NodePoolDoor::new(owner.doors()),
                 gate: Arc::clone(&relay_gate),

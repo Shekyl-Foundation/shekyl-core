@@ -22,11 +22,8 @@
 //! Genesis commits to the name in its coinbase, so the id commits to it.
 //!
 //! Regtest's armed levers are [`Lever`]s in its row ([`Network::permits`],
-//! NI-R6); every other row permits none. Staging flags ([`Staging`], NI-R9,
-//! amended 2026-11-04) are a separate class: candidate mainnet behaviour
-//! staged on the test networks, each with an owner, an exit and a deadline
-//! release ([`Staging::deadline`]). Mainnet stages nothing. A cut at or
-//! past a flag's deadline is refused while the flag still exists.
+//! NI-R6); every other row permits none. There is no other class of
+//! test-network behaviour: the staging class (NI-R9) has no flag.
 
 #![deny(unsafe_code)]
 
@@ -171,12 +168,6 @@ impl Network {
     pub fn chain_network(self) -> ChainNetwork {
         ChainNetwork::from_genesis(self.name_id(), &self.genesis().hash())
     }
-
-    /// Whether this network accepts the staging flag `flag` (NI-R9).
-    #[must_use]
-    pub fn stages(self, flag: Staging) -> bool {
-        self.row().staging.contains(&flag)
-    }
 }
 
 impl fmt::Display for Network {
@@ -228,8 +219,6 @@ pub struct Row {
     pub ports: Ports,
     /// The levers this network permits: empty on every row but regtest's.
     pub permits: &'static [Lever],
-    /// The staging flags this network accepts: test networks only.
-    pub staging: &'static [Staging],
     /// The seed hosts a node admits at start; empty where there are none.
     pub seeds: &'static [Seed],
     /// The genesis.
@@ -335,52 +324,6 @@ impl Lever {
     ];
 }
 
-/// A staging flag (NI-R9): a candidate mainnet behaviour staged on the
-/// test networks. Each names its owner, its exit and its deadline release;
-/// the release gate (`scripts/release/check_staging_deadlines.py`) refuses
-/// a cut at or past the deadline while the flag still exists (NI-R9 as
-/// amended 2026-11-04). Mainnet never stages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Staging {
-    /// `dev-relay-cover`.
-    RelayCover,
-}
-
-impl Staging {
-    /// Every staging flag.
-    pub const ALL: [Self; 1] = [Self::RelayCover];
-
-    /// Who owns the flag's exit.
-    #[must_use]
-    pub const fn owner(self) -> &'static str {
-        match self {
-            Self::RelayCover => "the cover-traffic lane (TRC-1)",
-        }
-    }
-
-    /// How the flag leaves: promoted to default behaviour, or deleted.
-    #[must_use]
-    pub const fn exit(self) -> &'static str {
-        match self {
-            Self::RelayCover => "promoted or deleted by TRC-1's outcome",
-        }
-    }
-
-    /// The release by which the flag has left by its exit, as a tag
-    /// (`vMAJOR.MINOR.PATCH[-pre]`, `docs/VERSIONING.md`). A cut at or past
-    /// it while the flag exists is refused at release time; moving it is a
-    /// ruling, recorded beside the value. The deadline is the genesis
-    /// release: mainnet launches with each behaviour in final form
-    /// (`RELEASE_CHECKLIST.md`; design review brief, 2026-11-04). One arm
-    /// per flag: the release gate reads them.
-    #[must_use]
-    pub const fn deadline(self) -> &'static str {
-        match self {
-            Self::RelayCover => "v3.1.0",
-        }
-    }
-}
-
 /// Mainnet's seeds: the six Foundation hosts' clearnet addresses. Mainnet
 /// runs no hidden service.
 const MAINNET_SEEDS: [Seed; 6] = [
@@ -451,8 +394,6 @@ const TESTNET_SEEDS: [Seed; 6] = [
     },
 ];
 
-const STAGED: &[Staging] = &[Staging::RelayCover];
-
 const ROWS: [Row; 4] = [
     Row {
         network: Network::Mainnet,
@@ -474,7 +415,6 @@ const ROWS: [Row; 4] = [
             view: 11030,
         },
         permits: &[],
-        staging: &[],
         seeds: &MAINNET_SEEDS,
         genesis: &genesis::MAINNET,
     },
@@ -498,7 +438,6 @@ const ROWS: [Row; 4] = [
             view: 12030,
         },
         permits: &[],
-        staging: STAGED,
         seeds: &TESTNET_SEEDS,
         genesis: &genesis::TESTNET,
     },
@@ -522,7 +461,6 @@ const ROWS: [Row; 4] = [
             view: 13030,
         },
         permits: &[],
-        staging: STAGED,
         seeds: &[],
         genesis: &genesis::STAGENET,
     },
@@ -546,7 +484,6 @@ const ROWS: [Row; 4] = [
             view: 14030,
         },
         permits: &Lever::ALL,
-        staging: STAGED,
         seeds: &[],
         genesis: &genesis::REGTEST,
     },

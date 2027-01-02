@@ -35,8 +35,6 @@ pub struct NetworkPlan {
     pub reserved_descriptors: u64,
     /// The operator's link budget.
     pub limits: LinkLimits,
-    /// Whether the relay carries noise (`dev` relay cover).
-    pub relay_noise: bool,
     /// The clearnet connector, or none.
     pub clearnet: Option<ClearnetPlan>,
     /// The Tor connector.
@@ -148,7 +146,6 @@ mod tests {
             allow_local: true,
             reserved_descriptors: 8,
             limits: LinkLimits::default(),
-            relay_noise: false,
             clearnet: (listen > 0).then(|| ClearnetPlan {
                 listen: vec![at; listen],
                 proxy: None,

@@ -7,7 +7,7 @@
 //! message sizes.
 //!
 //! The operands live in [`super::door`]. The byte tables are derived, and
-//! `tests/carrier_window.rs` checks every one against `predict_size_and_weight`
+//! `tests/verify_cell_sizes.rs` checks every one against `predict_size_and_weight`
 //! and a real stem notice.
 
 use super::door::{

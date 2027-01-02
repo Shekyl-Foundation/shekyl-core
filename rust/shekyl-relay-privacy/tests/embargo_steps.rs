@@ -4,8 +4,8 @@
 
 //! How far each shipped hop is from the next embargo step, and how big it is.
 //!
-//! Lives here rather than in `carrier_window.rs`: that file enforces the
-//! window and the fragment cap against the wire model. This file is the
+//! Lives here rather than in `verify_cell_sizes.rs`: that file checks the
+//! verify-cost message sizes against the wire model. This file is the
 //! embargo-solver instrument — `derive::next_embargo_step` at the actual hop,
 //! because interpolating near a step is wrong (`DAEMON_RELAY_PRIVACY.md`
 //! §94.10).

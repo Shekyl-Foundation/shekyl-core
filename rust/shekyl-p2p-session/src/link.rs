@@ -18,8 +18,8 @@
 //!
 //! A message is handed to the session's [`Sender`] with its place, which
 //! cuts it into cells of one size. [`LinkState::pump`] moves the cells
-//! into the connector's queue while that has room: nothing waits while it
-//! can take one. It runs when a message is handed over and when the
+//! into the connector's queue while that has room: nothing waits while
+//! it can take one. It runs when a message is handed over and when the
 //! connector's writer reports a unit taken.
 //!
 //! The scheduler does not know what a message is. It counts places by
@@ -50,13 +50,12 @@ use shekyl_levin::{
 };
 use shekyl_link::{
     Cap, Charge, Class, Close, Entitlement, Event, Finished, Ids, Late, Message, MessageId,
-    Outgoing, Place, Placed, Poll, Received, Receiver, Request, Sender, WindowCut, PLACES_A_NOTICE,
-    SEND_CELL_LEN, WINDOW_LEN,
+    Outgoing, Place, Placed, Poll, Received, Receiver, Request, Sender, PLACES_A_NOTICE,
+    SEND_CELL_LEN,
 };
 use shekyl_timing_engine::Tick;
 
-use crate::door::{HeldNotice, StemKey};
-use crate::place::WindowOutcome;
+use crate::door::HeldNotice;
 
 /// The engine's tick as the link layer's time: both count nanoseconds.
 pub(crate) const fn at(tick: Tick) -> Duration {
@@ -69,16 +68,13 @@ pub(crate) fn tick(at: Duration) -> Tick {
 }
 
 /// What the connector's queue holds of one session's cells (`WSZ-7`,
-/// amended 2026-12-24): one cell, and one carrier window beside it.
-/// The same on every session, whether or not a carrier runs on it.
+/// with the carrier deleted): one cell.
 ///
 /// The scheduler decides what leaves next, so what waits behind it in the
 /// connector is as little as lets the writer work: the cell it is
-/// writing. A window leaves at its own tick whatever the cell lane
-/// holds, so it has its own room.
+/// writing.
 pub const CONNECTOR_QUEUE: QueueRoom = QueueRoom {
-    cell: SEND_CELL_LEN,
-    window: WINDOW_LEN,
+    bytes: SEND_CELL_LEN,
 };
 
 /// The messages one session's scheduler holds at most: two for each
@@ -174,8 +170,6 @@ enum Out {
     Notice(HeldNotice),
     /// A request: its place waits in the receive side for the answer.
     Request,
-    /// A stem a carrier sends by windows.
-    Carried(StemKey),
 }
 
 /// One reply this node owes: the place its request took in the scheduler
@@ -220,17 +214,14 @@ pub(crate) enum Untaken {
 /// What comes back to an owner from the scheduler.
 #[derive(Debug)]
 pub(crate) enum Back {
-    /// A notice's last cell was cut at `at`. A carried stem brings its
-    /// second place; every other notice has one.
+    /// A notice's last cell was cut at `at`.
     Notice {
         /// Which notice.
         notice: HeldNotice,
         /// When its last cell was cut.
         at: Duration,
         /// Its place.
-        first: Place,
-        /// A carried stem's other place.
-        second: Option<Place>,
+        place: Place,
     },
 }
 
@@ -242,26 +233,6 @@ pub(crate) struct Pumped {
     pub(crate) deadline: Option<Duration>,
     /// The places that came back.
     pub(crate) back: Vec<Back>,
-}
-
-/// What one window did.
-#[derive(Debug)]
-pub(crate) struct Windowed {
-    /// Whether a window was cut, and when: the writer had reported the
-    /// last one taken.
-    pub(crate) outcome: WindowOutcome,
-    /// A stem the window finished.
-    pub(crate) back: Option<Back>,
-}
-
-/// A carried stem given up while the scheduler still held it.
-#[derive(Debug)]
-pub(crate) struct GaveUp {
-    /// Whether its opening cell had been sent: the peer holds a message
-    /// that will not end, and the session closes.
-    pub(crate) opened: bool,
-    pub(crate) first: Place,
-    pub(crate) second: Option<Place>,
 }
 
 /// One session's link state, owned by its task.
@@ -278,8 +249,6 @@ pub(crate) struct LinkState<K> {
     /// What each message this node started is, while the scheduler holds it.
     /// A second of a class waits for the first inside the scheduler.
     out: BTreeMap<MessageId, Out>,
-    /// The carried stems, by their owner's key.
-    carried: BTreeMap<StemKey, MessageId>,
     /// Whether the scheduler's deadlines are stopped: the connector's
     /// writer is waiting on this node's own upload limiter.
     limited: bool,
@@ -327,7 +296,6 @@ impl<K> LinkState<K> {
             sender: opened.sender,
             half: send.clone().link(opened.key),
             out: BTreeMap::new(),
-            carried: BTreeMap::new(),
             limited: false,
             replies,
         };
@@ -460,36 +428,6 @@ impl<K> LinkState<K> {
         Ok(id)
     }
 
-    /// Hand the scheduler a stem for a carrier to send by windows, in
-    /// both of 2019's places: nothing else of the command is held while
-    /// it is out, since its owner holds no place for one.
-    ///
-    /// # Errors
-    ///
-    /// [`Untaken`], with the places.
-    pub(crate) fn carry(
-        &mut self,
-        now: Duration,
-        places: [Place; 2],
-        payload: Arc<[u8]>,
-        under: Under,
-        key: StemKey,
-    ) -> Result<(), (Untaken, [Place; 2])> {
-        let Some(fresh) = self.ids.mint() else {
-            return Err((Untaken::IdsSpent, places));
-        };
-        let id = fresh.spend();
-        match self.placed(id, false, Command::StemTransaction, payload, under) {
-            Ok(message) => {
-                self.out.insert(id, Out::Carried(key));
-                self.carried.insert(key, id);
-                self.sender.carry(now, places, message);
-                Ok(())
-            }
-            Err(untaken) => Err((untaken, places)),
-        }
-    }
-
     /// The peer's request `id`, answered by `answer`, is delivered to its
     /// owner: it takes the place for its reply, which the reply holds
     /// until its last cell is cut. That is before the peer can hold the
@@ -571,8 +509,7 @@ impl<K> LinkState<K> {
     }
 
     /// Move the held cells into the connector's queue while it has room,
-    /// and say what is waited for next and what came back. The deadlines'
-    /// clock follows the connector's writer: it
+    /// and say what is waited for next and what came back. The deadlines' clock follows the connector's writer: it
     /// stops while that waits on this node's own upload limiter.
     ///
     /// A closed queue takes nothing: the connector's write failed, and it
@@ -602,30 +539,19 @@ impl<K> LinkState<K> {
     /// wait next. A reply's to the pool; a request's to the receive side,
     /// where its reply's deadline starts; a notice's to its owner.
     fn finished(&mut self, now: Duration, finished: Finished, back: &mut Vec<Back>) {
-        let Finished { name, places } = finished;
-        let (first, second) = places.places();
+        let Finished { name, place } = finished;
         if name.reply {
-            self.return_reply(first);
+            self.return_reply(place);
             return;
         }
         let out = self.out.remove(&name.id);
         match out {
-            Some(Out::Request) => self.receiver.left(name.id, first, now),
+            Some(Out::Request) => self.receiver.left(name.id, place, now),
             Some(Out::Notice(notice)) => back.push(Back::Notice {
                 notice,
                 at: now,
-                first,
-                second,
+                place,
             }),
-            Some(Out::Carried(key)) => {
-                self.carried.remove(&key);
-                back.push(Back::Notice {
-                    notice: HeldNotice::Stem(key),
-                    at: now,
-                    first,
-                    second,
-                });
-            }
             // Every message this node starts is recorded as it is handed
             // over. A missing record is this node's fault: the places
             // would otherwise leave the circulation.
@@ -637,15 +563,11 @@ impl<K> LinkState<K> {
     }
 
     /// Hear what the connector's writer has done since it was last
-    /// asked: the units it took, whose reports let the scheduler cut the
+    /// asked: the cell it took, whose report lets the scheduler cut the
     /// next, and whether it waits on this node's own upload limiter,
     /// which stops the deadlines' clock.
     fn hear(&mut self, now: Duration) {
-        let Reported {
-            cell,
-            window,
-            limited,
-        } = self.half.collect();
+        let Reported { cell, limited } = self.half.collect();
         if limited != self.limited {
             self.limited = limited;
             if limited {
@@ -653,9 +575,6 @@ impl<K> LinkState<K> {
             } else {
                 self.sender.resume(now);
             }
-        }
-        if let Some(took) = window {
-            self.sender.window_taken(took);
         }
         if let Some(took) = cell {
             self.sender.cell_taken(took);
@@ -675,52 +594,7 @@ impl<K> LinkState<K> {
         self.sender.expire(now)
     }
 
-    /// One carrier window at `now`: the next cells of the carried stem
-    /// `stem` and dummies for the rest, or all dummies. When the writer
-    /// has not reported the last window taken, or the queue is closed,
-    /// nothing is cut and nothing of the stem moves.
-    pub(crate) fn window(&mut self, now: Duration, stem: Option<StemKey>) -> Windowed {
-        self.hear(now);
-        if self.half.is_closed() {
-            return Windowed {
-                outcome: WindowOutcome::NotCut,
-                back: None,
-            };
-        }
-        let id = stem.and_then(|key| self.carried.get(&key).copied());
-        let Some(WindowCut { cut, finished }) = self.sender.window(now, id) else {
-            return Windowed {
-                outcome: WindowOutcome::NotCut,
-                back: None,
-            };
-        };
-        self.half.push_window(cut);
-        let mut back = Vec::new();
-        if let Some(finished) = finished {
-            self.finished(now, finished, &mut back);
-        }
-        Windowed {
-            outcome: WindowOutcome::Cut { at: tick(now) },
-            back: back.pop(),
-        }
-    }
-
-    /// The carrier gives up the carried stem `key`. `None` when the
-    /// scheduler no longer holds it: its last cell was cut, and its
-    /// verdict has gone already.
-    pub(crate) fn give_up(&mut self, now: Duration, key: StemKey) -> Option<GaveUp> {
-        let id = self.carried.remove(&key)?;
-        self.out.remove(&id);
-        let opened = self.sender.carried_open(id);
-        let (first, second) = self.sender.drop_carried(now, id)?.places();
-        Some(GaveUp {
-            opened,
-            first,
-            second,
-        })
-    }
-
-    /// Wait until the connector's writer reports a unit taken or the
+    /// Wait until the connector's writer reports a cell taken or the
     /// limiter's state moved.
     pub(crate) async fn turned(&self) {
         self.half.turned().await;
@@ -1005,9 +879,8 @@ mod tests {
                     }
                 }
                 for back in state.pump(now).back {
-                    let Back::Notice { first, second, .. } = back;
-                    assert!(second.is_none(), "a plain notice holds one place");
-                    free.push(first);
+                    let Back::Notice { place, .. } = back;
+                    free.push(place);
                 }
             }
         });
@@ -1020,8 +893,7 @@ mod tests {
     ///
     /// Red edit: in `LinkState::pump`, loop whether or not the queue is
     /// closed. The notice is then cut into the closed queue and its place
-    /// comes back. Second red edit: drop the closed check in
-    /// `LinkState::window`. A window is then cut into it.
+    /// comes back.
     #[test]
     fn a_closed_queue_is_cut_nothing_and_nothing_finishes() {
         let (mut state, mut places, ends) = opened();
@@ -1040,10 +912,6 @@ mod tests {
             .expect("taken");
         assert!(state.pump(now).back.is_empty(), "nothing finished");
         assert!(ends.writer_queue.pop_now().is_none(), "nothing queued");
-        assert!(
-            state.window(now, None).outcome == WindowOutcome::NotCut,
-            "no window is cut into it either"
-        );
     }
 
     /// A last cell the writer took before its deadline is not late when

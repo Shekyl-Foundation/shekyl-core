@@ -180,8 +180,7 @@ impl RelayOwner for Recorder {
         };
         match place {
             RelayPlace::Fluff(place, _) => places.fluff.push(place),
-            RelayPlace::Stem { places: back, .. } => places.stems.extend(back),
-            RelayPlace::Window { token, .. } => places.window = token,
+            RelayPlace::Stem { place, .. } => places.stems.push(place),
         }
     }
     fn on_closed(&self, facts: &SessionFacts, _end: DialEnd) {

@@ -396,35 +396,6 @@ impl NoticePlace<Stem> {
     pub fn send_stem(mut self, notice: &Encoded<Stem>, key: StemKey) {
         self.hand(notice, HeldNotice::Stem(key));
     }
-
-    /// Hand the session the stem `notice`, known by `key`, for the carrier
-    /// to send by windows, in this place and `second`: 2019's two, so
-    /// nothing else of 2019 starts while it is out.
-    ///
-    /// # Errors
-    /// Both places, when they are not on one session: nothing was sent.
-    pub fn carry(
-        mut self,
-        mut second: Self,
-        notice: &Encoded<Stem>,
-        key: StemKey,
-    ) -> Result<Carried, (Self, Self)> {
-        if self.door.id() != second.door.id() {
-            return Err((self, second));
-        }
-        let (Some(first), Some(other)) = (self.place.take(), second.place.take()) else {
-            return Err((self, second));
-        };
-        self.door.hand(Hand::Carry {
-            places: [first, other],
-            payload: Arc::clone(&notice.payload),
-            key,
-        });
-        Ok(Carried {
-            key,
-            door: Arc::clone(&self.door),
-        })
-    }
 }
 
 impl<C: NoticeKind> Drop for NoticePlace<C> {
@@ -441,41 +412,6 @@ impl<C: NoticeKind> fmt::Debug for NoticePlace<C> {
             .field("command", &C::COMMAND)
             .field("session", &self.door.id())
             .finish_non_exhaustive()
-    }
-}
-
-/// A stem the carrier sends by windows ([`NoticePlace::carry`]).
-pub struct Carried {
-    key: StemKey,
-    door: Arc<dyn Door>,
-}
-
-impl Carried {
-    /// The stem's key.
-    #[must_use]
-    pub const fn key(&self) -> StemKey {
-        self.key
-    }
-
-    /// The session it is on.
-    #[must_use]
-    pub fn session(&self) -> SocketId {
-        self.door.id()
-    }
-
-    /// Give the stem up. The session answers with its verdict: "not sent",
-    /// or "finished" when its last cell was cut before this arrived.
-    pub fn give_up(self) {
-        self.door.hand(Hand::GiveUp(self.key));
-    }
-}
-
-impl fmt::Debug for Carried {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Carried")
-            .field("key", &self.key)
-            .field("session", &self.door.id())
-            .finish()
     }
 }
 
@@ -534,49 +470,6 @@ impl<C: RequestKind, K> fmt::Debug for RequestPlace<C, K> {
     }
 }
 
-/// The relay's one window token on a session: spent at each carrier tick,
-/// and back with the window's outcome (`LO-5`).
-pub struct WindowToken {
-    door: Arc<dyn Door>,
-    spent: bool,
-}
-
-impl WindowToken {
-    pub(crate) fn new(door: Arc<dyn Door>) -> Self {
-        Self { door, spent: false }
-    }
-
-    /// The session it is on.
-    #[must_use]
-    pub fn session(&self) -> SocketId {
-        self.door.id()
-    }
-
-    /// Spend the token on one window: the next cells of the carried stem
-    /// `stem`, and dummies for the rest; all dummies for `None`. The token
-    /// comes back with the window's outcome ([`WindowOutcome`]).
-    pub fn send(mut self, stem: Option<StemKey>) {
-        self.spent = true;
-        self.door.hand(Hand::Window { stem });
-    }
-}
-
-impl Drop for WindowToken {
-    fn drop(&mut self) {
-        if !self.spent {
-            self.door.dropped();
-        }
-    }
-}
-
-impl fmt::Debug for WindowToken {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("WindowToken")
-            .field("session", &self.session())
-            .finish()
-    }
-}
-
 /// Whether a notice an owner handed over was sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handed {
@@ -595,23 +488,8 @@ pub enum StemVerdict {
         /// When.
         at: Tick,
     },
-    /// It was given up before its last cell was cut, or not taken.
+    /// It was over the cap in force for 2019: nothing was sent.
     NotSent,
-}
-
-/// What one spent window token did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowOutcome {
-    /// A window was cut into the connector's queue at `at`, on the engine
-    /// clock: the next cells of the carried stem and dummies, or all
-    /// dummies. The outcome does not say which.
-    Cut {
-        /// When.
-        at: Tick,
-    },
-    /// Nothing was cut: the writer had not reported the last window taken,
-    /// or the queue was closed. Nothing of the stem moved.
-    NotCut,
 }
 
 /// Chain sync's places on a session, given when it is established.
@@ -640,8 +518,6 @@ pub struct RelayPlaces<K> {
     pub stems: Vec<NoticePlace<Stem>>,
     /// 2010.
     pub complement: Vec<RequestPlace<Complement, K>>,
-    /// The session's window token.
-    pub window: WindowToken,
 }
 
 /// A notice place back to chain sync.
@@ -658,21 +534,13 @@ pub enum SyncPlace {
 pub enum RelayPlace {
     /// A 2002's.
     Fluff(NoticePlace<Fluff>, Handed),
-    /// A stem's verdict, with its places: one for a plain stem, two for a
-    /// carried one.
+    /// A stem's verdict, with its place.
     Stem {
         /// The stem.
         key: StemKey,
         /// Its verdict.
         verdict: StemVerdict,
-        /// Its places.
-        places: Vec<NoticePlace<Stem>>,
-    },
-    /// The window token, and what the window it was spent on did.
-    Window {
-        /// The token.
-        token: WindowToken,
-        /// Whether a window was cut, and when.
-        outcome: WindowOutcome,
+        /// Its place.
+        place: NoticePlace<Stem>,
     },
 }

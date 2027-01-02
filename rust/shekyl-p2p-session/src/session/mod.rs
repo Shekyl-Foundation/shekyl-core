@@ -21,7 +21,7 @@
 //! failure and closes the session.
 //!
 //! Owners reach the session through its inbox: a hand-over, an answer,
-//! the window token, a stem given up, a lease's end. The task serves the
+//! a lease's end. The task serves the
 //! inbox at every wait, so a hand-over or an answer is served while an
 //! owner holds a delivered message (`LO-4`).
 //!

@@ -716,8 +716,8 @@ const POOL_AFTER_TIP_PACE: Duration = Duration::from_millis(100);
 /// on to a relay named after it, and E, which dials nobody, fluffs it, so
 /// the longest path is four stem hops, A → B → C → D → E, and one fluff,
 /// E → A; a stem the first relay fluffs comes back after two fluffs. A
-/// stem hop waits for the next carrier slot, at most 6.67 s
-/// (`NOISE_MIN_DELAY_MS` plus `NOISE_DELAY_JITTER_MS`). A fluff waits a
+/// stem hop leaves when its link takes its cells; it waits for no slot. A
+/// fluff waits a
 /// memoryless draw (`FluffScheduler::memoryless`, geometric over
 /// quarter-seconds) with a mean of 5 s toward an inbound peer and 2.5 s
 /// toward an outbound one (`FLUFF_AVERAGE_IN_QUARTER_SECS`,
