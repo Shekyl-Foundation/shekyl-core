@@ -20,7 +20,7 @@ use shekyl_types::{
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
-use super::super::test_support::{edit_pending, staker_engine};
+use super::super::test_support::{edit_pending, staker_engine, start_staking};
 use super::super::{Engine, SoloSigner, StakeError, StakeRequest};
 use super::*;
 
@@ -279,6 +279,9 @@ async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
         .await,
         "the finding is saved"
     );
+    // The request judges by the record the wallet's staking published,
+    // never by the file: the fixture's file is read at the staking's start.
+    let _scan = start_staking(&arc).await;
     let err = Engine::stake_entry(arc.clone(), 0, stake.clone())
         .await
         .expect_err("the stopped persona's funds are returning");
@@ -288,6 +291,7 @@ async fn a_stopped_personas_returning_funds_refuse_a_new_stake() {
     );
 
     let (_tmp, arc, _id) = stopped_staker(3, 67, |id| pooled(&[id], &[], &[3])).await;
+    let _scan = start_staking(&arc).await;
     let err = Engine::stake_entry(arc.clone(), 0, stake)
         .await
         .expect_err("slot 0 is behind the cursor");

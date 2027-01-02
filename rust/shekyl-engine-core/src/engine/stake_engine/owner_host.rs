@@ -16,8 +16,9 @@
 //!
 //! What the pending file holds is published on the engine's watch
 //! ([`StakeEngine::written`]): the file's block as the scan's start read
-//! it, then each record the owner's saves wrote. The staking read takes it
-//! from there, never from the file.
+//! it, or as the owner's load did when that start's read failed, then each
+//! record the owner's saves wrote. The staking read, the stake request and
+//! an open stake's gather take it from there, never from the file.
 
 use std::sync::Arc;
 
@@ -32,14 +33,17 @@ use super::owner::Owner;
 use super::StakeEngine;
 
 /// What the pending file holds, as the staking read sees it: `None` until
-/// the persona scan's start has read the file.
+/// the persona scan's start has read the file or an owner is hosted,
+/// whichever is first. It is never `None` while an owner is hosted.
 pub(crate) type Written = Option<Arc<PendingPostBlock>>;
 
-/// Host the owner the feed loaded. `effects` are those its load returned.
+/// Host the owner the feed loaded. `effects` are those its load returned,
+/// and `read` is what the pending file held at that load.
 pub(crate) struct HostOwner {
     pub(crate) host: Host,
     pub(crate) effects: Vec<Effect>,
     pub(crate) world: Arc<dyn OwnerWorld>,
+    pub(crate) read: PendingPostBlock,
 }
 
 impl Message<HostOwner> for StakeEngine {
@@ -62,7 +66,19 @@ impl Message<HostOwner> for StakeEngine {
             host,
             effects,
             world,
+            read,
         } = msg;
+        // A hosted owner's record is always published, before any of its
+        // rounds can look: the gather and the stake request read it there
+        // and never read the file. An earlier owner's saves, or the scan's
+        // start, may have published already, and what they wrote stands.
+        self.written.send_if_modified(|written| {
+            let unpublished = written.is_none();
+            if unpublished {
+                *written = Some(Arc::new(read));
+            }
+            unpublished
+        });
         let mut owner = Box::new(Owner::new(host, world, self.written.clone()));
         self.carry(&mut owner, ctx.actor_ref(), effects);
         self.owner = Some(owner);

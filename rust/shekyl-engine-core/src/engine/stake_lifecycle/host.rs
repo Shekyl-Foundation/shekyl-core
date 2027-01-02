@@ -149,12 +149,17 @@ pub(crate) enum SpawnError {
 }
 
 /// The spawn: read every source, then load the lifecycle from them, its
-/// first event (`L1`). The effects are those the load returned.
-pub(crate) async fn spawn(sources: &impl LoadSources) -> Result<(Host, Vec<Effect>), SpawnError> {
+/// first event (`L1`). The effects are those the load returned. The block
+/// is what the pending file held, for the host to publish until the
+/// owner's own saves do.
+pub(crate) async fn spawn(
+    sources: &impl LoadSources,
+) -> Result<(Host, Vec<Effect>, PendingPostBlock), SpawnError> {
     let block = sources
         .pending()
         .await?
         .unwrap_or_else(PendingPostBlock::empty);
+    let read = block.clone();
     let bonded = sources
         .bonded_slots()
         .await?
@@ -176,7 +181,8 @@ pub(crate) async fn spawn(sources: &impl LoadSources) -> Result<(Host, Vec<Effec
     };
     let snapshot = sources.snapshot().await?;
     let (lifecycle, effects) = Lifecycle::load(block, &facts, snapshot)?;
-    Ok(Host::new(lifecycle, effects))
+    let (host, effects) = Host::new(lifecycle, effects);
+    Ok((host, effects, read))
 }
 
 /// The lifecycle, and the asks waiting for its answers.

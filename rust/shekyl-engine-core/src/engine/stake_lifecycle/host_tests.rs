@@ -266,7 +266,7 @@ impl LoadSources for Sources {
 /// persona it cannot sign for.
 #[tokio::test]
 async fn the_spawn_reads_every_source_into_its_first_event() {
-    let (host, effects) = spawn(&Sources::default()).await.expect("an empty wallet");
+    let (host, effects, _) = spawn(&Sources::default()).await.expect("an empty wallet");
     assert_eq!(effects, Vec::new());
     assert!(host.lifecycle.state.personas.is_empty());
 
@@ -276,7 +276,7 @@ async fn the_spawn_reads_every_source_into_its_first_event() {
         held: BTreeMap::from([(SLOT, persona(3)), (PSlot::from_raw(4), persona(4))]),
         ..Sources::default()
     };
-    let (host, _) = spawn(&bonded).await.expect("both bonds are held");
+    let (host, _, _) = spawn(&bonded).await.expect("both bonds are held");
     let stages = &host.lifecycle.state.personas;
     assert!(matches!(stages[&SLOT].stage, Stage::Bonded));
     assert!(matches!(stages[&PSlot::from_raw(4)].stage, Stage::Stopped));

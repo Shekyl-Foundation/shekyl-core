@@ -52,7 +52,10 @@ struct Wallet {
     balance_short: AtomicBool,
     /// When set, the build waits for this before it returns.
     build_held: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
-    stopped: Mutex<Option<(u32, PScanState, PendingPostBlock)>>,
+    /// A stopped slot and the sealed scan, when the wallet has one. The
+    /// slashed exits are not the wallet's to give: a gather reads them from
+    /// the owner's record.
+    stopped: Mutex<Option<(u32, PScanState)>>,
 }
 
 impl Wallet {
@@ -130,10 +133,9 @@ impl StakeServices for Wallet {
                 .lock()
                 .expect("stopped")
                 .clone()
-                .map(|(slot, pscan, pending)| StoppedRecords {
+                .map(|(slot, pscan)| StoppedRecords {
                     slots: BTreeSet::from([slot]),
                     pscan,
-                    pending,
                 }))
         })
     }
@@ -440,6 +442,99 @@ async fn an_agreed_stake_no_longer_asks_for_the_agreement() {
         !ready(stake.stake_progress()),
         "while its funding builds: {:?}",
         stake.stake_progress()
+    );
+    stake.shutdown().await;
+}
+
+/// A stake gathering while a slashed persona's own coins are still
+/// returning waits for them, and the slashed exit it judges by is the
+/// owner's record. This wallet has no pending file: the finding reaches the
+/// gather only through the owner that loaded it.
+///
+/// Red edit: judge by an empty block in place of the owner's record
+/// (`owner_open.rs`, `held`), and the stake builds its funding over the
+/// returning coins.
+#[tokio::test(start_paused = true)]
+async fn a_gathering_stake_waits_for_a_slashed_personas_coins_by_the_owners_record() {
+    use crate::engine::pscan::end_date::test_scan::scanned_through;
+    use crate::engine::stake_engine::owner_test_world::{host, TestSources, TestWorld};
+    use crate::engine::stake_lifecycle::{Done, OpeningId, Reply, Tick, WorldEvent};
+    use shekyl_engine_state::SlashedExit;
+
+    const SLASHED: PSlot = PSlot::from_raw(1);
+    let ready = |p: Option<StakeProgress>| {
+        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::Ready { .. }))
+    };
+    let returning = |p: Option<StakeProgress>| {
+        p.is_some_and(|p| {
+            p.phase
+                == OpenStakePhase::Gathering {
+                    wait: Some(GatherWait::FundsReturning),
+                }
+        })
+    };
+    let wallet = Wallet::new();
+    let stake = spawn_over(&[0, 1], &[], None);
+    let id = |slot| {
+        let stake = stake.clone();
+        async move { stake.persona_canonical_id(slot).await.expect("held") }
+    };
+    // The sealed scan still holds a coin of the slashed persona's own.
+    *wallet.stopped.lock().expect("stopped") = Some((
+        SLASHED.to_raw(),
+        scanned_through(TIP - 1).own_coins(&[5], SLASHED).state(),
+    ));
+    // The file an earlier session left: a stake not yet funded, and the
+    // finding that the persona at the other slot was slashed to zero.
+    let mut pending = PendingPostBlock::empty();
+    assert!(pending.save_unfunded(UnfundedStake {
+        p_slot: SLOT,
+        persona: id(SLOT).await,
+        posture: PlannedPosture::Market {
+            shard_ids: vec![3, 9],
+        },
+        amount: AtomicUnits::from_raw(AMOUNT),
+        admissible_from: None,
+    }));
+    assert!(pending.note_slashed_exit(SlashedExit {
+        p_slot: SLASHED,
+        persona: id(SLASHED).await,
+        noted_at: BlockHeight::from_raw(TIP),
+    }));
+    let sources = TestSources {
+        pending: Some(pending),
+        snapshot: Tick {
+            tip: ChainCount::from_raw(TIP),
+            ..Tick::default()
+        },
+        ..TestSources::default()
+    };
+    host(&stake, &sources, TestWorld::gathering(wallet.services())).await;
+
+    // A stake read from the file asks for its agreement again.
+    let asked = until(&stake, "the loaded stake asks for the agreement", ready)
+        .await
+        .expect("a stake shows its progress");
+    let agreed = stake
+        .ask_owner(move |ask| WorldEvent::Confirm {
+            ask,
+            opening: OpeningId(asked.opening),
+            amount: AtomicUnits::from_raw(AMOUNT),
+        })
+        .await
+        .expect("the owner is hosted");
+    assert!(matches!(agreed, Reply::Done(Done::Agreed)), "{agreed:?}");
+
+    until(
+        &stake,
+        "the agreed stake waits for the returning coins",
+        returning,
+    )
+    .await;
+    assert!(
+        !wallet.steps().contains(&"build"),
+        "no funding is built while the coins return: {:?}",
+        wallet.steps()
     );
     stake.shutdown().await;
 }

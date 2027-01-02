@@ -25,7 +25,7 @@
 #      `encode_payload(PayloadKind::PendingPostBlockPostcard, ..)` site, and
 #      `WalletFile::remove_pending_posts` its sole remover (the file exists
 #      only while it holds a live entry; Rick, 2026-12-19).
-#   2. The driver's locked `PendingPostStore` path — the production
+#   2. The store the stake lifecycle's owner saves through — the production
 #      `PendingSealStore` impl in
 #      `rust/shekyl-engine-core/src/engine/pscan/pending_file.rs` — is the
 #      sole production caller of that writer and that remover.
@@ -103,16 +103,16 @@ fi
 # Each of the four methods may be called only in handle.rs (the definition
 # and the file layer's own tests) and in the production `PendingSealStore`
 # impl (pending_file.rs). A caller anywhere else is a second write path around
-# the locked `PendingPostStore` — the writer-discipline breach gate 11 exists
-# to catch at commit time, not at audit time. A remover is a writer: a file
-# removed outside the lock loses what another writer has just sealed.
+# the owner's store — the writer-discipline breach gate 11 exists to catch at
+# commit time, not at audit time. A remover is a writer: a file removed
+# outside the owner's saves loses what the owner has just sealed.
 for METHOD in save_pending_posts remove_pending_posts \
   save_staking_outcomes remove_staking_outcomes; do
   CALLER_PATTERN="\\.${METHOD}\\("
   if CALLER_STRAYS="$(rg -n "$CALLER_PATTERN" rust/ --glob '*.rs' \
     | rg -v 'pending-post-write-allow' \
     | rg -v "^(${HANDLE_RE}|${SEAL_STORE_RE}):")"; then
-    echo "FAIL: ${METHOD} caller outside the locked PendingPostStore path" >&2
+    echo "FAIL: ${METHOD} caller outside the stake lifecycle owner's store" >&2
     echo "  (sole production caller: the PendingSealStore impl in $SEAL_STORE)" >&2
     echo "$CALLER_STRAYS" >&2
     FAIL=1

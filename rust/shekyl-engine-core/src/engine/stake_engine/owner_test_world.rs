@@ -375,13 +375,14 @@ impl LoadSources for TestSources {
 /// Load an owner from `sources` and host it in `stake`'s actor, over
 /// `world`, as the persona scan's feed does.
 pub(crate) async fn host(stake: &StakeEngineHandle, sources: &TestSources, world: Arc<TestWorld>) {
-    let (host, effects) = spawn(sources).await.expect("the owner loads");
+    let (host, effects, read) = spawn(sources).await.expect("the owner loads");
     assert!(
         stake
             .host_owner(HostOwner {
                 host,
                 effects,
                 world,
+                read,
             })
             .await,
         "no owner was hosted before"

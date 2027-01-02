@@ -73,8 +73,6 @@ use tokio_util::sync::CancellationToken;
 use super::block_source::DaemonBlockSource;
 use super::cadence::FixedRateSchedule;
 use super::owner_feed::{MakeWorld, OwnerFeed};
-use super::pending_file::WalletFilePendingSealStore;
-use super::pending_store::PendingPostStore;
 use super::task::{run_pscan_task, PScanConfig, PScanStore};
 use crate::engine::drain_assembly::DrainDestination;
 use crate::engine::ledger_owner::LedgerHandle;
@@ -238,11 +236,6 @@ impl SealedFiles {
     /// The region-2 key the state file is sealed under.
     pub(crate) fn key(&self) -> &StateWrapKey {
         &self.key
-    }
-
-    /// A read of the wallet's pending file ([`PendingPostStore`]).
-    pub(crate) fn pending_store(&self) -> PendingPostStore<WalletFilePendingSealStore> {
-        PendingPostStore::new(WalletFilePendingSealStore::new(self.clone()))
     }
 
     /// Run `f`, synchronous file work, over the file and its key.

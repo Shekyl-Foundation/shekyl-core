@@ -150,8 +150,8 @@ pub(crate) struct Owner {
     pub(super) gathers:
         BTreeMap<super::super::stake_lifecycle::OpeningId, super::owner_open::Gather>,
     /// What the pending file holds: the record each save wrote, published
-    /// when its write applied. The staking read takes it from here, never
-    /// from the file.
+    /// when its write applied. The staking read, the stake request and the
+    /// open stake's gather take it from here, never from the file.
     written: watch::Sender<Written>,
     /// The open stake's funding rounds (`owner_funding.rs`).
     pub(super) fundings: BTreeMap<FundingId, Funding>,
@@ -182,6 +182,12 @@ impl Owner {
     /// The world the owner acts through.
     pub(super) fn world(&self) -> &Arc<dyn OwnerWorld> {
         &self.world
+    }
+
+    /// A reader of the record the owner last wrote, for a round that asks
+    /// about it between the owner's turns.
+    pub(super) fn written(&self) -> watch::Receiver<Written> {
+        self.written.subscribe()
     }
 
     /// Run `work` in a task whose answer comes back to `actor`; a task that

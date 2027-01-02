@@ -1010,8 +1010,8 @@ impl PendingPostBlock {
     /// and an exit are sealed already sent, so only their attempts move.
     /// Returns the attempt count, or `None` when no such record is live.
     ///
-    /// A pure in-memory mutation: the caller (the locked `PendingPostStore`
-    /// write path) seals the whole block **before any network send**.
+    /// A pure in-memory mutation: the caller seals the whole block **before
+    /// any network send**.
     #[must_use]
     pub fn mark_offered(
         &mut self,

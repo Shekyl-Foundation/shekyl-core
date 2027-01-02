@@ -121,9 +121,10 @@ fn save_pending_records(
 pub(crate) struct WalletFilePendingSealStore(SealedFiles);
 
 impl WalletFilePendingSealStore {
-    /// The store over `files`. The stake lifecycle's owner writes through
-    /// it; every other writer reaches it through
-    /// [`SealedFiles::pending_store`], which puts it behind the write gate.
+    /// The store over `files`. The stake lifecycle's owner loads from it
+    /// and writes through it, and nothing else writes: the persona scan's
+    /// start reads it once, to publish what the file held before the owner
+    /// loads.
     pub(crate) fn new(files: SealedFiles) -> Self {
         Self(files)
     }

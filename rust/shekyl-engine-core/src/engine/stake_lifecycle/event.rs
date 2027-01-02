@@ -151,8 +151,9 @@ pub(crate) enum GatherResult {
     Held {
         /// What the stake needs now, before the padding.
         need: AtomicUnits,
-        /// Earlier stakes' coins are still returning, including coins still
-        /// on the exit keys.
+        /// An earlier stake's coins are still returning: a stopped persona
+        /// was slashed to zero and still holds coins of its own
+        /// (`stopped_drain_owed`).
         funds_returning: bool,
         /// The count the node claimed when the stake was priced: the plan's
         /// `planned_at`, the earliest its due can be.

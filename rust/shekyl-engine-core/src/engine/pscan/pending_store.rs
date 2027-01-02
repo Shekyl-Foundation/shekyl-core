@@ -4,8 +4,9 @@
 // BSD-3-Clause
 
 //! The pending file's store: the sealed sink ([`PendingSealStore`]), which
-//! the stake lifecycle's owner writes through and is the one writer of, and
-//! the read of it the staking entry's services take ([`PendingPostStore`]).
+//! the stake lifecycle's owner loads from and writes through. The owner is
+//! its one writer, and after the owner's load nothing else reads it: the
+//! rest of the wallet reads the record the owner published.
 
 use shekyl_engine_state::PendingPostBlock;
 
@@ -46,31 +47,4 @@ pub(crate) trait PendingSealStore: Send + Sync + 'static {
     /// staking call answers it by cause, as a send does (Rick, 2026-11-19).
     /// Any other failure (encoding the block) is returned as it was.
     fn save_cause(error: Self::Error) -> Result<PersistenceError, Self::Error>;
-}
-
-/// A read of the pending file for the staking entry's services. The
-/// stake lifecycle's owner is the file's one writer, and each save is one
-/// atomic replace of the file, so a read sees the records of one save.
-pub(crate) struct PendingPostStore<S> {
-    seal: S,
-}
-
-impl<S: PendingSealStore> PendingPostStore<S> {
-    /// A read over `seal`.
-    pub(crate) fn new(seal: S) -> Self {
-        Self { seal }
-    }
-
-    /// Read the saved block. An absent file reads as the empty block.
-    pub(crate) async fn read<R>(
-        &self,
-        f: impl FnOnce(&PendingPostBlock) -> R,
-    ) -> Result<R, S::Error> {
-        let block = self
-            .seal
-            .load()
-            .await?
-            .unwrap_or_else(PendingPostBlock::empty);
-        Ok(f(&block))
-    }
 }

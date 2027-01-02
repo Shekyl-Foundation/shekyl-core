@@ -227,7 +227,7 @@ impl OwnerFeed {
                 return Ok(());
             }
         };
-        let (host, effects) = match spawn(&sources).await {
+        let (host, effects, read) = match spawn(&sources).await {
             Ok(loaded) => loaded,
             Err(error) => {
                 self.load_failed(&error);
@@ -242,6 +242,7 @@ impl OwnerFeed {
                 host,
                 effects,
                 world,
+                read,
             })
             .await
         {

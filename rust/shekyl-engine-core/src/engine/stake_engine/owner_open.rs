@@ -34,6 +34,7 @@ use super::super::pscan::start::DEFAULT_PSCAN_CADENCE;
 use super::super::stake_lifecycle::{GatherResult, GatherShows, OpeningId, WorldEvent};
 use super::open_stake::{funding_wait, GatherWait, StakeProgress};
 use super::owner::{answer_owner, Answers, Owner, OwnerMsg};
+use super::owner_host::Written;
 
 /// A gather round the owner runs.
 pub(super) struct Gather {
@@ -77,6 +78,7 @@ impl Owner {
                 stake,
                 opening,
                 ids,
+                written: self.written(),
             },
             progress,
             Arc::clone(&poke),
@@ -149,6 +151,8 @@ struct Round {
     stake: UnfundedStake,
     opening: OpeningId,
     ids: BTreeMap<PSlot, PCanonicalId>,
+    /// The record the owner last wrote, read at each look.
+    written: watch::Receiver<Written>,
 }
 
 /// The round: a pass, its answer or its wait, then the scan's cadence or a
@@ -164,6 +168,7 @@ async fn gather_round(
         stake,
         opening,
         ids,
+        written,
     } = round;
     let persona = stake.persona;
     let update = |change: &dyn Fn(&mut StakeProgress)| {
@@ -191,7 +196,7 @@ async fn gather_round(
                 blocked(GatherWait::Blocked(wait));
                 None
             }
-            Ok(()) => match held(services, &stake, &ids).await {
+            Ok(()) => match held(services, &stake, &ids, &written).await {
                 Ok(result) => {
                     update(&|p| p.note_held());
                     Some(result)
@@ -223,11 +228,15 @@ async fn gather_round(
 
 /// `G1`: the stake's price now, and whether earlier stakes' coins are still
 /// returning. A stopped persona the owner does not hold is a refusal, not a
-/// drained one: absence is not "drained" (`funds_still_returning`).
+/// drained one: absence is not "drained" (`funds_still_returning`). The
+/// slashed exits are read from the record the owner last wrote (`written`),
+/// never from the file; a record not yet published is a wait, not "nothing
+/// is returning".
 async fn held(
     services: &dyn super::super::stake_services::StakeServices,
     stake: &UnfundedStake,
     ids: &BTreeMap<PSlot, PCanonicalId>,
+    written: &watch::Receiver<Written>,
 ) -> Result<GatherResult, StakeError> {
     let terms = services.terms(&stake.posture).await?;
     let funds_returning = match services.stopped_records().await? {
@@ -248,7 +257,9 @@ async fn held(
                     }
                 }
             }
-            funds_still_returning(&stopped, unread.as_ref(), &records.pscan, &records.pending)?
+            // The guard is dropped before anything is awaited.
+            let pending = written.borrow().clone().ok_or(StakeError::NotSynced)?;
+            funds_still_returning(&stopped, unread.as_ref(), &records.pscan, &pending)?
         }
     };
     Ok(GatherResult::Held {

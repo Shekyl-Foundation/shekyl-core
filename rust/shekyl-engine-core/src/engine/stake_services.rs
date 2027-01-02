@@ -26,7 +26,6 @@ use std::sync::Arc;
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 use shekyl_engine_state::pending_post_block::{PlanWait, PlannedPosture};
 use shekyl_engine_state::pscan_state::PScanState;
-use shekyl_engine_state::PendingPostBlock;
 use shekyl_standoff::draw_cover_amount;
 use shekyl_types::{BlockHeight, ChainCount, TxHash};
 use shekyl_units::AtomicUnits;
@@ -43,8 +42,6 @@ use super::ledger_owner::LedgerStopped;
 use super::market_stake::{counted_shards, StakePricer};
 use super::pending::{PendingTx, ReservationId, TxDestination, TxRecipient, TxRequest};
 use super::pscan::block_source::daemon_claimed_tip;
-use super::pscan::pending_file::WalletFilePendingSealStore;
-use super::pscan::pending_store::PendingPostStore;
 use super::pscan::start::{load_pscan_state, SealedFiles};
 use super::signer::EngineSignerKind;
 use super::stake_engine::body_store_actor::BodyStoreHandle;
@@ -93,12 +90,16 @@ pub(crate) struct FundingTerms {
     pub(crate) claimed: ChainCount,
 }
 
-/// What a stopped persona still owes, read together
-/// ([`stopped_drain_owed`](super::drain_owed::stopped_drain_owed)).
+/// The ledger's stopped slots and the sealed scan, read together: the
+/// wallet's half of what a stopped persona still owes
+/// ([`stopped_drain_owed`](super::drain_owed::stopped_drain_owed)). The
+/// other half, the slashed exits, is the stake lifecycle owner's record,
+/// which the caller takes from what the owner published
+/// ([`Written`](super::stake_engine::owner_host::Written)), never from the
+/// file.
 pub(crate) struct StoppedRecords {
     pub(crate) slots: BTreeSet<u32>,
     pub(crate) pscan: PScanState,
-    pub(crate) pending: PendingPostBlock,
 }
 
 /// The wallet's parts an open stake uses. See the module docs.
@@ -120,8 +121,8 @@ pub(crate) trait StakeServices: Send + Sync + 'static {
         posture: &'a PlannedPosture,
     ) -> Boxed<'a, Result<FundingTerms, StakeError>>;
 
-    /// The stopped personas' records, or `None` when no persona is stopped
-    /// or nothing has been scanned.
+    /// The stopped slots and the sealed scan, or `None` when no persona is
+    /// stopped or nothing has been scanned.
     fn stopped_records(&self) -> Boxed<'_, Result<Option<StoppedRecords>, StakeError>>;
 
     /// Build the funding: one output to `destination` carrying `amount` and
@@ -160,12 +161,6 @@ pub(crate) struct EngineStakeServices<D, P> {
     pub(crate) pending: Arc<P>,
     pub(crate) files: SealedFiles,
     pub(crate) bodies: BodyStoreHandle,
-}
-
-impl<D, P> EngineStakeServices<D, P> {
-    fn store(&self) -> PendingPostStore<WalletFilePendingSealStore> {
-        self.files.pending_store()
-    }
 }
 
 impl<D: DaemonEngine, P: PendingTxEngine> EngineStakeServices<D, P> {
@@ -391,16 +386,7 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
             else {
                 return Ok(None);
             };
-            let pending = self
-                .store()
-                .read(PendingPostBlock::clone)
-                .await
-                .map_err(|e| store_failed("pending read", e))?;
-            Ok(Some(StoppedRecords {
-                slots,
-                pscan,
-                pending,
-            }))
+            Ok(Some(StoppedRecords { slots, pscan }))
         })
     }
 

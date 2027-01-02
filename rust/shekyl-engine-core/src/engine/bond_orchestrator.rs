@@ -607,12 +607,18 @@ where
         // stake whose funds are returning refuses (SV-Q6: a serving stake
         // does not). The owner asks the first of these again when it takes
         // the stake; this read of what it last wrote answers before the
-        // node is asked anything.
-        if let Some(refusal) = stake.written().as_deref().and_then(in_flight_refusal) {
+        // node is asked anything. Before that record is published nothing
+        // is refused here, and the owner answers: it refuses a stake while
+        // an earlier one's funds return, and no owner hosted is
+        // `NotSynced`.
+        let written = stake.written();
+        if let Some(refusal) = written.as_deref().and_then(in_flight_refusal) {
             return Err(refusal);
         }
-        if Self::returning_funds(&services, &stake).await? {
-            return Err(StakeError::EndedStakeReturning);
+        if let Some(written) = written.as_deref() {
+            if Self::returning_funds(&services, &stake, written).await? {
+                return Err(StakeError::EndedStakeReturning);
+            }
         }
         // A stake funds only the monotone cursor: a lower slot would
         // re-activate a rotated-past persona (the no-reuse privacy invariant
@@ -718,12 +724,14 @@ where
     }
 
     /// Whether a stopped persona's funds are still returning
-    /// ([`funds_still_returning`]). The drain a stopped persona is owed
+    /// ([`funds_still_returning`]), by `written`, the record the stake
+    /// lifecycle's owner last wrote. The drain a stopped persona is owed
     /// runs before a new funding. The same read answers the request and the
     /// funding, so the two cannot disagree about an unreadable id.
     async fn returning_funds(
         services: &EngineStakeServices<D, P>,
         stake: &StakeEngineHandle,
+        written: &PendingPostBlock,
     ) -> Result<bool, StakeError> {
         let Some(records) = services.stopped_records().await? else {
             return Ok(false);
@@ -733,7 +741,7 @@ where
             &read.ids,
             read.unread.first().map(|(_, error)| error),
             &records.pscan,
-            &records.pending,
+            written,
         )
     }
 }
