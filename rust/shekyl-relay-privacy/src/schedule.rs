@@ -469,8 +469,8 @@ pub enum DelayFamily {
 ///
 /// # The shipped value, and why it is not 39 s
 ///
-/// The daemon draws from [`Self::adopted`] — **a memoryless draw of mean
-/// 193 s on clearnet, on top of a 36.25 s floor** — and
+/// The daemon draws from [`Self::adopted`] — **for the modal clearnet
+/// spend, a memoryless draw of mean 195 s on top of a 36.38 s floor** — and
 /// carries no embargo constant of its own (`DAEMON_RELAY_PRIVACY.md` §17). It
 /// replaced an inherited `39 s` that was wrong three ways, each of which this
 /// type is shaped to prevent recurring:
@@ -511,44 +511,25 @@ pub struct EmbargoTimer {
 /// discretization error below the effect being measured.
 pub const DEFAULT_EMBARGO_TICK_MILLIS: u64 = 250;
 
-/// The false-fail rate a sender's "this transaction failed" deadline is
-/// provisioned at: **at most 1 in 100** embargoes is still running when a
-/// still-unseen transaction is judged failed.
-///
-/// The rate is the decision; the seconds follow from it via
-/// [`EmbargoTimer::judge_failed_after_secs`] over the shipped table. Stating it
-/// this way is deliberate — a bare multiple of the mean (the inherited wallet
-/// used `3/2`) is only the ~78th percentile of a memoryless distribution, so it
-/// silently mislabels roughly a fifth of black-holed transactions as failed and
-/// un-reserves their inputs. One in a hundred is the point where the deadline
-/// stops being a coin-flip against the backstop it is waiting for.
-///
-/// The seconds this rate buys are pinned by
-/// [`ADOPTED_PROPAGATION_TIMEOUT_SECS`], drawn on the *worst zone's*
-/// embargo since §89.2 made the embargo per-zone, and later by that zone's
-/// floor as every figure read from the timer is. Which zone the quantile is taken over is the
-/// wallet-coupling defect §89.6 records, not a property of this rate.
-///
-/// Pin the seconds, not only the rate: the same F-1 class of defect reappears
-/// if the wait is left as a loose bound that can drift when the table, tick,
-/// or rounding changes.
-pub const PROPAGATION_FALSE_FAIL_ONE_IN: u64 = 100;
+// No embargo the 30-minute limit admits clips its draw table's tail: the
+// longest admitted draw mean, in ticks, is inside the table's support.
+const _: () = assert!(
+    (crate::params::EMBARGO_MEAN_LIMIT_SECS as u64) * 1_000 / DEFAULT_EMBARGO_TICK_MILLIS
+        <= crate::geometric::SUPPORTED_MEAN_TICKS as u64,
+    "an embargo mean inside the 30-minute limit would clip its draw table's tail"
+);
 
-/// Sender "still unseen → failed" wait, in seconds, at
-/// [`PROPAGATION_FALSE_FAIL_ONE_IN`] — the **worst zone's**, deliberately.
+/// The rate a wrong "this stem failed" judgment is provisioned at: **at
+/// most 1 in 100**. The embargo floor's return term is read at it
+/// ([`FluffScheduler::single_path_return_millis`]): a fire is the embargo
+/// judging that the stem failed, so at most one fluff return in this many
+/// is still on its way back when the floor ends.
 ///
-/// **This constant is a deletion target (§89.6.)** A wallet safety invariant
-/// should not be a function of a relay-privacy constant; the wallet should ask
-/// the daemon whether a transaction is still in flight rather than time it. The
-/// worst-zone global is the interim precisely because it needs no machinery and
-/// is the cheapest thing to remove. Do not make it per-zone, and do not grow it
-/// — the reasoning lives in §89.6, not here. It follows the timer, so a
-/// move of the embargo floor (Rick, 2026-11-22) or of a verification-cost
-/// cell moves this pin with it.
-///
-/// Cost of the interim, stated: a clearnet send reports failure at ~39 minutes
-/// rather than ~15.
-pub const ADOPTED_PROPAGATION_TIMEOUT_SECS: u32 = 2_407;
+/// The rate is the decision; the milliseconds follow from it over the
+/// shipped table. Stating it this way is deliberate — a bare multiple of
+/// the mean is only the ~78th percentile of a memoryless distribution, so
+/// it misjudges roughly a fifth of the cases it is meant to cover.
+pub const PROPAGATION_FALSE_FAIL_ONE_IN: u64 = 100;
 
 /* `ADOPTED_FORWARD_DELAY_MEAN_SECS` and `ForwardDelay` were here, and Q12-U2
 deleted them with `relay_method::forward`.
@@ -878,9 +859,7 @@ impl EmbargoTimer {
     /// Provisioned from the shipped table (see
     /// [`DelayTable::survival_quantile_ticks`]), later by the floor
     /// ([`Self::floor_millis`]) every deadline carries, and rounded **up** to whole
-    /// seconds, so the wait never comes in under the stated rate. On the adopted
-    /// timer at [`PROPAGATION_FALSE_FAIL_ONE_IN`] the result is pinned as
-    /// [`ADOPTED_PROPAGATION_TIMEOUT_SECS`].
+    /// seconds, so the wait never comes in under the stated rate.
     ///
     /// # Panics
     ///
@@ -1189,39 +1168,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn propagation_timeout_follows_from_the_shipped_table() {
-        let t = EmbargoTimer::adopted(&DandelionParams::adopted_for_transit_ms(
-            crate::verify_cost::ANON_ZONE_TRANSIT,
-        ));
-        let secs = t.judge_failed_after_secs(PROPAGATION_FALSE_FAIL_ONE_IN);
-
-        // Exact pin: the number and the table must not drift apart. A loose
-        // bound would re-admit F-1 (a timing figure that does not follow from
-        // the distribution actually shipped).
-        assert_eq!(
-            secs, ADOPTED_PROPAGATION_TIMEOUT_SECS,
-            "adopted 1-in-{PROPAGATION_FALSE_FAIL_ONE_IN} wait moved: got {secs}s, pin is {ADOPTED_PROPAGATION_TIMEOUT_SECS}s — update the pin only with the derivation"
-        );
-        // Sanity relative to the backstop the deadline is waiting on.
-        assert!(
-            secs > t.mean_secs(),
-            "a 1-in-100 wait must exceed the mean ({secs}s vs {}s)",
-            t.mean_secs()
-        );
-        // Must clear the origin-alone black-hole recovery p90 (~331 s, §10),
-        // which is exactly the case a sender would otherwise mislabel.
-        assert!(
-            secs >= 331,
-            "must outlast the origin-alone recovery p90, got {secs}s"
-        );
-        // Tightening the stated rate must lengthen the wait, monotonically.
-        assert!(
-            t.judge_failed_after_secs(1_000) > secs,
-            "a 1-in-1000 deadline must wait longer than 1-in-100"
-        );
-    }
-
     /// The single-path return is the survival quantile of two inbound flush
     /// waits, read from the shipped table: walked draws exceed it no more
     /// often than the stated rate, and exceed one tick less more often.
@@ -1357,26 +1303,6 @@ mod tests {
                 with_floor > d.achieved,
                 "the floor can only raise full travel ({with_floor} against {})",
                 d.achieved
-            );
-        }
-    }
-
-    #[test]
-    fn the_shipped_wait_clears_both_measured_transits() {
-        // The one property the longest-transit interim must have: neither
-        // shipped transit's embargo outlasts it. A wait that clears only the
-        // transit it was derived from is how 874 s came to be wrong for the
-        // anonymity path. *Records-was:* this loop named `RelayZone`.
-        for transit in [
-            crate::verify_cost::ADOPTED_TRANSIT,
-            crate::verify_cost::ANON_ZONE_TRANSIT,
-        ] {
-            let t = EmbargoTimer::adopted(&DandelionParams::adopted_for_transit_ms(transit));
-            assert!(
-                ADOPTED_PROPAGATION_TIMEOUT_SECS
-                    >= t.judge_failed_after_secs(PROPAGATION_FALSE_FAIL_ONE_IN),
-                "{} ms needs a longer wait than the shipped {ADOPTED_PROPAGATION_TIMEOUT_SECS}s",
-                transit.ms()
             );
         }
     }

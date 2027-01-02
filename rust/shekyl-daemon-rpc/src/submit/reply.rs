@@ -236,7 +236,7 @@ impl OfferReply for SubmitReply {
         // The relay stems an admission as this node's origin, whether its
         // call is still waiting or already answered `queued`.
         if let Some(nudge) = nudge.filter(|_| admitted) {
-            nudge(&parsed.txid, &parsed.blob);
+            nudge(&parsed.txid, &parsed.blob, &parsed.tx);
         }
         let answered = PoolAnswer {
             parsed,

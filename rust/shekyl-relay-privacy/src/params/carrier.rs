@@ -183,6 +183,33 @@ const _: () = assert!(
 /// uniform and inclusive.
 pub const MEAN_CADENCE_MS: u32 = NOISE_MIN_DELAY_MS + NOISE_DELAY_JITTER_MS / 2;
 
+/// The mean wait, in milliseconds, of a stem arriving at a random moment
+/// for the carrier's next window on its link (Rick, 2027-01-02).
+///
+/// Not [`MEAN_CADENCE_MS`], the mean gap between windows, and not half of
+/// it: a stem lands partway through a gap, and more often in a long gap
+/// than a short one. Its mean wait is the residual of the gap, `E[X²] /
+/// 2E[X]`, for a gap `X` of [`NOISE_MIN_DELAY_MS`] (`a`) plus a uniform
+/// jitter up to [`NOISE_DELAY_JITTER_MS`] (`b`). With `E[X] = a + b/2` and
+/// `E[X²] = a² + ab + b²/3`, that is `(3a² + 3ab + b²) / (3(2a + b))`,
+/// rounded to the nearest millisecond: 2,593 ms at today's cadence. It is
+/// derived from the two cadence constants, so a cadence change moves it.
+///
+/// One window a hop: a stem notice longer than one window waits for more.
+/// An **assumption** awaiting the carrier's test (`BA-T69`), which reads
+/// the wait a stem actually spends.
+///
+/// Computed in `u32` without a cast: the numerator is about 78 million at
+/// today's cadence, and a cadence large enough to overflow it fails the
+/// build, since overflow in a constant is a compile error.
+pub const MEAN_STEM_WINDOW_WAIT_MS: u32 = {
+    let a = NOISE_MIN_DELAY_MS;
+    let b = NOISE_DELAY_JITTER_MS;
+    let numerator = 3 * a * a + 3 * a * b + b * b;
+    let denominator = 3 * (2 * a + b);
+    (numerator + denominator / 2) / denominator
+};
+
 const _: () = assert!(
     MEAN_CADENCE_MS == 5_000,
     "the cadence mean is the bandwidth denominator and every rate figure in \

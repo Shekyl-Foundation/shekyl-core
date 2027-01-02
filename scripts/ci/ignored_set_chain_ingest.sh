@@ -115,6 +115,7 @@ helpers=(
   'pool_owner_floor_tests::the_form_step_at_its_worst'
   'pool_owner_floor_tests::the_owners_threads'
   'pool_owner_floor_tests::the_relayed_lane_at_the_design_load'
+  'pool_owner_floor_tests::the_relayed_lane_under_the_budget'
 )
 listed_here=("${subjects[@]}" "${helpers[@]}")
 list=$(cargo test --locked "${ignored_set_profile[@]}" -p shekyl-chain-ingest --features pipeline --lib -- --list --ignored)

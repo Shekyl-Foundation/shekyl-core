@@ -548,7 +548,8 @@ pub const fn transit_ms_for_connector(connector: MeasuredConnector) -> Derivatio
 /// anonymity path to *"ten times clearnet latency"*, `hop = 1750 ms`, as its
 /// worst case. This constant is that hop less the membership-proof cell it
 /// was swept beside (1750 − 124.5 = 1625.5 → 1625); paired with the door's
-/// whole sequence (§72.2, BA-Q9) the Tor hop is 1767 ms.
+/// whole sequence (§72.2, BA-Q9) and the lane wait, the modal Tor hop is
+/// 1777 ms.
 ///
 /// **§63.2's conclusion is retired and its sweep is not, and the distinction is
 /// the whole reason this citation is usable.** What §63.2 concluded — that the
@@ -585,17 +586,89 @@ pub const ANON_ZONE_TRANSIT: DerivationMs = DerivationMs::assumption(1_625);
 const _: () = assert!(ANON_ZONE_TRANSIT.ms() == 1_625);
 const _: () = assert!(ANON_ZONE_TRANSIT_ASSUMPTION_MS == 1_625.0);
 
-/// The adopted `hop` for a transaction shape: measured verification floor
-/// plus the labelled transit assumption, rounded to whole milliseconds.
+/// RV-Q1's lane-wait term (`A6`): what a spend waits in the pool owner's
+/// relayed lane beyond its own proof, at design-rate arrivals on the floor
+/// device. **A term of every hop** (Rick, 2027-01-01): the draw's mean, the
+/// floor and the overdue budget all read the hop that carries it.
 ///
-/// Composition per §71.3: `hop = transit + verification + scheduling`. The
-/// scheduling term is carried as 0. **That 0 is a C++-path claim** (§97):
-/// it says a stem forward is dispatched at once on the C++ zone strand
-/// (`dandelionpp_notify` plans and sends with no deliberate per-hop delay;
-/// the fluff scheduler's draw belongs to `F`, not here). It describes the
-/// C++ relay, not the Rust one, and is re-measured on the Rust path after
-/// RD. [`DerivationMs`] has no basis for a C++-path reading, so the 0 stays
-/// a stated omission: the derivation does not consume it.
+/// # What it is
+///
+/// The measured excess of a spaced offer's answer over the same spend's
+/// proof offered alone: the design load's offers
+/// ([`LANE_WAIT_READ_AT_SPENDS_PER_BLOCK`] a 120 s block, one every
+/// 4.3 s), sent at that rate through the pool owner's relayed door under
+/// the floor budget's [`LANE_WAIT_READ_AT_PROOF_WORKERS`] proof workers.
+/// Nothing beside the lane: median 7.8 ms, highest 9.7 ms over 84 offers.
+/// A block forming beside it: median 0, highest 4.4 ms. **No queueing was
+/// seen**: no offer waited for another. The excess is likely the floor
+/// device's on-demand clock rather than a wait, and is only likely: the
+/// run did not measure the clock. The highest figure is adopted, rounded
+/// up to the whole millisecond this type holds (Rick, 2027-01-02).
+/// `docs/benchmarks/rv_q1_floor_pi4_20270101.md`, "The design-rate
+/// session".
+///
+/// A burst's last answer (2,388 ms, all 28 offers at once) is **not** this
+/// term: that is the wait at the back of a whole block's traffic, and a
+/// stem transaction meets a hop alone.
+///
+/// # When it is read again
+///
+/// It was read at one design load and one worker count.
+/// `shekyl-chain-ingest`'s floor test asserts both against the figures it
+/// runs at, so a change to either reds a test that names this constant
+/// instead of leaving a stale wait in every hop.
+pub const ADOPTED_LANE_WAIT: DerivationMs = DerivationMs::rust_path(10);
+
+/// The spends a 120 s block carried when [`ADOPTED_LANE_WAIT`] was read:
+/// the 2-in/2-out count one template holds at the genesis median
+/// (`BENCHMARK_ALIGNMENT.md` `BA-T46`).
+pub const LANE_WAIT_READ_AT_SPENDS_PER_BLOCK: u64 = 28;
+
+/// The pool owner's proof workers on the floor budget when
+/// [`ADOPTED_LANE_WAIT`] was read.
+pub const LANE_WAIT_READ_AT_PROOF_WORKERS: usize = 3;
+
+/// Whether the stem carrier takes a hop: the one fact the carrier's term
+/// in [`adopted_hop_ms_for`] is read from.
+///
+/// The relay reads it from whether the zone runs the carrier and the
+/// successor is one of its destinations. Never a per-transaction choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HopCarrier {
+    /// The stem leaves on the successor's session as soon as its lane is
+    /// free. The hop carries no carrier term.
+    Off,
+    /// The stem leaves in the carrier's next window on that link. The hop
+    /// carries [`CARRIER_WINDOW_WAIT`].
+    On,
+}
+
+impl HopCarrier {
+    /// The term this carrier state adds to a hop.
+    #[must_use]
+    pub const fn wait(self) -> Option<DerivationMs> {
+        match self {
+            Self::Off => None,
+            Self::On => Some(CARRIER_WINDOW_WAIT),
+        }
+    }
+}
+
+/// The wait a stem on the carrier spends for a window, per hop: the mean
+/// wait of a stem arriving at a random moment for the next window
+/// ([`crate::params::carrier::MEAN_STEM_WINDOW_WAIT_MS`], 2,593 ms),
+/// derived from the carrier's cadence (Rick, 2027-01-02).
+///
+/// An **assumption** awaiting the carrier's test (`BA-T69`), which reads
+/// the wait a stem actually spends; the cadence it is derived from rests
+/// on the bandwidth ruling. Not zero: at zero the carrier could be
+/// switched on with the timer of a node that runs none, and nothing would
+/// show it.
+pub const CARRIER_WINDOW_WAIT: DerivationMs =
+    DerivationMs::assumption(crate::params::carrier::MEAN_STEM_WINDOW_WAIT_MS);
+
+/// The adopted `hop` for a transaction shape on the modal clearnet path:
+/// [`adopted_hop_ms_for`] at [`ADOPTED_TRANSIT`], no carrier.
 ///
 /// # What this is and is not (§66.3, honestly)
 ///
@@ -613,48 +686,68 @@ const _: () = assert!(ANON_ZONE_TRANSIT_ASSUMPTION_MS == 1_625.0);
 /// Propagates the table's refusal — a shape the table does not price must
 /// not silently become a hop value (§83.3).
 pub fn adopted_hop_ms(n_in: usize, depth: u32) -> Result<DerivationMs, VerifyCostRefusal> {
-    adopted_hop_ms_with_transit(n_in, depth, ADOPTED_TRANSIT)
+    adopted_hop_ms_for(n_in, depth, ADOPTED_TRANSIT, HopCarrier::Off)
 }
 
-/// [`adopted_hop_ms`] with the transit term supplied by the caller.
+/// One hop for a transaction shape, a transit and a carrier state, rounded
+/// to whole milliseconds:
+///
+/// ```text
+/// hop = verification(n_in, depth) + lane wait + transit + carrier wait
+/// ```
+///
+/// The §71.3 composition, `transit + verification + scheduling`, with the
+/// scheduling term now two: the pool owner's relayed lane
+/// ([`ADOPTED_LANE_WAIT`], every hop) and the carrier's window
+/// ([`CARRIER_WINDOW_WAIT`], only a hop the carrier takes). The draw's
+/// mean, the floor and the overdue budget all read this one value, so a
+/// term added here moves all three with no second edit.
 ///
 /// The verification floor is **shared across transports and this is not an
-/// approximation**: it is the same proof verified on the same machine, so the
-/// only term a transport can move is transit (§71.3's composition). That is
-/// why the per-zone `hop` is one substituted constant rather than a second
-/// measured surface — and why §63.2's keeper holds in code as well as in
-/// prose, `hop` being transport-bound while the cost inside it is not.
-///
-/// The transit is a [`DerivationMs`]. A C++-path reading has no basis to
-/// pass (§97): [`AdmissibleBasis`] does not name one. Callers pass
-/// [`ADOPTED_TRANSIT`] for clearnet or [`ANON_ZONE_TRANSIT`] for Tor; prefer
-/// [`crate::params::DandelionParams::adopted_for_transit_ms`] over calling
-/// this directly, so the connector chooses the constant rather than the
-/// call site. The hop returned carries the weakest basis of its inputs: the
-/// verification floor is a Rust-path measurement
-/// ([`VERIFICATION_FLOOR_BASIS`]), so the transit is the term that decides
-/// what the hop rests on, and the shipped hop reads as an assumption.
+/// approximation**: it is the same proof verified on the same machine, so
+/// the terms a transport can move are transit and the carrier (§71.3's
+/// composition). Callers pass [`ADOPTED_TRANSIT`] for clearnet or
+/// [`ANON_ZONE_TRANSIT`] for Tor; prefer
+/// [`crate::params::DandelionParams::for_shape`] over calling this
+/// directly, so the connector chooses the constant rather than the call
+/// site. The hop returned carries the weakest basis of its inputs.
 ///
 /// # Errors
 ///
 /// Propagates the table's refusal — a shape the table does not price must not
 /// silently become a hop value (§83.3).
-pub fn adopted_hop_ms_with_transit(
+pub fn adopted_hop_ms_for(
     n_in: usize,
     depth: u32,
     transit: DerivationMs,
+    carrier: HopCarrier,
 ) -> Result<DerivationMs, VerifyCostRefusal> {
     let f = SPEC_VERIFY_COST.f_ms(n_in, depth)?;
+    let carrier_wait = carrier.wait();
+    let whole = u64::from(ADOPTED_LANE_WAIT.ms())
+        + u64::from(transit.ms())
+        + carrier_wait.map_or(0, |wait| u64::from(wait.ms()));
     // CLIPPY: exact — every populated cell is const-asserted plausible
-    // (positive, finite, < 10 s) and the transit is a whole `u32`, so
-    // `f + transit` stays well inside u32 with neither truncation nor sign
-    // loss. A NaN cannot reach this cast; it cannot build (see the const
-    // guard).
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let hop = (f + f64::from(transit.ms())).round() as u32;
+    // (positive, finite, < 10 s) and the other terms are whole `u32`s
+    // summed in `u64`, so the sum is far inside f64's exact integers and the
+    // rounded total fits u32 with neither truncation nor sign loss. A NaN
+    // cannot reach this cast; it cannot build (see the const guard).
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let hop = (f + whole as f64).round() as u32;
+    // No carrier adds no basis: the transit's stands in, and the weaker of
+    // a basis and itself is that basis.
     Ok(DerivationMs::derive(
         hop,
-        &[transit.basis(), VERIFICATION_FLOOR_BASIS],
+        &[
+            transit.basis(),
+            VERIFICATION_FLOOR_BASIS,
+            ADOPTED_LANE_WAIT.basis(),
+            carrier_wait.map_or(transit.basis(), DerivationMs::basis),
+        ],
     ))
 }
 
@@ -771,27 +864,42 @@ mod tests {
     /// The adopted modal hop is the priced value: the modal cell's door
     /// sequence (141.00 ms: 121.02 membership proof and masks, 1.04 one hybrid
     /// signature, 18.94 the lone range proof), plus 0.96 ms of node crypto
-    /// over its 13,311 B message, plus the 50 ms transit assumption, is
-    /// 191.96 ms, 192. If a table cell or the transit assumption moves, this
-    /// pin moves with the §80.2 price list, deliberately.
+    /// over its 13,311 B message, plus the 10 ms lane wait, plus the 50 ms
+    /// transit assumption, is 201.96 ms, 202. If a table cell, the lane wait
+    /// or the transit assumption moves, this pin moves with the §80.2 price
+    /// list, deliberately.
     ///
     /// The inherited `175` it replaced was ~80 ms of Monero-era verification
     /// plus one ocean crossing (§71.3); the masks-and-proof cell alone plus
     /// the same crossing comes close to it, and the door's two further terms
     /// (§72.2) are the 20 ms between them.
     #[test]
-    fn the_adopted_modal_hop_is_the_priced_192() {
+    fn the_adopted_modal_hop_is_the_priced_202() {
         assert_eq!(
             adopted_hop_ms(1, GENESIS_TREE_DEPTH).map(DerivationMs::ms),
-            Ok(192)
+            Ok(202)
         );
         // And the consensus tail at genesis, 22 inputs: 1 266.36 ms door
         // sequence (1 224.6 + 22 × 1.0371 + 18.94) + 10.26 ms node crypto
-        // over that shape's 142,642 B message + 50 ms transit = 1 326.62.
+        // over that shape's 142,642 B message + 10 ms lane wait + 50 ms
+        // transit = 1 336.62.
         assert_eq!(
             adopted_hop_ms(MAX_TABLE_INPUTS, GENESIS_TREE_DEPTH).map(DerivationMs::ms),
-            Ok(1327)
+            Ok(1337)
         );
+    }
+
+    /// The carrier's window is a term of the hop it takes, and only of
+    /// that hop: the same shape and transit with the carrier on is longer
+    /// by exactly the window wait, and carries the weaker basis.
+    #[test]
+    fn the_carrier_adds_its_window_to_the_hop() {
+        let off = adopted_hop_ms_for(1, GENESIS_TREE_DEPTH, ADOPTED_TRANSIT, HopCarrier::Off)
+            .expect("the modal cell is pinned");
+        let on = adopted_hop_ms_for(1, GENESIS_TREE_DEPTH, ADOPTED_TRANSIT, HopCarrier::On)
+            .expect("the modal cell is pinned");
+        assert_eq!(on.ms() - off.ms(), CARRIER_WINDOW_WAIT.ms());
+        assert_eq!(on.basis(), crate::basis::AdmissibleBasis::Assumption);
     }
 
     /// The node-crypto term is INSIDE [`SpecVerifyCost::f_ms`], and this pins
@@ -910,9 +1018,10 @@ mod tests {
     fn the_hop_derivation_consumes_only_an_admissible_transit() {
         let as_assumption = ADOPTED_TRANSIT;
         let as_model = DerivationMs::model(ADOPTED_TRANSIT.ms());
-        let from_assumption = adopted_hop_ms_with_transit(1, GENESIS_TREE_DEPTH, as_assumption)
-            .expect("the modal cell is pinned");
-        let from_model = adopted_hop_ms_with_transit(1, GENESIS_TREE_DEPTH, as_model)
+        let from_assumption =
+            adopted_hop_ms_for(1, GENESIS_TREE_DEPTH, as_assumption, HopCarrier::Off)
+                .expect("the modal cell is pinned");
+        let from_model = adopted_hop_ms_for(1, GENESIS_TREE_DEPTH, as_model, HopCarrier::Off)
             .expect("the modal cell is pinned");
         assert_eq!(from_assumption.ms(), from_model.ms());
         assert_eq!(

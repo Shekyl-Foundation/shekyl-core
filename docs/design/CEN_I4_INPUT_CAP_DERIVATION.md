@@ -1015,9 +1015,10 @@ these requirements from here:
   **Ruled 2026-11-29 (`RV-Q1` (a), the pool-owner round, #1581):** the timer
   follows the shape. Each hop prices its embargo from the transaction's
   inputs and depth, from the per-shape verification table. Everything
-  derived from the embargo moves with it, the wallet's failed-send wait
+  derived from the embargo moves with it, the daemon's overdue judgment
   first. The shape term and A6's lane wait are derived once, together, from
-  one floor-device session on the built pool owner (FOLLOWUPS).
+  one floor-device session on the built pool owner; built as
+  `POOL_OWNER_ROUND.md` §5e records.
 
 ### `ICD-R5` — one named floor device, and every embargo cell measured on it in one session (from `ICD-F12`) — RULED
 

@@ -429,7 +429,7 @@ fn point_estimates_ms(capture: &str) -> std::collections::BTreeMap<String, f64> 
 ///
 /// This is the gate `verify_cost.rs` delegates to when it says its own
 /// structural tests do "NOT check the numbers are *correct* Pi measurements".
-/// Nothing else pins the values: `adopted_hop_ms` adds 50 ms and rounds to
+/// Nothing else pins the values: `adopted_hop_ms` adds 60 ms and rounds to
 /// `u32`, so the modal hop holds for anything within half a millisecond of
 /// the cell — an operand mis-transcribed by a tenth of a millisecond would
 /// enter the shipped `DandelionParams` with every test still green.

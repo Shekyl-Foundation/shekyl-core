@@ -156,7 +156,10 @@ fn the_wait_the_carriers_verdict_and_the_reshape_name_nothing_either() {
     drop(rig.batches(&mut one));
     drop(rig.batches(&mut two));
     rig.advance(Duration::from_secs(u64::from(
-        shekyl_relay::embargo_fire_wait_secs(),
+        shekyl_relay::embargo_fire_wait_secs(
+            shekyl_relay::EmbargoShape::MODAL,
+            shekyl_relay::HopCarrier::Off,
+        ),
     )));
     support::wait_until("the capture saw the reshape", || {
         since(reshape_from).matches("a stem was sent").count() == 2

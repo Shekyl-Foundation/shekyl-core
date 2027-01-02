@@ -15,8 +15,8 @@ use shekyl_relay_privacy::derive::next_embargo_step;
 use shekyl_relay_privacy::params::{DandelionParams, EMBARGO_FULL_TRAVEL_PROBABILITY};
 use shekyl_relay_privacy::schedule::DEFAULT_EMBARGO_TICK_MILLIS;
 use shekyl_relay_privacy::verify_cost::{
-    ADOPTED_TRANSIT_ASSUMPTION_MS, ANON_ZONE_TRANSIT_ASSUMPTION_MS, GENESIS_TREE_DEPTH,
-    SPEC_VERIFY_COST,
+    adopted_hop_ms_for, HopCarrier, ADOPTED_LANE_WAIT, ADOPTED_TRANSIT, ANON_ZONE_TRANSIT,
+    GENESIS_TREE_DEPTH, SPEC_VERIFY_COST,
 };
 
 /// # A record, not a gate
@@ -39,8 +39,10 @@ use shekyl_relay_privacy::verify_cost::{
 /// # The finding this carries
 ///
 /// Both shipped modal hops' next step is a +1 s quantization step: 3 ms away
-/// for the clearnet modal hop (192 ms) and 9 ms for the anonymity modal hop
-/// (1767 ms). The anonymity 8-input hop (2051 ms) is 5 ms from a +1 s step.
+/// for the clearnet modal hop (202 ms) and 7 ms for the anonymity modal hop
+/// (1777 ms). The anonymity 8-input hop (2061 ms) is 2 ms from a +2 s step.
+/// Each shipped hop is the production one ([`adopted_hop_ms_for`]), lane wait
+/// included; the candidate rows add the same lane wait to their transit.
 /// A hop within
 /// milliseconds of a resonance step (many `h` crossing a tick together, +11 s
 /// or more) is the case this records; no shipped hop's next step is one. Whether a step instance is
@@ -51,7 +53,7 @@ use shekyl_relay_privacy::verify_cost::{
 /// numbers instead of a hypothesis. Raised there, not ruled here.
 ///
 /// What edit reds this: any change to a transit assumption, a verify-cost cell,
-/// `fluff_return_ms`, or `DEFAULT_EMBARGO_TICK_MILLIS`.
+/// the lane wait, `fluff_return_ms`, or `DEFAULT_EMBARGO_TICK_MILLIS`.
 #[test]
 fn the_distance_from_each_shipped_hop_to_the_next_embargo_step_is_recorded() {
     // The §94 round's candidate anonymity transit. A local literal ON PURPOSE:
@@ -67,16 +69,23 @@ fn the_distance_from_each_shipped_hop_to_the_next_embargo_step_is_recorded() {
         .f_ms(8, GENESIS_TREE_DEPTH)
         .expect("populated");
 
+    let shipped = |n_in: usize, transit| {
+        adopted_hop_ms_for(n_in, GENESIS_TREE_DEPTH, transit, HopCarrier::Off)
+            .expect("populated")
+            .ms()
+    };
+    let lane_wait = f64::from(ADOPTED_LANE_WAIT.ms());
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let candidate = |f: f64| (CANDIDATE_ANON_TRANSIT_MS + f + lane_wait).round() as u32;
+
     let mut seen = Vec::new();
-    for (label, hop) in [
-        ("clearnet modal", ADOPTED_TRANSIT_ASSUMPTION_MS + f1),
-        ("SHIPPED anon modal", ANON_ZONE_TRANSIT_ASSUMPTION_MS + f1),
-        ("SHIPPED anon 8-input", ANON_ZONE_TRANSIT_ASSUMPTION_MS + f8),
-        ("candidate anon modal", CANDIDATE_ANON_TRANSIT_MS + f1),
-        ("candidate anon 8-input", CANDIDATE_ANON_TRANSIT_MS + f8),
+    for (label, hop_ms) in [
+        ("clearnet modal", shipped(1, ADOPTED_TRANSIT)),
+        ("SHIPPED anon modal", shipped(1, ANON_ZONE_TRANSIT)),
+        ("SHIPPED anon 8-input", shipped(8, ANON_ZONE_TRANSIT)),
+        ("candidate anon modal", candidate(f1)),
+        ("candidate anon 8-input", candidate(f8)),
     ] {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let hop_ms = hop.round() as u32;
         let params = DandelionParams {
             time_between_hop_ms: DerivationMs::model(hop_ms),
             ..DandelionParams::inherited()
@@ -106,11 +115,11 @@ fn the_distance_from_each_shipped_hop_to_the_next_embargo_step_is_recorded() {
         ("clearnet modal", 3_u32, 1_i64),
         // THE SHIPPED INTERIM, and the reason this test exists. Liveness is
         // the checklist at §89.8.4, not restated here.
-        ("SHIPPED anon modal", 9, 1),
-        ("SHIPPED anon 8-input", 5, 1),
+        ("SHIPPED anon modal", 7, 1),
+        ("SHIPPED anon 8-input", 2, 2),
         // A candidate, not shipped: its next step is the resonance, +12 s.
-        ("candidate anon modal", 18, 12),
-        ("candidate anon 8-input", 9, 1),
+        ("candidate anon modal", 8, 12),
+        ("candidate anon 8-input", 5, 1),
     ];
     for ((label, _, step), (want_label, want_d, want_delta)) in seen.iter().zip(want) {
         assert_eq!(*label, want_label, "row order");

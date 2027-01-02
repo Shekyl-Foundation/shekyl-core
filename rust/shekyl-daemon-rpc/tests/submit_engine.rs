@@ -146,7 +146,7 @@ fn engine() -> (SubmitEngine, Nudged) {
     let nudged: Nudged = Arc::new(Mutex::new(Vec::new()));
     let nudge: RelayNudge = Arc::new({
         let nudged = Arc::clone(&nudged);
-        move |txid: &TxHash, blob: &[u8]| {
+        move |txid: &TxHash, blob: &[u8], _| {
             nudged
                 .lock()
                 .expect("unpoisoned")

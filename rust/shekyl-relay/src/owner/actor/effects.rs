@@ -17,7 +17,9 @@ use shekyl_timing_engine::Clock;
 
 use super::{millis, Actor, Out, Seat, SeatWindow, StemKeys};
 use crate::driver::Effect;
-use crate::graph::{EmbargoWork, OriginVerdict, Relay, RelayDispatch, RelayPlan, StemWork, TxBlob};
+use crate::graph::{
+    EmbargoShape, EmbargoWork, OriginVerdict, Relay, RelayDispatch, RelayPlan, StemWork, TxBlob,
+};
 use crate::noise_queue::{CarrierLink, CarrierToken, Unsent, LONGEST_RUN};
 use crate::stem_watch::TxId;
 
@@ -374,7 +376,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     /// [`OriginVerdict::Absent`] and [`OriginVerdict::Connected`] are
     /// different holds. A routable verdict means the plan and the verdict
     /// disagree; the origin is still held, and the line does not invent a cause.
-    fn hold_own_origin(&mut self, txs: &[(TxId, TxBlob)], now: Millis) {
+    fn hold_own_origin(&mut self, txs: &[(TxId, TxBlob, EmbargoShape)], now: Millis) {
         let verdict = self.driver.zone().origin_verdict();
         debug_assert!(
             !matches!(verdict, OriginVerdict::Routable),
@@ -394,10 +396,11 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     ///
     /// `local` is read by the plan and by nothing after it: a stem that
     /// was not sent waits the same way whoever originated it, and no
-    /// second successor is tried here.
+    /// second successor is tried here. Each transaction carries the shape
+    /// the pool's admission read, which prices its embargo.
     pub(super) fn dispatch(
         &mut self,
-        txs: &[(TxId, TxBlob)],
+        txs: &[(TxId, TxBlob, EmbargoShape)],
         source: Option<ConnectionId>,
         local: bool,
         now: Millis,
@@ -421,11 +424,12 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             }
             // One notice a transaction: two in one would share a successor.
             RelayPlan::OwnEdge(peer) | RelayPlan::Stem(peer) => {
-                for (tx, blob) in txs {
+                for (tx, blob, shape) in txs {
                     let stem = StemWork {
                         peer,
                         tx: *tx,
                         blob: TxBlob::clone(blob),
+                        shape: *shape,
                         source,
                     };
                     self.send_stem(&stem, now);
@@ -436,7 +440,11 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
             RelayPlan::FluffEpoch => StemFallback::EpochFluffs,
         };
         tracing::debug!(count = txs.len(), "fluffing: {}", fallback.reason());
-        self.fluff_and_record(txs, source, now);
+        let txs: Vec<(TxId, TxBlob)> = txs
+            .iter()
+            .map(|(tx, blob, _)| (*tx, TxBlob::clone(blob)))
+            .collect();
+        self.fluff_and_record(&txs, source, now);
     }
 
     /// The pool is told the transactions are shown, then the zone queues

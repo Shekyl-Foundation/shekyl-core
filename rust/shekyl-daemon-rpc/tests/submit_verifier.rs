@@ -342,7 +342,9 @@ fn engine() -> (SubmitEngine, Arc<Mutex<Vec<TxHash>>>) {
     let nudged = Arc::new(Mutex::new(Vec::new()));
     let nudge: RelayNudge = {
         let nudged = Arc::clone(&nudged);
-        Arc::new(move |txid: &TxHash, _blob: &[u8]| nudged.lock().expect("nudge log").push(*txid))
+        Arc::new(move |txid: &TxHash, _blob: &[u8], _| {
+            nudged.lock().expect("nudge log").push(*txid)
+        })
     };
     (SubmitEngine::new(NETWORK, None, Some(nudge)), nudged)
 }

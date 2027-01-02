@@ -20,16 +20,16 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use shekyl_draw_rng::RelayRng;
 use shekyl_levin::{NewTransactionsSize, CAP_NEW_TRANSACTIONS};
-use shekyl_relay_privacy::basis::DerivationMs;
 use shekyl_relay_privacy::params::{carrier, inherited, DandelionParams};
 use shekyl_relay_privacy::schedule::{
-    DelayFamily, EmbargoTimer, EpochScheduler, FluffScheduler, Millis, NoiseCadence, PeerDirection,
+    DelayFamily, EpochScheduler, FluffScheduler, Millis, NoiseCadence, PeerDirection,
 };
 use shekyl_relay_privacy::stem_map::{ConnectionId, SlotIndex};
+pub use shekyl_relay_privacy::verify_cost::HopCarrier;
 use shekyl_transport_layer::{declaration, Assessment, Declaration, NativeEncryption, YesNo};
 pub use shekyl_transport_layer::{ConnectorId, CoverClass};
 use shekyl_types::relay::RelayMethod;
@@ -44,12 +44,15 @@ mod epoch_map;
 mod hidden_slot;
 mod lane;
 mod origin;
+mod timers;
 
 pub use embargo::{
     embargo_fire_wait_secs, embargo_quiet_wait_secs, origin_publication_budget_ms, EmbargoWork,
     OriginPublication, StemWork, FIRE_WAIT_MISS_ONE_IN, NEVER_SENT_RETRY_MS,
 };
 pub use origin::OriginVerdict;
+use timers::embargo_timer;
+pub use timers::{costliest, longest_timer, EmbargoShape, PricedTimer};
 
 use epoch_map::EpochMap;
 
@@ -62,57 +65,6 @@ pub use cover::{any_open_link, cover_class, transit_ms};
 /// into one of these once; per-peer queues hold cheap handles. Sorting and
 /// de-duplication on flush compare by content (`Arc<[u8]>: Ord`).
 pub type TxBlob = Arc<[u8]>;
-
-/// The longest declared connector transit.
-///
-/// The overdue budget for this node's own transaction, and the wait a test
-/// gives an embargo fire, do not know which connector carried the stem —
-/// the pool does not store one — so they are read over this transit rather
-/// than naming a connector. A connector with no assessed transit is not in the max. A
-/// later connector with a longer transit raises the wait without a new call
-/// site. *Records-was: `longest_measured_transit`, an `f64`; the values
-/// were never measurements (§97).*
-#[must_use]
-pub fn longest_transit() -> DerivationMs {
-    ConnectorId::ALL
-        .iter()
-        .copied()
-        .filter_map(transit_ms)
-        .max_by_key(|transit| transit.ms())
-        .expect("a connector with an assessed transit")
-}
-
-/// One embargo table per assessed transit, for the life of the process.
-///
-/// The table is a pure function of that cell's milliseconds. Building it
-/// walks a geometric mass until the tail cutoff, and the stem path asks
-/// the question once per peer per decision. The first ask for a transit
-/// builds the table; every later ask clones the [`Arc`].
-type EmbargoTables = Mutex<Vec<(u32, Arc<EmbargoTimer>)>>;
-
-fn embargo_tables() -> &'static EmbargoTables {
-    static TABLES: OnceLock<EmbargoTables> = OnceLock::new();
-    TABLES.get_or_init(|| Mutex::new(Vec::new()))
-}
-
-/// The observation window for `declaration`, when its transit cell is assessed.
-fn embargo_timer(declaration: &Declaration) -> Option<Arc<EmbargoTimer>> {
-    let Assessment::Assessed(transit) = declaration.transit_ms() else {
-        return None;
-    };
-    let tables = embargo_tables();
-    let mut guard = tables
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, timer)) = guard.iter().find(|(key, _)| *key == transit.ms()) {
-        return Some(Arc::clone(timer));
-    }
-    let timer = Arc::new(EmbargoTimer::adopted(
-        &shekyl_relay_privacy::params::DandelionParams::adopted_for_transit_ms(transit),
-    ));
-    guard.push((transit.ms(), Arc::clone(&timer)));
-    Some(timer)
-}
 
 fn hides_address(declaration: &Declaration) -> bool {
     declaration.address_hidden_from_peer() == Assessment::Assessed(YesNo::Yes)
@@ -723,12 +675,47 @@ impl Relay {
         self.note_hidden_class();
     }
 
-    /// Mean of the embargo drawn for `connector`, when that connector has an
-    /// assessed transit.
+    /// Mean of the embargo drawn for a modal stem to a session on
+    /// `connector` in this zone, when that connector has an assessed
+    /// transit.
     #[cfg(test)]
     pub fn embargo_mean_secs(&self, connector: ConnectorId) -> Option<u32> {
-        let _ = self;
-        embargo_timer(&declaration(connector.column())).map(|timer| timer.mean_secs())
+        let carrier = if self.noise.enabled()
+            && matches!(cover::cover_class(connector), Some(CoverClass::OpenLink))
+        {
+            HopCarrier::On
+        } else {
+            HopCarrier::Off
+        };
+        embargo_timer(
+            &declaration(connector.column()),
+            EmbargoShape::MODAL,
+            carrier,
+        )
+        .map(|timer| timer.mean_secs())
+    }
+
+    /// Whether this zone runs the carrier, as a hop's carrier term reads
+    /// it: [`HopCarrier::On`] when it does. The carrier takes a hop only
+    /// to one of its destinations ([`Self::covered`]).
+    #[must_use]
+    pub fn zone_carrier(&self) -> HopCarrier {
+        if self.noise.enabled() {
+            HopCarrier::On
+        } else {
+            HopCarrier::Off
+        }
+    }
+
+    /// The carrier state of a hop to `peer`: [`HopCarrier::On`] when the
+    /// carrier takes it ([`Self::covered`]).
+    #[must_use]
+    pub fn hop_carrier(&self, peer: ConnectionId) -> HopCarrier {
+        if self.covered(peer) {
+            HopCarrier::On
+        } else {
+            HopCarrier::Off
+        }
     }
 
     /// The connector recorded for a still-pending stem.
@@ -1411,22 +1398,3 @@ mod stem_draw;
 mod synthetic;
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod embargo_cache {
-    use std::sync::Arc;
-
-    use super::{declaration, embargo_timer};
-    use shekyl_transport_layer::ConnectorId;
-
-    #[test]
-    fn one_table_per_assessed_transit() {
-        let clearnet = declaration(ConnectorId::Clearnet.column());
-        let first = embargo_timer(&clearnet).expect("clearnet transit is assessed");
-        let second = embargo_timer(&clearnet).expect("clearnet transit is assessed");
-        assert!(Arc::ptr_eq(&first, &second));
-        let hidden = declaration(ConnectorId::Tor.column());
-        let tor = embargo_timer(&hidden).expect("tor transit is assessed");
-        assert!(!Arc::ptr_eq(&first, &tor));
-    }
-}

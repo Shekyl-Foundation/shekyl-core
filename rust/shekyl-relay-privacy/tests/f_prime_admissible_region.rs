@@ -348,10 +348,9 @@ fn tail_shape_at_the_boundary_mass() {
 /// **The dependents, at each candidate region boundary.**
 ///
 /// `F'` is not a constant that moves alone: the per-zone embargo is *solved*
-/// from it at [`EMBARGO_FULL_TRAVEL_PROBABILITY`], and the wallet's failed-send
-/// wait is a quantile over the worst zone's resulting table. Printing them
-/// together is what makes the region choice a decision about a system rather
-/// than about one integer.
+/// from it at [`EMBARGO_FULL_TRAVEL_PROBABILITY`]. Printing the zones together
+/// is what makes the region choice a decision about a system rather than
+/// about one integer.
 ///
 /// The block-interval crossing count is here because §44 checked it explicitly
 /// at 190 s ("still crosses exactly one 120 s block interval") and a longer
@@ -360,9 +359,7 @@ fn tail_shape_at_the_boundary_mass() {
 #[test]
 fn dependents_at_each_candidate_boundary() {
     use shekyl_relay_privacy::params::{DandelionParams, EMBARGO_FULL_TRAVEL_PROBABILITY};
-    use shekyl_relay_privacy::schedule::{
-        EmbargoTimer, ADOPTED_PROPAGATION_TIMEOUT_SECS, PROPAGATION_FALSE_FAIL_ONE_IN,
-    };
+    use shekyl_relay_privacy::schedule::EmbargoTimer;
     use shekyl_relay_privacy::verify_cost::{ADOPTED_TRANSIT, ANON_ZONE_TRANSIT};
     // The two columns are the two shipped transit assumptions. A third
     // assumption is a new constant and a new column, not a silent extra
@@ -371,12 +368,12 @@ fn dependents_at_each_candidate_boundary() {
     /// `DIFFICULTY_TARGET` — the block interval §44/§15 reconcile against.
     const BLOCK_INTERVAL_SECS: u32 = 120;
 
-    // (F', clearnet secs, anon secs, wallet wait) per candidate.
-    let mut rows: Vec<(u32, u32, u32, u32)> = Vec::new();
+    // (F', clearnet secs, anon secs) per candidate.
+    let mut rows: Vec<(u32, u32, u32)> = Vec::new();
 
     println!("\n  dependents at each candidate F' (shipped F' = 3250)");
-    println!("  F' ms   region                       clearnet E   anon E   wallet wait   E/120s");
-    println!("  -----   --------------------------   ----------   ------   -----------   ------");
+    println!("  F' ms   region                       clearnet E   anon E   E/120s");
+    println!("  -----   --------------------------   ----------   ------   ------");
 
     for (f_prime, region) in [
         (3_250_u32, "SHIPPED (single draw)"),
@@ -396,23 +393,8 @@ fn dependents_at_each_candidate_boundary() {
         };
         let clearnet = embargo_secs(ADOPTED_TRANSIT);
         let anon = embargo_secs(ANON_ZONE_TRANSIT);
-
-        // The wallet wait is the longer of the two declared transits.
-        // *Records-was:* §89.2 took it over the worst `RelayZone`.
-        let worst_transit = if anon >= clearnet {
-            ANON_ZONE_TRANSIT
-        } else {
-            ADOPTED_TRANSIT
-        };
-        let wait = EmbargoTimer::adopted(&DandelionParams {
-            fluff_return_ms: DerivationMs::model(f_prime),
-            ..DandelionParams::adopted_for_transit_ms(worst_transit)
-        })
-        .judge_failed_after_secs(PROPAGATION_FALSE_FAIL_ONE_IN);
         let crossings = clearnet / BLOCK_INTERVAL_SECS;
-        println!(
-            "  {f_prime:5}   {region:26}   {clearnet:8} s   {anon:4} s   {wait:8} s   {crossings:5}"
-        );
+        println!("  {f_prime:5}   {region:26}   {clearnet:8} s   {anon:4} s   {crossings:5}");
 
         // The longer measured transit takes the longer hop. Equal values
         // would mean the two transit assumptions stopped distinguishing
@@ -423,44 +405,30 @@ fn dependents_at_each_candidate_boundary() {
              F' = {f_prime}: the columns differ only in measured transit, and a tie \
              means the two assumptions are no longer splitting them"
         );
-        // The wallet wait is a 1-in-N SURVIVAL quantile of the worst zone's
-        // table, so it cannot come in at or under that table's mean.
-        assert!(
-            wait > anon,
-            "the wallet wait ({wait} s) is a 1-in-{PROPAGATION_FALSE_FAIL_ONE_IN} survival \
-             quantile of the worst zone's table and must exceed its mean ({anon} s) at \
-             F' = {f_prime}"
-        );
-        rows.push((f_prime, clearnet, anon, wait));
+        rows.push((f_prime, clearnet, anon));
     }
 
     // **Calibration against the shipped constants, which is what makes this a
     // test rather than a report.** The first row is the pair in force today, so
-    // it must reproduce the three values the tree pins independently — the
-    // clearnet and anonymity embargo means, 230 s and 567 s (each its solved
-    // draw mean, 193 s and 511 s, plus its floor), and
-    // `ADOPTED_PROPAGATION_TIMEOUT_SECS`. If the derivation
+    // it must reproduce the two values the tree pins independently — the
+    // modal clearnet and anonymity embargo means, 232 s and 569 s (each its
+    // solved draw mean, 195 s and 512 s, plus its floor). If the derivation
     // drifts, every other row is wrong by the same amount and nothing else here
     // would notice.
-    let (shipped_f, shipped_clear, shipped_anon, shipped_wait) = rows[0];
+    let (shipped_f, shipped_clear, shipped_anon) = rows[0];
     assert_eq!(
         shipped_f, 3_250,
         "the first row must be the shipped pair for the calibration below to mean anything"
     );
     assert_eq!(
-        shipped_clear, 230,
-        "the shipped clearnet embargo is pinned at 230 s (EmbargoTimer::adopted); this \
+        shipped_clear, 232,
+        "the shipped clearnet embargo is pinned at 232 s (EmbargoTimer::adopted); this \
          derivation gives {shipped_clear} s"
     );
     assert_eq!(
-        shipped_anon, 567,
-        "the shipped anonymity embargo is pinned at 567 s (EmbargoTimer::adopted); this \
+        shipped_anon, 569,
+        "the shipped anonymity embargo is pinned at 569 s (EmbargoTimer::adopted); this \
          derivation gives {shipped_anon} s"
-    );
-    assert_eq!(
-        shipped_wait, ADOPTED_PROPAGATION_TIMEOUT_SECS,
-        "the shipped wallet wait is pinned at {ADOPTED_PROPAGATION_TIMEOUT_SECS} s \
-         (schedule.rs); this derivation gives {shipped_wait} s"
     );
 
     // Monotonicity: a longer fluff return cannot shorten any dependent. This is
@@ -468,21 +436,18 @@ fn dependents_at_each_candidate_boundary() {
     // boundary would not bound the dependents and reading them off a `beta`
     // bound would be unsound.
     for w in rows.windows(2) {
-        let (f_lo, c_lo, a_lo, w_lo) = w[0];
-        let (f_hi, c_hi, a_hi, w_hi) = w[1];
+        let (f_lo, c_lo, a_lo) = w[0];
+        let (f_hi, c_hi, a_hi) = w[1];
         assert!(
-            c_hi >= c_lo && a_hi >= a_lo && w_hi >= w_lo,
+            c_hi >= c_lo && a_hi >= a_lo,
             "dependents must not FALL as F' rises ({f_lo} -> {f_hi} ms): clearnet \
-             {c_lo} -> {c_hi}, anon {a_lo} -> {a_hi}, wallet {w_lo} -> {w_hi}. The menu \
+             {c_lo} -> {c_hi}, anon {a_lo} -> {a_hi}. The menu \
              reads a bound off a region boundary, which is only sound if each dependent \
              is monotone in F'"
         );
     }
 
-    println!(
-        "\n  solved at EMBARGO_FULL_TRAVEL_PROBABILITY = {EMBARGO_FULL_TRAVEL_PROBABILITY}; \
-         wallet wait at 1-in-{PROPAGATION_FALSE_FAIL_ONE_IN}"
-    );
+    println!("\n  solved at EMBARGO_FULL_TRAVEL_PROBABILITY = {EMBARGO_FULL_TRAVEL_PROBABILITY}");
     println!(
         "  §44 checked that the clearnet embargo crosses exactly ONE {BLOCK_INTERVAL_SECS} s \
          block interval at 190 s; read the last column at each candidate."
@@ -750,7 +715,7 @@ fn leak_at_each_candidate_region() {
     // it, or the column below is measuring a channel the record does not have.
     assert!(
         (base - 0.0108).abs() < NOISE_3SIGMA,
-        "the solved pair (F' = 3250, draw mean 193 s) reads {base:.5}; §6.6's banner \
+        "the solved pair (F' = 3250, draw mean 195 s) reads {base:.5}; §6.6's banner \
          records 0.0108 at exactly this pair. A mismatch means this is not the \
          channel §43.2 names"
     );

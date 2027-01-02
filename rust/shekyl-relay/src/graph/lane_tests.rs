@@ -15,7 +15,10 @@ use shekyl_relay_privacy::schedule::Millis;
 
 use super::embargo_tests::{id, lane_zone, originate, sessions, stem_of, stem_zone, tx};
 use super::transit_ms;
-use crate::graph::{EmbargoWork, Relay, RelayPlan, StemWork, SyncPosition, TxBlob};
+use crate::graph::{
+    costliest, EmbargoShape, EmbargoWork, HopCarrier, Relay, RelayPlan, StemWork, SyncPosition,
+    TxBlob,
+};
 use crate::stem_watch::TxId;
 use crate::{ConnectionId, ConnectorId};
 
@@ -65,7 +68,7 @@ struct Unsent {
     planned: ConnectionId,
     other: ConnectionId,
     no_lane: ConnectionId,
-    subject: (TxId, TxBlob),
+    subject: (TxId, TxBlob, EmbargoShape),
     trace: Vec<Step>,
 }
 
@@ -294,6 +297,7 @@ fn with_the_waiting_queue_full(own: bool) -> Vec<Step> {
             peer: lane,
             tx: TxId::from_bytes(bytes),
             blob: TxBlob::from(&bytes[..]),
+            shape: EmbargoShape::MODAL,
             source: run.source,
         };
         let work = run
@@ -459,10 +463,14 @@ fn own_and_relayed_take_the_same_steps_when_a_stem_is_not_sent() {
 }
 
 /// A transaction numbered `n`, apart from every tagged one.
-fn numbered(n: usize) -> (TxId, TxBlob) {
+fn numbered(n: usize) -> (TxId, TxBlob, EmbargoShape) {
     let mut bytes = [0xE0u8; 32];
     bytes[1..9].copy_from_slice(&(n as u64).to_le_bytes());
-    (TxId::from_bytes(bytes), TxBlob::from(&bytes[..]))
+    (
+        TxId::from_bytes(bytes),
+        TxBlob::from(&bytes[..]),
+        EmbargoShape::MODAL,
+    )
 }
 
 /// **An alternate that cannot carry a stem is not a stem path** (Rick,
@@ -618,9 +626,20 @@ fn a_queue_at_its_total_takes_no_new_source() {
     z.set_node_sync(SyncPosition::Synced, 0);
     let lane = z.stem_slots()[0].expect("a slot");
     let bound = z.source_bound(lane);
-    assert!(bound < 200, "the sources below are told apart by one byte");
-    let source = |n: usize| Some(id(u8::try_from(50 + n).expect("fits")));
-    sessions(&mut z, 50..=250, &mut rng);
+    let source = |n: usize| {
+        let mut bytes = [0u8; 16];
+        bytes[0] = 0x5E;
+        bytes[1..3].copy_from_slice(&u16::try_from(n).expect("a source count fits").to_le_bytes());
+        Some(ConnectionId::from_bytes(bytes))
+    };
+    for n in 0..=bound {
+        z.on_session_established(
+            source(n).expect("a source"),
+            PeerDirection::Inbound,
+            ConnectorId::Clearnet,
+            &mut rng,
+        );
+    }
     for n in 0..bound * bound {
         let stem = stem_of(&numbered(n), lane, source(n % bound));
         let work = z.wait_stem(&stem, 0, &mut rng);
@@ -845,9 +864,10 @@ fn a_sources_stem_that_waited_is_taken_before_its_stem_that_arrives_when_the_lan
 }
 
 /// The waiting queue's bound is derived, and is each lane's own. It is the
-/// windows the carrier can send, at its shortest interval, in the span a
-/// stem's embargo outlasts one time in ten: a stem deeper than that is not
-/// reached before its embargo fires. A full lane takes nothing from the
+/// windows the carrier can send, at its shortest interval, in the span the
+/// costliest shape's embargo on that hop, the carrier's window included,
+/// outlasts one time in ten: a stem deeper than that is not reached before
+/// its embargo fires, whatever its shape. A full lane takes nothing from the
 /// other lane's room, and a transaction leaves its queue when it is sent,
 /// fired, seen circulating or dropped by the pool.
 ///
@@ -856,9 +876,24 @@ fn a_sources_stem_that_waited_is_taken_before_its_stem_that_arrives_when_the_lan
 /// `disarm` or `release` (the depth assertions).
 #[test]
 fn the_waiting_queue_bound_is_derived_and_is_each_lanes_own() {
-    let timer = EmbargoTimer::adopted(&DandelionParams::adopted_for_transit_ms(
-        transit_ms(ConnectorId::Clearnet).expect("clearnet has an assessed transit"),
-    ));
+    assert_eq!(
+        costliest(),
+        EmbargoShape::Spend {
+            inputs: 20,
+            layers: 7,
+            outputs: 2
+        },
+        "the costliest priced shape"
+    );
+    let timer = EmbargoTimer::adopted(
+        &DandelionParams::for_shape(
+            20,
+            7,
+            transit_ms(ConnectorId::Clearnet).expect("clearnet has an assessed transit"),
+            HopCarrier::On,
+        )
+        .expect("a priced cell"),
+    );
     let wait_secs = timer.judge_failed_after_secs(origin_retry_one_in());
     let expected = usize::try_from(
         (u64::from(wait_secs) * 1_000).div_ceil(u64::from(carrier::NOISE_MIN_DELAY_MS)),
@@ -880,7 +915,11 @@ fn the_waiting_queue_bound_is_derived_and_is_each_lanes_own() {
     let filler = |n: usize| {
         let mut bytes = [0x77u8; 32];
         bytes[1..9].copy_from_slice(&(n as u64).to_le_bytes());
-        (TxId::from_bytes(bytes), TxBlob::from(&bytes[..]))
+        (
+            TxId::from_bytes(bytes),
+            TxBlob::from(&bytes[..]),
+            EmbargoShape::MODAL,
+        )
     };
     for n in 0..expected {
         let work = z.wait_stem(&stem_of(&filler(n), first, Some(id(9))), 0, &mut rng);
@@ -981,6 +1020,7 @@ fn a_successor_that_closes_fires_its_embargo_at_its_deadline() {
             peer: alternate,
             tx: sent.0,
             blob: TxBlob::clone(&sent.1),
+            shape: EmbargoShape::MODAL,
             source: None,
         }],
         "at the deadline the transaction re-stems to the alternate"

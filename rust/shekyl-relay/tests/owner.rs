@@ -286,7 +286,11 @@ fn a_local_origin_waits_for_sync_then_leaves() {
     });
     let mut successor = rig.outbound(1);
     let tx = id_of(&blob(4));
-    assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
+    assert!(
+        rig.relay
+            .relay_local(tx, blob(4), shekyl_relay::EmbargoShape::MODAL),
+        "the owner took it"
+    );
     thread::sleep(SETTLE);
     assert!(
         rig.quiet(&mut successor),
@@ -326,7 +330,11 @@ fn a_local_origin_leaves_while_a_block_arrives() {
     });
     let mut successor = rig.outbound(1);
     let tx = id_of(&blob(4));
-    assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
+    assert!(
+        rig.relay
+            .relay_local(tx, blob(4), shekyl_relay::EmbargoShape::MODAL),
+        "the owner took it"
+    );
     let batch = rig.read_batch(&mut successor);
     assert_eq!(batch.txs, vec![blob(4)]);
     assert!(!batch.fluff, "an origin stems");
@@ -348,7 +356,11 @@ fn a_local_origin_with_no_session_that_hides_this_node_is_held() {
     });
     let mut clearnet = rig.outbound(1);
     let tx = id_of(&blob(4));
-    assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
+    assert!(
+        rig.relay
+            .relay_local(tx, blob(4), shekyl_relay::EmbargoShape::MODAL),
+        "the owner took it"
+    );
     thread::sleep(SETTLE);
     assert!(
         rig.quiet(&mut clearnet),
@@ -407,7 +419,9 @@ fn a_held_origin_that_departs_is_not_sent_after_sync() {
         ..Build::default()
     });
     let mut successor = rig.outbound(1);
-    assert!(rig.relay.relay_local(id_of(&blob(4)), blob(4)));
+    assert!(rig
+        .relay
+        .relay_local(id_of(&blob(4)), blob(4), shekyl_relay::EmbargoShape::MODAL));
     thread::sleep(SETTLE);
     // Mined meanwhile: the pool dropped it, the zone forgets it.
     rig.relay.departed(vec![id_of(&blob(4))]);
@@ -440,7 +454,11 @@ fn a_node_with_no_connector_shows_its_own_transaction_at_once() {
         ..Build::default()
     });
     let tx = id_of(&blob(4));
-    assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
+    assert!(
+        rig.relay
+            .relay_local(tx, blob(4), shekyl_relay::EmbargoShape::MODAL),
+        "the owner took it"
+    );
     support::wait_until("its own transaction was shown", || {
         rig.pool.shown().contains(&tx)
     });
@@ -490,7 +508,11 @@ fn a_stem_is_held_to_its_deadline_then_re_stemmed(own: bool) {
     );
     let tx = id_of(&blob(6));
     if own {
-        assert!(rig.relay.relay_local(tx, blob(6)), "the owner took it");
+        assert!(
+            rig.relay
+                .relay_local(tx, blob(6), shekyl_relay::EmbargoShape::MODAL),
+            "the owner took it"
+        );
     } else {
         sender.inject_blocking(new_transactions(vec![blob(6)], false));
         support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
@@ -575,7 +597,8 @@ fn stopping_the_owner_refuses_a_local_origin() {
     let rig = Rig::build(Build::default());
     rig.relay.stop();
     support::wait_until("the owner stopped", || {
-        !rig.relay.relay_local(id_of(&blob(1)), blob(1))
+        !rig.relay
+            .relay_local(id_of(&blob(1)), blob(1), shekyl_relay::EmbargoShape::MODAL)
     });
 }
 
@@ -1167,7 +1190,11 @@ fn an_origin_read_counts_a_local_origin_still_in_the_inbox() {
         rig.pool.offering().contains(&blob(2))
     });
     let tx = id_of(&blob(4));
-    assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
+    assert!(
+        rig.relay
+            .relay_local(tx, blob(4), shekyl_relay::EmbargoShape::MODAL),
+        "the owner took it"
+    );
     let answer = rig.ask_origin(tx);
     // The question reaches its channel while the task is still held.
     thread::sleep(SETTLE);

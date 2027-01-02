@@ -287,25 +287,31 @@ fn stem_entry(relay: RelayHandle, pool: NodeDoor, offline: bool) -> RelayNudge {
     if offline {
         return offline_stem_entry(pool);
     }
-    Arc::new(move |txid: &TxHash, blob: &[u8]| {
-        // The relay owner takes it before the zone plans on its strand,
-        // so `NoOwnEdge` and `AwaitSync` never reach this branch: the
-        // zone holds those (`hold_origin`), neither fluffed nor shown.
-        // The owner refuses only once it has stopped. An empty blob is
-        // nothing to relay.
-        let taken =
-            !blob.is_empty() && relay.relay_local(TxId::from_bytes(txid.to_bytes()), blob.to_vec());
-        if !taken {
-            pool.shown(*txid);
-        }
-    })
+    Arc::new(
+        move |txid: &TxHash, blob: &[u8], tx: &shekyl_wire::Transaction| {
+            // The relay owner takes it before the zone plans on its strand,
+            // so `NoOwnEdge` and `AwaitSync` never reach this branch: the
+            // zone holds those (`hold_origin`), neither fluffed nor shown.
+            // The owner refuses only once it has stopped. An empty blob is
+            // nothing to relay.
+            let taken = !blob.is_empty()
+                && relay.relay_local(
+                    TxId::from_bytes(txid.to_bytes()),
+                    blob.to_vec(),
+                    crate::pool_door::embargo_shape(tx),
+                );
+            if !taken {
+                pool.shown(*txid);
+            }
+        },
+    )
 }
 
 /// The stem entry of a node with no network: it has nothing to hide from,
 /// so every transaction it offers is shown at once (RX-2, Rick
 /// 2026-10-29).
 pub(crate) fn offline_stem_entry(pool: NodeDoor) -> RelayNudge {
-    Arc::new(move |txid: &TxHash, _: &[u8]| pool.shown(*txid))
+    Arc::new(move |txid: &TxHash, _: &[u8], _| pool.shown(*txid))
 }
 
 /// The submit engine, installed for the process: every RPC connection

@@ -246,8 +246,9 @@ async fn an_origin_with_no_alternate_fluffs_at_its_first_fire_and_is_mined() {
 /// - when the transaction comes back from a peer other than the one it was
 ///   re-stemmed to, the origin disarms and shows it;
 /// - disarmed, it does not fluff: no peer hears the transaction as a fluff
-///   from the origin through the quiet wait (the timer's 1-in-10 quantile
-///   over the longest transit), and the next block mines it.
+///   from the origin through the quiet wait (the 1-in-10 quantile of the
+///   costliest shape's timer over the longest transit), and the next block
+///   mines it.
 ///
 /// **Nothing here times the embargo's floor.** The stems are read from
 /// each peer's record, in the order its session delivered them, whenever
@@ -268,8 +269,9 @@ async fn an_origin_with_no_alternate_fluffs_at_its_first_fire_and_is_mined() {
 /// later than that limit is a disarmed origin fluffing, and fails at once.
 ///
 /// **The race needs a slow walk, not a short draw.** The walk's sessions
-/// are clearnet, whose adopted embargo is a 36.25 s floor plus a memoryless
-/// draw of mean 193 s (`DAEMON_RELAY_PRIVACY.md` §100). The second embargo
+/// are clearnet, whose embargo for a one-input spend at genesis depth is a
+/// 36.38 s floor plus a memoryless draw of mean 195 s
+/// (`DAEMON_RELAY_PRIVACY.md` §100); a costlier transfer's is longer. The second embargo
 /// cannot fire inside the floor, and the gap is one [`POLL`] and two
 /// loopback round trips, a second or two. So the race is open only to a
 /// walk that takes longer than the floor to send the return, on a host
@@ -279,8 +281,10 @@ async fn an_origin_with_no_alternate_fluffs_at_its_first_fire_and_is_mined() {
 /// only by staying quiet through the whole wait. An origin whose disarm
 /// did nothing fires again at the timer's floor plus its draw, which is
 /// later than the tolerated window ([`FLUFF_FLUSH_LIMIT`], shorter than
-/// the floor): its fluff fails the attempt at once. It survives a whole
-/// quiet wait about one time in 900 (`e^(-1316/193)`).
+/// the floor): its fluff fails the attempt at once. It survives the whole
+/// quiet wait of 2,256 s about one time in 90,000 for a one-input transfer
+/// (`e^(-(2256-36)/195)`), and at most one time in 10 for any shape, the
+/// quiet wait being the costliest shape's 1-in-10 quantile.
 ///
 /// What it does not see: a node that sent both stems at once. The record
 /// of a zero first draw is the same.

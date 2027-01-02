@@ -15,6 +15,9 @@ publish = false
 
 [dependencies]
 shekyl-address = { path = "../shekyl-address" }
+# The solo hybrid authorization the relay's verification table measured
+# (`pool_door::embargo_shape`); the template tests' mining address too.
+shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 shekyl-chain-ingest = { path = "../shekyl-chain-ingest" }
 # The witness ring the node's templates draw from, and the bundle
 # producer that files from it (SO-D12 increment 4c). The fetch read is
@@ -113,8 +116,6 @@ shekyl-tx-weight = { path = "../shekyl-tx-weight" }
 # check_test_only_features.py holds that the normal dependency above leaves
 # it off.
 shekyl-chain-ingest = { path = "../shekyl-chain-ingest", features = ["forged-snapshot"] }
-# A mining address for the template tests, from a fixed seed's keys.
-shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 shekyl-difficulty = { path = "../shekyl-difficulty" }
 shekyl-options = { path = "../shekyl-options" }
 shekyl-store-codec = { path = "../shekyl-store-codec" }

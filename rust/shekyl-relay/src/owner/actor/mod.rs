@@ -69,8 +69,8 @@ use super::snapshot::RelaySnapshot;
 use crate::driver::Driver;
 use crate::floor_diag::{AchievedOutConnections, FloorTransition, FloorWatch};
 use crate::graph::{
-    ConnectorId, OriginPublication, OriginVerdict, Relay, RelayNewError, StanceTurn, StemWork,
-    SyncPosition, SyncStance, TxBlob,
+    ConnectorId, EmbargoShape, OriginPublication, OriginVerdict, Relay, RelayNewError, StanceTurn,
+    StemWork, SyncPosition, SyncStance, TxBlob,
 };
 use crate::noise_queue::{NoiseQueues, WINDOW};
 use crate::stem_watch::TxId;
@@ -203,14 +203,16 @@ pub struct RelayHandle {
 }
 
 impl RelayHandle {
-    /// A transaction this node originated: it stems from here. `true` when
-    /// the relay took it; `false` when the owner has stopped, which is the
-    /// one case the pool shows the transaction itself (RX-2).
-    pub fn relay_local(&self, tx: TxId, blob: Vec<u8>) -> bool {
+    /// A transaction this node originated: it stems from here, its embargo
+    /// priced by the `shape` the pool's admission read. `true` when the
+    /// relay took it; `false` when the owner has stopped, which is the one
+    /// case the pool shows the transaction itself (RX-2).
+    pub fn relay_local(&self, tx: TxId, blob: Vec<u8>, shape: EmbargoShape) -> bool {
         self.inbox
             .send(Cmd::Local {
                 tx,
                 blob: blob.into(),
+                shape,
             })
             .is_ok()
     }
@@ -375,7 +377,11 @@ pub(super) enum Cmd {
     /// A transaction this node originated. One for each the pool admits
     /// from the node's own submit, which the operator's bound at the pool
     /// holds.
-    Local { tx: TxId, blob: TxBlob },
+    Local {
+        tx: TxId,
+        blob: TxBlob,
+        shape: EmbargoShape,
+    },
     /// Transactions that left the pool. One for each departure the pool's
     /// thread tells, each naming at most what the pool held.
     Departed(Vec<TxId>),
@@ -767,9 +773,9 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                 taken,
             } => self.offer(&session, received, arrival, taken),
             Cmd::Answered { batch, admit, blob } => self.answered(batch, admit, blob),
-            Cmd::Local { tx, blob } => {
+            Cmd::Local { tx, blob, shape } => {
                 let now = self.now();
-                self.dispatch(&[(tx, blob)], None, true, now);
+                self.dispatch(&[(tx, blob, shape)], None, true, now);
             }
             Cmd::Origin { tx, answer } => {
                 self.origins_behind = self.origins_behind.saturating_sub(1);
@@ -816,7 +822,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         &mut self,
         source: ConnectionId,
         parsed: &[TxId],
-        stem: &[(TxId, TxBlob)],
+        stem: &[(TxId, TxBlob, EmbargoShape)],
         fluff: &[(TxId, TxBlob)],
     ) {
         let now = self.now();
