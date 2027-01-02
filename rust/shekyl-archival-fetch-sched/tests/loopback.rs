@@ -19,7 +19,8 @@ use shekyl_archival_fetch_sched::{
     challenge_read, Attempt, BlockSpan, ChallengeDraw, ChallengeReadError, ClosedShard,
     DescriptorFetch, DescriptorFetched, DiscardTxs, FactsFault, FetchError, FetchScheduler, Holder,
     HolderSource, NeedBudget, PFetchClient, ReadFailure, ShardClose, ShardFacts, ShardFinality,
-    ShardStanding, Stall, SuppliedNonce, Timeouts, ViewCaller, ViewDesk, ViewRefusal, VIEW_SLOTS,
+    ShardStanding, Stall, SuppliedNonce, Timeouts, ViewCaller, ViewDesk, ViewRefusal,
+    DESCRIPTOR_FETCH_LIMIT, VIEW_SLOTS,
 };
 use shekyl_archival_retention::{
     challenge_nonce, support_challenge_nonce, verify_receipt_transcript, PassStream,
@@ -1938,6 +1939,34 @@ fn recorded_fetch(steps: &Steps, answer: Option<DescriptorFetched>) -> Descripto
     })
 }
 
+/// A descriptor fetch that records each ask and answers `answers` in
+/// turn, each `took` after the ask; past the last it answers the last
+/// again.
+fn scripted_fetch(steps: &Steps, answers: &[DescriptorFetched], took: Duration) -> DescriptorFetch {
+    let steps = Arc::clone(steps);
+    let answers = answers.to_vec();
+    let asked = Arc::new(AtomicUsize::new(0));
+    Arc::new(move |onion: String| {
+        steps.lock().unwrap().push(Step::Fetch(onion));
+        let turn = asked.fetch_add(1, Ordering::SeqCst);
+        let answer = answers[turn.min(answers.len() - 1)];
+        Box::pin(async move {
+            tokio::time::sleep(took).await;
+            answer
+        })
+    })
+}
+
+fn shape(steps: &[Step]) -> Vec<&'static str> {
+    steps
+        .iter()
+        .map(|step| match step {
+            Step::Dial(_) => "dial",
+            Step::Fetch(_) => "fetch",
+        })
+        .collect()
+}
+
 fn dials(steps: &[Step]) -> Vec<Credentials> {
     steps
         .iter()
@@ -1976,14 +2005,7 @@ async fn a_stall_fetches_the_descriptor_then_redials_with_a_new_password() {
     assert!(matches!(err, ReadFailure::Exhausted { .. }), "{err:?}");
 
     let steps = steps.lock().unwrap().clone();
-    let shape: Vec<&str> = steps
-        .iter()
-        .map(|step| match step {
-            Step::Dial(_) => "dial",
-            Step::Fetch(_) => "fetch",
-        })
-        .collect();
-    assert_eq!(shape, ["dial", "fetch", "dial", "fetch", "dial"]);
+    assert_eq!(shape(&steps), ["dial", "fetch", "dial", "fetch", "dial"]);
     for step in &steps {
         if let Step::Fetch(asked) = step {
             assert_eq!(asked, &onion, "the fetch is for the holder dialled");
@@ -1998,17 +2020,17 @@ async fn a_stall_fetches_the_descriptor_then_redials_with_a_new_password() {
     assert_eq!(passwords.len(), 3, "a new password each dial: {dials:?}");
 }
 
-/// **A descriptor fetch that fails, or never ends, is followed by the
-/// redial all the same.** The one that never ends is waited out to its
-/// limit on a paused clock.
+/// **A descriptor fetch that brings no descriptor, or never ends, is
+/// followed by the redial all the same.** The one that never ends is
+/// waited out to its limit on a paused clock. A fetch that fails is asked
+/// again first: the two tests after this one.
 ///
 /// Red edits: end the holder's attempt when the fetch did not receive a
 /// descriptor (one dial each); await the fetch with no limit (the
 /// never-ending one hangs the test).
 #[tokio::test(start_paused = true)]
-async fn a_failed_or_endless_descriptor_fetch_still_redials() {
+async fn a_descriptor_fetch_that_brings_nothing_still_redials() {
     for answer in [
-        Some(DescriptorFetched::Failed),
         Some(DescriptorFetched::NotAsked),
         Some(DescriptorFetched::NotLaunched),
         None,
@@ -2039,6 +2061,91 @@ async fn a_failed_or_endless_descriptor_fetch_still_redials() {
             .count();
         assert_eq!(fetches, 1, "{answer:?}");
     }
+}
+
+/// **A descriptor fetch that fails is asked again before the redial, and
+/// the holder gets its one redial after the descriptor came** (`SF-D14`,
+/// Rick, 2027-01-01): one ask goes to one directory, so one bad directory
+/// must not spend the holder's only stall redial on the old descriptor.
+///
+/// Red edit: stop at the first `Failed` (one fetch before the redial).
+#[tokio::test(start_paused = true)]
+async fn a_failed_descriptor_fetch_is_asked_again_before_the_one_redial() {
+    let steps: Steps = Arc::default();
+    let proxy = silent_after_greeting(Arc::clone(&steps)).await;
+    let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts()).with_descriptor_fetch(
+        scripted_fetch(
+            &steps,
+            &[DescriptorFetched::Failed, DescriptorFetched::Received],
+            Duration::from_secs(1),
+        ),
+    );
+    let key = placeholder_key();
+    let scheduler = FetchScheduler::new(
+        Arc::new(Facts::new()),
+        Arc::new(Holders::new(1, &key)),
+        client,
+    );
+    let err = scheduler
+        .read(SHARD, Arc::new(DiscardTxs), budget(1, 1))
+        .await
+        .unwrap_err();
+    let ReadFailure::Exhausted { attempts } = err else {
+        panic!("expected exhaustion, got {err:?}");
+    };
+    assert_eq!(attempts.len(), 2, "one redial: {attempts:?}");
+    let steps = steps.lock().unwrap().clone();
+    assert_eq!(
+        shape(&steps),
+        ["dial", "fetch", "fetch", "dial"],
+        "the redial waits for the second ask, which received: {steps:?}"
+    );
+}
+
+/// **A fetch that keeps failing is asked again until its limit, which
+/// counts every ask, and then the redial goes ahead.** Each ask here takes
+/// 7 s on a paused clock, so asks start at 0, 7, ..., 56 s: nine asks, the
+/// ninth cut at 60 s.
+///
+/// Red edits: stop at the first `Failed` (one ask); give each ask the
+/// limit in place of the whole fetch (the asks never end: the test's own
+/// bound fails it).
+#[tokio::test(start_paused = true)]
+async fn a_descriptor_fetch_that_keeps_failing_ends_at_its_limit_then_redials() {
+    let took = Duration::from_secs(7);
+    let steps: Steps = Arc::default();
+    let proxy = silent_after_greeting(Arc::clone(&steps)).await;
+    let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
+        .with_descriptor_fetch(scripted_fetch(&steps, &[DescriptorFetched::Failed], took));
+    let key = placeholder_key();
+    let scheduler = FetchScheduler::new(
+        Arc::new(Facts::new()),
+        Arc::new(Holders::new(1, &key)),
+        client,
+    );
+    let bound = DESCRIPTOR_FETCH_LIMIT * 10;
+    let err = tokio::time::timeout(
+        bound,
+        scheduler.read(SHARD, Arc::new(DiscardTxs), budget(1, 1)),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "the fetch did not end within {bound:?}: {:?}",
+            steps.lock().unwrap()
+        )
+    })
+    .unwrap_err();
+    let ReadFailure::Exhausted { attempts } = err else {
+        panic!("expected exhaustion, got {err:?}");
+    };
+    assert_eq!(attempts.len(), 2, "the redial went ahead: {attempts:?}");
+    let steps = steps.lock().unwrap().clone();
+    let asks = DESCRIPTOR_FETCH_LIMIT.as_secs().div_ceil(took.as_secs());
+    let mut expected = vec!["dial"];
+    expected.extend(std::iter::repeat_n("fetch", usize::try_from(asks).unwrap()));
+    expected.push("dial");
+    assert_eq!(shape(&steps), expected, "{steps:?}");
 }
 
 /// **The retry after a 400 takes a new password and fetches nothing**: the

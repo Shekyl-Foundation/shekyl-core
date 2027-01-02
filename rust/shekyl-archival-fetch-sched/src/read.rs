@@ -20,10 +20,11 @@
 //!   against that `P` — nothing was decided, and a fresh nonce would mint
 //!   a pass record for an exchange that never happened. Before the redial
 //!   this node's Tor fetches `P`'s descriptor again, where it can
-//!   ([`PFetchClient::fetch_descriptor`]), and the redial goes ahead
-//!   whatever that fetch did (`SF-D14`, Rick, 2027-01-01): a holder whose
-//!   Tor restarted is reached through its new introduction points, not the
-//!   old descriptor's;
+//!   ([`PFetchClient::fetch_descriptor`]), asking again after a directory
+//!   that failed, within one limit for the whole fetch, and the redial
+//!   goes ahead whatever that fetch did (`SF-D14`, Rick, 2027-01-01): a
+//!   holder whose Tor restarted is reached through its new introduction
+//!   points, not the old descriptor's;
 //! - **this node's own Tor down** ends the need at once, since it would
 //!   fail every holder alike: before any dial as [`ReadFailure::TorDown`],
 //!   no holder's attempt; after one, as the last attempt of

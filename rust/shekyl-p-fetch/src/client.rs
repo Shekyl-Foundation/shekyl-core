@@ -142,10 +142,10 @@ impl Default for Timeouts {
 }
 
 /// The longest a requester waits for this node's Tor to fetch a holder's
-/// descriptor before a redial (`SF-D14`). The redial goes ahead when it
-/// passes, whatever the fetch did. The scheduler counts it once for each
-/// stall redial in a need's ceiling, and the challenge read's ceiling
-/// counts it with them.
+/// descriptor before a redial (`SF-D14`), counted over every ask of that
+/// fetch, not per ask. The redial goes ahead when it passes, whatever the
+/// fetch did. The scheduler counts it once for each stall redial in a
+/// need's ceiling, and the challenge read's ceiling counts it with them.
 pub const DESCRIPTOR_FETCH_LIMIT: Duration = Duration::from_secs(60);
 
 /// How a fetch of a holder's descriptor ended, as the Tor that fetched it
@@ -158,7 +158,8 @@ pub enum DescriptorFetched {
     /// Tor launched no fetch: its cached descriptor was fresh enough, or
     /// it had asked every directory for this onion lately.
     NotLaunched,
-    /// Every directory Tor asked failed.
+    /// The directory Tor asked failed. One ask goes to one directory, so
+    /// [`PFetchClient::fetch_descriptor`] asks again.
     Failed,
     /// No fetch was asked: this node's Tor had no control connection, or
     /// refused the command.
@@ -286,14 +287,36 @@ impl PFetchClient {
     }
 
     /// Ask this node's Tor to fetch `endpoint`'s descriptor again, and wait
-    /// for that fetch to end, or for [`DESCRIPTOR_FETCH_LIMIT`]. `None` is
-    /// a client with no descriptor fetch, or a fetch that had not ended at
-    /// the limit. Whatever it returns, the caller's redial goes ahead.
+    /// for that fetch to end, or for [`DESCRIPTOR_FETCH_LIMIT`]. An ask
+    /// that ends [`DescriptorFetched::Failed`] is asked again, within the
+    /// same limit: one ask goes to one directory, a holder has one stall
+    /// redial, and Tor does not fetch on its own while the old descriptor
+    /// looks usable, so one bad directory would waste the redial (`SF-D14`,
+    /// Rick, 2027-01-01).
+    ///
+    /// `None` is a client with no descriptor fetch, or a first ask that had
+    /// not ended at the limit; `Some(Failed)` is every ask that ended
+    /// within it failed. Whatever it returns, the caller's redial goes
+    /// ahead.
     pub async fn fetch_descriptor(&self, endpoint: &ServingEndpoint) -> Option<DescriptorFetched> {
         let fetch = self.descriptor_fetch.as_ref()?;
-        timeout(DESCRIPTOR_FETCH_LIMIT, fetch(endpoint.onion_address()))
-            .await
-            .ok()
+        let onion = endpoint.onion_address();
+        let mut failed = None;
+        let ended = timeout(DESCRIPTOR_FETCH_LIMIT, async {
+            loop {
+                match fetch(onion.clone()).await {
+                    DescriptorFetched::Failed => {
+                        failed = Some(DescriptorFetched::Failed);
+                        // An ask that fails at once must not keep this
+                        // task from the limit's timer.
+                        tokio::task::yield_now().await;
+                    }
+                    ended => return ended,
+                }
+            }
+        })
+        .await;
+        ended.ok().or(failed)
     }
 
     /// This client with `slots` in-flight slots in place of

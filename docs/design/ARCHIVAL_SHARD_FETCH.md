@@ -1703,9 +1703,18 @@ redials with the read's username and a new password. No circuit is closed.
   the descriptor the dial used reached it. A stall because this node's own
   Tor is down (`Stall::NoRoute`): that ends the need, and there is nothing
   to fetch through.
+- **A fetch that fails is asked again** (Rick, 2027-01-01, amending the
+  ruling), until a directory returns the descriptor, Tor launches none,
+  the fetch is not asked, or the limit below passes; then the redial goes
+  ahead as before. One `HSFETCH` asks one directory, a holder has one
+  stall redial, and Tor does not fetch by itself while the old descriptor
+  looks usable, so one bad directory would waste the redial. Once Tor has
+  asked every responsible directory it launches none, which ends the
+  asking.
 - **The fetch has its own time limit**, `DESCRIPTOR_FETCH_LIMIT` (60 s,
-  `shekyl-p-fetch`), and the redial goes ahead whatever the fetch
-  returns: a descriptor, none launched, a failure, or the limit. The
+  `shekyl-p-fetch`), counted over every ask of one fetch, not per ask,
+  and the redial goes ahead whatever the fetch returns: a descriptor,
+  none launched, not asked, failures until the limit, or the limit. The
   limit is counted once for each stall redial in a need's ceiling
   (`NeedBudget::ceiling`) and in the challenge read's: `READ_CEILING` is
   2,340 s, `READ_CEILING_BLOCKS` 20, against the filing margin's 30, and
@@ -1830,8 +1839,14 @@ own in `shekyl-p-fetch`):
 
 - a stall fetches the holder's descriptor, then redials with the read's
   username and a new password, fetch before each redial;
-- a fetch that fails, launches nothing, is not asked, or never ends is
-  followed by the redial all the same;
+- a fetch that launches nothing, is not asked, or never ends is followed
+  by the redial all the same;
+- a fetch that fails, then receives, is asked twice, and the holder's one
+  redial comes after the second ask (red edit: stop at the first
+  failure);
+- a fetch that keeps failing is asked again until the limit, which counts
+  every ask, then redials (red edits: stop at the first failure; give
+  each ask the limit in place of the whole fetch);
 - a 400 redials with a new password and fetches nothing;
 - each dial of one read shares the username and not the password.
 
@@ -1841,7 +1856,8 @@ through that Tor, and one holder serving a shard on a Tor of its own. A
 warm read leaves the requester's Tor holding the holder's descriptor.
 The holder's Tor is frozen (`SIGSTOP`), a new Tor starts with the same
 onion key and its uploads are awaited, and a new read starts. The test
-asserts that the first dial timed out, the fetch was `Received`, and the
+asserts that the first dial timed out, the fetch ended `Received` (after
+any asks that failed), and the
 same holder served the redial within the challenge budget; a first dial
 that does not fail fails the test. The frozen Tor is killed at the end,
 when the test fails too. It does not cover the node's one line that
@@ -1856,7 +1872,9 @@ out at 60,000 ms, the fetch answered `Received`, and the redial was served
 in 2.0 s (dial 1,570 ms); the read took 62.7 s. Its two red edits fail it,
 and each shows the fetch is what recovers the read: with the hostname
 parsed unstripped the fetch reads `NotAsked`, with the fetch deleted it
-reads `None`, and in both the redial also times out at 60 s.
+reads `None`, and in both the redial also times out at 60 s. It passed
+again on 2027-01-02 with the fetch asking again after a failure, the test then
+accepting failed asks before the `Received`.
 
 **The full path** (a shipped node's challenge read through its managed
 Tor) is a step in the stake rehearsal's regtest leg: the persona's Tor

@@ -463,10 +463,14 @@ fn a_challenge_read_recovers_after_the_holders_tor_is_replaced() {
             "the first dial after the replacement did not time out, so the test proved \
              nothing; {seen}"
         );
-        assert_eq!(
-            *fetched.lock().expect("the answers"),
-            [DescriptorFetched::Received],
-            "the managed Tor fetched the holder's descriptor once, before the redial; {seen}"
+        let answers = fetched.lock().expect("the answers").clone();
+        assert!(
+            answers.last() == Some(&DescriptorFetched::Received)
+                && answers[..answers.len() - 1]
+                    .iter()
+                    .all(|answer| *answer == DescriptorFetched::Failed),
+            "the managed Tor fetched the holder's descriptor before the redial, asking \
+             again only after a directory failed: {answers:?}; {seen}"
         );
         let read =
             after.unwrap_or_else(|error| panic!("the redial was not served: {error}; {seen}"));
