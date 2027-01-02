@@ -152,6 +152,70 @@ fn a_real_transaction_rides_the_carrier_and_is_recorded_when_its_window_goes_out
     drop(sender);
 }
 
+/// **A held stem that loops back rides the carrier on, as a first
+/// receipt's stem does** (Rick, 2027-01-02, item 2). A relayed stem has
+/// gone out in its windows and is held under its embargo; another inbound
+/// peer sends it back as a stem. The pool verifies it again and answers it
+/// as a first receipt. It then waits for its successor's lane as any stem
+/// does: nothing is on a wire before the clock moves. Once the clock moves,
+/// exactly one more stem notice carrying it arrives, in windows. It is
+/// never shown, and the one hold keeps its one embargo.
+///
+/// What edit reds this: drop a looped stem that cannot be handed now
+/// (`forward_stem` not calling `Relay::wait_forward`). A covered successor
+/// never takes a stem whole, so no window carries the looped stem, and it
+/// stops here until the hold's embargo fires.
+#[test]
+fn a_looped_stem_rides_the_carrier_on_and_its_hold_stands() {
+    let rig = carrier_rig();
+    let mut first = rig.outbound(1);
+    let mut second = rig.outbound(2);
+    let sender = rig.inbound(1);
+    let looped = rig.inbound(2);
+    sender.inject_blocking(new_transactions(vec![blob(3)], false));
+    support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
+    assert_they_wait_for_a_lane(&rig, &mut [&mut first, &mut second], 1);
+    let mut carried = Vec::new();
+    let arrived = rig.drive(STEP, 30, || {
+        carried.extend(read_all(&rig, &mut [&mut first, &mut second]));
+        !carried.is_empty()
+    });
+    assert!(arrived, "fixture: the first stem rides the carrier");
+    rig.drive(STEP, 10, || false);
+    carried.extend(read_all(&rig, &mut [&mut first, &mut second]));
+    assert_eq!(carrying(&carried, &blob(3)), 1, "fixture: one stem out");
+
+    looped.inject_blocking(new_transactions(vec![blob(3)], false));
+    support::wait_until("the looped stem reached the pool", || {
+        rig.pool.admits().len() == 2
+    });
+    assert_they_wait_for_a_lane(&rig, &mut [&mut first, &mut second], 1);
+    let mut sent_on = Vec::new();
+    let arrived = rig.drive(STEP, 30, || {
+        sent_on.extend(read_all(&rig, &mut [&mut first, &mut second]));
+        !sent_on.is_empty()
+    });
+    assert!(arrived, "no window carrying the looped stem went out");
+    rig.drive(STEP, 10, || false);
+    sent_on.extend(read_all(&rig, &mut [&mut first, &mut second]));
+    assert_eq!(
+        carrying(&sent_on, &blob(3)),
+        1,
+        "the looped stem goes on once: {sent_on:?}"
+    );
+    assert!(
+        sent_on.iter().all(|batch| !batch.fluff),
+        "it goes on as a stem: {sent_on:?}"
+    );
+    assert!(rig.pool.shown().is_empty(), "a looped stem shows nothing");
+    assert_eq!(
+        rig.snapshot().stem_in_flight,
+        1,
+        "the one hold keeps its one embargo"
+    );
+    drop((sender, looped));
+}
+
 /// **A stem notice stays open across windows while a fluff notice to the
 /// same peer goes whole, and nobody is closed** (C.1). The stem notice is
 /// its own command, so the session's one unfinished stem does not hold a

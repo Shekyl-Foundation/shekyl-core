@@ -36,9 +36,11 @@ use crate::stem_watch::TxId;
 /// refuses is nobody's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Admit {
-    /// Taken into the pool.
+    /// Taken into the pool, or verified in full as a first receipt is
+    /// when the pool holds it unshown (F41): a first receipt to the peer
+    /// either way, relayed by the command it came as.
     Admitted(TxId),
-    /// Already held, in the pool or on the chain: nothing to relay.
+    /// Already shown by the pool, or on the chain: nothing to relay.
     Held(TxId),
     /// Parsed and refused on chain state (a spent input, a full pool):
     /// nothing to relay, the session stays.

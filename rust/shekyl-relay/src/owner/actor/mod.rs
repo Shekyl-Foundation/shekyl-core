@@ -328,6 +328,10 @@ pub(super) struct Out {
     pub(super) stem: StemWork,
     /// The session it was handed to.
     pub(super) session: ConnectionId,
+    /// A held transaction's looped stem sent on as on a first receipt
+    /// ([`Actor::route_loop`]): the hold and its embargo stand, so its
+    /// verdict records nothing in the zone.
+    pub(super) forward: bool,
 }
 
 /// The keys stems are handed over under: one a stem, never reused.
@@ -810,11 +814,18 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
     }
 
     /// A received batch the pool has answered. The admitted ones are relayed
-    /// by the command they came as. A broadcast that shows this node a
-    /// transaction it holds unshown is a first receipt for it: the node's
-    /// held bytes join the admitted ones and go out in the same broadcast,
-    /// to every peer but `source` (Rick, 2027-01-02). A stem shows nothing:
-    /// what it brings back stays held.
+    /// by the command they came as, and **an arrival is handled the same
+    /// whether or not this node already holds the transaction** (Rick,
+    /// 2027-01-02). The pool verifies a held one again and answers it as a
+    /// first receipt.
+    ///
+    /// - A broadcast that shows this node a transaction it holds unshown
+    ///   is a first receipt for it: the node's bytes join the admitted ones
+    ///   and go out in the same broadcast, to every peer but `source`, once
+    ///   each. From a peer this node handed it to, it is nothing (F-10).
+    /// - A held transaction that comes back as a stem is routed as on a
+    ///   first receipt, and its hold and embargo stand
+    ///   ([`Self::route_loop`]).
     fn arrived(
         &mut self,
         source: ConnectionId,
@@ -824,17 +835,35 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         fluff: &[(TxId, TxBlob)],
     ) {
         let now = self.now();
-        let mut broadcast = fluff.to_vec();
+        let mut broadcast: Vec<(TxId, TxBlob)> = fluff
+            .iter()
+            .filter(|(tx, _)| !self.driver.zone().was_handed(tx, source))
+            .cloned()
+            .collect();
         if arrival == Arrival::Fluff {
-            broadcast.extend(
-                self.driver
-                    .zone_mut()
-                    .record_broadcast(parsed, source)
-                    .into_broadcast(),
-            );
+            let released = self
+                .driver
+                .zone_mut()
+                .record_broadcast(parsed, source)
+                .into_broadcast();
+            // The node's own bytes, once each: the pool's verifying a held
+            // one again (F41) also lists it among the admitted.
+            for (tx, blob) in released {
+                match broadcast.iter_mut().find(|(sent, _)| *sent == tx) {
+                    Some(admitted) => admitted.1 = blob,
+                    None => broadcast.push((tx, blob)),
+                }
+            }
         }
-        if !stem.is_empty() {
-            self.dispatch(stem, Some(source), false, now);
+        let (looped, fresh): (Vec<_>, Vec<_>) = stem
+            .iter()
+            .cloned()
+            .partition(|(tx, _)| self.driver.zone().holds(tx));
+        if !fresh.is_empty() {
+            self.dispatch(&fresh, Some(source), false, now);
+        }
+        for (tx, _) in &looped {
+            self.route_loop(*tx, source, now);
         }
         if !broadcast.is_empty() {
             self.fluff_and_record(&broadcast, Some(source), now);

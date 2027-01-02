@@ -185,6 +185,57 @@ async fn a_stem_resend_pays_again_and_a_broadcast_resend_does_not() {
     );
 }
 
+/// F41, the relay's half (Rick, 2027-01-02, #2205 item 1): a peer's copy
+/// of a transaction this node holds unshown, as a stem or as a broadcast,
+/// is verified in full every time it comes, as its first receipt would be.
+/// The relay takes the concealed answer as a first receipt and routes it;
+/// if a second copy ran fewer proofs than the first, the time to the
+/// answer would tell the peer this node held it. Each of two stems and two
+/// broadcasts runs the one proof the transaction carries, as a first
+/// receipt of a transaction the pool never held does. Red edit: keep a
+/// proof result for a concealed answer (insert `kept_candidate` into
+/// `kept` for `Admission::Concealed` in `note_admission`): the second
+/// broadcast runs none.
+#[tokio::test]
+async fn a_peers_copy_of_an_unshown_transaction_pays_in_full_every_time() {
+    let (mut scenario, mined) = matured("owner-f41-every-time").await;
+    let held = paying_the_floor(&mut scenario, &mined, 0).await;
+    let fresh = paying_the_floor(&mut scenario, &mined, 1).await;
+    let pool = OnCopy::of(&mut scenario, "owner-f41-every-time-copy").await;
+    assert!(admitted(&offer(&pool.owner.operator(), held.clone())));
+    let peer = pool.owner.outside(Outside::Peer(1));
+    let copies = [
+        counted(&pool, &peer, &held, Carriage::Stem),
+        counted(&pool, &peer, &held, Carriage::Stem),
+        counted(&pool, &peer, &held, Carriage::Broadcast),
+        counted(&pool, &peer, &held, Carriage::Broadcast),
+    ];
+    let first_receipt = counted(&pool, &peer, &fresh, Carriage::Stem);
+    drop(peer);
+    drop(pool);
+    scenario.close().await;
+    for (answer, _) in &copies {
+        assert!(
+            matches!(answer, Answer::Settled(Admission::Concealed(_))),
+            "a held copy is answered as a first receipt: {answer:?}"
+        );
+    }
+    assert!(
+        admitted(&first_receipt.0),
+        "fixture: the fresh spend is a first receipt: {:?}",
+        first_receipt.0
+    );
+    assert_eq!(
+        first_receipt.1, 1,
+        "fixture: a first receipt runs its proof"
+    );
+    assert_eq!(
+        copies.map(|(_, proofs)| proofs),
+        [first_receipt.1; 4],
+        "every copy runs what a first receipt runs"
+    );
+}
+
 /// F41 (`POOL_OWNER_ROUND.md` §5f), one rule for a duplicate and a
 /// conflict: a twin over the key image of a spend this node holds unshown
 /// is judged against what its caller may know. A peer, who may not know

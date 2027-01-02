@@ -570,8 +570,9 @@ fn a_relayed_stem_is_held_to_its_embargo_deadline_then_re_stemmed() {
     a_stem_is_held_to_its_deadline_then_re_stemmed(false);
 }
 
-/// Whose the transaction a broadcast brings is, in
-/// [`a_broadcast_shows_it_and_the_node_broadcasts_it`].
+/// Whose the transaction a broadcast or a stem probe brings is, in
+/// [`a_broadcast_shows_it_and_the_node_broadcasts_it`] and
+/// [`a_stem_probe`].
 #[derive(Clone, Copy, Debug)]
 enum Whose {
     /// A stranger's, seen here for the first time.
@@ -587,8 +588,9 @@ enum Whose {
 /// inbound peer a relayed stem came from, the broadcaster, and one more
 /// inbound peer. Each of the other four must read it, and the broadcaster
 /// must not. For [`Whose::Own`] and
-/// [`Whose::Relayed`] it was stemmed first and is held under its embargo,
-/// so the pool answers the broadcast [`Admit::Held`].
+/// [`Whose::Relayed`] it was stemmed first and is held under its embargo.
+/// The pool verifies it again and answers it as the first receipt it is to
+/// the peer ([`Admit::Admitted`]), as the node's pool does (F41).
 fn a_broadcast_shows_it_and_the_node_broadcasts_it(whose: Whose) -> Vec<&'static str> {
     let rig = Rig::build(Build {
         draws: Draws::Fixed(FIXED_WORD),
@@ -620,7 +622,6 @@ fn a_broadcast_shows_it_and_the_node_broadcasts_it(whose: Whose) -> Vec<&'static
         assert_eq!(stems.len(), 1, "{whose:?}: one stem to one successor");
         assert!(!stems[0].fluff, "{whose:?}: the first send is a stem");
         assert!(rig.pool.shown().is_empty(), "{whose:?}: held unshown");
-        rig.pool.script(&blob(6), Admit::Held(tx));
     }
 
     broadcaster.inject_blocking(new_transactions(vec![blob(6)], true));
@@ -684,9 +685,9 @@ fn a_stranger_an_own_and_a_relayed_transaction_go_to_the_same_peers() {
 /// nothing and broadcasts nothing** (F-10): the transaction stays held and
 /// unshown, its embargo still runs, and no peer reads it.
 ///
-/// What edit reds this: drop the handed-peer check in `release_held`
-/// (`Relay::handed`). The successor's echo then ends the hold and the
-/// transaction is broadcast.
+/// What edit reds this: drop F-10 from the broadcast path (the handed-peer
+/// check in `release_held` and the `was_handed` filter in `arrived`). The
+/// successor's echo then ends the hold and the transaction is broadcast.
 #[test]
 fn a_broadcast_from_the_successor_broadcasts_nothing() {
     let rig = Rig::build(Build {
@@ -711,7 +712,6 @@ fn a_broadcast_from_the_successor_broadcasts_nothing() {
         (0, 1) => (two, one),
         other => panic!("one stem to one successor, read {other:?}"),
     };
-    rig.pool.script(&blob(6), Admit::Held(tx));
     successor.inject_blocking(new_transactions(vec![blob(6)], true));
     support::wait_until("the echo reached the pool", || rig.pool.admits().len() == 1);
     thread::sleep(SETTLE);
@@ -744,7 +744,6 @@ fn an_own_transaction_never_sent_is_broadcast_when_a_broadcast_shows_it() {
     assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
     thread::sleep(SETTLE);
     assert!(rig.quiet(&mut clearnet), "fixture: held, nothing sent");
-    rig.pool.script(&blob(4), Admit::Held(tx));
     broadcaster.inject_blocking(new_transactions(vec![blob(4)], true));
     support::wait_until("the broadcast showed it", || rig.pool.shown() == vec![tx]);
     for (name, wire) in [("outbound", &mut clearnet), ("witness", &mut witness)] {
@@ -758,70 +757,352 @@ fn an_own_transaction_never_sent_is_broadcast_when_a_broadcast_shows_it() {
     );
 }
 
-/// **A stem that loops back ends nothing** (Rick, 2027-01-02, item 4): a
-/// stem is not circulation. This node's own transaction, stemmed and under
-/// its embargo, comes back to it as a stem from an inbound peer. It stays
-/// held and unshown, its embargo still runs, and nothing is sent. A later
-/// broadcast from another peer then shows it, and the node broadcasts it
-/// once, to every peer but that broadcast's source.
+/// What a stem probe from one inbound peer made this node do: the
+/// outbound peer, by index, its first stem was sent on to, and the peers
+/// its second stem's broadcast went to.
+#[derive(Debug, PartialEq, Eq)]
+struct ProbeTrace {
+    sent_on_to: usize,
+    broadcast_to: Vec<&'static str>,
+}
+
+/// One inbound peer, the prober, sends a transaction as a stem twice, of
+/// five peers: two outbound, the inbound peer a relayed stem came from, the
+/// prober, and one more inbound peer. For [`Whose::Own`] and
+/// [`Whose::Relayed`] the node already holds it, stemmed and under its
+/// embargo, so the prober's stems loop back; for [`Whose::Stranger`] the
+/// first is its first receipt. The pool verifies the first again and
+/// answers it as the first receipt it is to the peer ([`Admit::Admitted`]),
+/// as the node's pool does (F41).
 ///
-/// What edit reds this: the relay as it was, where a stem arrival ended
-/// the embargo and marked the transaction shown. The transaction is then
-/// shown at the stem's return, and the later broadcast finds nothing held.
-#[test]
-fn a_stem_that_loops_back_ends_nothing_and_a_later_broadcast_is_relayed() {
+/// The first is sent on as one stem to one outbound peer and shows
+/// nothing; the hold's embargo stands. The second closes the loop: it is
+/// broadcast to every peer but the prober, without the pool seeing it
+/// again (Rick, 2027-01-02, item 2).
+fn a_stem_probe(whose: Whose) -> ProbeTrace {
     let rig = Rig::build(Build {
         draws: Draws::Fixed(FIXED_WORD),
         ..Build::default()
     });
     let mut one = rig.outbound(1);
     let mut two = rig.outbound(2);
-    let mut looped = rig.inbound(1);
-    let mut broadcaster = rig.inbound(2);
+    let mut source = rig.inbound(1);
+    let mut prober = rig.inbound(2);
+    let mut witness = rig.inbound(3);
     thread::sleep(SETTLE);
     rig.freeze();
     rig.advance(Duration::from_secs(1));
     let tx = id_of(&blob(6));
-    assert!(rig.relay.relay_local(tx, blob(6)), "the owner took it");
-    support::wait_until("the stem was recorded", || {
-        rig.snapshot().stem_in_flight == 1
-    });
-    let read = rig.batches_after_one(&mut [&mut one, &mut two], "the stem");
-    assert_eq!(
-        read.iter().flatten().count(),
-        1,
-        "one stem to one successor"
-    );
-    rig.pool.script(&blob(6), Admit::Held(tx));
-
-    looped.inject_blocking(new_transactions(vec![blob(6)], false));
-    support::wait_until("the looped stem reached the pool", || {
-        rig.pool.admits().len() == 1
-    });
-    thread::sleep(SETTLE);
-    assert!(rig.pool.shown().is_empty(), "a stem shows nothing");
-    assert_eq!(rig.snapshot().stem_in_flight, 1, "the embargo still runs");
-    for (name, wire) in [("outbound 1", &mut one), ("outbound 2", &mut two)] {
-        assert!(
-            rig.quiet(wire),
-            "{name}: nothing is sent at the stem's return"
+    match whose {
+        Whose::Stranger => {}
+        Whose::Own => assert!(rig.relay.relay_local(tx, blob(6)), "the owner took it"),
+        Whose::Relayed => {
+            source.inject_blocking(new_transactions(vec![blob(6)], false));
+            support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
+        }
+    }
+    if !matches!(whose, Whose::Stranger) {
+        support::wait_until("the stem was recorded", || {
+            rig.snapshot().stem_in_flight == 1
+        });
+        let read = rig.batches_after_one(&mut [&mut one, &mut two], "the stem");
+        assert_eq!(
+            read.iter().flatten().count(),
+            1,
+            "{whose:?}: one stem to one successor"
         );
     }
+    let offers = rig.pool.admits().len();
 
-    broadcaster.inject_blocking(new_transactions(vec![blob(6)], true));
-    support::wait_until("the broadcast showed it", || rig.pool.shown() == vec![tx]);
+    prober.inject_blocking(new_transactions(vec![blob(6)], false));
+    support::wait_until("the probe reached the pool", || {
+        rig.pool.admits().len() == offers + 1
+    });
+    let read = rig.batches_after_one(&mut [&mut one, &mut two], "the probe sent on");
+    let sent: Vec<(usize, &support::Batch)> = read
+        .iter()
+        .enumerate()
+        .flat_map(|(at, batches)| batches.iter().map(move |batch| (at, batch)))
+        .collect();
+    assert_eq!(sent.len(), 1, "{whose:?}: the probe goes on once");
+    let (sent_on_to, batch) = sent[0];
+    assert!(!batch.fluff, "{whose:?}: it goes on as a stem");
+    assert_eq!(
+        batch.txs,
+        vec![blob(6)],
+        "{whose:?}: the probe's transaction"
+    );
+    assert!(
+        rig.pool.shown().is_empty(),
+        "{whose:?}: a stem shows nothing"
+    );
+    assert_eq!(
+        rig.snapshot().stem_in_flight,
+        1,
+        "{whose:?}: one hold, under its embargo"
+    );
+    for (name, wire) in [
+        ("stem source", &mut source),
+        ("prober", &mut prober),
+        ("witness", &mut witness),
+    ] {
+        assert!(rig.quiet(wire), "{whose:?}: {name} reads nothing");
+    }
+
+    prober.inject_blocking(new_transactions(vec![blob(6)], false));
+    let mut broadcast_to = Vec::new();
     for (name, wire) in [
         ("outbound 1", &mut one),
         ("outbound 2", &mut two),
-        ("the stem's sender", &mut looped),
+        ("stem source", &mut source),
+        ("witness", &mut witness),
     ] {
         let batch = rig.read_batch_within(wire, 10);
-        assert!(batch.fluff, "{name} reads a broadcast");
-        assert_eq!(batch.txs, vec![blob(6)], "to {name}");
+        assert!(batch.fluff, "{whose:?}: {name} reads a broadcast");
+        assert_eq!(batch.txs, vec![blob(6)], "{whose:?}: to {name}");
+        broadcast_to.push(name);
     }
     assert!(
-        rig.quiet(&mut broadcaster),
-        "the broadcast's source does not get it back"
+        rig.quiet(&mut prober),
+        "{whose:?}: the prober does not get it back"
+    );
+    assert_eq!(
+        rig.pool.shown(),
+        vec![tx],
+        "{whose:?}: the broadcast shows it"
+    );
+    assert_eq!(
+        rig.pool.admits().len(),
+        offers + 1,
+        "{whose:?}: the second stem is not verified again"
+    );
+    assert_eq!(
+        rig.snapshot().stem_in_flight,
+        0,
+        "{whose:?}: the hold ended"
+    );
+    ProbeTrace {
+        sent_on_to,
+        broadcast_to,
+    }
+}
+
+/// **A held stem that loops back is sent on, and its second return is
+/// broadcast** (Rick, 2027-01-02, item 2): this node's own transaction and
+/// a stem it relayed, each stemmed and under its embargo, come back as a
+/// stem from another inbound peer. Each is sent on to the successor the
+/// stem map gives for that peer, shows nothing, and keeps its one hold;
+/// the same peer's next stem of it closes the loop, and it is broadcast to
+/// every peer but that one, without the pool seeing it again.
+///
+/// What edit reds this: the relay as it was, where a stem of a held
+/// transaction was dispatched as a fresh one (in `arrived`, no
+/// `route_loop`, and in `offer`, no `close_loops`). The second return is
+/// then stemmed again and offered to the pool again: no peer reads a
+/// broadcast.
+#[test]
+fn an_own_and_a_relayed_stem_that_loop_back_are_sent_on_and_broadcast_on_a_second_return() {
+    for whose in [Whose::Own, Whose::Relayed] {
+        let trace = a_stem_probe(whose);
+        assert_eq!(trace.broadcast_to.len(), 4, "{whose:?}: {trace:?}");
+    }
+}
+
+/// **A stem probe reads the same from a holder and a non-holder** (Rick,
+/// 2027-01-02, items 2f and 2g; `DAEMON_RELAY_PRIVACY.md` section 50): a
+/// peer that sends a transaction as a stem, twice, sees this node send the
+/// first on to the same successor and broadcast the second to the same
+/// peers, whether the node held it (its own, or a stem it relayed) or
+/// received it first from that peer. Nothing it reads tells it which.
+///
+/// What edit reds this: the same as for
+/// [`an_own_and_a_relayed_stem_that_loop_back_are_sent_on_and_broadcast_on_a_second_return`],
+/// and routing a looped stem to a broadcast at once (`route_loop` calling
+/// `close_loops` on every plan): the holder's first stem back is then
+/// broadcast, where the non-holder's goes on as a stem.
+#[test]
+fn a_stem_probe_reads_the_same_from_a_holder_and_a_non_holder() {
+    let stranger = a_stem_probe(Whose::Stranger);
+    for whose in [Whose::Own, Whose::Relayed] {
+        assert_eq!(
+            a_stem_probe(whose),
+            stranger,
+            "{whose:?} against a stranger"
+        );
+    }
+}
+
+/// One session between two rigs of a mesh: the far side of `from`'s
+/// outbound session to `to`, and the far side of `to`'s inbound session
+/// from `from`. What one rig writes on it is injected at the other.
+struct Link {
+    from: usize,
+    out: Wire,
+    to: usize,
+    inbound: Wire,
+}
+
+/// How long the mesh's pump waits on one wire for a notice.
+const PUMP_GLANCE: Duration = Duration::from_millis(10);
+
+/// What the pump moved: stem notices and broadcast notices.
+#[derive(Debug, Default)]
+struct Pumped {
+    stems: usize,
+    broadcasts: usize,
+}
+
+/// The pool's answer, in each rig, for a transaction that rig shows: held,
+/// as the node's pool answers a shown one ([`Admit::Held`]). Until then the
+/// fake pool admits every offer, as the node's pool answers a first
+/// receipt and a held one alike (F41).
+fn answer_shown_as_held(rigs: &[Rig], blobs: &[Vec<u8>]) {
+    for rig in rigs {
+        let shown = rig.pool.shown();
+        for blob in blobs {
+            let tx = id_of(blob);
+            if shown.contains(&tx) {
+                rig.pool.script(blob, Admit::Held(tx));
+            }
+        }
+    }
+}
+
+/// Carry one notice `reader` read, written by `rigs[by]`, to the far side
+/// `writer` of the other rig. `false` when `reader` had nothing.
+fn carry_one(
+    rigs: &[Rig],
+    by: usize,
+    reader: &mut Wire,
+    writer: &Wire,
+    pumped: &mut Pumped,
+) -> bool {
+    let Some(heard) = rigs[by].read_within(reader, PUMP_GLANCE) else {
+        return false;
+    };
+    match heard.command {
+        Command::StemTransaction if !heard.reply => {
+            let batch = support::batch_of(&heard);
+            pumped.stems += 1;
+            for tx in batch.txs {
+                writer.inject_blocking(support::stem_notice(tx));
+            }
+        }
+        Command::NewTransactions if !heard.reply => {
+            let batch = support::batch_of(&heard);
+            pumped.broadcasts += 1;
+            writer.inject_blocking(new_transactions(batch.txs, true));
+        }
+        // Nothing else a relay writes is the mesh's to carry.
+        _ => {}
+    }
+    true
+}
+
+/// **In a mesh with loops, every stem ends in a broadcast, and no embargo
+/// fires** (Rick, 2027-01-02, item 2g). Three nodes, each with an
+/// outbound session to each of the others, all in a stem epoch: a stem's
+/// path of three nodes must come back to a node that holds it. Each node
+/// originates one transaction. Every notice one node writes is carried to
+/// the other; each node's pool answers a first receipt and a held stem
+/// alike, and a shown transaction as held.
+///
+/// Every clock stays short of the shortest embargo a stem here draws, so
+/// no embargo can fire: each transaction must still end shown at every
+/// node with no hold left, by a broadcast a looped stem caused.
+///
+/// What edit reds this: the relay as it was, where a stem of a held
+/// transaction was dispatched as a fresh one (in `arrived`, no
+/// `route_loop`, and in `offer`, no `close_loops`): the stems go round
+/// and no node broadcasts one. Or the node's pool door as it was, answering
+/// a held stem as held (script [`Admit::Held`] for a held stem here): the
+/// first loop stops the stem until its embargo fires.
+#[test]
+fn in_a_mesh_with_loops_every_stem_ends_in_a_broadcast_before_any_embargo() {
+    const NODES: usize = 3;
+    let rigs: Vec<Rig> = (0..NODES)
+        .map(|_| {
+            Rig::build(Build {
+                draws: Draws::Fixed(FIXED_WORD),
+                ..Build::default()
+            })
+        })
+        .collect();
+    let mut links = Vec::new();
+    for from in 0..NODES {
+        for to in 0..NODES {
+            if from == to {
+                continue;
+            }
+            let last = |node: usize| u8::try_from(node + 1).expect("a small mesh");
+            let out = rigs[from].outbound(last(to));
+            let inbound = rigs[to].inbound(last(from));
+            links.push(Link {
+                from,
+                out,
+                to,
+                inbound,
+            });
+        }
+    }
+    thread::sleep(SETTLE);
+    for rig in &rigs {
+        rig.freeze();
+        rig.advance(Duration::from_secs(1));
+    }
+    let blobs: Vec<Vec<u8>> = (0..NODES)
+        .map(|node| blob(20 + u8::try_from(node).expect("a small mesh")))
+        .collect();
+    for (rig, blob) in rigs.iter().zip(&blobs) {
+        assert!(
+            rig.relay.relay_local(id_of(blob), blob.clone()),
+            "the owner took it"
+        );
+    }
+    let txs: Vec<TxId> = blobs.iter().map(|blob| id_of(blob)).collect();
+    let settled = |rigs: &[Rig]| {
+        rigs.iter().all(|rig| {
+            let shown = rig.pool.shown();
+            txs.iter().all(|tx| shown.contains(tx)) && rig.snapshot().stem_in_flight == 0
+        })
+    };
+
+    let mut pumped = Pumped::default();
+    let step = Duration::from_secs(1);
+    let mut advanced = Duration::from_secs(1);
+    let limit = fixed_embargo().saturating_sub(step);
+    while !settled(&rigs) {
+        for _ in 0..1_000 {
+            answer_shown_as_held(&rigs, &blobs);
+            let mut moved = false;
+            for link in &mut links {
+                moved |= carry_one(&rigs, link.from, &mut link.out, &link.inbound, &mut pumped);
+                moved |= carry_one(&rigs, link.to, &mut link.inbound, &link.out, &mut pumped);
+            }
+            if !moved {
+                break;
+            }
+        }
+        if settled(&rigs) {
+            break;
+        }
+        assert!(
+            advanced + step < limit,
+            "no embargo may fire: still held at {advanced:?}, {pumped:?}"
+        );
+        for rig in &rigs {
+            rig.advance(step);
+        }
+        advanced += step;
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        pumped.stems > NODES * (NODES - 1),
+        "fixture: stems came back to nodes that held them: {pumped:?}"
+    );
+    assert!(
+        pumped.broadcasts > 0,
+        "the stems ended in broadcasts: {pumped:?}"
     );
 }
 

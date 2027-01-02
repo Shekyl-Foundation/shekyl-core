@@ -798,6 +798,16 @@ impl Relay {
         }
     }
 
+    /// A stem from `from` closed a loop for `txs`, or this node routed a
+    /// held one to a broadcast: each hold ends and its bytes come back in
+    /// [`Circulating`], to be broadcast on the one path that shows them
+    /// (Rick, 2027-01-02, item 2).
+    pub fn close_loop(&mut self, txs: &[TxId], from: ConnectionId) -> Circulating {
+        Circulating {
+            txs: self.end_holds(txs, from),
+        }
+    }
+
     /// A refill answer from `from` held `txs`. A refill is never relayed: the
     /// holds it ends are shown and not broadcast, and the returned ids are
     /// the ones to show. An arrival from a peer this node handed the
