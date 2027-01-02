@@ -769,6 +769,10 @@ fn plans(state: &State, tick: &Tick) -> Vec<Delivery> {
                 },
             )),
             Stage::Unsent(post) => {
+                // Below its due after a reorg, a signed post waits.
+                if !rules::post_due(post, tip) {
+                    continue;
+                }
                 if rules::aged(post, tip) {
                     out.push(Delivery::Persona(*slot, PersonaEvent::Aged { tip }));
                 } else {

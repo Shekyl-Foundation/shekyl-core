@@ -140,6 +140,14 @@ pub(super) fn serving_ok(state: &State, slot: PSlot) -> bool {
     }
 }
 
+/// **Due still.** A signed post is offered only at a tip where it is due.
+/// A reorg can put the tip back below the due of a post already signed;
+/// the post then waits for its due again, as its plan did: nothing of a
+/// stake leaves before its drawn delay has passed (BD-Q2).
+pub(super) fn post_due(post: &PendingBondPost, tip: ChainCount) -> bool {
+    is_due(post.due, tip)
+}
+
 /// **Aged.** A post never sent has aged once it is due at `tip` and its
 /// reference is no longer the canonical one for `tip` (BD-Q3 Rule 1): it is
 /// signed again before it is offered.

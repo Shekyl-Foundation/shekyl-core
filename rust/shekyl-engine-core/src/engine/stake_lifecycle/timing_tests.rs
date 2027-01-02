@@ -14,7 +14,8 @@ use shekyl_types::ChainCount;
 use super::event::{SaveOutcome, WorldEvent};
 use super::state::Stage;
 use super::tests::{
-    answer_save, empty, funded, plan_tick, planned, post_round, proving_post, signed, DUE, SLOT,
+    acts, answer_save, empty, funded, plan_tick, planned, post_round, proving_post, signed, DUE,
+    SLOT,
 };
 use super::*;
 use crate::engine::bond_plan::PLAN_MAX_WAIT;
@@ -148,5 +149,49 @@ fn an_unsent_post_ages_at_exactly_the_tip_that_moves_its_reference() {
     assert!(matches!(
         lifecycle.state.personas[&SLOT].stage,
         Stage::Resigning { .. }
+    ));
+}
+
+/// A post signed at its due is not sent while the tip is below that due. A
+/// reorg can put the tip back below the due of a post already signed; the
+/// post then waits for its due again, as its plan did: nothing of a stake
+/// leaves before its drawn delay has passed (`ARCHIVAL_BOND_POST_DELAY.md`
+/// BD-Q2). Below the due it is not signed again either, since it has not
+/// aged. Back at a tip where it is due and its reference is the canonical
+/// one, it is sent.
+///
+/// Red edit: drop the `post_due` test from the unsent post's arm in
+/// `admit::plans`, and the post is marked sent at the shorter tip.
+#[test]
+fn a_signed_post_is_not_sent_while_the_tip_is_below_its_due() {
+    let (mut lifecycle, round) = proving_post();
+    let effects = lifecycle.handle(WorldEvent::Proved {
+        round,
+        result: signed(11),
+        reading: None,
+    });
+    answer_save(&mut lifecycle, &effects, true);
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Unsent(_)
+    ));
+
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(DUE - 1))));
+    assert!(
+        !effects.iter().any(|e| matches!(e, Effect::Save { .. })),
+        "below its due the post is neither marked sent nor signed again: {effects:?}"
+    );
+    assert!(
+        matches!(lifecycle.state.personas[&SLOT].stage, Stage::Unsent(_)),
+        "{:?}",
+        lifecycle.state.personas[&SLOT].stage
+    );
+
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(DUE + 1))));
+    let sent = answer_save(&mut lifecycle, &effects, true);
+    assert_eq!(acts(&sent), 1, "due again, the post is sent: {sent:?}");
+    assert!(matches!(
+        lifecycle.state.personas[&SLOT].stage,
+        Stage::Sent(_)
     ));
 }
