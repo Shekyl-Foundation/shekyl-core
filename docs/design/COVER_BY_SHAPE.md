@@ -151,7 +151,7 @@ Ruled beside it with the send scheduler (Rick, 2026-12-24; `WSZ-7`, amended 2026
 
   With the pace, the largest block is no slower on the busy link because that link's backlog was a second old when the block joined it, and the rate had doubled. Before the scheduler a message left in one write, so the first column is the harness's own time.
 
-- **Ruled 2027-01-01 (Rick, `BA-T58`): the pace is removed on every connector.** The "after" run read the pace against no pace on Tor and on clearnet ([`ba_t58_cover_reading_20261228.md`](../benchmarks/ba_t58_cover_reading_20261228.md)). Same-size cells and turns stay, and no faster pace is run. `START_RATE` and `DOUBLING` are deleted; `SEND_CELL_LEN` stays provisional until the CPU and platform tests (`WIRE_SIZE_SYSTEM.md`, `WSZ-8` step 5). The last column of the table above is the same test on the tree with no pace, one reading on the same kind of harness; it is whole milliseconds, as the test prints them. The carrier, and so `CBS-E5`, are not ruled by this.
+- **Ruled 2027-01-01 (Rick, `BA-T58`): the pace is removed on every connector.** The "after" run read the pace against no pace on Tor and on clearnet (`docs/benchmarks/ba_t58_cover_reading_20261228.md`, #2128). Same-size cells and turns stay, and no faster pace is run. `START_RATE` and `DOUBLING` are deleted; `SEND_CELL_LEN` stays provisional until the CPU and platform tests (`WIRE_SIZE_SYSTEM.md`, `WSZ-8` step 5). The last column of the table above is the same test on the tree with no pace, one reading on the same kind of harness; it is whole milliseconds, as the test prints them. The carrier, and so `CBS-E5`, are not ruled by this.
 
 ### `CBS-E6` — large transactions — OPEN
 
