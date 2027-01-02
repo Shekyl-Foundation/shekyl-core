@@ -14,7 +14,9 @@ use crate::rng::SplitMix64;
 use crate::scenarios::{baseline, run_observed, CapitalCarry, SimConfig};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use shekyl_archival_retention::{archival_params, shard_age_milli, ARCHIVAL_REORG_DEPTH_BLOCKS};
+use shekyl_archival_retention::{
+    archival_params, shard_age_milli, DrawablePairs, ARCHIVAL_REORG_DEPTH_BLOCKS,
+};
 use shekyl_types::{archival::COUNTED_DRAWS, BlockHeight, SHARD_LENGTH};
 use std::sync::OnceLock;
 
@@ -909,8 +911,10 @@ pub fn bundle_delay_sweep(args: &[String]) -> Result<String, String> {
             arg.parse().ok().filter(|&n| n > 0).ok_or_else(|| {
                 format!("{DELAY_SWEEP_USAGE}: {arg} is not a positive pair count")
             })?;
+        let pairs =
+            DrawablePairs::new(pairs).map_err(|past| format!("{DELAY_SWEEP_USAGE}: {past}"))?;
         populations.push(serde_json::json!({
-            "pairs": pairs,
+            "pairs": pairs.get(),
             "control_delay": serving::HALF_WINDOW,
             "rows": serving::delay_sweep(pairs),
         }));
@@ -1086,6 +1090,14 @@ mod tests {
         assert!(bundle_delay_sweep(&[]).is_err());
         assert!(bundle_delay_sweep(&["0".into()]).is_err());
         assert!(bundle_delay_sweep(&["many".into()]).is_err());
+        // Past what bonds can lock: refused, never projected.
+        let max = shekyl_archival_retention::ValidArchivalParams::SHIPPED.pairs_max();
+        assert!(bundle_delay_sweep(&[(max + 1).to_string()]).is_err());
+        assert!(bundle_delay_sweep(&[u64::MAX.to_string()]).is_err());
+        // At it: every delay's counts fit.
+        let at_max: serde_json::Value =
+            serde_json::from_str(&bundle_delay_sweep(&[max.to_string()]).unwrap()).unwrap();
+        assert_eq!(at_max["populations"][0]["pairs"], max);
         let report: serde_json::Value =
             serde_json::from_str(&bundle_delay_sweep(&["4".into()]).unwrap()).unwrap();
         let rows = report["populations"][0]["rows"].as_array().unwrap();

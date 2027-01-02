@@ -14,7 +14,7 @@ use crate::reward::{evaluate, evaluate_production, RewardEval, RewardParams};
 use crate::rng::SplitMix64;
 use serde::Serialize;
 use shekyl_archival_retention::{
-    archival_params, draw_count, draw_horizon, secret_draw::FULL_PAIR_ACCEPT_MASK,
+    archival_params, draw_count, draw_horizon, secret_draw::FULL_PAIR_ACCEPT_MASK, DrawablePairs,
     CHALLENGE_RESPONSE_BLOCKS, DRAW_ATTEMPTS, SETTLEMENT_EPOCH_BLOCKS,
 };
 use shekyl_types::archival::{SettlementOutcome, SettlementRow, COUNTED_DRAWS};
@@ -96,11 +96,13 @@ pub(super) struct DelayRow {
 }
 
 /// The projected profile at every fixed delay from one block to `W₂`
-/// (ruling 2: sweep one block through the full challenge window).
-pub(super) fn delay_sweep(pairs: u64) -> Vec<DelayRow> {
+/// (ruling 2: sweep one block through the full challenge window). The
+/// count is held to the bondable maximum, so the projection's counts fit
+/// a `u64`: the shipped count cap holds an epoch to nine draws per pair.
+pub(super) fn delay_sweep(pairs: DrawablePairs) -> Vec<DelayRow> {
     (1..=CHALLENGE_RESPONSE_BLOCKS)
         .map(|delay| {
-            let p = Profile::project_with(pairs, delay, |_| {});
+            let p = Profile::project_with(pairs.get(), delay, |_| {});
             DelayRow {
                 delay,
                 issued_per_pair: p.issued,
