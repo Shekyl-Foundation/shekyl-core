@@ -677,6 +677,10 @@ Default. Lands before genesis if it should exist at launch.
   - Owner: `RV-` — [`POOL_OWNER_ROUND.md`](design/POOL_OWNER_ROUND.md) §5e
   - Target: pre-genesis (due: before the alpha.14 cut; blocks that cut until done)
 
+- **With the miner on, the relayed lane's first answer came 1.3 s later, though the lane outranks the miner (Rick, 2027-01-01).** The budget grants the relayed lane (`PoolRelayed`) a permit before the miner's class ([`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md) `OW-R7` item 2). On the floor device, with the built-in miner hashing at four threads on the same budget, the first of a burst's 28 answers came at 1.45 to 1.48 s instead of 0.19 to 0.20 s, and the burst drained more slowly ([`rv_q1_floor_pi4_20270101.md`](benchmarks/rv_q1_floor_pi4_20270101.md), run 1). Nobody mines RandomX on a Pi, so the figure sets no embargo. Check on a mining-class machine whether the delay is the Pi's memory bandwidth or the budget's ordering. *Falsifier:* `the_relayed_lane_under_the_budget`'s mining arm has run on a mining-class machine and this row is still open.
+  - Owner: the structural lane (`OW-R7`, the processor budget) — [`OWNERSHIP_ROUND.md`](design/OWNERSHIP_ROUND.md) `OW-R7`
+  - Target: pre-genesis
+
 - **CT-2 Tier B reconstruct-root KATs (staked / non-coinbase maturity [`docs/completed/CT2_ROUND1_CLOSEOUT.md`](./completed/CT2_ROUND1_CLOSEOUT.md)**
   - Target: pre-genesis
 
