@@ -36,7 +36,7 @@ fn funding_of(lifecycle: &Lifecycle) -> (Vec<GlobalOutputIndex>, BlockHeight) {
 
 /// A due plan whose proof round answered `result`, that answer's save
 /// confirmed.
-fn proved(result: ProofResult) -> Lifecycle {
+pub(super) fn proved(result: ProofResult) -> Lifecycle {
     let (mut lifecycle, round) = proving_post();
     let effects = lifecycle.handle(WorldEvent::Proved {
         round,
@@ -47,7 +47,7 @@ fn proved(result: ProofResult) -> Lifecycle {
     lifecycle
 }
 
-fn tick(tick: Tick) -> WorldEvent {
+pub(super) fn tick(tick: Tick) -> WorldEvent {
     WorldEvent::Tick(Box::new(tick))
 }
 
@@ -157,7 +157,7 @@ fn each_ending_of_a_stake_never_sent_saves_its_label_and_its_outcome() {
 
 /// A gathering stake over a chain whose count is 200, with the scan's
 /// frontier at `frontier`.
-fn gathering_at(frontier: Option<u64>) -> (Lifecycle, OpeningId) {
+pub(super) fn gathering_at(frontier: Option<u64>) -> (Lifecycle, OpeningId) {
     let mut lifecycle = empty();
     let opening = gathering(&mut lifecycle);
     let scan = match frontier {
