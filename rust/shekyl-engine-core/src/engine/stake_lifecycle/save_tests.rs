@@ -75,9 +75,8 @@ fn an_unconfirmed_save_that_sends_is_undone_and_written_back() {
     }
 }
 
-/// The user's withdrawal of a waiting stake needs a confirmed write, as
-/// `withdraw_plan`'s `require_confirmed` today, though its commit sends
-/// nothing: a lost withdrawal would bring the plan back to post at its
+/// The user's withdrawal of a waiting stake needs a confirmed write,
+/// though its commit sends nothing: a lost withdrawal would bring the plan back to post at its
 /// due. On an applied, unconfirmed write the ask is refused `Persist`, the
 /// plan stays, and the plan is written back. Red edit: `Stage::Planned`
 /// does not act after a load (`Stage::acts_after_a_load`).

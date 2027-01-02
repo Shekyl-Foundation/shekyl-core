@@ -908,7 +908,7 @@ fn load_open_staking_evidence(
     let pending_slots: std::collections::BTreeSet<u32> =
         open_pending_records(file, state_wrap_key.as_bytes())
             .map_err(|e| format!("pending seal read failed: {e}"))?
-            .map(|block| block.stake_slots())
+            .map(|block| crate::engine::stake_stage::stake_slots(&block))
             .unwrap_or_default()
             .into_iter()
             .map(shekyl_types::PSlot::to_raw)

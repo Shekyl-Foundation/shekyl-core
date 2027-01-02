@@ -25,7 +25,7 @@ use shekyl_curve_tree::{
     select_reference_height, should_reanchor, BlockHash, CurveTreeRoot, ReferenceBlock,
 };
 use shekyl_engine_file::WalletFile;
-use shekyl_engine_state::pending_post_block::{PlannedPosture, StakeStage};
+use shekyl_engine_state::pending_post_block::PlannedPosture;
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_types::{GlobalOutputIndex, PCanonicalId, PSlot, ShardId};
 use shekyl_units::AtomicUnits;
@@ -220,12 +220,12 @@ pub(crate) fn funds_still_returning(
 }
 
 /// The first-stake refusal the pending-post block owes, if any. Any stake
-/// of any stage refuses: the check reads `stake_slots`, which spans every
+/// of any stage refuses: the check reads `stake_stages`, which spans every
 /// stage, so a stage added later is refused too. An ended stake whose funds
 /// are still returning, with nothing else in flight, is its own reason
 /// (`ARCHIVAL_BOND_POST_DELAY.md` §3.6, ruled 2026-11-27).
 pub(super) fn in_flight_refusal(block: &PendingPostBlock) -> Option<StakeError> {
-    let mut stages = block.stake_stages().peekable();
+    let mut stages = stake_stages(block).peekable();
     stages.peek()?;
     Some(if stages.all(|s| matches!(s, StakeStage::Ended(_))) {
         StakeError::EndedStakeReturning
@@ -421,7 +421,7 @@ use super::signer::EngineSignerKind;
 use super::stake_engine::{OpenStakeError, StakeEngineError, StakeEngineHandle};
 use super::stake_lifecycle::{Reply, WorldEvent};
 use super::stake_services::{EngineStakeServices, StakeServices as _};
-use super::stake_stage::StageMismatch;
+use super::stake_stage::{stake_stages, StageMismatch, StakeStage};
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine};
 use super::Engine;
 use shekyl_engine_state::UnfundedStake;

@@ -92,8 +92,8 @@ file-save slot.
 | --- | --- |
 | `U4` | A submit still in flight: end that funding round. The send journal settles a submit already under way, so the withdrawal never lands between the record and the send. Then withdraw: end the plan `Withdrawn`, keeping its funding transaction as `awaiting_funding`; save; the save's commit answers and is `P12`. |
 | `fates` | No submit in flight: ask the funding fates (`D3`). A submit still in flight: ask nothing; its funding has no journal row yet, and its settlement (`F3`) is its fate. |
-| `C4` | Reserve the output the funding paid (`resolve_funding`), save, `P2`. |
-| `F4` | Save the plan's new funding transaction (`rebind_funding_tx`). The submit waits for that save's commit. The undo is `F3` not sent. |
+| `C4` | Reserve the output the funding paid, save, `P2`. |
+| `F4` | Save the plan's new funding transaction. The submit waits for that save's commit. The undo is `F3` not sent. |
 | `F3` sent, or in flight | Answer the gather. Leave the persona where it is, its submit no longer in flight: the send journal holds the send, and the next `fates` asks (`D3`). `C4` may already have moved it to `P2`, and this event does not move it back. |
 | `F3` not sent, or not followed | End the plan `Unfunded`, save, `P12`. The save's commit answers the gather. |
 | `D3` | Pending: resend the saved funding once a session (`resend_funding`; its bytes are the journal's). Landed: stay; `C4` is what finds it. Unfunded, and no output is reserved: end `Unfunded`, save, `P12`. Unfunded after `C4`: cannot arise. |
@@ -153,7 +153,7 @@ is admitted while the slot holds this save. The next tick reads `P5` or
 
 | Event | Decision |
 | --- | --- |
-| `K1` signed | The tip moved since the round started: drop, `P5`. Otherwise replace the unsent post's bytes (`resign_post`) and save. The save's commit is `P5`. |
+| `K1` signed | The tip moved since the round started: drop, `P5`. Otherwise replace the unsent post's bytes and save. The save's commit is `P5`. |
 | `K1` wait, `K2` | Set the wait on the post, save, `P5`. A limited wait past the maximum ends `WaitedOut`, `P12`. |
 | `U4` | Refuse `BondConfirming`. |
 | `C5` | End the round, end `SpentElsewhere`, `P12`. |
@@ -196,7 +196,7 @@ admitted as `P8`.
 | Event | Decision |
 | --- | --- |
 | `U4` | Refuse `ExitInProgress`. |
-| `C11` | Note the slashed exit (`note_slashed_exit`), save, `P13`. |
+| `C11` | Note the slashed exit, save, `P13`. |
 | `C10` | The release confirmed. `P11`. The release paid the exit keys, so no persona drain starts. |
 | `C12` | The serving host is down and gone, and the ledger does not record when serving ended: ask the ledger owner to record it at the tick's tip. Nothing parks, and nothing answers. The next tick carries the record, or asks again. A release held for the record (`ServingEndNotRecorded`) starts once the tick carries it. |
 

@@ -181,7 +181,7 @@ on every call, and a sixth set of modules reads the file with no lock.
   `gf7_sealing_run.rs` under `test` and `gf7-hooks`, `staking_read.rs` and
   `cadence/outcomes.rs` tests). PR B deletes both with the store.
 - **SLO-F6. A slashed exit is not a stage.** `StakeStage`
-  (`shekyl-engine-state/src/pending_post_block/plan.rs:411`) has five arms;
+  (`shekyl-engine-core/src/engine/stake_stage.rs:28`) has five arms;
   a `SlashedExit` is a list beside them, so `in_flight_refusal` does not see
   it. A new stake is still refused through `returning_funds`. Here it is a
   state (§5.2).

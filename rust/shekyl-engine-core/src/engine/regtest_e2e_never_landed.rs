@@ -133,7 +133,7 @@ async fn a_sent_post_that_never_lands_returns_its_coin_to_the_principal() {
             s.retired_records()
                 .iter()
                 .any(|r| r.p_canonical_id == persona)
-        }) && !block.has_ended_plan_for(&persona)
+        }) && !super::ended_plan_owed(&block, &persona)
         {
             retired = true;
             break;

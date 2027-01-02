@@ -38,9 +38,8 @@
 //! The bond path's load-bearing invariant holds here too: no exit bytes
 //! reach any submitter unless a saved `PendingRelease` already holds them
 //! (pin P-2's sibling). The record carries the funding-input reservation (it
-//! feeds the shared
-//! [`reserved_gindexes`](shekyl_engine_state::PendingPostBlock::reserved_gindexes)
-//! union, so no claim or drain can double-spend an input while the exit is in
+//! feeds the owner's one reserved set, `stake_lifecycle::rules::reserved`,
+//! so no claim or drain can double-spend an input while the exit is in
 //! flight: each spends the persona's own two coins, as the exit does, so any
 //! concurrent same-persona spender collides on the union and refuses). One
 //! live exit per persona: the exit debits the record's whole bonded total,

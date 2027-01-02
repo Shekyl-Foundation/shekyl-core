@@ -30,9 +30,9 @@
 //!
 //! **A bond post's input.** Nothing else selects it while the post is
 //! proved. The post spends the one output its plan's funding send paid, and
-//! the plan reserves it (`PendingPostBlock::reserved_gindexes`) until the
-//! signed post takes the plan's place in one mutation
-//! (`PendingPostBlock::sign_plan`); a post signed again keeps its own
+//! the plan reserves it (the owner's `rules::reserved`) until the signed
+//! post takes the plan's place in one step of the owner; a post signed
+//! again keeps its own
 //! reservation. Every other spend of a persona's outputs, a drain, a claim
 //! and a release, selects only unreserved ones. The owner's withdrawal of
 //! the plan frees the output while the post is proved, and the post then

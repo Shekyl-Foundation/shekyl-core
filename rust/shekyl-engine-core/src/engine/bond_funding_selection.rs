@@ -20,9 +20,8 @@ use super::{BondAssemblyError, SpentRecordsDurablyPruned};
 /// (`MARKET_STAKE_ENTRY.md` SL-D13, condition 3).
 ///
 /// `own` is the plan's `funding_gindexes`, or the never-sent post's. The plan
-/// took it up by the send's transaction id
-/// ([`PendingPostBlock::resolve_funding`](shekyl_engine_state::PendingPostBlock::resolve_funding)),
-/// so a coin anyone else sent to the persona is never in it, and the post
+/// took it up by the send's transaction id (the stake lifecycle owner's
+/// `FundingFound`), so a coin anyone else sent to the persona is never in it, and the post
 /// spends one funding input whatever else the address holds. The record must
 /// be `p_slot`'s: the actor derives its spend secrets with that persona's
 /// keys.

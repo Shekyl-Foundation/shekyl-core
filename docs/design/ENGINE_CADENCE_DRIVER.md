@@ -821,9 +821,13 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
   not asserted; production spreads submission across poll phase, so a
   "no-jitter timing" test would pin a property production does not
   have.
-- Generation backstop: a test that retires a reservation between a
-  claim leg's snapshot and seal and asserts `SealAdmission::Stale` —
-  the gate must be able to fail (rule 47).
+- Reservations: the stake lifecycle's owner holds the one reserved set
+  and starts each record in its own turn, so no leg reads a set that a
+  save then moves under it. A claim reserves no coin another live record
+  holds, and a drain does not start over one
+  (`a_claim_reserves_no_coin_a_loaded_record_holds`,
+  `a_drain_starts_over_no_coin_a_loaded_record_holds`); each test's red
+  edit drops the check, so the gate can fail (rule 47).
 - Wrap-point test: `into_shared` spawns the driver; dropping the
   handle cancels the task; engine close is not blocked by the driver
   (`Weak` upgrade failure exits the loop).

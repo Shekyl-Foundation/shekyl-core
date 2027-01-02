@@ -6234,6 +6234,15 @@ async fn pending_block(
     super::test_support::read_pending(&*arc.read().await, Clone::clone).await
 }
 
+/// Whether `persona`'s stake ended without a bond and its funding's drain
+/// is still owed: its ended plan is in the saved records.
+fn ended_plan_owed(
+    block: &shekyl_engine_state::PendingPostBlock,
+    persona: &shekyl_types::PCanonicalId,
+) -> bool {
+    block.ended_plans().iter().any(|e| &e.persona == persona)
+}
+
 /// Edit the saved staking records as an earlier session would have left
 /// them. The stake lifecycle's owner is the file's one writer while it is
 /// hosted, so it is closed first, as a wallet's close does
@@ -6652,15 +6661,16 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
         .expect("a planned stake is withdrawn");
     assert_eq!(outcome, UnstakeOutcome::Withdrawn);
     let block = pending_block(&arc).await;
-    assert!(block.plans().is_empty() && block.reserved_gindexes().is_empty());
-    assert!(block.has_ended_plan_for(&persona), "its drain is owed");
+    // No plan and no record is left, so nothing reserves a coin.
+    assert!(block.plans().is_empty() && block.sealed_records().next().is_none());
+    assert!(ended_plan_owed(&block, &persona), "its drain is owed");
 
     // A crash between the ending's save and the drain: the wallet closes
     // here and reopens. The ended plan keeps its slot through the open-time
     // reconcile, so the persona's keys are there to sign its drain.
     let arc = reopen_staker(arc, &daemon, None).await;
     assert!(
-        pending_block(&arc).await.has_ended_plan_for(&persona),
+        ended_plan_owed(&pending_block(&arc).await, &persona),
         "the drain owed survives the reopen"
     );
 
@@ -6681,7 +6691,7 @@ async fn e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired() {
             s.retired_records()
                 .iter()
                 .any(|r| r.p_canonical_id == persona)
-        }) && !block.has_ended_plan_for(&persona)
+        }) && !ended_plan_owed(&block, &persona)
         {
             retired = true;
             break;
