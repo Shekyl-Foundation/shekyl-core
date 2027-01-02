@@ -513,6 +513,27 @@ fn a_refusing_start_gives_no_unprotected_capability() {
 #[cfg(all(not(miri), any(unix, windows)))]
 const REFUSING_CHILD: &str = "SHEKYL_LOCKED_PAGES_REFUSING_CHILD";
 
+/// Whether a refusal of the hardened child's start comes from the host's
+/// own `LocalDumps` policy, which a test does not control. Each cause is
+/// named, so a cause added to [`DumpCause`] does not compile here until it
+/// is placed: a policy the host sets is allowed, and the child's own state
+/// (not hardened, or no cause at all) is not.
+#[cfg(all(not(miri), windows))]
+fn refused_by_host_dump_policy(refusal: &Refusal) -> bool {
+    if refusal.step != Step::ExcludeFromDump {
+        return false;
+    }
+    match &refusal.dump {
+        Some(
+            DumpCause::Captures { .. }
+            | DumpCause::KeyUnreadable { .. }
+            | DumpCause::ValueUnreadable { .. }
+            | DumpCause::ProgramUnnamed,
+        ) => true,
+        Some(DumpCause::NotHardened { .. }) | None => false,
+    }
+}
+
 /// The child of `a_refusing_start_gives_no_unprotected_capability`.
 /// Without its parent's mark it does nothing: it is not a test of its own.
 #[cfg(all(not(miri), any(unix, windows)))]
@@ -551,10 +572,7 @@ fn child_started_refusing() {
         // which a test does not control. A policy that captures the arena
         // refuses the start, and a refused start gives no capability either.
         #[cfg(windows)]
-        Err(StartError::Refused(refusal))
-            if refusal.step == Step::ExcludeFromDump
-                && !matches!(refusal.dump, None | Some(DumpCause::NotHardened { .. })) =>
-        {
+        Err(StartError::Refused(refusal)) if refused_by_host_dump_policy(&refusal) => {
             println!("this host's LocalDumps policy refused the start: {refusal}");
         }
         Err(StartError::Refused(refusal)) => {
