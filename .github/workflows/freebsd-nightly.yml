@@ -40,10 +40,12 @@
 #   held 2 GB more. Two runners fell under 3 GB free 3 min into the tests,
 #   the third at the list's rebuild after them (2027-01-01). The scripts
 #   now watch only the files that exist, and the verdict fails a run whose
-#   test phase compiled anything. A watcher on the runner records the free
-#   disk, what QEMU wrote and its open files each minute, and the VM
-#   records where its root grows; under 3 GB free the tests stop, the logs
-#   come back and the run is red.
+#   test phase compiled anything. The build keeps line tables only
+#   (CARGO_PROFILE_DEV_DEBUG): with full debug info the 72 GB target left
+#   the runner 4.6 to 8.7 GB above the floor. A watcher on the runner
+#   records the free disk, what QEMU wrote and its open files each minute,
+#   and the VM records where its root grows; under 3 GB free the tests
+#   stop, the logs come back and the run is red.
 # - Memory headroom is held to at least 1 GB: free + inactive + laundry
 #   pages (on UFS the page cache is in the inactive queue and reclaimable),
 #   sampled every 30 s. A run that dips under it is red even if every test
@@ -287,6 +289,11 @@ jobs:
               fi
             }
             export CARGO_TARGET_DIR="$HOME/target"
+            # Line tables only: with full debug info the target was about
+            # 72 GB, leaving the runner 4.6 to 8.7 GB above its 3 GB floor.
+            # Backtraces keep their files and lines. Exported once here, so
+            # every cargo call below sees the same profile and none rebuilds.
+            export CARGO_PROFILE_DEV_DEBUG=line-tables-only
             # The tests that set an access list with setfacl, run apart with
             # their scratch directories on the file system that keeps lists.
             shard=${{ matrix.shard }}
