@@ -217,6 +217,50 @@ async fn a_retired_pending_record_withdraws_its_expectations() {
     assert!(!set.persona_seal_unreadable);
 }
 
+/// Once the wallet's staking runs, a refresh expects by the records the
+/// stake lifecycle's owner published, never by the file the owner writes.
+/// A drain in the file when staking starts is in the published record and
+/// its outputs are expected. One put in the file after the start, behind
+/// the owner, is in no published record and expects nothing.
+/// Red edit: read the pending file in `owned_outputs`
+/// (`PersonaSeals::at_load` in place of the published records).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refresh_expects_by_the_owners_record_once_staking_runs() {
+    use crate::engine::test_support::{staker_engine, start_staking};
+
+    let (_tmp, engine) = staker_engine(3, SEED_MULT.wrapping_add(9)).await;
+    let before: SharedEngine = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
+    seal_pending_drain(&before, &persona_tx(903, 2)).await;
+    let _scan = start_staking(&before).await;
+    assert_eq!(
+        before
+            .read()
+            .await
+            .owned_outputs(&nothing_new())
+            .await
+            .expect("the ledger owner runs")
+            .expected
+            .len(),
+        2,
+        "the record published at the start carries the drain"
+    );
+
+    let (_tmp, engine) = staker_engine(3, SEED_MULT.wrapping_add(10)).await;
+    let after: SharedEngine = std::sync::Arc::new(tokio::sync::RwLock::new(engine));
+    let _scan = start_staking(&after).await;
+    seal_pending_drain(&after, &persona_tx(904, 2)).await;
+    let engine = after.read().await;
+    let set = engine
+        .owned_outputs(&nothing_new())
+        .await
+        .expect("the ledger owner runs");
+    assert!(
+        set.expected.is_empty(),
+        "the refresh reads the owner's record, which holds no drain"
+    );
+    assert!(!set.persona_seal_unreadable);
+}
+
 /// A pending record whose bytes do not parse costs its expectations
 /// and nothing else: the bytes were this wallet's own assembly, so that
 /// is a defect to log, and the seal itself is readable.
