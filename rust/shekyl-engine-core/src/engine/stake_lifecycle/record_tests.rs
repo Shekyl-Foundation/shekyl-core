@@ -9,7 +9,7 @@
 //! and read from the save the owner starts.
 
 use shekyl_engine_state::pending_post_block::{
-    PendingPostParts, PendingPostState, RecordKind, TerminalCause,
+    OutcomeKind, PendingPostParts, PendingPostState, RecordKind, TerminalCause,
 };
 use shekyl_engine_state::{EndedPlan, PlanEnding};
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex};
@@ -17,7 +17,7 @@ use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex};
 use super::state::Kind;
 use super::tests::{
     acts, answer_save, claim_tick, epoch_after, loaded, persona, plan_tick, read_no_claim,
-    release_tick, sent, SLOT,
+    release_tick, saved_record, sent, SLOT,
 };
 use super::*;
 use crate::engine::pscan::end_date::test_scan::scanned_through;
@@ -167,6 +167,11 @@ fn offered(lifecycle: &mut Lifecycle, at: Tick, kind: RecordKind) -> Option<Row>
     let row = saved_row(&effects, kind)?;
     let commit = answer_save(lifecycle, &effects, true);
     (acts(&commit) == 1).then_some(row).flatten()
+}
+
+/// What the first save among `effects` holds.
+fn saved_parts(effects: &[Effect]) -> PendingPostParts {
+    saved_record(effects).into_parts()
 }
 
 fn sent_once_at(tip: u64, attempts: u32) -> PendingPostState {
@@ -345,13 +350,7 @@ fn a_landed_record_leaves_with_no_outcome_and_a_live_one_stays() {
             Some(None),
             "{kind:?}: the landed record leaves the file: {effects:?}"
         );
-        let parts = effects
-            .iter()
-            .find_map(|e| match e {
-                Effect::Save { record, .. } => Some((**record).clone().into_parts()),
-                _ => None,
-            })
-            .expect("a save");
+        let parts = saved_parts(&effects);
         assert!(
             parts.outcomes.is_empty(),
             "{kind:?}: a landing is no ending"
@@ -384,4 +383,110 @@ fn a_confirmed_stake_lands_no_claim_of_its_persona() {
             reserved,
         })
     );
+}
+
+/// Seal the claim round `round` over `spent`, proved against `reference`,
+/// and confirm its save. Returns what the save holds.
+fn seal_claim(
+    lifecycle: &mut Lifecycle,
+    round: RoundId,
+    spent: Vec<GlobalOutputIndex>,
+    reference: u64,
+) -> PendingPostParts {
+    let effects = lifecycle.handle(WorldEvent::Proved {
+        round,
+        result: ProofResult::Signed {
+            tx_bytes: vec![5; 3],
+            reference_height: BlockHeight::from_raw(reference),
+            spent,
+        },
+        reading: None,
+    });
+    let parts = saved_parts(&effects);
+    answer_save(lifecycle, &effects, true);
+    parts
+}
+
+/// A tick at `tip`, past the live claim's end date, in which the persona
+/// holds `coins`: the claim ends. Returns what the ending's save holds, and
+/// the claim round that then starts over the coins left free.
+fn end_claim(
+    lifecycle: &mut Lifecycle,
+    tip: u64,
+    coins: &[u64],
+) -> (PendingPostParts, (RoundId, Vec<GlobalOutputIndex>)) {
+    let effects = lifecycle.handle(tick(claim_tick(tip, coins)));
+    let parts = saved_parts(&effects);
+    assert!(parts.claims.is_empty(), "the claim ends at {tip}");
+    let commit = answer_save(lifecycle, &effects, true);
+    let next = round_of(&effects, Kind::Claim)
+        .or_else(|| round_of(&commit, Kind::Claim))
+        .or_else(|| {
+            let again = lifecycle.handle(tick(claim_tick(tip, coins)));
+            round_of(&again, Kind::Claim)
+        })
+        .expect("the next claim round starts over the free coins");
+    (parts, next)
+}
+
+/// How a record's ending is kept (`W`, §6.5). An ending is written when the
+/// record leaves at its end date. A new seal of that kind for the persona
+/// clears its last ending, except a spent-elsewhere one, which is an
+/// integrity signal: it stays beside a later ending, and only another
+/// spent-elsewhere ending takes its place.
+///
+/// Red edits: let `Wallet::replace_outcome` clear a spent-elsewhere ending;
+/// drop the `retain` from `Wallet::write_ending`, and two spent-elsewhere
+/// endings stand.
+#[test]
+fn an_ending_is_cleared_by_the_next_seal_and_a_spent_elsewhere_one_stays() {
+    let gindexes = |raw: &[u64]| -> Vec<GlobalOutputIndex> {
+        raw.iter()
+            .copied()
+            .map(GlobalOutputIndex::from_raw)
+            .collect()
+    };
+    let endings = |parts: &PendingPostParts| -> Vec<(RecordKind, OutcomeKind, u64, bool)> {
+        parts
+            .outcomes
+            .iter()
+            .map(|o| (o.kind, o.outcome, o.at_height.to_raw(), o.sent))
+            .collect()
+    };
+    let spent_elsewhere = |at: u64| (RecordKind::Claim, OutcomeKind::SpentElsewhere, at, true);
+
+    let mut lifecycle = loaded(false);
+    let effects = lifecycle.handle(tick(claim_tick(TIP, &[7, 8, 9])));
+    let (round, reserved) = round_of(&effects, Kind::Claim).expect("the claim starts");
+    assert_eq!(reserved, gindexes(&[7, 8, 9]));
+    let parts = seal_claim(&mut lifecycle, round, reserved, TIP - 10);
+    assert_eq!(endings(&parts), Vec::new());
+
+    // Its end date passes with coin 7 gone and the others unspent.
+    let (parts, (round, reserved)) = end_claim(&mut lifecycle, TIP + 200, &[8, 9]);
+    assert_eq!(endings(&parts), vec![spent_elsewhere(TIP + 199)]);
+    assert_eq!(reserved, gindexes(&[8, 9]));
+
+    // The next claim's seal leaves that ending where it is.
+    let parts = seal_claim(&mut lifecycle, round, reserved, TIP + 190);
+    assert_eq!(endings(&parts), vec![spent_elsewhere(TIP + 199)]);
+
+    // It ends with both coins unspent: expired, beside the other ending.
+    let (parts, (round, reserved)) = end_claim(&mut lifecycle, TIP + 400, &[8, 9]);
+    assert_eq!(
+        endings(&parts),
+        vec![
+            spent_elsewhere(TIP + 199),
+            (RecordKind::Claim, OutcomeKind::Expired, TIP + 399, true),
+        ]
+    );
+
+    // The next seal clears the expired ending and keeps the other.
+    let parts = seal_claim(&mut lifecycle, round, reserved, TIP + 390);
+    assert_eq!(endings(&parts), vec![spent_elsewhere(TIP + 199)]);
+
+    // It ends with coin 8 gone: the new spent-elsewhere ending takes the
+    // old one's place.
+    let (parts, _) = end_claim(&mut lifecycle, TIP + 600, &[9]);
+    assert_eq!(endings(&parts), vec![spent_elsewhere(TIP + 599)]);
 }

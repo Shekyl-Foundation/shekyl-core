@@ -16,7 +16,7 @@ use super::event::WorldEvent;
 use super::state::{Open, Stage};
 use super::tests::{
     answer_save, claim_tick, empty, gathering, persona, plan_tick, planned, proving_post,
-    saved_record, signed, DUE, FUNDING, SLOT,
+    saved_record, signed, stake, DUE, FUNDING, SLOT,
 };
 use super::*;
 use crate::engine::bond_plan::PLAN_MAX_WAIT;
@@ -255,4 +255,28 @@ fn each_ending_of_an_unfunded_stake_saves_its_outcome_and_no_ended_plan() {
             "{name}: no stake is open"
         );
     }
+}
+
+/// A new stake clears the last stake's ending in the save that opens it:
+/// the read shows the stake that is open, not how the one before it ended.
+/// Red edit: drop the `replace_outcome` call from `open::none`'s `Stake` arm.
+#[test]
+fn a_new_stake_clears_the_last_stakes_ending() {
+    let (mut lifecycle, _) = gathering_at(Some(149));
+    let effects = lifecycle.handle(WorldEvent::Cancel { ask: AskId(2) });
+    let parts = saved_record(&effects).into_parts();
+    assert_eq!(parts.outcomes.len(), 1);
+    assert_eq!(parts.outcomes[0].outcome, OutcomeKind::Cancelled);
+    answer_save(&mut lifecycle, &effects, true);
+
+    let effects = lifecycle.handle(WorldEvent::Stake {
+        ask: AskId(5),
+        stake: stake(1_000),
+    });
+    let parts = saved_record(&effects).into_parts();
+    assert!(parts.unfunded.is_some(), "the new stake is open");
+    assert!(
+        parts.outcomes.is_empty(),
+        "the last stake's ending leaves in the same save"
+    );
 }
