@@ -92,6 +92,7 @@ pub mod output_mask;
 pub mod output_order;
 pub mod recipient;
 pub mod rng;
+mod salt_for_key;
 pub mod schnorr;
 mod secret_scalar;
 pub mod seeded_rng;
