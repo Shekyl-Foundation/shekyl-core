@@ -115,6 +115,7 @@ impl Owner {
                 GatherShows::NeedsAgreement { need } => {
                     published.note_ready(gather.amount.max(need));
                 }
+                GatherShows::Agreed => published.note_agreed(),
                 GatherShows::FundsReturning => published.note_wait(GatherWait::FundsReturning),
                 GatherShows::Waiting(wait) => published.note_wait(GatherWait::from(wait)),
             }

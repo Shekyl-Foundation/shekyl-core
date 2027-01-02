@@ -277,11 +277,23 @@ fn a_held_gather_funds_only_an_approved_stake_that_covers_the_need() {
         opening,
         amount: AtomicUnits::from_raw(2_000),
     });
+    let agreed = Effect::GatherShows {
+        opening,
+        shows: GatherShows::Agreed,
+    };
+    assert!(
+        !effects.contains(&agreed),
+        "the agreement is not shown before it is saved: {effects:?}"
+    );
     let seq = save_of(&effects);
-    lifecycle.handle(WorldEvent::Saved {
+    let effects = lifecycle.handle(WorldEvent::Saved {
         seq,
         outcome: SaveOutcome::Confirmed,
     });
+    assert!(
+        effects.contains(&agreed),
+        "once saved, the stake no longer asks for the agreement: {effects:?}"
+    );
     let effects = lifecycle.handle(WorldEvent::Gathered {
         opening,
         result: GatherResult::Held {

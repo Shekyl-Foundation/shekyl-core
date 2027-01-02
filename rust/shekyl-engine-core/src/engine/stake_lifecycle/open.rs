@@ -134,7 +134,16 @@ fn gathering(state: &mut State, open: OpenStake, event: &OpenEvent) -> Step {
                 Vec::new(),
                 Subject {
                     plan: None,
-                    commit: vec![Effect::PokeGather { opening }, answer(*ask, Done::Agreed)],
+                    // The agreement is shown once it is saved: until then
+                    // the stake still asks for it.
+                    commit: vec![
+                        Effect::GatherShows {
+                            opening,
+                            shows: GatherShows::Agreed,
+                        },
+                        Effect::PokeGather { opening },
+                        answer(*ask, Done::Agreed),
+                    ],
                     undo: Undo {
                         open: Some(Open::Gathering(prior)),
                         effects: vec![persist(*ask)],

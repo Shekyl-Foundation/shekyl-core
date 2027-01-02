@@ -190,6 +190,9 @@ pub(crate) enum GatherShows {
     /// Every shard is held; funding waits for the owner to agree to this
     /// amount, before the padding.
     NeedsAgreement { need: AtomicUnits },
+    /// The owner agreed to the amount: nothing is asked of them, and the
+    /// stake gathers on to its funding.
+    Agreed,
     /// An earlier stake's coins are still returning.
     FundsReturning,
     /// The last funding build failed for this reason; the stake gathers

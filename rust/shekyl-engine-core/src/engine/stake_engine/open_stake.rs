@@ -110,6 +110,14 @@ impl StakeProgress {
         }
     }
 
+    /// The owner has agreed, so a stake that was [`OpenStakePhase::Ready`]
+    /// asks nothing of them: the next pass checks its shards and funds it.
+    pub(super) fn note_agreed(&mut self) {
+        if matches!(self.phase, OpenStakePhase::Ready { .. }) {
+            self.phase = OpenStakePhase::Gathering { wait: None };
+        }
+    }
+
     pub(super) fn note_ready(&mut self, amount: AtomicUnits) {
         self.phase = OpenStakePhase::Ready { amount };
     }

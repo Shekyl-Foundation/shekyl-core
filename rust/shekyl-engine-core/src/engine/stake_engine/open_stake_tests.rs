@@ -359,3 +359,86 @@ async fn a_finished_scan_sweep_wakes_the_gather() {
     scan.await.expect("the scan ends");
     stake.shutdown().await;
 }
+
+/// Once the owner has agreed to the amount, the staking read no longer
+/// says the stake is ready for their agreement, through the funding's
+/// build: it reads as gathering until the plan is saved. A stake still
+/// shown as ready asks the owner to agree again, and a second agreement
+/// ends the funding being built and starts it over.
+///
+/// Red edit: drop the `GatherShows::Agreed` from the agreement's commit
+/// (`stake_lifecycle/open.rs`, `gathering`), and the stake reads ready
+/// while its funding builds.
+#[tokio::test(start_paused = true)]
+async fn an_agreed_stake_no_longer_asks_for_the_agreement() {
+    use crate::engine::stake_engine::owner_test_world::{host, TestSources, TestWorld};
+    use crate::engine::stake_lifecycle::{Done, OpeningId, Reply, Tick, WorldEvent};
+
+    let ready = |p: Option<StakeProgress>| {
+        p.is_some_and(|p| matches!(p.phase, OpenStakePhase::Ready { .. }))
+    };
+    let wallet = Wallet::new();
+    // The build waits, so the stake stays unfunded while the test reads it.
+    let (_let_go, held) = tokio::sync::oneshot::channel();
+    *wallet.build_held.lock().expect("build held") = Some(held);
+    let stake = spawn_over(&[0, 1], &[], None);
+    let sources = TestSources {
+        snapshot: Tick {
+            tip: ChainCount::from_raw(TIP),
+            ..Tick::default()
+        },
+        ..TestSources::default()
+    };
+    host(&stake, &sources, TestWorld::gathering(wallet.services())).await;
+    let unfunded = UnfundedStake {
+        p_slot: SLOT,
+        persona: stake.persona_canonical_id(SLOT).await.expect("held"),
+        posture: PlannedPosture::Market {
+            shard_ids: vec![3, 9],
+        },
+        amount: AtomicUnits::from_raw(AMOUNT),
+        admissible_from: None,
+    };
+    let saved = stake
+        .ask_owner(move |ask| WorldEvent::Stake {
+            ask,
+            stake: unfunded,
+        })
+        .await
+        .expect("the owner is hosted");
+    assert!(
+        matches!(saved, Reply::Done(Done::Saved { .. })),
+        "{saved:?}"
+    );
+    let asked = until(&stake, "the stake asks for the agreement", ready)
+        .await
+        .expect("a stake shows its progress");
+
+    let agreed = stake
+        .ask_owner(move |ask| WorldEvent::Confirm {
+            ask,
+            opening: OpeningId(asked.opening),
+            amount: AtomicUnits::from_raw(AMOUNT),
+        })
+        .await
+        .expect("the owner is hosted");
+    assert!(matches!(agreed, Reply::Done(Done::Agreed)), "{agreed:?}");
+    until(&stake, "the agreed stake asks for no agreement", |p| {
+        !ready(p)
+    })
+    .await;
+
+    tokio::time::timeout(std::time::Duration::from_secs(3_600), async {
+        while !wallet.steps().contains(&"build") {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the funding builds: {:?}", wallet.steps()));
+    assert!(
+        !ready(stake.stake_progress()),
+        "while its funding builds: {:?}",
+        stake.stake_progress()
+    );
+    stake.shutdown().await;
+}

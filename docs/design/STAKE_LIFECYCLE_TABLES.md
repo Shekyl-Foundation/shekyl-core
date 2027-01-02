@@ -50,7 +50,7 @@ do not depend on the state.
 | Event | Decision |
 | --- | --- |
 | `U1` | Refuse `BondInFlight`. |
-| `U2` | Another opening than the one shown: refuse `Superseded`. An amount below the need: refuse `AmountCannotBond`. Otherwise save the agreed amount; on `S1` set `approved`, poke the gather, answer. `S2`: refuse `Persist`. |
+| `U2` | Another opening than the one shown: refuse `Superseded`. An amount below the need: refuse `AmountCannotBond`. Otherwise save the agreed amount; on `S1` set `approved`, show the stake as agreed (`GatherShows::Agreed`: it reads as gathering, and no longer as ready for the agreement), poke the gather, answer. `S2`: refuse `Persist`. |
 | `U3` | No synced height: refuse `NotSynced` (`SLO-F10`). Otherwise end the gather round, save the ending (`Cancelled`, its outcome written); on `S1` answer, `O0`. `S2`: refuse `Persist`, start the gather again, stay. |
 | `U4` | Refuse `Stage`: a stake not funded is ended by `stake cancel`. |
 | `L1` | Cannot arise (open is the owner's first event). |
