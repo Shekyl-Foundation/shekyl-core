@@ -72,6 +72,16 @@ pub fn effective_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+/// This process's effective group id, for the tests that give a directory
+/// this account's group before setting its set-group-id bit.
+#[cfg(all(test, unix))]
+#[must_use]
+#[allow(unsafe_code, reason = "getegid has no safe wrapper in std")]
+pub(crate) fn effective_gid() -> u32 {
+    // SAFETY: no preconditions; returns the effective group id.
+    unsafe { libc::getegid() }
+}
+
 /// Whether a process with this pid exists. One another account owns answers
 /// `EPERM` and is running. A number no process can have is not.
 #[cfg(unix)]
@@ -103,7 +113,9 @@ unsafe extern "C" {
 /// Whether `path` carries an access list that says more than its mode bits:
 /// any entry beyond the owner, group and everyone ones the mode is made of.
 /// A link at `path` is read itself, not followed. A file system that keeps
-/// no access lists answers `false`.
+/// no access lists answers `false`: UFS mounted without `acls` or
+/// `nfsv4acls` has no list to add to the mode, and libc reports it as
+/// `EOPNOTSUPP`, which is read here as that answer and not as an error.
 ///
 /// Why it is asked: a mode check alone passes a file whose mode keeps its
 /// group and others from writing while an access-list entry lets one other
@@ -132,7 +144,15 @@ pub fn has_extended_access_list(path: &Path) -> std::io::Result<bool> {
     let answered = unsafe { acl_extended_link_np(path.as_ptr()) };
     match answered {
         0 => Ok(false),
-        -1 => Err(std::io::Error::last_os_error()),
+        -1 => {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::EOPNOTSUPP) {
+                // The file system keeps no lists: the mode is the whole answer.
+                Ok(false)
+            } else {
+                Err(error)
+            }
+        }
         // 1, or any other answer: refuse what cannot be read as trivial.
         _ => Ok(true),
     }
@@ -443,6 +463,17 @@ pub fn peer_uid(socket: &impl std::os::fd::AsFd) -> std::io::Result<u32> {
 mod tests {
     use super::*;
 
+    /// A file system that keeps no access lists answers `false`, never an
+    /// error: the root of a UFS mounted without ACLs (the FreeBSD CI
+    /// image's) has no list to add to its mode. On ZFS the root's list
+    /// restates the mode and answers `false` the same. Red edit: return the
+    /// `EOPNOTSUPP` error, and this fails on a root that keeps no lists.
+    #[cfg(target_os = "freebsd")]
+    #[test]
+    fn a_file_system_without_access_lists_adds_nothing_to_the_mode() {
+        assert!(!has_extended_access_list(Path::new("/")).expect("the root's list, or none kept"));
+    }
+
     /// A file as written has no access-list entry beyond its mode; one entry
     /// letting another account write it is read as extended, and the mode
     /// does not show it; a path that is not there is an error, never
@@ -464,7 +495,10 @@ mod tests {
             .arg(&file)
             .status()
             .expect("run setfacl");
-        assert!(granted.success(), "setfacl: {granted}");
+        assert!(
+            granted.success(),
+            "setfacl: {granted}; the scratch directory must be on a file system that keeps access lists (ZFS, or UFS with ACLs)"
+        );
         let mode = std::fs::metadata(&file).expect("stat").permissions().mode();
         assert_eq!(mode & 0o022, 0, "the entry is not in the mode: {mode:o}");
         assert!(has_extended_access_list(&file).expect("read the extended list"));
