@@ -6189,8 +6189,9 @@ async fn taken_by_the_node<T: SavedSend>(
     loop {
         if let Some(pooled) = daemon.holds_tx(id).await {
             eprintln!(
-                "{what}: the node holds {id} {} at read {reads}, {} ms after the walk saw \
-                 its saved record",
+                "{what}: the node holds {id} ({} B) {} at read {reads}, {} ms after the walk \
+                 saw its saved record",
+                saved.tx_bytes().len(),
                 if pooled { "in its pool" } else { "in a block" },
                 seen.elapsed().as_millis()
             );
