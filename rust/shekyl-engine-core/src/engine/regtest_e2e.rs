@@ -2275,6 +2275,25 @@ impl RegtestDaemon {
         )
     }
 
+    /// Where the node holds the transaction `id`, as its host is shown it
+    /// (`tx_list`): `Some(true)` in the pool, a stem-phase entry included,
+    /// `Some(false)` in a block, `None` nowhere.
+    pub(super) async fn holds_tx(&self, id: TxHash) -> Option<bool> {
+        let listed = self
+            .rpc
+            .call::<wire::TxList>(wire::tx::TxListQuery {
+                id: vec![HashHex::from_bytes(*id.as_bytes())],
+                prune: true,
+            })
+            .await
+            .expect("tx_list");
+        assert_eq!(listed.len(), 1, "tx_list is positional: one id, one slot");
+        match listed.into_iter().next() {
+            Some(wire::shared::Slot::Item(entry)) => Some(entry.pooled),
+            _ => None,
+        }
+    }
+
     /// `chain_spent`, one state per image, in request order. A popped
     /// spend that returned to the pool is `txpool`, not `unspent`.
     pub(super) async fn key_image_statuses(
@@ -6090,15 +6109,128 @@ pub(super) struct OwnerSent<T> {
     pub(super) estimates: super::traits::daemon::FeeEstimates,
 }
 
+/// A saved record whose bytes the stake lifecycle's owner sends.
+pub(super) trait SavedSend {
+    /// The signed transaction.
+    fn tx_bytes(&self) -> &[u8];
+    /// The record's dispatch state.
+    fn state(&self) -> shekyl_engine_state::PendingPostState;
+    /// The node's terminal refusal, once heard.
+    fn terminal(&self) -> Option<shekyl_engine_state::pending_post_block::TerminalCause>;
+}
+
+impl SavedSend for shekyl_engine_state::PendingRelease {
+    fn tx_bytes(&self) -> &[u8] {
+        &self.tx_bytes
+    }
+    fn state(&self) -> shekyl_engine_state::PendingPostState {
+        self.state
+    }
+    fn terminal(&self) -> Option<shekyl_engine_state::pending_post_block::TerminalCause> {
+        self.terminal
+    }
+}
+
+impl SavedSend for shekyl_engine_state::PendingEmissionClaim {
+    fn tx_bytes(&self) -> &[u8] {
+        &self.tx_bytes
+    }
+    fn state(&self) -> shekyl_engine_state::PendingPostState {
+        self.state
+    }
+    fn terminal(&self) -> Option<shekyl_engine_state::pending_post_block::TerminalCause> {
+        self.terminal
+    }
+}
+
+/// How long the node is given to hold a transaction whose record the owner
+/// has saved. It bounds a hang and is not a figure for how fast a submit
+/// is: the submit is one request on the wallet's node connection, and the
+/// node checks one membership proof before it answers.
+const NODE_TAKES: Duration = Duration::from_secs(120);
+
+/// Wait until the node holds the transaction of `saved`, the record `look`
+/// found, and answer where: `true` in the pool, `false` in a block.
+///
+/// A claim, a drain and a release are saved as dispatched before their
+/// first send (seal-before-send), so the saved record says the owner will
+/// send, not that the node has the transaction: a walk that mined "until
+/// the pool drains" on the record alone could read an empty pool and mine
+/// nothing. The caller keeps the persona scan running through this wait,
+/// because a send the node did not judge is offered again on a tick.
+///
+/// # Panics
+///
+/// With the daemon's log tail when the owner hears a terminal refusal,
+/// removes the record, or the node does not hold the transaction within
+/// [`NODE_TAKES`]: each says which it was.
+async fn taken_by_the_node<T: SavedSend>(
+    daemon: &RegtestDaemon,
+    arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
+    what: &str,
+    saved: &T,
+    look: &impl Fn(&shekyl_engine_state::PendingPostBlock) -> Option<T>,
+) -> bool {
+    let id = shekyl_wire::Transaction::read(&mut saved.tx_bytes())
+        .expect("the saved record's transaction parses")
+        .hash();
+    let seen = Instant::now();
+    let mut reads = 0_u32;
+    loop {
+        if let Some(pooled) = daemon.holds_tx(id).await {
+            eprintln!(
+                "{what}: the node holds {id} {} at read {reads}, {} ms after the walk saw \
+                 its saved record",
+                if pooled { "in its pool" } else { "in a block" },
+                seen.elapsed().as_millis()
+            );
+            return pooled;
+        }
+        reads += 1;
+        let block = pending_block(arc).await;
+        let board = arc.read().await.operator_alarms().board();
+        match look(&block) {
+            None => daemon.panic_with_log(
+                "the owner removed a record it had saved as sent, and the node never held \
+                 its transaction",
+                format!(
+                    "{what}: {id}, read {reads}; endings {:?}; alarm board {board:?}",
+                    block.outcomes()
+                ),
+            ),
+            Some(now) if now.terminal().is_some() => daemon.panic_with_log(
+                "the node refused a transaction the owner sent",
+                format!(
+                    "{what}: {id}, cause {:?}, state {:?}; alarm board {board:?}",
+                    now.terminal(),
+                    now.state()
+                ),
+            ),
+            Some(now) if seen.elapsed() >= NODE_TAKES => daemon.panic_with_log(
+                "the node does not hold a transaction the owner saved as sent",
+                format!(
+                    "{what}: {id}, {} s and {reads} reads after its record was seen; state \
+                     {:?}; alarm board {board:?}",
+                    NODE_TAKES.as_secs(),
+                    now.state()
+                ),
+            ),
+            Some(_) => {}
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// Run the persona scan, whose ticks the stake lifecycle's owner acts on,
-/// until the owner has saved the record `look` finds, and answer it. The
+/// until the owner has saved the record `look` finds and the node holds its
+/// transaction ([`taken_by_the_node`]), and answer the record. The
 /// chain stands while the owner builds, so the record is priced, proved and
 /// sent at one tip; after a look that finds nothing in [`OWNER_BUILDS`],
 /// `blocks` more are mined and the wallet refreshed, up to `looks` times:
 /// a coin the record spends may not be in the tree at its reference yet.
 /// The owner sends what is owed by itself, as under the wallet server; the
 /// walk asks for nothing.
-pub(super) async fn sent_by_the_owner<T>(
+pub(super) async fn sent_by_the_owner<T: SavedSend>(
     daemon: &RegtestDaemon,
     arc: &Arc<RwLock<super::Engine<super::SoloSigner>>>,
     what: &str,
@@ -6127,6 +6259,8 @@ pub(super) async fn sent_by_the_owner<T>(
             tokio::time::sleep(Duration::from_millis(500)).await;
         };
         if let Some(record) = found {
+            // The scan runs on: an unjudged send is offered again on a tick.
+            taken_by_the_node(daemon, arc, what, &record, &look).await;
             sent = Some(OwnerSent { record, estimates });
             break;
         }
