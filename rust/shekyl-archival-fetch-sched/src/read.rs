@@ -24,7 +24,9 @@
 //!   that failed, within one limit for the whole fetch, and the redial
 //!   goes ahead whatever that fetch did (`SF-D14`, Rick, 2027-01-01): a
 //!   holder whose Tor restarted is reached through its new introduction
-//!   points, not the old descriptor's;
+//!   points, not the old descriptor's. `None` from that call is a client
+//!   with no fetch; `Unanswered` is the limit passing before any ask
+//!   ended; `Failed` is every ask that ended having failed;
 //! - **this node's own Tor down** ends the need at once, since it would
 //!   fail every holder alike: before any dial as [`ReadFailure::TorDown`],
 //!   no holder's attempt; after one, as the last attempt of

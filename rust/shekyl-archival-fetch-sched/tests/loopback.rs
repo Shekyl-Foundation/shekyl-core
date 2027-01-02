@@ -17,10 +17,10 @@ use std::time::Duration;
 
 use shekyl_archival_fetch_sched::{
     challenge_read, Attempt, BlockSpan, ChallengeDraw, ChallengeReadError, ClosedShard,
-    DescriptorFetch, DescriptorFetched, DiscardTxs, FactsFault, FetchError, FetchScheduler, Holder,
-    HolderSource, NeedBudget, PFetchClient, ReadFailure, ShardClose, ShardFacts, ShardFinality,
-    ShardStanding, Stall, SuppliedNonce, Timeouts, ViewCaller, ViewDesk, ViewRefusal,
-    DESCRIPTOR_FETCH_LIMIT, VIEW_SLOTS,
+    DescriptorAsk, DescriptorFetch, DescriptorFetched, DiscardTxs, FactsFault, FetchError,
+    FetchScheduler, Holder, HolderSource, NeedBudget, PFetchClient, ReadFailure, ServingEndpoint,
+    ShardClose, ShardFacts, ShardFinality, ShardStanding, Stall, SuppliedNonce, Timeouts,
+    ViewCaller, ViewDesk, ViewRefusal, DESCRIPTOR_FETCH_LIMIT, VIEW_SLOTS,
 };
 use shekyl_archival_retention::{
     challenge_nonce, support_challenge_nonce, verify_receipt_transcript, PassStream,
@@ -1926,7 +1926,7 @@ async fn recording_relay(upstream: std::net::SocketAddr, steps: Steps) -> std::n
 
 /// A descriptor fetch that records its ask and answers `answer`, or never
 /// answers when `answer` is `None`.
-fn recorded_fetch(steps: &Steps, answer: Option<DescriptorFetched>) -> DescriptorFetch {
+fn recorded_fetch(steps: &Steps, answer: Option<DescriptorAsk>) -> DescriptorFetch {
     let steps = Arc::clone(steps);
     Arc::new(move |onion: String| {
         steps.lock().unwrap().push(Step::Fetch(onion));
@@ -1942,7 +1942,7 @@ fn recorded_fetch(steps: &Steps, answer: Option<DescriptorFetched>) -> Descripto
 /// A descriptor fetch that records each ask and answers `answers` in
 /// turn, each `took` after the ask; past the last it answers the last
 /// again.
-fn scripted_fetch(steps: &Steps, answers: &[DescriptorFetched], took: Duration) -> DescriptorFetch {
+fn scripted_fetch(steps: &Steps, answers: &[DescriptorAsk], took: Duration) -> DescriptorFetch {
     let steps = Arc::clone(steps);
     let answers = answers.to_vec();
     let asked = Arc::new(AtomicUsize::new(0));
@@ -1990,7 +1990,7 @@ async fn a_stall_fetches_the_descriptor_then_redials_with_a_new_password() {
     let steps: Steps = Arc::default();
     let proxy = silent_after_greeting(Arc::clone(&steps)).await;
     let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
-        .with_descriptor_fetch(recorded_fetch(&steps, Some(DescriptorFetched::Received)));
+        .with_descriptor_fetch(recorded_fetch(&steps, Some(DescriptorAsk::Received)));
     let key = placeholder_key();
     let holders = Arc::new(Holders::new(1, &key));
     let onion = holders.holders.lock().unwrap()[0]
@@ -2031,8 +2031,8 @@ async fn a_stall_fetches_the_descriptor_then_redials_with_a_new_password() {
 #[tokio::test(start_paused = true)]
 async fn a_descriptor_fetch_that_brings_nothing_still_redials() {
     for answer in [
-        Some(DescriptorFetched::NotAsked),
-        Some(DescriptorFetched::NotLaunched),
+        Some(DescriptorAsk::NotAsked),
+        Some(DescriptorAsk::NotLaunched),
         None,
     ] {
         let steps: Steps = Arc::default();
@@ -2076,7 +2076,7 @@ async fn a_failed_descriptor_fetch_is_asked_again_before_the_one_redial() {
     let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts()).with_descriptor_fetch(
         scripted_fetch(
             &steps,
-            &[DescriptorFetched::Failed, DescriptorFetched::Received],
+            &[DescriptorAsk::Failed, DescriptorAsk::Received],
             Duration::from_secs(1),
         ),
     );
@@ -2116,7 +2116,7 @@ async fn a_descriptor_fetch_that_keeps_failing_ends_at_its_limit_then_redials() 
     let steps: Steps = Arc::default();
     let proxy = silent_after_greeting(Arc::clone(&steps)).await;
     let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
-        .with_descriptor_fetch(scripted_fetch(&steps, &[DescriptorFetched::Failed], took));
+        .with_descriptor_fetch(scripted_fetch(&steps, &[DescriptorAsk::Failed], took));
     let key = placeholder_key();
     let scheduler = FetchScheduler::new(
         Arc::new(Facts::new()),
@@ -2168,7 +2168,7 @@ async fn a_rejection_redials_with_a_new_password_and_no_descriptor_fetch() {
     let steps: Steps = Arc::default();
     let relay = recording_relay(forwarder, Arc::clone(&steps)).await;
     let client = PFetchClient::with_timeouts(relay, ephemeral_timeouts())
-        .with_descriptor_fetch(recorded_fetch(&steps, Some(DescriptorFetched::Received)));
+        .with_descriptor_fetch(recorded_fetch(&steps, Some(DescriptorAsk::Received)));
     let facts = Arc::new(Facts::new());
     // Every anchor is out of P's gate: each dial is a 400.
     *facts.tip.lock().unwrap() = OWN_HEIGHT - 100;
@@ -2194,4 +2194,44 @@ async fn a_rejection_redials_with_a_new_password_and_no_descriptor_fetch() {
     assert_eq!(dials.len(), 2);
     assert_eq!(dials[0].0, dials[1].0, "one username a read");
     assert_ne!(dials[0].1, dials[1].1, "a new password for the retry");
+}
+
+/// **A client with no descriptor fetch, a fetch the limit cuts, and a
+/// fetch whose asks fail until the limit are three ends** (`SF-D14`).
+/// `None` is the client that does not fetch. `Unanswered` is the limit
+/// passing before any ask ended. `Failed` is every ask that ended having
+/// failed.
+///
+/// Red edits: return `None` for the fetch the limit cuts (it equals the
+/// client that does not fetch); return `Unanswered` when asks failed
+/// before the limit.
+#[tokio::test(start_paused = true)]
+async fn a_fetch_the_limit_cuts_is_unanswered_and_no_fetch_is_none() {
+    let proxy = "127.0.0.1:9".parse().expect("an endpoint nothing dials");
+    let endpoint = ServingEndpoint::from_record_bytes([7; 32]);
+    let timeouts = ephemeral_timeouts();
+    let bare = PFetchClient::with_timeouts(proxy, timeouts);
+    assert_eq!(
+        bare.fetch_descriptor(&endpoint).await,
+        None,
+        "a client with no fetch"
+    );
+
+    let steps: Steps = Arc::default();
+    let pending = PFetchClient::with_timeouts(proxy, timeouts)
+        .with_descriptor_fetch(recorded_fetch(&steps, None));
+    assert_eq!(
+        pending.fetch_descriptor(&endpoint).await,
+        Some(DescriptorFetched::Unanswered),
+        "the limit passed before the ask ended"
+    );
+
+    let failing = PFetchClient::with_timeouts(proxy, timeouts).with_descriptor_fetch(
+        scripted_fetch(&steps, &[DescriptorAsk::Failed], Duration::from_secs(7)),
+    );
+    assert_eq!(
+        failing.fetch_descriptor(&endpoint).await,
+        Some(DescriptorFetched::Failed),
+        "every ask that ended failed, and the limit then passed"
+    );
 }

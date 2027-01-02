@@ -1742,9 +1742,13 @@ managed Tor builds with that Tor's descriptor fetch
 from the supervisor's inbox (`Prepared::descriptor_fetch`) and gives it
 to the node under every `tor` setting; the node builds it into the
 client only when Tor is managed (`shekyl-node`, `producer::scheduler`),
-so an operator's Tor is never asked. An address that is not a v3 onion,
-and a supervisor that stops before it answers, read as "not asked". The
-managed Tor's supervisor sends `HSFETCH <onion>` on its own control
+so an operator's Tor is never asked. `PFetchClient::fetch_descriptor`
+returns `None` only for that client. A wait that reaches the limit
+returns `DescriptorFetched`: `Failed` when every ask that ended had
+failed, `Unanswered` when no ask had ended. An address that is not a v3
+onion, and a supervisor that stops before it answers, read as "not
+asked". The managed Tor's supervisor sends `HSFETCH <onion>` on its own
+control
 connection and answers when that one fetch ends (`shekyl-tor-supervisor`,
 `Poster::fetch_descriptor`, built by the Tor lane):
 
@@ -1847,6 +1851,9 @@ own in `shekyl-p-fetch`):
 - a fetch that keeps failing is asked again until the limit, which counts
   every ask, then redials (red edits: stop at the first failure; give
   each ask the limit in place of the whole fetch);
+- a client with no fetch returns `None`; a fetch the limit cuts before
+  any ask ends is `Unanswered`; asks that failed until the limit are
+  `Failed` (red edit: return `None` for the cut fetch);
 - a 400 redials with a new password and fetches nothing;
 - each dial of one read shares the username and not the password.
 

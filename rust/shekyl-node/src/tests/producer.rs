@@ -150,15 +150,18 @@ fn a_node_with_a_tor_answers_a_shard_fetch_through_its_desk() {
 
 /// `SF-D14`'s wiring line: the node builds the descriptor fetch the daemon
 /// gives it into its fetch client when Tor is managed, and never when it
-/// is the operator's own. The client asks the fetch it holds and answers
-/// `None` when it holds none, which is what a stall's redial reads.
+/// is the operator's own. The client asks the fetch it holds. `None` is a
+/// client with no fetch; a fetch the limit cuts before any ask ends is
+/// `Unanswered`, which this wiring does not reach.
 ///
 /// Red edits: drop `with_descriptor_fetch` from the managed arm of
 /// `producer::scheduler` (the managed client asks nothing); build it into
 /// the operator arm as well (the operator's client asks).
 #[test]
 fn only_a_managed_tors_client_asks_for_the_holders_descriptor() {
-    use shekyl_archival_fetch_sched::{DescriptorFetch, DescriptorFetched, ServingEndpoint};
+    use shekyl_archival_fetch_sched::{
+        DescriptorAsk, DescriptorFetch, DescriptorFetched, ServingEndpoint,
+    };
 
     let dir = tempfile::tempdir().expect("temp");
     let epoch = shekyl_types::archival::SettlementEpochBlocks::new(10_000).expect("an epoch");
@@ -178,7 +181,7 @@ fn only_a_managed_tors_client_asks_for_the_holders_descriptor() {
             let asks = Arc::clone(&asks);
             Arc::new(move |onion: String| {
                 asks.lock().expect("the asks").push(onion);
-                Box::pin(async { DescriptorFetched::Received })
+                Box::pin(async { DescriptorAsk::Received })
             })
         };
         let rules = shekyl_chain_ingest::ChainRules::new(

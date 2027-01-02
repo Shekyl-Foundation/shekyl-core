@@ -91,7 +91,7 @@ pub mod target;
 pub mod times;
 
 pub use client::{
-    DescriptorFetch, DescriptorFetched, Fetched, PFetchClient, ProxyRoute, Timeouts,
+    DescriptorAsk, DescriptorFetch, DescriptorFetched, Fetched, PFetchClient, ProxyRoute, Timeouts,
     DESCRIPTOR_FETCH_LIMIT, MAX_INFLIGHT,
 };
 pub use error::{FetchError, Malformed, NextMove, Stall};

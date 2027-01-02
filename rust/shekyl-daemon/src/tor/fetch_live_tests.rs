@@ -42,7 +42,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use shekyl_archival_fetch_sched::{
-    challenge_read, BlockSpan, ChallengeDraw, ClosedShard, DescriptorFetch, DescriptorFetched,
+    challenge_read, BlockSpan, ChallengeDraw, ClosedShard, DescriptorAsk, DescriptorFetch,
     DiscardTxs, FactsFault, FetchScheduler, FetchTarget, Holder, HolderSource, NeedBudget,
     PFetchClient, ServingEndpoint, ShardClose, ShardFacts, ShardFinality, ShardStanding, Timeouts,
 };
@@ -465,10 +465,10 @@ fn a_challenge_read_recovers_after_the_holders_tor_is_replaced() {
         );
         let answers = fetched.lock().expect("the answers").clone();
         assert!(
-            answers.last() == Some(&DescriptorFetched::Received)
+            answers.last() == Some(&DescriptorAsk::Received)
                 && answers[..answers.len() - 1]
                     .iter()
-                    .all(|answer| *answer == DescriptorFetched::Failed),
+                    .all(|answer| *answer == DescriptorAsk::Failed),
             "the managed Tor fetched the holder's descriptor before the redial, asking \
              again only after a directory failed: {answers:?}; {seen}"
         );

@@ -99,7 +99,7 @@ pub use ended::NodeEnd;
 pub use facts::free_bytes;
 pub use mining::{MiningControl, MiningRefused, MiningStatus, PostedJob};
 pub use producer::descriptors as fetch_descriptors;
-pub use shekyl_archival_fetch_sched::{DescriptorFetch, DescriptorFetched};
+pub use shekyl_archival_fetch_sched::{DescriptorAsk, DescriptorFetch, DescriptorFetched};
 pub use shekyl_chain_ingest::service::ServiceEnd;
 pub use shekyl_chain_sync::Declaration;
 pub use shekyl_chain_sync_runtime::owner::EndCause;

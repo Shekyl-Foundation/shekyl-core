@@ -21,7 +21,7 @@ use shekyl_daemon_config::sections::Tor;
 use shekyl_daemon_config::RunMode;
 use shekyl_daemon_rpc::chain_facts::FactsFault;
 use shekyl_daemon_rpc::tor_facts::{TorFacts, TorFuture, TorHandle};
-use shekyl_node::{DescriptorFetch, DescriptorFetched, Network};
+use shekyl_node::{DescriptorAsk, DescriptorFetch, Network};
 use shekyl_p2p::{ProbeSink, SupervisorFeeds, TOR_SOCKS_TIMEOUT};
 use shekyl_timing_engine::EngineError;
 use shekyl_tor_control_client::binary::{
@@ -98,10 +98,11 @@ impl Prepared {
     /// The managed Tor's fetch of a holder's descriptor, which a shard
     /// read asks before it redials after a stall (`SF-D14`). Given to the
     /// node under every `tor` setting; the node asks it only when Tor is
-    /// managed. An ask is answered [`DescriptorFetched::NotAsked`] when no
+    /// managed. An ask is answered [`DescriptorAsk::NotAsked`] when no
     /// managed Tor runs, when the address is not a v3 onion, and when the
-    /// supervisor stops before it answers. The fetch client bounds each
-    /// ask (`DESCRIPTOR_FETCH_LIMIT`); nothing here waits longer.
+    /// supervisor stops before it answers. The fetch client bounds the
+    /// whole series of asks (`DESCRIPTOR_FETCH_LIMIT`); nothing here waits
+    /// longer.
     #[must_use]
     pub fn descriptor_fetch(&self) -> DescriptorFetch {
         let poster = self.inbox.poster();
@@ -122,19 +123,19 @@ fn holder_service_id(onion: &str) -> Option<ServiceId> {
 /// One descriptor fetch through the managed Tor's supervisor, as the fetch
 /// client reads it. `onion` is the holder's `<id>.onion` hostname; the
 /// supervisor takes the bare id.
-async fn descriptor_fetched(poster: &InstancePoster, onion: &str) -> DescriptorFetched {
+async fn descriptor_fetched(poster: &InstancePoster, onion: &str) -> DescriptorAsk {
     use shekyl_tor_supervisor::DescriptorFetched as Tor;
     let Some(id) = holder_service_id(onion) else {
-        return DescriptorFetched::NotAsked;
+        return DescriptorAsk::NotAsked;
     };
     let (done, answer) = tokio::sync::oneshot::channel();
     poster.fetch_descriptor(id, done);
     match answer.await {
-        Ok(Tor::Received) => DescriptorFetched::Received,
-        Ok(Tor::NotLaunched) => DescriptorFetched::NotLaunched,
-        Ok(Tor::Failed) => DescriptorFetched::Failed,
+        Ok(Tor::Received) => DescriptorAsk::Received,
+        Ok(Tor::NotLaunched) => DescriptorAsk::NotLaunched,
+        Ok(Tor::Failed) => DescriptorAsk::Failed,
         // The supervisor dropped the ask unanswered: its loop has stopped.
-        Ok(Tor::NotAsked) | Err(_) => DescriptorFetched::NotAsked,
+        Ok(Tor::NotAsked) | Err(_) => DescriptorAsk::NotAsked,
     }
 }
 
