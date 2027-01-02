@@ -292,9 +292,10 @@ mod tests {
     /// and in one with it on, where it takes the hops to open links. No
     /// such timer clips its draw table's tail.
     ///
-    /// Red edit: the carrier takes a Tor hop (`hop_carrier` without the
-    /// open-link check). The costliest Tor shape's mean with the window is
-    /// over the limit.
+    /// Red edit: the carrier term at two mean gaps between windows
+    /// (`CARRIER_WINDOW_WAIT` from `2 * MEAN_CADENCE_MS`). The costliest
+    /// clearnet shape's mean with that window is over the limit. That the
+    /// window never reaches a Tor hop is `the_carrier_never_takes_a_tor_hop`'s.
     #[test]
     fn every_priced_embargo_is_within_the_thirty_minute_limit() {
         let mut longest = (0, None);

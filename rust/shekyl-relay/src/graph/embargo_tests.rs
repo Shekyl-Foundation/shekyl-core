@@ -1321,6 +1321,53 @@ fn the_carrier_lengthens_the_embargo_of_the_stems_it_takes() {
     );
 }
 
+/// **The carrier never takes a Tor hop** (Rick, 2027-01-02): in a zone
+/// that runs the carrier, the overdue budget of this node's own
+/// transaction is the longer of clearnet's hop with the carrier's window
+/// and Tor's hop without it. The pool stores no connector, so the budget
+/// reads the longest hop a stem could take; a window on the Tor hop would
+/// make that the longest. The expected budget is built here from each
+/// hop's own timer, not from the relay's choice of the longest.
+///
+/// Red edit: the carrier takes a Tor hop (`timers::hop_carrier` answers
+/// `HopCarrier::On` for every connector in a carrier zone).
+#[test]
+fn the_carrier_never_takes_a_tor_hop() {
+    use shekyl_relay_privacy::verify_cost::{ADOPTED_TRANSIT, ANON_ZONE_TRANSIT};
+    let clearnet = EmbargoShape::MODAL
+        .timer(ADOPTED_TRANSIT, HopCarrier::On)
+        .retry_secs();
+    let tor = EmbargoShape::MODAL
+        .timer(ANON_ZONE_TRANSIT, HopCarrier::Off)
+        .retry_secs();
+    let tor_carried = EmbargoShape::MODAL
+        .timer(ANON_ZONE_TRANSIT, HopCarrier::On)
+        .retry_secs();
+    assert!(
+        tor < clearnet && clearnet < tor_carried,
+        "the window decides which hop is longest: Tor {tor} s, clearnet with \
+         the carrier {clearnet} s, Tor with it {tor_carried} s"
+    );
+    let fires = u64::try_from(DandelionParams::adopted().graph.stem_count()).expect("fits");
+    let budget = u64::from(clearnet.max(tor)) * 1_000 * fires;
+
+    let mut rng = SplitMix64::new(0x70);
+    let mut on = lane_zone(&[1, 2], &mut rng);
+    assert!(on.noise_enabled());
+    let own = tx(0x31);
+    originate(&mut on, &own, &mut rng);
+    assert_eq!(
+        on.origin_publication(&own.0, budget - 1),
+        Some(OriginPublication::Held)
+    );
+    assert_eq!(
+        on.origin_publication(&own.0, budget),
+        Some(OriginPublication::HeldOverdue),
+        "the carrier's zone prices its overdue budget at {budget} ms, clearnet's \
+         hop with the window, not Tor's with it"
+    );
+}
+
 /// **A stem's embargo is priced by its own shape** (RV-Q1). In one clearnet
 /// zone, just before the costliest shape's floor, modal stems have fired and
 /// no stem of the costliest shape has: its verification is in every hop of
