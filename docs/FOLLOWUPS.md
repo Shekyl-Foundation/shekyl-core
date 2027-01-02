@@ -19,6 +19,10 @@ There is no V3.1 / V3.2 / V3.x release train.
   - Owner: serving lane, [shard fetch](design/ARCHIVAL_SHARD_FETCH.md) (`SF-D14`)
   - Target: pre-genesis (due: before alpha.14)
 
+- **List every channel that can drop messages, and whether each reader takes a gap for an absence (Rick, 2027-01-02).** `SF-D14`'s descriptor fetch reads the Tor control client's event queue, which drops events when it is full (`TSR-F2`); the fetch answers `NotLaunched` only from a window that lost none ([`TOR_SUPERVISOR.md`](design/TOR_SUPERVISOR.md) §4.13). List every channel in our code that can drop messages and every reader of each, and say whether that reader treats a gap as an absence. Nothing wider. *Falsifier:* after alpha.14, a reader that concludes something is absent from a channel that dropped messages is not on the list.
+  - Owner: serving lane, [shard fetch](design/ARCHIVAL_SHARD_FETCH.md) (`SF-D14`)
+  - Target: pre-genesis (after alpha.14)
+
 - **Repeat `SH-14`'s check under the staking service's own Windows account (Rick, 2026-12-25).** On Windows the serving host serves only the Tor it launched, found by the owning process of each connection's other end ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.2). It was verified under a user account and as `LocalService`. The staking service's install test repeats it under the serving half's own virtual account, `NT SERVICE\shekyl-shardd`, named per network as the node's is (STS-Q17; Rick, 2027-01-01). `shekyl-service-install` makes no staking service on Windows yet, so the repeat is the staking service lane's Windows install slice's, and waits for that slice (Rick, 2027-01-01). *Falsifier:* the Windows staking service installs under a named account and its install test has no check of the serving host's Tor.
   - Owner: serving lane, with the staking service lane for the account ([`SERVE_TARGET_SOCKET.md`](design/SERVE_TARGET_SOCKET.md) §4.2)
   - Target: pre-genesis
