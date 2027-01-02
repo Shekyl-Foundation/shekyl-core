@@ -172,6 +172,12 @@ is admitted while the slot holds this save. The next tick reads `P5` or
 | `C3` | By the end-date judge (`StakeScan`'s `Judge`, once the scan reaches the end date): every input spent, held, and no event (the scan has not matched the block yet); some spent, end `SpentElsewhere`; otherwise end `NeverLanded`, expired or rejected. The event carries the judge's outcome. Save. `P12` when it ends. |
 | `select` | Offered again, still unjudged: attempts + 1, then the re-offer save. Its commit submits. Its undo sends nothing and stays `P7`. |
 
+A post loaded at `P7` is unjudged: the session's answers are gone, and the
+mark is saved before the bytes leave, so a post marked sent may never have
+left. The next `select` offers its bytes again
+(`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.4). The rule for a loaded record is
+§6.3's, and differs.
+
 **`P8 Bonded`**
 
 | Event | Decision |

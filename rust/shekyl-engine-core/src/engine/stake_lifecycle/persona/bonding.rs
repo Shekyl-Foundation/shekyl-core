@@ -493,7 +493,7 @@ pub(super) fn unsent(
                 slot,
                 Stage::Sent(SentPost {
                     post,
-                    heard: Some(Heard::Unjudged),
+                    heard: Heard::Unjudged,
                 }),
             );
             let mut change = Change::new(slot, persona);
@@ -686,18 +686,18 @@ pub(super) fn sent_post(
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::BondConfirming),
         // Admitted this session: a later answer is an older offer's, and
         // does not undo the admission (as a record's, `sealed_record`).
-        PersonaEvent::Answered { .. } if sent.heard == Some(Heard::Admitted) => {
+        PersonaEvent::Answered { .. } if sent.heard == Heard::Admitted => {
             set_stage(state, slot, Stage::Sent(sent));
             Step::none()
         }
         PersonaEvent::Answered { answer } => match answer {
             NodeAnswer::Admitted => {
-                sent.heard = Some(Heard::Admitted);
+                sent.heard = Heard::Admitted;
                 set_stage(state, slot, Stage::Sent(sent));
                 Step::none()
             }
             NodeAnswer::Unjudged | NodeAnswer::NotSent => {
-                sent.heard = Some(Heard::Unjudged);
+                sent.heard = Heard::Unjudged;
                 set_stage(state, slot, Stage::Sent(sent));
                 Step::none()
             }
@@ -718,7 +718,7 @@ pub(super) fn sent_post(
             post_end_date(state, slot, persona, &sent.post, *outcome, *at)
         }
         PersonaEvent::Select { delay, tip: _ } => {
-            if sent.heard != Some(Heard::Unjudged) || sent.post.terminal.is_some() {
+            if sent.heard != Heard::Unjudged || sent.post.terminal.is_some() {
                 return Step::none();
             }
             if let PendingPostState::Dispatched { attempts, .. } = &mut sent.post.state {

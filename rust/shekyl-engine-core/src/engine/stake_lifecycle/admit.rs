@@ -780,7 +780,7 @@ fn plans(state: &State, tick: &Tick) -> Vec<Delivery> {
                 }
             }
             Stage::Sent(sent) => {
-                if sent.heard == Some(Heard::Unjudged) && sent.post.terminal.is_none() {
+                if sent.heard == Heard::Unjudged && sent.post.terminal.is_none() {
                     candidates.push((sent.post.reference_height, p.id, *slot));
                 }
             }

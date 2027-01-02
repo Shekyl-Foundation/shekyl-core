@@ -80,7 +80,7 @@ fn an_admitted_post_stays_admitted_after_a_late_answer() {
         let Stage::Sent(post) = &lifecycle.state.personas[&SLOT].stage else {
             panic!("{late:?}: the post left P7");
         };
-        assert_eq!(post.heard, Some(super::state::Heard::Admitted), "{late:?}");
+        assert_eq!(post.heard, super::state::Heard::Admitted, "{late:?}");
         assert_eq!(post.post.terminal, None, "{late:?}");
     }
 }

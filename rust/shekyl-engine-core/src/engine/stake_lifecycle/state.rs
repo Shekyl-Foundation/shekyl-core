@@ -197,9 +197,14 @@ pub(super) enum Stage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SentPost {
     pub(super) post: PendingBondPost,
-    /// The node's last answer this session (`N1`, `N2`, `N5`); `None` after
-    /// a load, so the post is never offered again (§6.3, "At `L1`").
-    pub(super) heard: Option<Heard>,
+    /// The node's last answer this session (`N1`, `N2`, `N5`). A post marked
+    /// sent has no answer yet, at its first send and after a load alike, so
+    /// it is [`Heard::Unjudged`]: the next `select` offers its bytes again
+    /// (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.4, "Resubmit cadence"). A post
+    /// marked sent whose submit never ran (the wallet closed inside the
+    /// send's dispersal delay) leaves this way after the restart. A
+    /// record's answer is kept otherwise (§6.3, "At `L1`").
+    pub(super) heard: Heard,
 }
 
 /// What a drained persona was, so its retirement drops the right record.

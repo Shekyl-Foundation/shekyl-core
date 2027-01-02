@@ -20,8 +20,8 @@ use shekyl_types::{BlockCount, PCanonicalId, PSlot};
 
 use super::event::Tick;
 use super::state::{
-    AfterPost, Counters, Drained, Kind, Open, OpenStake, Persona, Record, Sealed, SentPost, Stage,
-    State, Wallet,
+    AfterPost, Counters, Drained, Heard, Kind, Open, OpenStake, Persona, Record, Sealed, SentPost,
+    Stage, State, Wallet,
 };
 
 /// What `L1` carries besides the file: the ledger's and the scan's facts
@@ -152,7 +152,10 @@ pub(super) fn decode(
         let (slot, id) = (post.p_slot, post.persona);
         let stage = match post.state {
             PendingPostState::Pending => Stage::Unsent(post),
-            PendingPostState::Dispatched { .. } => Stage::Sent(SentPost { post, heard: None }),
+            PendingPostState::Dispatched { .. } => Stage::Sent(SentPost {
+                post,
+                heard: Heard::Unjudged,
+            }),
         };
         put(&mut personas, slot, id, stage)?;
     }

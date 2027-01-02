@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use shekyl_engine_state::pending_post_block::{
-    EntryGap, PendingBondPost, PendingPostBlock, PendingPostParts, PendingPostState,
+    EntryGap, PendingBondPost, PendingPostBlock, PendingPostParts, PendingPostState, RecordKind,
 };
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex};
 
@@ -99,6 +99,51 @@ fn a_signed_post_serves_again_after_a_restart() {
             Stage::Sent(_)
         ));
     }
+}
+
+/// A post marked sent before the restart is offered again once its onion
+/// is up: the mark is saved before the bytes leave, after the send's
+/// dispersal delay, so a wallet closed inside that delay holds a post
+/// marked sent that never left, and the node's answer to one that did
+/// leave is not kept across a restart. The same bytes are offered, and the
+/// attempt is counted; once the node has admitted them, no tick offers them
+/// again (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.4).
+///
+/// Red edit: load the sent post as `Heard::Admitted` in `record::decode`,
+/// and no tick of the new session offers it.
+#[test]
+fn a_post_marked_sent_before_a_restart_is_offered_again() {
+    let (mut lifecycle, effects) =
+        Lifecycle::load(signed_block(true), &ledger_facts(), at_open()).expect("load");
+    assert_eq!(acts(&effects), 0, "nothing leaves with the onion down");
+
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(DUE + 1))));
+    let marked = saved_record(&effects);
+    assert!(
+        matches!(
+            marked.posts()[0].state,
+            PendingPostState::Dispatched { attempts: 2, .. }
+        ),
+        "the offer is counted before it leaves: {:?}",
+        marked.posts()[0].state
+    );
+    let effects = answer_save(&mut lifecycle, &effects, true);
+    assert_eq!(
+        acts(&effects),
+        1,
+        "its onion up, it is offered: {effects:?}"
+    );
+
+    lifecycle.handle(WorldEvent::Answered {
+        slot: SLOT,
+        kind: RecordKind::Post,
+        answer: NodeAnswer::Admitted,
+    });
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(DUE + 1))));
+    assert!(
+        !effects.iter().any(|e| matches!(e, Effect::Save { .. })),
+        "admitted, it is not offered again: {effects:?}"
+    );
 }
 
 /// The chain's serving persona stands: a load that is told one serves
