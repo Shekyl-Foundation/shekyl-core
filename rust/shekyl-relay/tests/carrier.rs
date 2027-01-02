@@ -849,7 +849,7 @@ fn a_long_stem_whose_timer_comes_round_mid_send_reaches_one_successor_only() {
     /// about three after. A slow host only makes a read later, so the
     /// wider margin is the later one. The timer is a modal stem's with the
     /// carrier's window in its hop, which this zone runs.
-    const FILLERS: u8 = 38;
+    const FILLERS: u8 = 35;
     /// One look at a wire between clock steps. A notice written late is
     /// read at a later step.
     const GLANCE: Duration = Duration::from_millis(10);
