@@ -1,0 +1,85 @@
+label	holder	arm	reached	client_outcome	total_s	longest_gap_s	relay_end	stop_s	drained	conn	holder_outcome	holder_bytes	holder_s	log
+l16-5000-ns1-f1-t1	l16	5000	1	Stall(Truncated { declared: 3002859, received: 2154048 })	507.23	4.06	tor-eof	-	-	31	slow-cut	2154132	467.16	requester-l16-5000-ns1-f1-t1.log
+l16-5000-ns2-f1-t1	l16	5000	1	Stall(Truncated { declared: 3002859, received: 2113408 })	501.81	3.77	tor-eof	-	-	32	slow-cut	2113492	460.25	requester-l16-5000-ns2-f1-t1.log
+l16-5000-ns3-f1-t1	l16	5000	1	Stall(Truncated { declared: 3002859, received: 2326272 })	533.89	3.75	tor-eof	-	-	33	slow-cut	2326356	493.96	requester-l16-5000-ns3-f1-t1.log
+l16-5000-ns2-f2-t1	l16	5000	1	Stall(Truncated { declared: 3002859, received: 1326976 })	373.24	5.20	tor-eof	-	-	34	slow-cut	1327060	333.65	requester-l16-5000-ns2-f2-t1.log
+l16-5000-ns1-f2-t1	l16	5000	1	Stall(Truncated { declared: 3002859, received: 2113408 })	498.89	3.85	tor-eof	-	-	35	slow-cut	2113492	460.73	requester-l16-5000-ns1-f2-t1.log
+l16-5000-ns3-f2-t1	l16	5000	1	Stall(Truncated { declared: 3002859, received: 2276992 })	518.65	3.95	tor-eof	-	-	36	slow-cut	2277076	485.53	requester-l16-5000-ns3-f2-t1.log
+l16-5000-ns2-f3-t1	l16	5000	1	Stall(Truncated { declared: 3002859, received: 2113408 })	497.85	3.65	tor-eof	-	-	37	slow-cut	2113492	460.40	requester-l16-5000-ns2-f3-t1.log
+l16-5000-ns1-f3-t1	l16	5000	1	Stall(Truncated { declared: 3002859, received: 2195200 })	531.10	5.28	tor-eof	-	-	38	slow-cut	2195284	472.49	requester-l16-5000-ns1-f3-t1.log
+l16-5000-ns3-f3-t1	l16	5000	1	Stall(Truncated { declared: 3002859, received: 2342528 })	533.56	3.63	tor-eof	-	-	39	slow-cut	2342612	497.39	requester-l16-5000-ns3-f3-t1.log
+l16-5000-ns2-f4-t1	l16	5000	1	Stall(Truncated { declared: 3002859, received: 1523584 })	415.71	5.15	tor-eof	-	-	40	slow-cut	1523668	366.25	requester-l16-5000-ns2-f4-t1.log
+l16-5000-ns1-f4-t1	l16	5000	0	Stall(DialTimeout)	60.00	0.00	tor-eof	-	-	-	-	-	-	requester-l16-5000-ns1-f4-t1.log
+l16-5000-ns3-f4-t1	l16	5000	1	Stall(Truncated { declared: 3002859, received: 2293248 })	526.76	3.63	tor-eof	-	-	42	slow-cut	2293332	488.92	requester-l16-5000-ns3-f4-t1.log
+l16-5000-ns1-f4-t2	l16	5000	1	Stall(Truncated { declared: 3002859, received: 2260736 })	518.68	4.25	tor-eof	-	-	41	slow-cut	2260820	482.96	requester-l16-5000-ns1-f4-t2.log
+l16-7000-ns1-f1-t1	l16	7000	1	whole	558.11	21.69	tor-eof	-	-	19	whole	3002943	525.58	requester-l16-7000-ns1-f1-t1.log
+l16-7000-ns2-f1-t1	l16	7000	1	whole	499.20	3.47	tor-eof	-	-	20	whole	3002943	466.35	requester-l16-7000-ns2-f1-t1.log
+l16-7000-ns3-f1-t1	l16	7000	1	whole	499.43	3.33	tor-eof	-	-	21	whole	3002943	469.16	requester-l16-7000-ns3-f1-t1.log
+l16-7000-ns2-f2-t1	l16	7000	1	Stall(BodyTimeout)	603.46	4.85	tor-eof	-	-	22	slow-cut	2981716	598.96	requester-l16-7000-ns2-f2-t1.log
+l16-7000-ns3-f2-t1	l16	7000	1	whole	493.53	3.47	tor-eof	-	-	23	whole	3002943	465.63	requester-l16-7000-ns3-f2-t1.log
+l16-7000-ns1-f2-t1	l16	7000	1	whole	521.74	30.88	tor-eof	-	-	24	whole	3002943	494.39	requester-l16-7000-ns1-f2-t1.log
+l16-7000-ns3-f3-t1	l16	7000	1	whole	496.33	3.47	tor-eof	-	-	25	whole	3002943	469.97	requester-l16-7000-ns3-f3-t1.log
+l16-7000-ns1-f3-t1	l16	7000	1	whole	493.86	3.25	tor-eof	-	-	26	whole	3002943	467.01	requester-l16-7000-ns1-f3-t1.log
+l16-7000-ns2-f3-t1	l16	7000	1	whole	521.37	3.11	tor-eof	-	-	27	whole	3002943	484.50	requester-l16-7000-ns2-f3-t1.log
+l16-7000-ns3-f4-t1	l16	7000	1	whole	494.84	3.25	tor-eof	-	-	28	whole	3002943	468.36	requester-l16-7000-ns3-f4-t1.log
+l16-7000-ns1-f4-t1	l16	7000	1	whole	492.26	3.57	tor-eof	-	-	29	whole	3002943	467.01	requester-l16-7000-ns1-f4-t1.log
+l16-7000-ns2-f4-t1	l16	7000	1	whole	585.72	5.17	tor-eof	-	-	30	whole	3002943	543.52	requester-l16-7000-ns2-f4-t1.log
+l16-smoke-ns1-t1	l16	smoke	1	Stall(BodyTimeout)	123.34	0.25	tor-eof	3.34	2350740	2	pause-cut	2612884	127.30	requester-l16-smoke-ns1-t1.log
+l16-stop-ns1-f1-t1	l16	stop	1	Stall(BodyTimeout)	147.01	0.26	tor-eof	27.00	2506708	16	pause-cut	2768852	126.27	requester-l16-stop-ns1-f1-t1.log
+l16-stop-ns2-f1-t1	l16	stop	1	Stall(BodyTimeout)	124.37	0.14	tor-eof	4.36	2179028	15	pause-cut	2441172	134.23	requester-l16-stop-ns2-f1-t1.log
+l16-stop-ns2-f2-t1	l16	stop	1	Stall(BodyTimeout)	123.50	0.25	tor-eof	3.50	2260820	17	pause-cut	2522964	128.65	requester-l16-stop-ns2-f2-t1.log
+l16-stop-ns1-f2-t1	l16	stop	1	Stall(BodyTimeout)	124.00	0.13	tor-eof	4.00	2539220	18	pause-cut	2801364	127.91	requester-l16-stop-ns1-f2-t1.log
+l16-u-ns1-f1-t1	l16	u	1	whole	9.50	0.14	tor-eof	-	-	3	whole	3002943	7.59	requester-l16-u-ns1-f1-t1.log
+l16-u-ns3-f1-t1	l16	u	1	whole	10.54	0.38	tor-eof	-	-	4	whole	3002943	7.95	requester-l16-u-ns3-f1-t1.log
+l16-u-ns5-f1-t1	l16	u	1	whole	9.50	0.38	tor-eof	-	-	6	whole	3002943	14.93	requester-l16-u-ns5-f1-t1.log
+l16-u-ns2-f1-t1	l16	u	1	whole	18.49	0.17	tor-eof	-	-	5	whole	3002943	5.95	requester-l16-u-ns2-f1-t1.log
+l16-u-ns4-f1-t1	l16	u	1	whole	8.64	0.20	tor-eof	-	-	7	whole	3002943	4.60	requester-l16-u-ns4-f1-t1.log
+l16-u-ns1-f2-t1	l16	u	1	whole	7.75	0.16	tor-eof	-	-	8	whole	3002943	5.49	requester-l16-u-ns1-f2-t1.log
+l16-u-ns3-f2-t1	l16	u	1	whole	6.34	0.36	tor-eof	-	-	9	whole	3002943	4.58	requester-l16-u-ns3-f2-t1.log
+l16-u-ns6-f1-t1	l16	u	1	whole	16.59	0.39	tor-eof	-	-	11	whole	3002943	5.64	requester-l16-u-ns6-f1-t1.log
+l16-u-ns5-f2-t1	l16	u	1	whole	7.17	0.28	tor-eof	-	-	10	whole	3002943	11.69	requester-l16-u-ns5-f2-t1.log
+l16-u-ns4-f2-t1	l16	u	1	whole	11.37	0.53	tor-eof	-	-	12	whole	3002943	8.75	requester-l16-u-ns4-f2-t1.log
+l16-u-ns2-f2-t1	l16	u	1	whole	8.73	0.52	tor-eof	-	-	13	whole	3002943	6.33	requester-l16-u-ns2-f2-t1.log
+l16-u-ns6-f2-t1	l16	u	1	whole	5.82	0.11	tor-eof	-	-	14	whole	3002943	4.39	requester-l16-u-ns6-f2-t1.log
+w16-5000-ns4-f1-t1	w16	5000	1	Stall(BodyTimeout)	608.12	3.94	tor-eof	-	-	30	whole	3002943	587.68	requester-w16-5000-ns4-f1-t1.log
+w16-5000-ns5-f1-t1	w16	5000	1	Stall(BodyTimeout)	607.21	5.05	tor-eof	-	-	31	whole-response-cut	3001587	600.65	requester-w16-5000-ns5-f1-t1.log
+w16-5000-ns6-f1-t1	w16	5000	1	Stall(BodyTimeout)	607.23	3.65	tor-eof	-	-	32	whole	3002943	601.04	requester-w16-5000-ns6-f1-t1.log
+w16-5000-ns4-f2-t1	w16	5000	1	Stall(BodyTimeout)	615.77	5.80	tor-eof	-	-	33	whole	3002943	583.06	requester-w16-5000-ns4-f2-t1.log
+w16-5000-ns5-f2-t1	w16	5000	1	Stall(BodyTimeout)	618.76	4.24	tor-eof	-	-	35	slow-cut	2949204	594.98	requester-w16-5000-ns5-f2-t1.log
+w16-5000-ns6-f2-t1	w16	5000	1	Stall(BodyTimeout)	614.25	3.63	tor-eof	-	-	34	whole	3002943	598.44	requester-w16-5000-ns6-f2-t1.log
+w16-5000-ns4-f3-t1	w16	5000	1	Stall(BodyTimeout)	617.12	4.98	tor-eof	-	-	36	whole	3002943	577.59	requester-w16-5000-ns4-f3-t1.log
+w16-5000-ns5-f3-t1	w16	5000	1	Stall(BodyTimeout)	647.90	4.52	tor-eof	-	-	38	whole	3002943	583.25	requester-w16-5000-ns5-f3-t1.log
+w16-5000-ns6-f3-t1	w16	5000	1	Stall(BodyTimeout)	615.45	3.63	tor-eof	-	-	37	whole	3002943	594.34	requester-w16-5000-ns6-f3-t1.log
+w16-5000-ns4-f4-t1	w16	5000	1	Stall(BodyTimeout)	626.70	5.10	tor-eof	-	-	39	whole	3002943	584.84	requester-w16-5000-ns4-f4-t1.log
+w16-5000-ns6-f4-t1	w16	5000	1	Stall(BodyTimeout)	623.48	3.65	tor-eof	-	-	40	whole	3002943	590.51	requester-w16-5000-ns6-f4-t1.log
+w16-5000-ns5-f4-t1	w16	5000	1	Stall(BodyTimeout)	626.91	4.00	tor-eof	-	-	41	slow-cut	2752596	562.89	requester-w16-5000-ns5-f4-t1.log
+w16-7000-ns4-f1-t1	w16	7000	1	whole	493.61	3.04	tor-eof	-	-	18	whole	3002943	423.70	requester-w16-7000-ns4-f1-t1.log
+w16-7000-ns5-f1-t1	w16	7000	1	whole	542.95	3.50	tor-eof	-	-	19	whole	3002943	460.40	requester-w16-7000-ns5-f1-t1.log
+w16-7000-ns6-f1-t1	w16	7000	1	whole	492.23	3.33	tor-eof	-	-	20	whole	3002943	421.74	requester-w16-7000-ns6-f1-t1.log
+w16-7000-ns4-f2-t1	w16	7000	1	whole	491.27	3.33	tor-eof	-	-	21	whole	3002943	419.96	requester-w16-7000-ns4-f2-t1.log
+w16-7000-ns6-f2-t1	w16	7000	1	whole	487.52	3.47	tor-eof	-	-	22	whole	3002943	417.49	requester-w16-7000-ns6-f2-t1.log
+w16-7000-ns5-f2-t1	w16	7000	1	whole	488.55	5.13	tor-eof	-	-	23	whole	3002943	418.34	requester-w16-7000-ns5-f2-t1.log
+w16-7000-ns4-f3-t1	w16	7000	1	whole	490.86	3.47	tor-eof	-	-	24	whole	3002943	422.40	requester-w16-7000-ns4-f3-t1.log
+w16-7000-ns6-f3-t1	w16	7000	1	whole	485.56	3.47	tor-eof	-	-	25	whole	3002943	420.64	requester-w16-7000-ns6-f3-t1.log
+w16-7000-ns5-f3-t1	w16	7000	1	whole	484.98	4.41	tor-eof	-	-	26	whole	3002943	419.25	requester-w16-7000-ns5-f3-t1.log
+w16-7000-ns6-f4-t1	w16	7000	1	whole	485.28	3.23	tor-eof	-	-	27	whole	3002943	419.09	requester-w16-7000-ns6-f4-t1.log
+w16-7000-ns4-f4-t1	w16	7000	1	whole	487.58	3.25	tor-eof	-	-	28	whole	3002943	417.93	requester-w16-7000-ns4-f4-t1.log
+w16-7000-ns5-f4-t1	w16	7000	1	whole	545.49	3.51	tor-eof	-	-	29	whole	3002943	467.74	requester-w16-7000-ns5-f4-t1.log
+w16-smoke-ns4-t1	w16	smoke	1	Stall(BodyTimeout)	127.92	0.22	still-open	7.91	2537412	1	pause-cut	3001587	126.30	requester-w16-smoke-ns4-t1.log
+w16-stop-ns4-f1-t1	w16	stop	1	Stall(BodyTimeout)	123.86	0.37	still-open	3.86	2425348	14	pause-cut	2883668	129.37	requester-w16-stop-ns4-f1-t1.log
+w16-stop-ns5-f1-t1	w16	stop	1	Stall(BodyTimeout)	124.84	0.33	still-open	4.84	2504528	15	pause-cut	2949204	129.03	requester-w16-stop-ns5-f1-t1.log
+w16-stop-ns4-f2-t1	w16	stop	1	Stall(BodyTimeout)	123.42	0.28	still-open	3.42	2425412	16	pause-cut	2883668	127.48	requester-w16-stop-ns4-f2-t1.log
+w16-stop-ns5-f2-t1	w16	stop	1	Stall(BodyTimeout)	124.46	0.14	still-open	4.45	2377732	17	pause-cut	2818132	128.25	requester-w16-stop-ns5-f2-t1.log
+w16-u-ns2-f1-t1	w16	u	1	whole	9.68	0.25	tor-eof	-	-	2	whole	3002943	7.52	requester-w16-u-ns2-f1-t1.log
+w16-u-ns4-f1-t1	w16	u	1	whole	11.44	0.29	tor-eof	-	-	3	whole	3002943	9.21	requester-w16-u-ns4-f1-t1.log
+w16-u-ns1-f1-t1	w16	u	1	whole	13.70	0.32	tor-eof	-	-	4	whole	3002943	9.72	requester-w16-u-ns1-f1-t1.log
+w16-u-ns6-f1-t1	w16	u	1	whole	16.66	0.18	tor-eof	-	-	5	whole	3002943	13.09	requester-w16-u-ns6-f1-t1.log
+w16-u-ns3-f1-t1	w16	u	1	whole	11.21	0.22	tor-eof	-	-	6	whole	3002943	8.59	requester-w16-u-ns3-f1-t1.log
+w16-u-ns5-f1-t1	w16	u	1	whole	12.22	0.53	tor-eof	-	-	7	whole	3002943	9.17	requester-w16-u-ns5-f1-t1.log
+w16-u-ns4-f2-t1	w16	u	1	whole	7.46	0.19	tor-eof	-	-	8	whole	3002943	5.72	requester-w16-u-ns4-f2-t1.log
+w16-u-ns2-f2-t1	w16	u	1	whole	11.05	0.22	tor-eof	-	-	9	whole	3002943	8.44	requester-w16-u-ns2-f2-t1.log
+w16-u-ns1-f2-t1	w16	u	0	Stall(DialTimeout)	60.00	0.00	tor-eof	-	-	-	-	-	-	requester-w16-u-ns1-f2-t1.log
+w16-u-ns3-f2-t1	w16	u	1	whole	9.59	0.41	tor-eof	-	-	10	whole	3002943	6.92	requester-w16-u-ns3-f2-t1.log
+w16-u-ns5-f2-t1	w16	u	1	whole	6.41	0.27	tor-eof	-	-	11	whole	3002943	4.70	requester-w16-u-ns5-f2-t1.log
+w16-u-ns6-f2-t1	w16	u	1	whole	8.81	0.16	tor-eof	-	-	12	whole	3002943	6.93	requester-w16-u-ns6-f2-t1.log
+w16-u-ns1-f2-t2	w16	u	1	whole	8.40	0.32	tor-eof	-	-	13	whole	3002943	5.67	requester-w16-u-ns1-f2-t2.log
