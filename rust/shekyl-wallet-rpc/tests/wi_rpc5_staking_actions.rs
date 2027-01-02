@@ -170,7 +170,7 @@ async fn the_mid_life_drain_is_not_a_method() {
 // Refusal codes on a non-staker (offline: both refuse before any daemon I/O)
 // ---------------------------------------------------------------------------
 
-/// A wallet with no persona refuses both exit verbs with `-29513`
+/// A wallet that never staked refuses both exit verbs with `-29513`
 /// (`STAKE_ENGINE_ABSENT`): the exit lane does not exist on a non-staker.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_non_stakers_exit_is_29513() {

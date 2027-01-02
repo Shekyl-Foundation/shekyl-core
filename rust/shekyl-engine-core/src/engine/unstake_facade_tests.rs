@@ -382,13 +382,18 @@ fn dust_remainder_names_the_split_floor_not_just_the_fee() {
 
 // --- The NotStaker / NothingStaked discrimination -------------------------
 //
-// `unstake`/`collect_unstaked` reject a wallet with no stake engine as
-// `NotStaker` (-29513) BEFORE reading exit evidence, matching the seam's own
-// `stake_handle().ok_or(NotStaker)`. Without the gate a non-staker's empty
-// snapshot resolves to `NothingStaked`/`NoExit` and the seam's documented
-// `NotStaker` arm is façade-unreachable — one state under two names. The pair
-// below pins both directions: no actor -> NotStaker; actor present with
-// nothing bonded -> the resolution's own verdict still lands, un-swallowed.
+// `unstake` rejects a wallet with no stake engine as `NotStaker` (-29513)
+// BEFORE reading exit evidence, matching the seam's own
+// `stake_handle().ok_or(NotStaker)`. `collect_unstaked` answers it to a
+// wallet with no stake engine whose exit keys were never paid: a wallet
+// opened after its last persona was retired runs no stake engine either,
+// and is answered from what its exit keys hold
+// (`refresh::start_refresh_integration_tests::retired_exit`). Without the
+// gate a non-staker's empty snapshot resolves to `NothingStaked`/`NoExit`
+// and the seam's documented `NotStaker` arm is façade-unreachable — one
+// state under two names. The pair below pins both directions: no actor ->
+// NotStaker; actor present with nothing bonded -> the resolution's own
+// verdict still lands, un-swallowed.
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_non_staker_reads_not_staker_never_nothing_staked() {

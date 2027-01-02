@@ -6347,6 +6347,9 @@ async fn retired_by_the_owner(
 
     let pscan = start_driving_pscan(arc).await;
     let mut retired = None;
+    // The last look's two halves, for the refusal: the scan's record
+    // sealed, and the slot still in the ledger's bonded list.
+    let mut last = (false, true);
     for _ in 0..LOOKS {
         tokio::time::sleep(Duration::from_millis(1_000)).await;
         let sealed = sealed_scan(arc.clone())
@@ -6365,6 +6368,7 @@ async fn retired_by_the_owner(
             .staking
             .bonded_slots
             .contains(&slot);
+        last = (sealed.is_some(), bonded);
         if let (Some(state), false) = (sealed, bonded) {
             retired = Some(state);
             break;
@@ -6374,7 +6378,12 @@ async fn retired_by_the_owner(
     }
     pscan.shutdown().await;
     retired.unwrap_or_else(|| {
-        panic!("the owner did not retire the released persona at slot {slot} in {LOOKS} looks")
+        panic!(
+            "the owner did not retire the released persona at slot {slot} in {LOOKS} looks: \
+             the scan's record of the retirement sealed: {}; the ledger still lists the slot \
+             as bonded: {}",
+            last.0, last.1
+        )
     })
 }
 

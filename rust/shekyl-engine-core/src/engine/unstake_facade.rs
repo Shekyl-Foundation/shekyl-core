@@ -245,7 +245,10 @@ pub enum CollectOutcome {
 /// collection's judgement of what the exit keys hold.
 #[derive(Debug, thiserror::Error)]
 pub enum CollectUnstakedError {
-    /// This wallet runs no stake engine.
+    /// This wallet runs no stake engine and its exit keys were never paid:
+    /// it has staked nothing. A wallet opened after its last persona was
+    /// retired runs no stake engine either, and is answered from what its
+    /// exit keys hold.
     #[error("this wallet is not a staker: no stake engine is running")]
     NotStaker,
     /// No release has paid this wallet's exit keys — there is nothing to

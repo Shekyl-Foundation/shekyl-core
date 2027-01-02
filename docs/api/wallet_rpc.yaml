@@ -2514,7 +2514,12 @@ components:
           -29513 STAKE_ENGINE_ABSENT      unstake/collect_unstaked: this
                                           wallet runs no stake engine — the
                                           exit lane does not exist here
-                                          (shared by the exit pair: one lane)
+                                          (shared by the exit pair: one lane).
+                                          collect_unstaked answers it only
+                                          while the exit keys were never
+                                          paid: a wallet opened after its
+                                          last persona was retired is
+                                          answered from what they hold
           -29514 UNSTAKE_NOTHING_STAKED   unstake: no persona holds a live
                                           confirmed bond and nothing is
                                           mid-exit — nothing to unstake

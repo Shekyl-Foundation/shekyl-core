@@ -529,6 +529,9 @@ wallet_rpc_error_codes! {
     // wallet_rpc.yaml so they are never reallocated.
     /// Unstake/collect: this wallet runs no stake engine — the exit lane
     /// does not exist here (shared by both exit verbs, which are one lane).
+    /// `collect_unstaked` answers it only while the wallet's exit keys were
+    /// never paid: a wallet opened after its last persona was retired is
+    /// answered from what they hold.
     StakeEngineAbsent = -29513 => "STAKE_ENGINE_ABSENT",
     /// Unstake: no persona holds a live confirmed bond and nothing is
     /// mid-exit — there is nothing to unstake.
@@ -1475,6 +1478,8 @@ pub enum WalletRpcError {
     StakeFoundationUnacknowledged,
 
     /// `unstake`/`collect_unstaked` (`-29513`): no stake engine runs here.
+    /// `collect_unstaked` answers it only while the exit keys were never
+    /// paid.
     #[error("this wallet is not a staker: no stake engine is running")]
     StakeEngineAbsent,
     /// `unstake` (`-29514`): nothing is staked.
