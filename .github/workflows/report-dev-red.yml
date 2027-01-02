@@ -41,6 +41,16 @@
 # names them without the prefix, so one call neither threads nor closes
 # the other's issues. A push subject passes neither. The checkout is the
 # subject's own commit (`job.workflow_sha`), never the caller's.
+#
+# The commit an issue names is the one the call tested, for the same
+# reason. A scheduled run belongs to its caller on `main`, so the run's
+# `head_sha` is `main`'s head whatever branch the call tested. What the
+# call tested is its subject's file at `@<branch>`, which the run records
+# among its `referenced_workflows`. That commit is the one in the issue's
+# `Commit:` line and in `Green again at`. It also looks up the pull request
+# that merged it, and it ends the range since the call last passed. The
+# last pass is the newest run in which every one of this call's jobs
+# passed, so a red call on another branch does not move its start.
 # check_dev_red_reporter.py holds what a called subject passes.
 #
 # The failing tests come from each red job's log (scripts/ci/failed_tests.py,
@@ -111,13 +121,36 @@ jobs:
             // named as in a run of its own; failed_tests.py reads the same.
             const callerJob = process.env.CALLER_JOB;
             const callPrefix = callerJob ? `${callerJob} / ` : '';
-            const jobs = (await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+            const callJobs = async (runId) => (await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
               owner,
               repo,
-              run_id: context.runId,
+              run_id: runId,
               per_page: 100,
             })).filter((job) => job.name.startsWith(callPrefix))
               .map((job) => ({ ...job, name: job.name.slice(callPrefix.length) }));
+            const jobs = await callJobs(context.runId);
+            // The commit a run tested, for this call. A push run tests its
+            // own `head_sha`. A called subject's call (caller job `<branch>`)
+            // tests its subject's file at `@<branch>`; the run lists it in
+            // `referenced_workflows` with the commit that ref resolved to,
+            // while the run's `head_sha` is its caller's, on `main`. `null`
+            // when a run does not list it.
+            const subjectFiles = `${owner}/${repo}/.github/workflows/`;
+            const testedSha = (r) => {
+              if (!callerJob) return r.head_sha;
+              const called = (r.referenced_workflows || []).find(
+                (w) => w.path.startsWith(subjectFiles) && w.path.endsWith(`@${callerJob}`));
+              return called ? called.sha : null;
+            };
+            // The branch the call tested: its pull requests merged there.
+            const testedBranch = callerJob || run.head_branch;
+            const sha = testedSha(run);
+            // Rule 47: a call whose run does not record what it tested
+            // has no commit to name.
+            if (!sha) {
+              core.setFailed(`report-dev-red found no workflow called at @${callerJob} in this run's referenced workflows: no tested commit to name.`);
+              return;
+            }
             // This job is still running and has no conclusion. Rule 47: a
             // run in which no job concluded is not a run to report on.
             const finished = jobs.filter((job) => job.conclusion);
@@ -157,7 +190,7 @@ jobs:
                 owner,
                 repo,
                 issue_number: issue.number,
-                body: `Green again at ${run.head_sha.slice(0, 10)} (${run.event} run): ${job.html_url}. Closing.`,
+                body: `Green again at ${sha.slice(0, 10)} (${run.event} run): ${job.html_url}. Closing.`,
               });
               await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });
               core.notice(`Closed #${issue.number}: ${issue.title}`);
@@ -171,37 +204,66 @@ jobs:
             const { data: headPulls } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
               owner,
               repo,
-              commit_sha: run.head_sha,
+              commit_sha: sha,
             });
-            const headPull = headPulls.find((p) => p.merged_at && p.base.ref === run.head_branch);
+            const headPull = headPulls.find((p) => p.merged_at && p.base.ref === testedBranch);
 
             // Every merge since this workflow last passed, on this branch and
             // for this event (push on `dev`; a scheduled subject's schedule).
-            const { data: greens } = await github.rest.actions.listWorkflowRuns({
-              owner,
-              repo,
-              workflow_id: run.workflow_id,
-              branch: run.head_branch,
-              event: run.event,
-              status: 'success',
-              per_page: 1,
-            });
-            const lastGreen = greens.workflow_runs[0];
+            // A push run passes as a whole. A call passes when every one of
+            // its jobs does, whatever the run's other calls did; the newest
+            // RECENT runs are read, and a call with no pass among them says so.
+            const RECENT = 30;
+            let lastGreenSha = null;
+            if (!callerJob) {
+              const { data: greens } = await github.rest.actions.listWorkflowRuns({
+                owner,
+                repo,
+                workflow_id: run.workflow_id,
+                branch: run.head_branch,
+                event: run.event,
+                status: 'success',
+                per_page: 1,
+              });
+              lastGreenSha = greens.workflow_runs.length ? greens.workflow_runs[0].head_sha : null;
+            } else {
+              const { data: recent } = await github.rest.actions.listWorkflowRuns({
+                owner,
+                repo,
+                workflow_id: run.workflow_id,
+                branch: run.head_branch,
+                event: run.event,
+                status: 'completed',
+                per_page: RECENT,
+              });
+              for (const r of recent.workflow_runs) {
+                if (r.id === run.id) continue;
+                const its = await callJobs(r.id);
+                const passed = its.some((job) => job.conclusion === 'success')
+                  && its.every((job) => job.conclusion === 'success' || job.conclusion === 'skipped');
+                if (passed && testedSha(r)) {
+                  lastGreenSha = testedSha(r);
+                  break;
+                }
+              }
+            }
             const since = [];
-            if (!lastGreen) {
-              since.push(`No ${run.event} run of this workflow has passed on \`${run.head_branch}\`; every merge so far is in scope.`);
+            if (!lastGreenSha) {
+              since.push(callerJob
+                ? `No call of this workflow on \`${callerJob}\` passed in the last ${RECENT} ${run.event} runs; every merge in that time is in scope.`
+                : `No ${run.event} run of this workflow has passed on \`${run.head_branch}\`; every merge so far is in scope.`);
             } else {
               const { data: cmp } = await github.rest.repos.compareCommits({
                 owner,
                 repo,
-                base: lastGreen.head_sha,
-                head: run.head_sha,
+                base: lastGreenSha,
+                head: sha,
               });
               const merges = cmp.commits
                 .map((c) => /^Merge pull request #(\d+) from (\S+)/.exec(c.commit.message))
                 .filter(Boolean)
                 .map((m) => `- #${m[1]} (\`${m[2]}\`)`);
-              since.push(`Commit range: ${lastGreen.head_sha.slice(0, 10)}..${run.head_sha.slice(0, 10)}, since this workflow last passed (${repoUrl}/compare/${lastGreen.head_sha}...${run.head_sha}). Merged in it:`);
+              since.push(`Commit range: ${lastGreenSha.slice(0, 10)}..${sha.slice(0, 10)}, since this workflow last passed (${repoUrl}/compare/${lastGreenSha}...${sha}). Merged in it:`);
               since.push(...(merges.length ? merges : ['- none found in the commit messages; read the compare link']));
               if (cmp.total_commits > cmp.commits.length) {
                 since.push(`The compare holds ${cmp.total_commits} commits and the API listed ${cmp.commits.length}; the list above may be short.`);
@@ -224,7 +286,7 @@ jobs:
               const body = [
                 `Job: [${job.name}](${job.url}): ${job.conclusion}`,
                 `Run: ${run.html_url}`,
-                `Commit: ${run.head_sha}` + (headPull ? `, merged by #${headPull.number}` : ''),
+                `Commit: ${sha}` + (headPull ? `, merged by #${headPull.number}` : ''),
                 '',
                 ...what,
                 '',
