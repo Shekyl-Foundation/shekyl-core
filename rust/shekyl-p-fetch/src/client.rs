@@ -68,6 +68,12 @@ use crate::times::{FetchTimes, Step, StepClock};
 /// for a challenge fetch approaching `CHALLENGE_RESPONSE_BLOCKS`.
 pub const MAX_INFLIGHT: usize = 8;
 
+/// [`MAX_INFLIGHT`] as the slot count [`PFetchClient::slots`] reports.
+const MAX_INFLIGHT_SLOTS: std::num::NonZeroUsize = match std::num::NonZeroUsize::new(MAX_INFLIGHT) {
+    Some(slots) => slots,
+    None => panic!("MAX_INFLIGHT is not zero"),
+};
+
 /// Longest head this client will buffer while looking for `\r\n\r\n`. The
 /// ruled head is a status line and two headers — well under 200 bytes.
 /// A stream that keeps flowing past this without terminating the head is
@@ -239,6 +245,8 @@ pub struct PFetchClient {
     /// `Arc` so a permit can be *owned* and travel into the blocking
     /// check tasks — see [`Self::fetch`] on cancellation.
     slots: Arc<Semaphore>,
+    /// How many slots `slots` was built with.
+    slot_count: std::num::NonZeroUsize,
     timeouts: Timeouts,
     /// This node's Tor's descriptor fetch, where it has one.
     descriptor_fetch: Option<DescriptorFetch>,
@@ -249,6 +257,7 @@ impl std::fmt::Debug for PFetchClient {
         f.debug_struct("PFetchClient")
             .field("proxy", &self.proxy.now())
             .field("available_slots", &self.slots.available_permits())
+            .field("slots", &self.slot_count)
             .field("timeouts", &self.timeouts)
             .field("descriptor_fetch", &self.descriptor_fetch.is_some())
             .finish()
@@ -304,6 +313,7 @@ impl PFetchClient {
         Self {
             proxy,
             slots: Arc::new(Semaphore::new(MAX_INFLIGHT)),
+            slot_count: MAX_INFLIGHT_SLOTS,
             timeouts,
             descriptor_fetch: None,
         }
@@ -332,27 +342,42 @@ impl PFetchClient {
     /// limit passing before any ask ended. Whatever it returns, the
     /// caller's redial goes ahead.
     pub async fn fetch_descriptor(&self, endpoint: &ServingEndpoint) -> Option<DescriptorFetched> {
-        let fetch = self.descriptor_fetch.as_ref()?;
+        Some(self.descriptor_fetch_owned(endpoint)?.await)
+    }
+
+    /// The fetch [`Self::fetch_descriptor`] waits for, as a future that
+    /// borrows nothing from the client: the same asks, asked again after a
+    /// `Failed`, within the same limit. A caller that does not wait for the
+    /// fetch spawns it (a view read after a failed dial, Rick,
+    /// 2027-01-01). `None` is a client with no descriptor fetch.
+    #[must_use]
+    pub fn descriptor_fetch_owned(
+        &self,
+        endpoint: &ServingEndpoint,
+    ) -> Option<impl std::future::Future<Output = DescriptorFetched> + Send + 'static> {
+        let fetch = Arc::clone(self.descriptor_fetch.as_ref()?);
         let onion = endpoint.onion_address();
-        let mut failed = false;
-        let ended = timeout(DESCRIPTOR_FETCH_LIMIT, async {
-            loop {
-                match DescriptorFetched::from_terminal_ask(fetch(onion.clone()).await) {
-                    Some(ended) => return ended,
-                    None => {
-                        failed = true;
-                        // An ask that fails at once must not keep this
-                        // task from the limit's timer.
-                        tokio::task::yield_now().await;
+        Some(async move {
+            let mut failed = false;
+            let ended = timeout(DESCRIPTOR_FETCH_LIMIT, async {
+                loop {
+                    match DescriptorFetched::from_terminal_ask(fetch(onion.clone()).await) {
+                        Some(ended) => return ended,
+                        None => {
+                            failed = true;
+                            // An ask that fails at once must not keep this
+                            // task from the limit's timer.
+                            tokio::task::yield_now().await;
+                        }
                     }
                 }
+            })
+            .await;
+            match ended {
+                Ok(ended) => ended,
+                Err(_) if failed => DescriptorFetched::Failed,
+                Err(_) => DescriptorFetched::Unanswered,
             }
-        })
-        .await;
-        Some(match ended {
-            Ok(ended) => ended,
-            Err(_) if failed => DescriptorFetched::Failed,
-            Err(_) => DescriptorFetched::Unanswered,
         })
     }
 
@@ -363,7 +388,15 @@ impl PFetchClient {
     #[must_use]
     pub fn with_slots(mut self, slots: std::num::NonZeroUsize) -> Self {
         self.slots = Arc::new(Semaphore::new(slots.get()));
+        self.slot_count = slots;
         self
+    }
+
+    /// The in-flight slots this client was built with: [`MAX_INFLIGHT`],
+    /// or what [`Self::with_slots`] set.
+    #[must_use]
+    pub fn slots(&self) -> std::num::NonZeroUsize {
+        self.slot_count
     }
 
     /// In-flight slots not currently held. Observability for the

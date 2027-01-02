@@ -212,6 +212,12 @@ node's own, lost while the fetch ran), `missing` (404), `refused` (400),
 records). The message says the same in plain words, each way an attempt
 ended once, with how many it ended.
 
+**A holder left on a failed dial** (`timeout` or `unreachable`) has its
+descriptor asked for by this node's managed Tor, and the view does not wait
+for the ask: the refusal comes when it would have, and the next view of
+that holder dials a current descriptor (Rick, 2027-01-01;
+[`SF-D14`](ARCHIVAL_SHARD_FETCH.md), "A view read after a failed dial").
+
 **This node's own Tor down is no state of the shard** (Rick, 2026-12-20).
 A fetch that finds it down before any dial refuses `shard.tor-down`, with no
 parameters, and no attempt is recorded against a holder: not on the wire,

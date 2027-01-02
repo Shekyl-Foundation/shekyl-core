@@ -8,10 +8,11 @@
 #
 # shekyl-locked-pages is the one crate whose own code reads and writes a
 # secret's bytes through raw addresses: a slot's address inside the arena,
-# handed out as LockedBytes and Locked. Miri runs the crate's tests in an
-# interpreter that stops at undefined behaviour: a read or write outside an
-# allocation, a write through a shared borrow, a value dropped twice, a
-# leak. Under Miri the arena's mapping is heap memory and every lock call
+# handed out as HeapSecret and Locked, or an allocation of ordinary memory
+# from a desk wallet's unprotected reservation (LS-Q11). Miri runs the
+# crate's tests in an interpreter that stops at undefined behaviour: a read
+# or write outside an allocation, a write through a shared borrow, a value
+# dropped twice, a leak. Under Miri the arena's mapping is heap memory and every lock call
 # succeeds (src/os/heap.rs), because Miri cannot run mmap or VirtualLock;
 # what it checks is the arena's pointer work, not the system calls, which
 # the crate's own tests read back from the system on Linux and Windows.
@@ -25,7 +26,9 @@
 # what Miri sees: the crate depends on zeroize and the system's bindings
 # only, and the bindings are not compiled under Miri's heap backing.
 # Measured on a build VM at #2149's 4d25d8d519: the tests take 74 s under
-# Miri, with the build.
+# Miri, with the build. The floor is the count that passes under Miri with
+# the reservations (LS-Q11): 30 unit tests and the Need example; the tests
+# that read the system back, or run a child process, are not built there.
 
 name: ci/miri
 
@@ -76,7 +79,7 @@ jobs:
           if [ "$code" -ne 0 ]; then
             exit "$code"
           fi
-          if [ "$passed" -lt 16 ]; then
-            echo "::error::$passed tests passed under Miri; the floor is 16"
+          if [ "$passed" -lt 31 ]; then
+            echo "::error::$passed tests passed under Miri; the floor is 31"
             exit 1
           fi
