@@ -60,6 +60,7 @@ use crate::{
     RouteMark, Said, Start, TorDeath,
 };
 
+mod fetch;
 mod guards;
 pub(crate) mod inbox;
 mod pin;
@@ -289,6 +290,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             launch: None,
             witness: None,
             ending: None,
+            fetches: fetch::Fetches::default(),
         };
         // The forward listener, when the zone host bound it before this
         // loop. Folded after the start's own step, so the pin check stays
@@ -412,6 +414,8 @@ struct Drive<H: InstanceHost, B: Beside> {
     /// An end an answer named (the guards' draw refused, or a broken
     /// promise), taken at the next pass before anything else runs.
     ending: Option<InstanceEnd>,
+    /// The hosts' descriptor fetches still open (§4.13).
+    fetches: fetch::Fetches,
 }
 
 /// What [`Drive::perform`] decided for the loop.
@@ -457,6 +461,8 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             // A launch the core gave up on, in this pass or by what was
             // just performed, stops waiting.
             self.abandon_launch(false);
+            // A fetch asked of a Tor that has since gone will hear nothing.
+            self.fetches.end_other_than(self.generation);
             // Captured before the wait. The wait's lateness is this
             // interval, not how late a deadline stored during `perform`
             // looks afterwards.
@@ -476,6 +482,7 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
         // directory outlives the stop.
         self.abandon_launch(true);
         self.cancel_probe();
+        self.fetches.end_all();
         if let Some(held) = self.held.take() {
             if let Err(error) = held.await {
                 self.say(Said::WorkEndedAtStop(error));
@@ -745,6 +752,14 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             Arrival::Reply { number, answer } => inputs.extend(self.answered(number, *answer)),
             // A line a task said: said now, in the order it was posted.
             Arrival::Said(said) => self.say(said),
+            Arrival::Fetch { onion, done } => self.fetches.launch(
+                self.asker(),
+                self.poster.clone(),
+                self.generation,
+                onion,
+                done,
+            ),
+            Arrival::Fenced { id, window } => self.fetches.fenced(id, window),
             Arrival::View(reply) => {
                 // Answered from the one place that holds this Tor's state, at
                 // once: nothing on this loop waits on Tor. Every age is taken
@@ -780,6 +795,9 @@ impl<H: InstanceHost, B: Beside> Drive<H, B> {
             // directory, which descriptor (its blinded key), and how it
             // ended. A run reads them to see where a descriptor went.
             if let TorEvent::HsDesc(desc) = &parsed {
+                // A host's fetch of another onion reads its own events, and
+                // none of them is said (§4.13).
+                self.fetches.heard(desc, reply.events_before());
                 if desc.address.is_some() && desc.address == self.service {
                     self.say(Said::DescriptorEvent {
                         action: desc.action,

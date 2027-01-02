@@ -93,19 +93,67 @@ const COMPACT_THRESHOLD: usize = 8 * 1024;
 /// fields, a borrowing accessor, a redacting `Debug`, no `Clone` — keeps the
 /// crate's no-log invariant from being bypassed by a casual `reply.lines`
 /// grab-and-log. Same shape as `SocksUsername` in `shekyl-p-transport`.
-#[derive(PartialEq, Eq)]
+///
+/// Equality is the payload's: two replies with the same status and lines are
+/// equal wherever each was read ([`Self::events_before`] and
+/// [`Self::drops_before`] aside).
 pub struct ControlReply {
     /// The 3-digit status code shared by every framing line of the reply.
     status: u16,
     /// Payload lines, status + separator stripped; data blocks folded in.
     lines: Vec<String>,
+    /// How many events the connection's [`EventSink`] had routed before this
+    /// reply was read: its place in the stream, against the events. Zero
+    /// until the control actor or the sink stamps it.
+    ///
+    /// [`EventSink`]: super::EventSink
+    events_before: u64,
+    /// How many events that sink had dropped before this reply was read.
+    /// A fetch's window lost an event when the fence's count is past the
+    /// `HSFETCH` reply's (`TOR_SUPERVISOR.md` §4.13, `TSR-F2`).
+    drops_before: u64,
 }
+
+impl PartialEq for ControlReply {
+    fn eq(&self, other: &Self) -> bool {
+        self.status == other.status && self.lines == other.lines
+    }
+}
+
+impl Eq for ControlReply {}
 
 impl ControlReply {
     /// The reply's 3-digit status code.
     #[must_use]
     pub fn status(&self) -> u16 {
         self.status
+    }
+
+    /// How many events this connection's sink had routed before this reply
+    /// was read: for an event, the events before it; for a command reply,
+    /// the events Tor wrote before that reply. An event came after a command
+    /// reply exactly when its count is at least the reply's. Both are stamped
+    /// on the control read loop, in the order the stream carried them, so
+    /// the comparison is the stream's order, not the order a consumer took
+    /// them in (`TOR_SUPERVISOR.md` §4.13).
+    #[must_use]
+    pub fn events_before(&self) -> u64 {
+        self.events_before
+    }
+
+    /// How many events this connection's sink had dropped before this reply
+    /// was read. See [`Self::events_before`] for who stamps it.
+    #[must_use]
+    pub fn drops_before(&self) -> u64 {
+        self.drops_before
+    }
+
+    /// Stamp this reply's place among the events, and how many the sink had
+    /// already dropped (see [`Self::events_before`]). The read loop and the
+    /// sink call it.
+    pub(crate) fn stamp(&mut self, events_before: u64, drops_before: u64) {
+        self.events_before = events_before;
+        self.drops_before = drops_before;
     }
 
     /// The reply's payload lines (status + separator stripped, `+` data blocks
@@ -492,7 +540,12 @@ impl ReplyFramer {
         self.status = None;
         self.reply_bytes = 0;
         let lines = std::mem::take(&mut self.lines);
-        ControlReply { status, lines }
+        ControlReply {
+            status,
+            lines,
+            events_before: 0,
+            drops_before: 0,
+        }
     }
 
     /// Split the next `CRLF`-terminated line out of `buf`, or `Ok(None)` if no
@@ -574,6 +627,8 @@ mod tests {
         ControlReply {
             status,
             lines: lines.iter().map(|s| (*s).to_owned()).collect(),
+            events_before: 0,
+            drops_before: 0,
         }
     }
 

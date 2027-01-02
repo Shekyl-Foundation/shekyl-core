@@ -25,9 +25,42 @@ use shekyl_curve_tree::serving_route::{encode_request_header, REQUEST_HEADER_BYT
 use shekyl_socks::SocksUsername;
 use shekyl_types::{BlockHash, BlockHeight};
 
-/// The SOCKS password every read presents. The username is what tells two
-/// reads apart; see [`RequestHeader::socks_credentials`].
-const READ_SOCKS_PASSWORD: &[u8] = b"shekyl-fetch";
+/// The SOCKS password a read's first dial presents. The username is what
+/// tells two reads apart; each redial of the read presents this with its
+/// dial number after it (`SF-D14`); see [`RequestHeader::socks_credentials`].
+const READ_SOCKS_PASSWORD: &str = "shekyl-fetch";
+
+/// Which dial of one read this is: the first, or a redial after it.
+///
+/// A read's dials present one username, the read's, and each a password
+/// of its own (`SF-D14`, amending `SF-D3`; Rick, 2027-01-01). A new
+/// password is a new circuit: Tor attaches a stream only to a circuit whose
+/// username and password both match its own, so a redial never waits
+/// behind the circuit the dial before it left. The caller counts the
+/// dials; it cannot choose a password, nor give two reads one username.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dial(u32);
+
+impl Dial {
+    /// A read's first dial.
+    pub const FIRST: Self = Self(0);
+
+    /// The dial after this one.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+
+    /// The password this dial presents: [`READ_SOCKS_PASSWORD`] for the
+    /// first, and for a redial that and its number, `shekyl-fetch-1`,
+    /// `shekyl-fetch-2` and on.
+    fn password(self) -> String {
+        match self.0 {
+            0 => READ_SOCKS_PASSWORD.to_owned(),
+            n => format!("{READ_SOCKS_PASSWORD}-{n}"),
+        }
+    }
+}
 
 // The textual carrier (`serving_route`) and the signed layout (`pass_anchor`)
 // are owned by different crates on purpose; this is where they must agree.
@@ -51,9 +84,11 @@ const _: () = assert!(REQUEST_HEADER_BYTES == PASS_REQUEST_HEADER_LEN);
 ///
 /// **The nonce is the read.** A new read carries a new nonce, for every
 /// caller, and everything that must be one-per-read hangs off it: `P`'s
-/// transcript, and the SOCKS credentials the dial presents
-/// ([`Self::socks_credentials`]). A caller cannot give two reads one circuit
-/// or one read two, because it never chooses the credentials.
+/// transcript, and the username its dials present
+/// ([`Self::socks_credentials`]). A caller cannot give two reads one
+/// circuit, because it never chooses the credentials; each redial of one
+/// read takes a new password, so a read has one circuit a dial
+/// (`SF-D14`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RequestHeader(PassRequestHeader);
 
@@ -141,30 +176,33 @@ impl RequestHeader {
         self.0.anchor_hash()
     }
 
-    /// The SOCKS credentials this read's dials present (`SF-D3`, as ruled
-    /// 2026-10-07): the nonce in lowercase hex as the username, and the
-    /// fixed password [`READ_SOCKS_PASSWORD`].
+    /// The SOCKS credentials `dial` of this read presents (`SF-D3`, as
+    /// ruled 2026-10-07; amended by `SF-D14`, 2027-01-01): the nonce in
+    /// lowercase hex as the username, and the password of that dial
+    /// ([`Dial`]).
     ///
     /// Tor's `IsolateSOCKSAuth` isolates on the pair, so a username no other
     /// read presents is a pair no other read presents. `P` cannot tie two
     /// reads together by the circuit they arrive on. The password is the
-    /// same for every read and carries no isolation: a Tor that compared
-    /// only the password would not separate reads. A stall retry presents
-    /// the header it retries, so it presents the same pair. A retry with a
-    /// fresh anchor keeps the nonce, so it does too.
+    /// same for the same dial of every read and carries no isolation
+    /// between reads: a Tor that compared only the password would not
+    /// separate them. Within a read it separates the dials: a stall redial
+    /// presents the header it retries, and a retry with a fresh anchor
+    /// keeps the nonce, so both keep the username and take a new password,
+    /// and with it a new circuit.
     ///
     /// The pair never leaves this host: SOCKS credentials go to the local
     /// Tor and no further. That Tor already carries the request, nonce
     /// included. A local controller subscribed to `STREAM` events can read
     /// the username there; nothing in this crate logs it, and
     /// [`SocksUsername`] redacts itself in `Debug`.
-    pub(crate) fn socks_credentials(&self) -> SocksUsername {
+    pub(crate) fn socks_credentials(&self, dial: Dial) -> SocksUsername {
         let mut username = [0u8; 2 * PASS_NONCE_LEN];
         for (pair, byte) in username.chunks_exact_mut(2).zip(self.nonce()) {
             pair[0] = HEX[usize::from(byte >> 4)];
             pair[1] = HEX[usize::from(byte & 0x0f)];
         }
-        SocksUsername::new(&username, READ_SOCKS_PASSWORD)
+        SocksUsername::new(&username, dial.password().as_bytes())
             .expect("a 64-byte username and a short password are in range")
     }
 
