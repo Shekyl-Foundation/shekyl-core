@@ -35,6 +35,9 @@
 #![deny(unsafe_code)]
 
 mod block_store;
+// The wrapping key's tests are its only reader.
+#[cfg(all(test, unix))]
+mod test_arena;
 #[cfg(unix)]
 mod wrapping;
 

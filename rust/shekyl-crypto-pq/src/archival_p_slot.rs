@@ -253,7 +253,7 @@ pub fn derive_exit_keys(
     let keys = payment_keys_from(
         &p_expand_64(master_seed, net, ARCHIVAL_P_EXIT_SPEND_INFO, p_slot),
         &p_expand_64(master_seed, net, ARCHIVAL_P_EXIT_VIEW_INFO, p_slot),
-        &p_expand_key(master_seed, net, ARCHIVAL_P_EXIT_KEM_INFO, p_slot),
+        p_expand_key(master_seed, net, ARCHIVAL_P_EXIT_KEM_INFO, p_slot).lend(),
     )?;
     Ok(ExitKeys { net, p_slot, keys })
 }

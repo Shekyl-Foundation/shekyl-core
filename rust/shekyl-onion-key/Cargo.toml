@@ -19,6 +19,10 @@ curve25519-dalek = { version = "4", features = ["zeroize"] }
 # to hold it: the Tor control client depends on this crate, and that
 # client must not compile the account stack.
 shekyl-heap-secret = { path = "../shekyl-heap-secret" }
+# The keypair's arena-held form (`SECRET_STORAGE.md`): the staking
+# service's serving half holds its persona's onion key in a slot of the
+# locked arena. No `cfg` gate (ruling A4).
+shekyl-locked-pages = { path = "../shekyl-locked-pages" }
 # `OsRng` for the per-boot onion. Already in the workspace through
 # `shekyl-crypto-pq` (rule 17).
 rand = "0.8"

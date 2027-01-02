@@ -49,7 +49,7 @@ use std::fmt;
 
 use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
 
-use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::error::CryptoError;
 use crate::kem::ML_KEM_768_DK_LEN;
@@ -94,6 +94,18 @@ use crate::kem::ML_KEM_768_DK_LEN;
 pub struct ViewSecret([u8; 32]);
 
 impl ViewSecret {
+    /// All zero: the empty value a slot of the locked arena is made with
+    /// before a derivation writes the key into it ([`Self::bytes_mut`]).
+    /// The zeros are not a key.
+    pub(crate) fn zero() -> Self {
+        Self([0u8; 32])
+    }
+
+    /// The bytes, to be written in place by this crate's derivation.
+    pub(crate) fn bytes_mut(&mut self) -> &mut [u8; 32] {
+        &mut self.0
+    }
+
     /// Construct from raw bytes.
     ///
     /// `pub(crate)` because the only legitimate construction sites are
@@ -149,6 +161,18 @@ impl ViewSecret {
 pub struct SpendSecret([u8; 32]);
 
 impl SpendSecret {
+    /// All zero: the empty value a slot of the locked arena is made with
+    /// before a derivation writes the key into it ([`Self::bytes_mut`]).
+    /// The zeros are not a key.
+    pub(crate) fn zero() -> Self {
+        Self([0u8; 32])
+    }
+
+    /// The bytes, to be written in place by this crate's derivation.
+    pub(crate) fn bytes_mut(&mut self) -> &mut [u8; 32] {
+        &mut self.0
+    }
+
     /// Construct from raw bytes.
     ///
     /// `pub(crate)` because the only legitimate construction sites
@@ -211,56 +235,17 @@ impl MlKem768DecapKey {
     /// Used by `AllKeysBlob::zeroed()` to produce the all-zero
     /// default state at the start of every fill and on every error
     /// path (constant-time write pattern). The 2400 zero bytes are
-    /// not a secret; this entry is deliberately separate from
-    /// [`Self::from_zeroizing`] so that the only path carrying real
-    /// secret-bearing bytes through the type system is the one
-    /// holding the source already inside `Zeroize` discipline.
+    /// not a secret. A derivation then writes the key in place
+    /// ([`Self::bytes_mut`]), into this wrapper on the heap or into a
+    /// slot of the locked arena.
     pub(crate) fn zero() -> Self {
         Self([0u8; ML_KEM_768_DK_LEN])
     }
 
-    /// Construct from a `Zeroizing`-wrapped byte buffer, taking
-    /// ownership of the source.
-    ///
-    /// The argument's `Zeroizing<[u8; N]>` wrapper is consumed; the
-    /// inner bytes are written into a fresh `MlKem768DecapKey`'s
-    /// `ZeroizeOnDrop`-bearing buffer via `copy_from_slice`. The
-    /// source `Zeroizing` is then dropped, which wipes its inner
-    /// stack slot. Both the source and the destination remain
-    /// inside `Zeroize` discipline through the hand-off; no
-    /// untracked stack temporary of the 2400-byte secret is
-    /// materialised at the construction site.
-    ///
-    /// This is the only legitimate construction path for a decap
-    /// key produced by in-crate key derivation (e.g.
-    /// [`crate::account::ml_kem_keypair_from_d_z`]) — the producer
-    /// hands the typed wrapper directly to the consumer rather
-    /// than handing back raw `Zeroizing<[u8; N]>` and asking every
-    /// call site to repeat the wrapping decision. Per
-    /// `.cursor/rules/35-secure-memory.mdc`'s hand-off section and the
-    /// typed-wrapper discipline of
-    /// `.cursor/rules/118-type-placement.mdc`.
-    ///
-    /// `pub(crate)` because the only legitimate construction sites
-    /// are inside this crate (key derivation in `account.rs`,
-    /// wallet-file open paths in `wallet_envelope.rs`).
-    //
-    // `clippy::needless_pass_by_value` is denied workspace-wide
-    // because the lint is sound for ordinary value parameters.
-    // For this constructor the by-value parameter is the security
-    // property: consuming the `Zeroizing` wrapper guarantees its
-    // `Drop` (which wipes the inner buffer) runs at the end of
-    // `from_zeroizing`, not at some arbitrary later point in the
-    // caller's lifetime. Taking `&Zeroizing<[u8; N]>` would let the
-    // caller retain a still-readable copy of the secret after the
-    // hand-off, which is exactly what this API is designed to
-    // prevent. Per `.cursor/rules/35-secure-memory.mdc`'s hand-off
-    // section (the by-value `from_zeroizing` constructor).
-    #[allow(clippy::needless_pass_by_value)]
-    pub(crate) fn from_zeroizing(z: Zeroizing<[u8; ML_KEM_768_DK_LEN]>) -> Self {
-        let mut out = Self([0u8; ML_KEM_768_DK_LEN]);
-        out.0.copy_from_slice(z.as_ref());
-        out
+    /// The bytes, to be written in place by this crate's derivation
+    /// (`account::ml_kem_keypair_into`).
+    pub(crate) fn bytes_mut(&mut self) -> &mut [u8; ML_KEM_768_DK_LEN] {
+        &mut self.0
     }
 
     /// Borrow the canonical 2400-byte FIPS 203 representation for
@@ -541,13 +526,15 @@ mod tests {
     #[test]
     fn ml_kem_768_decap_key_round_trip_canonical_bytes() {
         let bytes = [0x55u8; ML_KEM_768_DK_LEN];
-        let dk = MlKem768DecapKey::from_zeroizing(Zeroizing::new(bytes));
+        let mut dk = MlKem768DecapKey::zero();
+        dk.bytes_mut().copy_from_slice(&bytes);
         assert_eq!(dk.as_canonical_bytes(), &bytes);
     }
 
     #[test]
     fn ml_kem_768_decap_key_clone_produces_equal_canonical_bytes() {
-        let dk = MlKem768DecapKey::from_zeroizing(Zeroizing::new([0xa3u8; ML_KEM_768_DK_LEN]));
+        let mut dk = MlKem768DecapKey::zero();
+        dk.bytes_mut().copy_from_slice(&[0xa3u8; ML_KEM_768_DK_LEN]);
         let cloned = dk.clone();
         assert_eq!(dk.as_canonical_bytes(), cloned.as_canonical_bytes());
     }

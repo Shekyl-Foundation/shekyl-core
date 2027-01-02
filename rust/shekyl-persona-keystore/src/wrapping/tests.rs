@@ -115,7 +115,27 @@ fn opened(dir: &tempfile::TempDir) -> BlockStore {
 }
 
 fn fetched(dir: &tempfile::TempDir, tools: &Tools) -> Fetched {
-    opened(dir).wrapping_key_with(tools)
+    opened(dir).wrapping_key_with(tools, &mut reserve(&PersonaWrappingKey::NEED))
+}
+
+fn reserve(need: &shekyl_locked_pages::Need) -> shekyl_locked_pages::Reservation {
+    crate::test_arena::reserve(need)
+}
+
+/// The install, its key drawn from the test arena.
+fn install_t(
+    dir: &Path,
+    account: HalfAccount,
+    store: &WrappingStore,
+    tools: &Tools,
+) -> Result<(), InstallError> {
+    install_with(
+        dir,
+        account,
+        store,
+        tools,
+        &mut reserve(&PersonaWrappingKey::NEED),
+    )
 }
 
 fn key(fetched: Fetched) -> PersonaWrappingKey {
@@ -127,9 +147,12 @@ fn key(fetched: Fetched) -> PersonaWrappingKey {
 
 /// Two keys are the same key when each opens what the other sealed.
 fn same_key(a: &PersonaWrappingKey, b: &PersonaWrappingKey) -> bool {
-    let body = PersonaBodyStoreKey::generate().expect("random");
-    let sealed = body.seal(a, NET).expect("seal");
-    PersonaBodyStoreKey::open(&sealed, b, NET).is_ok()
+    let body =
+        PersonaBodyStoreKey::generate_in(&mut reserve(&PersonaBodyStoreKey::NEED)).expect("random");
+    let sealed = body
+        .seal(a, NET, &mut reserve(&PersonaBodyStoreKey::PLAINTEXT_NEED))
+        .expect("seal");
+    PersonaBodyStoreKey::open(&sealed, b, NET, &mut reserve(&PersonaBodyStoreKey::NEED)).is_ok()
 }
 
 fn mode(path: &Path) -> u32 {
@@ -346,7 +369,7 @@ fn the_key_file_store_gives_back_the_installed_key_and_runs_nothing() {
     let dir = store_dir();
     let programs = store_dir();
     let tools = tools(programs.path(), CREDS);
-    install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
+    install_t(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
     assert_eq!(mode(&dir.path().join(KEY_FILE)), 0o600);
     assert_eq!(mode(&dir.path().join(RECORD_FILE)), 0o600);
     assert_eq!(
@@ -374,7 +397,7 @@ fn a_key_file_of_another_length_is_refused() {
         let dir = store_dir();
         let programs = store_dir();
         let tools = tools(programs.path(), CREDS);
-        install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
+        install_t(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
         let path = dir.path().join(KEY_FILE);
         std::fs::write(&path, vec![7u8; found]).expect("write");
         assert!(
@@ -393,7 +416,7 @@ fn a_key_file_others_can_read_is_refused() {
     let dir = store_dir();
     let programs = store_dir();
     let tools = tools(programs.path(), CREDS);
-    install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
+    install_t(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
     let path = dir.path().join(KEY_FILE);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
     assert!(matches!(
@@ -417,7 +440,7 @@ fn the_account_credential_is_encrypted_and_decrypted_as_measured() {
     let store = WrappingStore::AccountCredential {
         binding: CredentialBinding::TpmAndHostKey,
     };
-    install_with(dir.path(), me(), &store, &tools).expect("install");
+    install_t(dir.path(), me(), &store, &tools).expect("install");
     let credential = dir.path().join(ACCOUNT_CREDENTIAL_FILE);
     assert_eq!(mode(&credential), 0o600);
 
@@ -449,7 +472,7 @@ fn a_host_key_credential_takes_no_pcr_option() {
     let store = WrappingStore::AccountCredential {
         binding: CredentialBinding::HostKey,
     };
-    install_with(dir.path(), me(), &store, &tools).expect("install");
+    install_t(dir.path(), me(), &store, &tools).expect("install");
     let calls = calls(programs.path(), "systemd-creds");
     assert!(calls[0].starts_with("encrypt --with-key=host --name=wrapping-key --uid="));
 }
@@ -463,7 +486,7 @@ fn a_refused_decrypt_keeps_what_systemd_creds_said() {
     let store = WrappingStore::AccountCredential {
         binding: CredentialBinding::HostKey,
     };
-    install_with(dir.path(), me(), &store, &tools(programs.path(), CREDS)).expect("install");
+    install_t(dir.path(), me(), &store, &tools(programs.path(), CREDS)).expect("install");
     let refusing = tools(
         programs.path(),
         "echo 'Encrypted file is scoped to a user, but no user selected.' >&2; exit 1",
@@ -493,7 +516,7 @@ fn a_decrypt_of_another_length_is_refused() {
     let store = WrappingStore::AccountCredential {
         binding: CredentialBinding::HostKey,
     };
-    install_with(dir.path(), me(), &store, &tools(programs.path(), CREDS)).expect("install");
+    install_t(dir.path(), me(), &store, &tools(programs.path(), CREDS)).expect("install");
     for (printed, found) in [(31, 31), (40, 33), (1_000_000, 33)] {
         let printing = tools(
             programs.path(),
@@ -519,7 +542,7 @@ fn an_absent_account_credential_is_absent_and_nothing_runs() {
     let store = WrappingStore::AccountCredential {
         binding: CredentialBinding::HostKey,
     };
-    install_with(dir.path(), me(), &store, &tools).expect("install");
+    install_t(dir.path(), me(), &store, &tools).expect("install");
     std::fs::remove_file(dir.path().join(ACCOUNT_CREDENTIAL_FILE)).expect("remove");
     let before = calls(programs.path(), "systemd-creds").len();
     assert!(matches!(
@@ -548,7 +571,7 @@ fn the_unit_credential_is_read_at_its_fixed_path() {
         unit: unit(),
         binding: CredentialBinding::HostKey,
     };
-    install_with(dir.path(), me(), &store, &tools).expect("install");
+    install_t(dir.path(), me(), &store, &tools).expect("install");
     let made = tools
         .unit_credentials
         .join(format!("{UNIT}.{CREDENTIAL_NAME}"));
@@ -601,10 +624,10 @@ fn an_install_over_a_record_is_refused() {
     let dir = store_dir();
     let programs = store_dir();
     let tools = tools(programs.path(), CREDS);
-    install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
+    install_t(dir.path(), me(), &WrappingStore::KeyFile, &tools).expect("install");
     let before = key(fetched(&dir, &tools));
     assert!(matches!(
-        install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools),
+        install_t(dir.path(), me(), &WrappingStore::KeyFile, &tools),
         Err(InstallError::Recorded(_))
     ));
     let after = key(fetched(&dir, &tools));
@@ -621,7 +644,7 @@ fn a_failed_encrypt_records_nothing() {
     let store = WrappingStore::AccountCredential {
         binding: CredentialBinding::TpmAndHostKey,
     };
-    match install_with(dir.path(), me(), &store, &tools) {
+    match install_t(dir.path(), me(), &store, &tools) {
         Err(InstallError::Encrypt { said, .. }) => assert_eq!(said, "TPM2 not supported"),
         other => panic!("expected the refusal, got {other:?}"),
     }
@@ -790,7 +813,7 @@ fn a_refused_decrypt_that_also_writes_is_the_refusal() {
     let store = WrappingStore::AccountCredential {
         binding: CredentialBinding::HostKey,
     };
-    install_with(dir.path(), me(), &store, &tools(programs.path(), CREDS)).expect("install");
+    install_t(dir.path(), me(), &store, &tools(programs.path(), CREDS)).expect("install");
     let refusing = tools(
         programs.path(),
         "/usr/bin/head -c 40 /dev/zero; echo 'no' >&2; exit 1",
@@ -814,7 +837,7 @@ fn an_account_credential_others_can_read_is_refused() {
     let store = WrappingStore::AccountCredential {
         binding: CredentialBinding::HostKey,
     };
-    install_with(dir.path(), me(), &store, &tools).expect("install");
+    install_t(dir.path(), me(), &store, &tools).expect("install");
     let path = dir.path().join(ACCOUNT_CREDENTIAL_FILE);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
     let before = calls(programs.path(), "systemd-creds").len();
@@ -836,7 +859,7 @@ fn an_account_credential_that_is_a_link_is_not_followed() {
     let store = WrappingStore::AccountCredential {
         binding: CredentialBinding::HostKey,
     };
-    install_with(dir.path(), me(), &store, &tools).expect("install");
+    install_t(dir.path(), me(), &store, &tools).expect("install");
     let credential = dir.path().join(ACCOUNT_CREDENTIAL_FILE);
     let elsewhere = store_dir();
     let target = elsewhere.path().join("credential");
@@ -861,7 +884,7 @@ fn an_account_credential_past_its_limit_is_refused() {
     let store = WrappingStore::AccountCredential {
         binding: CredentialBinding::HostKey,
     };
-    install_with(dir.path(), me(), &store, &tools).expect("install");
+    install_t(dir.path(), me(), &store, &tools).expect("install");
     let path = dir.path().join(ACCOUNT_CREDENTIAL_FILE);
     let found = systemd::CREDENTIAL_CIPHERTEXT_LIMIT + 1;
     std::fs::write(&path, vec![b'a'; found]).expect("write");
@@ -882,7 +905,7 @@ fn an_install_refuses_a_directory_others_can_enter() {
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o750)).expect("chmod");
     let programs = store_dir();
     let tools = tools(programs.path(), "exit 9");
-    match install_with(dir.path(), me(), &WrappingStore::KeyFile, &tools) {
+    match install_t(dir.path(), me(), &WrappingStore::KeyFile, &tools) {
         Err(InstallError::Directory { why, .. }) => assert!(why.contains("0750"), "{why}"),
         other => panic!("expected the directory refusal, got {other:?}"),
     }
@@ -903,7 +926,7 @@ fn an_install_judges_the_directory_as_the_halfs() {
         uid: me().uid.checked_add(1).expect("another uid"),
         gid: me().gid,
     };
-    match install_with(dir.path(), half, &WrappingStore::KeyFile, &tools) {
+    match install_t(dir.path(), half, &WrappingStore::KeyFile, &tools) {
         Err(InstallError::Directory { why, .. }) => {
             assert!(why.contains(&format!("(uid {})", half.uid)), "{why}");
         }
@@ -977,7 +1000,7 @@ fn a_unit_credential_directory_others_can_enter_is_refused() {
         unit: unit(),
         binding: CredentialBinding::HostKey,
     };
-    match install_with(dir.path(), me(), &store, &tools) {
+    match install_t(dir.path(), me(), &store, &tools) {
         Err(InstallError::Directory { dir: refused, .. }) => {
             assert_eq!(refused, tools.unit_credentials);
         }

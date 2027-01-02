@@ -175,6 +175,8 @@ pub const SNAPSHOT_KEY_TREES: &[&str] = &[
     "rust/shekyl-levin/src",
     "rust/shekyl-link/Cargo.toml",
     "rust/shekyl-link/src",
+    "rust/shekyl-locked-pages/Cargo.toml",
+    "rust/shekyl-locked-pages/src",
     "rust/shekyl-mempool/Cargo.toml",
     "rust/shekyl-mempool/src",
     "rust/shekyl-miner/Cargo.toml",

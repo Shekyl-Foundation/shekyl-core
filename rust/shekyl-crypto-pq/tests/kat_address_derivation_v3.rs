@@ -260,7 +260,7 @@ fn run_tier1(v: &Tier1Vector) {
             let d_z = derive_kem_d_z(&master, net);
             let exp_d_z: [u8; 64] = decode_hex(v.d_z_hex.as_ref().expect("d_z_hex"), &v.id);
             assert_eq!(*d_z.as_bytes(), exp_d_z, "{} d_z", v.id);
-            let got = ml_kem_chacha_seed_from_d_z(&d_z);
+            let got = ml_kem_chacha_seed_from_d_z(d_z.lend());
             let exp: [u8; 32] = decode_hex(
                 v.expected
                     .chacha_seed_hex
@@ -470,7 +470,7 @@ fn build_tier1_vectors() -> Vec<serde_json::Value> {
         "master_seed_hex": hex::encode(MASTER_11),
         "network": Network::Mainnet.name(),
         "d_z_hex": hex::encode(d_z.as_bytes()),
-        "expected": { "chacha_seed_hex": hex::encode(*ml_kem_chacha_seed_from_d_z(&d_z)) }
+        "expected": { "chacha_seed_hex": hex::encode(*ml_kem_chacha_seed_from_d_z(d_z.lend())) }
     }));
 
     // Mainnet/stagenet and testnet/regtest: every network on one side of a

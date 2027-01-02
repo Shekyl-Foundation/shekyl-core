@@ -99,8 +99,6 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use fips203::ml_kem_768;
 use fips203::traits::{KeyGen, SerDes};
 
-use shekyl_heap_secret::HeapSecret;
-
 use crate::bip39;
 use crate::kem::{ML_KEM_768_DK_LEN, ML_KEM_768_EK_LEN};
 use crate::keys::{MlKem768DecapKey, SpendPublicKey, SpendSecret, ViewPublicKey, ViewSecret};
@@ -188,95 +186,7 @@ pub fn salt_for(net: Network) -> Vec<u8> {
     out
 }
 
-// --- keys derived under salt_for ---------------------------------------------
-
-/// A key derived under [`salt_for`]: `N` bytes of HKDF-SHA-512 over a seed,
-/// salted with the network's name. A domain the registry binds
-/// `input:SaltForKey` (`NETWORK_IDENTITY.md` §2.4) is applied by a function
-/// that takes this type, so its input is bound to one network by
-/// construction (`rust/shekyl-crypto-pq/tests/domain_binding.rs`).
-///
-/// Only the `salt_for` derivations make one: [`derive_kem_d_z`], a persona's
-/// and a slot's exit `d_z` ([`crate::archival_p`]),
-/// [`crate::derivation::derive_group_transport_secret`], the
-/// transaction-key store's seal and lookup keys
-/// ([`crate::tx_key_store::TxKeyStoreKeys::derive`]), and the two
-/// transaction-seed hedge keys, a wallet's from its master seed
-/// ([`crate::tx_seed_hedge::TxSeedHedgeKey::derive`]) and a persona's from
-/// its custody block's wide spend seed, made where the custody keys are
-/// built ([`crate::archival_p`]). Two loaders read
-/// back a key one of them made: [`SaltForKey::from_stored`], the multisig
-/// member file's 32-byte transport secret, and a loader private to this
-/// crate for the persona custody block's 64-byte ML-KEM `d_z`. A 64-byte key
-/// is never made from bytes outside this crate.
-///
-/// The bytes live on the heap ([`HeapSecret`]): a move moves a pointer, and
-/// the bytes are wiped where they were written. [`Clone`] makes a second
-/// heap copy, wiped on its own drop; the dealer hands one transport secret
-/// to every member. No `Debug` bytes and no `PartialEq`.
-pub struct SaltForKey<const N: usize>(HeapSecret<N>);
-
-impl<const N: usize> SaltForKey<N> {
-    /// HKDF-SHA-512 of `ikm` under `salt_for(net)` and `info`, `N` bytes.
-    /// The one mint.
-    pub(crate) fn derive(ikm: &[u8], net: Network, info: &[u8]) -> Self {
-        let salt = salt_for(net);
-        let hk = Hkdf::<Sha512>::new(Some(&salt), ikm);
-        let mut out = HeapSecret::<N>::zeroed();
-        hk.expand(info, out.as_array_mut())
-            .expect("a key is within HKDF-SHA-512's maximum output");
-        Self(out)
-    }
-
-    /// The key's bytes, borrowed.
-    #[must_use]
-    pub fn as_bytes(&self) -> &[u8; N] {
-        self.0.as_array()
-    }
-
-    /// Wipe the key in place. Drop wipes it again.
-    pub(crate) fn wipe(&mut self) {
-        zeroize::Zeroize::zeroize(&mut self.0);
-    }
-}
-
-impl SaltForKey<32> {
-    /// Load a 32-byte key a file stored: the multisig member file's
-    /// transport secret, which the dealer derived with
-    /// [`crate::derivation::derive_group_transport_secret`]. Nothing in 32
-    /// bytes shows they were derived under `salt_for`; the file that held
-    /// them vouches for them, as the wire does for
-    /// [`crate::claim_key::ClaimAnchor::from_wire_unverified`]. The writer
-    /// stores [`Self::as_bytes`].
-    #[must_use]
-    pub fn from_stored(bytes: &[u8; 32]) -> Self {
-        Self(HeapSecret::copied_from(bytes))
-    }
-}
-
-impl SaltForKey<64> {
-    /// Load the persona custody block's ML-KEM `d_z` (STS-Q18): the block
-    /// is authenticated, and the keys built from it are checked against
-    /// its stored public half. This crate's block reader is the only
-    /// caller (Rick, 2026-12-29).
-    pub(crate) fn from_custody_block(bytes: &[u8; 64]) -> Self {
-        Self(HeapSecret::copied_from(bytes))
-    }
-}
-
-impl<const N: usize> Clone for SaltForKey<N> {
-    fn clone(&self) -> Self {
-        Self(HeapSecret::copied_from(self.0.as_array()))
-    }
-}
-
-impl<const N: usize> ZeroizeOnDrop for SaltForKey<N> {}
-
-impl<const N: usize> std::fmt::Debug for SaltForKey<N> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "SaltForKey<{N}>([REDACTED])")
-    }
-}
+pub use crate::salt_for_key::{KeyBytes, Lent, SaltForKey};
 
 // --- normalize_seed ----------------------------------------------------------
 
@@ -360,7 +270,7 @@ pub fn wide_reduce_to_scalar(input: &[u8; 64]) -> Scalar {
 /// asked to return one. The hasher is consumed by that call and wipes its
 /// own state (`sha3`'s `zeroize` feature).
 #[must_use]
-pub fn ml_kem_chacha_seed_from_d_z(d_z: &SaltForKey<64>) -> Zeroizing<[u8; 32]> {
+pub fn ml_kem_chacha_seed_from_d_z(d_z: SaltForKey<64, Lent<'_, 64>>) -> Zeroizing<[u8; 32]> {
     let mut hasher = Sha3_256::new();
     hasher.update(MLKEM_CHACHA_SEED_PREFIX);
     hasher.update(d_z.as_bytes());
@@ -384,29 +294,36 @@ pub fn ml_kem_chacha_seed_from_d_z(d_z: &SaltForKey<64>) -> Zeroizing<[u8; 32]> 
 /// producer to consumer without any call site materialising an
 /// untracked `[u8; ML_KEM_768_DK_LEN]` Copy.
 ///
-/// **Known interior temporary (FOLLOWUP, V3.1).** Inside this
-/// function, `dk.into_bytes()` is the upstream `fips203` API and
-/// returns the 2400-byte representation by value, briefly producing
-/// a stack-resident `[u8; ML_KEM_768_DK_LEN]` outside any `Zeroize`
-/// wrapper. The subsequent `MlKem768DecapKey::from_zeroizing(...)`
-/// move *typically* gets RVO'd to the return-value slot under
-/// `--release`, but this is not guaranteed in `--debug` builds.
-/// Closing this gap requires either an `encode_into(&mut [u8; N])`
-/// API on `fips203`'s `DecapsulationKey` or a Shekyl-side wrapper
-/// that constructs the decap key from `fips203`'s typed form
-/// without going through `into_bytes`. Tracked in
-/// `docs/FOLLOWUPS.md` under V3.1.
+/// The key is generated by [`ml_kem_keypair_into`], the one path, into a
+/// wrapper made zero here.
 pub fn ml_kem_keypair_from_d_z(
-    d_z: &SaltForKey<64>,
+    d_z: SaltForKey<64, Lent<'_, 64>>,
 ) -> Result<([u8; ML_KEM_768_EK_LEN], MlKem768DecapKey), CryptoError> {
+    let mut dk = MlKem768DecapKey::zero();
+    let ek = ml_kem_keypair_into(d_z, &mut dk)?;
+    Ok((ek, dk))
+}
+
+/// [`ml_kem_keypair_from_d_z`], the decapsulation key written into `dk`,
+/// storage the caller hands it: the heap wrapper above, or a slot of the
+/// locked arena (the staking service's custody keys). The one ML-KEM-768
+/// key generation from a `d_z`.
+///
+/// `dk.into_bytes()` returns the key by value (the upstream `fips203`
+/// API has no encode-into); that stack copy is step 2b's to cover
+/// (`SECRET_STORAGE.md`). Its temporary is wiped here.
+pub(crate) fn ml_kem_keypair_into(
+    d_z: SaltForKey<64, Lent<'_, 64>>,
+    dk: &mut MlKem768DecapKey,
+) -> Result<[u8; ML_KEM_768_EK_LEN], CryptoError> {
     let chacha_seed = ml_kem_chacha_seed_from_d_z(d_z);
     let mut rng = crate::seeded_rng::SeededRng::from_seed(&chacha_seed);
-    let (ek, dk) = ml_kem_768::KG::try_keygen_with_rng(&mut rng)
+    let (ek, dk_typed) = ml_kem_768::KG::try_keygen_with_rng(&mut rng)
         .map_err(|e| CryptoError::KeyGenerationFailed(format!("ML-KEM-768 keygen: {e}")))?;
 
-    let ek_bytes: [u8; ML_KEM_768_EK_LEN] = ek.into_bytes();
-    let dk_zeroizing: Zeroizing<[u8; ML_KEM_768_DK_LEN]> = Zeroizing::new(dk.into_bytes());
-    Ok((ek_bytes, MlKem768DecapKey::from_zeroizing(dk_zeroizing)))
+    let dk_bytes: Zeroizing<[u8; ML_KEM_768_DK_LEN]> = Zeroizing::new(dk_typed.into_bytes());
+    dk.bytes_mut().copy_from_slice(&*dk_bytes);
+    Ok(ek.into_bytes())
 }
 
 // --- AllKeysBlob: every key of one account, in a fixed layout ---------------
@@ -629,7 +546,7 @@ pub fn rederive_account(
     // field — no `*dk` deref, no untracked `[u8; ML_KEM_768_DK_LEN]`
     // Copy on the stack between producer and consumer.
     let d_z = derive_kem_d_z(master_seed, net);
-    let (ek, dk) = ml_kem_keypair_from_d_z(&d_z)?;
+    let (ek, dk) = ml_kem_keypair_from_d_z(d_z.lend())?;
     blob.ml_kem_ek.copy_from_slice(&ek);
     blob.ml_kem_dk = dk;
 
@@ -789,8 +706,8 @@ mod tests {
     #[test]
     fn ml_kem_keypair_is_deterministic_in_d_z() {
         let d_z = derive_kem_d_z(&[0x7Au8; MASTER_SEED_BYTES], Network::Mainnet);
-        let (ek1, dk1) = ml_kem_keypair_from_d_z(&d_z).unwrap();
-        let (ek2, dk2) = ml_kem_keypair_from_d_z(&d_z).unwrap();
+        let (ek1, dk1) = ml_kem_keypair_from_d_z(d_z.lend()).unwrap();
+        let (ek2, dk2) = ml_kem_keypair_from_d_z(d_z.lend()).unwrap();
         assert_eq!(ek1, ek2);
         assert_eq!(dk1.as_canonical_bytes(), dk2.as_canonical_bytes());
     }
@@ -798,9 +715,11 @@ mod tests {
     #[test]
     fn ml_kem_keypair_changes_on_d_z_change() {
         let mut seed = [0u8; MASTER_SEED_BYTES];
-        let (ek_a, _) = ml_kem_keypair_from_d_z(&derive_kem_d_z(&seed, Network::Mainnet)).unwrap();
+        let (ek_a, _) =
+            ml_kem_keypair_from_d_z(derive_kem_d_z(&seed, Network::Mainnet).lend()).unwrap();
         seed[0] = 1;
-        let (ek_b, _) = ml_kem_keypair_from_d_z(&derive_kem_d_z(&seed, Network::Mainnet)).unwrap();
+        let (ek_b, _) =
+            ml_kem_keypair_from_d_z(derive_kem_d_z(&seed, Network::Mainnet).lend()).unwrap();
         assert_ne!(ek_a, ek_b);
     }
 
@@ -904,8 +823,8 @@ mod tests {
     #[test]
     fn mlkem_chacha_seed_is_32_bytes_and_input_sensitive() {
         let seed = [0u8; MASTER_SEED_BYTES];
-        let a = ml_kem_chacha_seed_from_d_z(&derive_kem_d_z(&seed, Network::Mainnet));
-        let b = ml_kem_chacha_seed_from_d_z(&derive_kem_d_z(&seed, Network::Testnet));
+        let a = ml_kem_chacha_seed_from_d_z(derive_kem_d_z(&seed, Network::Mainnet).lend());
+        let b = ml_kem_chacha_seed_from_d_z(derive_kem_d_z(&seed, Network::Testnet).lend());
         assert_ne!(a, b, "the seed follows d_z, and d_z the network");
         assert_eq!(a.len(), 32);
     }

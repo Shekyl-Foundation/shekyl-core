@@ -12,8 +12,10 @@ generator constructed in production code — `from_seed`, `seed_from_u64`,
 `from_rng`, and a crate's own seeded constructors (`keygen_from_seed`,
 `keypair_from_seeds` and their kin) — is red unless its **site** is listed
 in `SITES`: by path and function, with its group and one line on where its
-seed comes from. A group's name allows nothing on its own. The groups, and
-the only seed sources the list accepts:
+seed comes from. A suffix is the same constructor: `from_seed_in` and
+`keypair_from_seeds_in` are `from_seed` and `keypair_from_seeds`. A group's
+name allows nothing on its own. The groups, and the only seed sources the
+list accepts:
 
 - **G0** — drawn from `OsRng` on the spot.
 - **G1** — the output of a key-derivation function over a secret key or
@@ -121,8 +123,12 @@ RUST = REPO / "rust"
 
 # A seedable generator's construction. A definition (`fn from_seed`) is not
 # one; the scan skips a match preceded by `fn`.
+# A suffix is the same constructor (`from_seed_in`, `keypair_from_seeds_in`).
+# `keygen_from_seed` already took one. `seed_from_u64` and `from_rng` do not:
+# nothing in the tree spells a suffix of those, and a wider pattern would
+# count a different function that happens to start with the same letters.
 CONSTRUCTION = re.compile(
-    r"(?<![\w])(?<!fn )(?:from_seed|seed_from_u64|from_rng|keygen_from_seed\w*|keypair_from_seeds?)\s*\("
+    r"(?<![\w])(?<!fn )(?:from_seed\w*|seed_from_u64|from_rng|keygen_from_seed\w*|keypair_from_seeds?\w*)\s*\("
 )
 FN = re.compile(r"\bfn\s+(\w+)")
 # Cheap prefilters on the raw text, so only the files that can hold a site,
@@ -157,15 +163,22 @@ SITES: dict[tuple[str, str], tuple[str, int, str]] = {
         "G0", 1, "blame_entropy, 32 bytes of seeded_preprocess's stream; it only weights the "
         "batch check that names an invalid share and never reaches a nonce"),
     # G1: the output of a key derivation over a secret seed or key.
-    ("shekyl-crypto-pq/src/account.rs", "ml_kem_keypair_from_d_z"): (
-        "G1", 1, "ML-KEM's (d, z), derived from the wallet's master seed"),
-    ("shekyl-crypto-pq/src/archival_p.rs", "build_hybrid"): (
-        "G1", 1, "the persona's ML-DSA seed, derived from the wallet's master seed"),
+    ("shekyl-crypto-pq/src/account.rs", "ml_kem_keypair_into"): (
+        "G1", 1, "ML-KEM's (d, z), derived from the wallet's master seed, or read from a "
+        "persona's custody seeds, which were derived from it"),
+    ("shekyl-crypto-pq/src/archival_p.rs", "build_hybrid_into"): (
+        "G1", 1, "the persona's ML-DSA seed, derived from the wallet's master seed, or read "
+        "from a persona's custody seeds, which were derived from it"),
     ("shekyl-crypto-pq/src/archival_p.rs", "derive_p_onion_keypair"): (
         "G1", 1, "the persona's onion seed, derived from the master seed"),
-    ("shekyl-crypto-pq/src/archival_p_halves.rs", "build_serving"): (
-        "G1", 2, "the serving half's onion seed and the receipt key's Ed25519 and FN-DSA "
-        "seeds, derived from the master seed and held in the serving block (STS-Q18)"),
+    ("shekyl-crypto-pq/src/archival_p_held.rs", "onion"): (
+        "G1", 2, "the serving half's onion seed, derived from the master seed and held in "
+        "the serving block (STS-Q18); build_serving calls from_seed for the heap and "
+        "from_seed_in for the arena, and both are this site"),
+    ("shekyl-crypto-pq/src/archival_p_held.rs", "receipt"): (
+        "G1", 2, "the receipt key's Ed25519 and FN-DSA seeds, derived from the master seed "
+        "and held in the serving block (STS-Q18); build_serving calls keypair_from_seeds "
+        "for the heap and keypair_from_seeds_in for the arena, and both are this site"),
     ("shekyl-crypto-pq/src/claim_key.rs", "ml_dsa_claim_public"): (
         "G1", 1, "ML-DSA-65 keygen from xi (FIPS 204 Algorithm 6, deterministic by design), "
         "xi an HKDF-SHA512 expand the one claim-key sequence takes: under "
@@ -502,6 +515,12 @@ def selftest() -> int:
         ("row for code that is gone: red", {"lib.rs": "pub fn keys() {}\n"}, row, {}, True),
         ("a second construction in a listed function: red",
          {"lib.rs": prod.replace("}\n", "    let s = ChaCha20Rng::from_seed(seed);\n}\n", 1)}, row, {}, True),
+        ("an arena from_seed_in beside a listed from_seed: red",
+         {"lib.rs": prod.replace("}\n", "    let k = from_seed_in(&mut reservation, &seed);\n}\n", 1)},
+         row, {}, True),
+        ("an unlisted keypair_from_seeds_in: red",
+         {"lib.rs": prod + "pub fn bad() { keypair_from_seeds_in(&mut r, &a, &b); }\n"},
+         row, {}, True),
         ("a group that is not G0..G3: red", {"lib.rs": prod}, {key: ("G9", 1, "x")}, {}, True),
         ("test-only site under a TEST_ONLY feature: green",
          {"lib.rs": prod + harness}, row, {("c/src/lib.rs", "stand_in"): "why"}, False),

@@ -18,41 +18,164 @@ use crate::kem::{ML_KEM_768_EK_LEN, X25519_SECRET_LEN};
 use crate::keys::SpendPublicKey;
 use crate::output::construct_output;
 use crate::TxKey;
+use shekyl_locked_pages::{Need, Reservation};
 
 const SEED: [u8; MASTER_SEED_BYTES] = [0x3c; MASTER_SEED_BYTES];
 const NET: Network = Network::Testnet;
 const SLOT: u32 = 4;
 
-fn wrapping_key(byte: u8) -> PersonaWrappingKey {
-    PersonaWrappingKey::from_bytes(&[byte; WRAPPING_KEY_BYTES])
+fn reserve(need: &Need) -> Reservation {
+    crate::test_arena::reserve(need)
 }
 
-fn blocks(p_slot: u32) -> (PersonaCustodyBlock, PersonaServingBlock) {
-    derive_persona_handoff(
+fn wrapping_key(byte: u8) -> PersonaWrappingKey {
+    PersonaWrappingKey::from_bytes_in(
+        &mut reserve(&PersonaWrappingKey::NEED),
+        &[byte; WRAPPING_KEY_BYTES],
+    )
+}
+
+fn generated_wrapping_key() -> PersonaWrappingKey {
+    PersonaWrappingKey::generate_in(&mut reserve(&PersonaWrappingKey::NEED)).expect("random")
+}
+
+fn body_store_key() -> PersonaBodyStoreKey {
+    PersonaBodyStoreKey::generate_in(&mut reserve(&PersonaBodyStoreKey::NEED)).expect("random")
+}
+
+/// The wallet's handoff of `p_slot`, read into the arena as the staking
+/// service reads it: the blocks these tests seal and open.
+fn blocks(p_slot: u32) -> (PersonaCustodyBlock<InArena>, PersonaServingBlock<InArena>) {
+    let (custody, serving) = derive_persona_handoff(
         &SEED,
         &derive_exit_keys(&SEED, NET, p_slot).expect("exit keys derive"),
         &derive_slot_claim_anchors(&SEED, NET, p_slot),
     )
-    .expect("handoff")
+    .expect("handoff");
+    (
+        PersonaCustodyBlock::from_handoff_t(&custody.to_handoff().expect("handoff"), NET, p_slot)
+            .expect("custody"),
+        PersonaServingBlock::from_handoff_t(&serving.to_handoff(), NET, p_slot).expect("serving"),
+    )
+}
+
+/// A slot block's arena form, each call drawing from its own reservation.
+trait InTest: Sized {
+    fn seal_t(&self, key: &PersonaWrappingKey) -> Result<Vec<u8>, PersonaBlockError>;
+    fn seal_with_nonce_t(
+        &self,
+        key: &PersonaWrappingKey,
+        nonce: &[u8; NONCE_BYTES],
+    ) -> Result<Vec<u8>, PersonaBlockError>;
+    fn open_t(
+        bytes: &[u8],
+        key: &PersonaWrappingKey,
+        net: Network,
+        p_slot: u32,
+    ) -> Result<Self, PersonaBlockError>;
+    fn from_handoff_t(
+        form: &PersonaHandoff,
+        net: Network,
+        p_slot: u32,
+    ) -> Result<Self, PersonaBlockError>;
+}
+
+macro_rules! in_test {
+    ($block:ty, $kind:expr) => {
+        impl InTest for $block {
+            fn seal_t(&self, key: &PersonaWrappingKey) -> Result<Vec<u8>, PersonaBlockError> {
+                self.seal(key, &mut reserve(&<$block>::PLAINTEXT_NEED))
+            }
+            fn seal_with_nonce_t(
+                &self,
+                key: &PersonaWrappingKey,
+                nonce: &[u8; NONCE_BYTES],
+            ) -> Result<Vec<u8>, PersonaBlockError> {
+                let mut buffer = vec![0u8; $kind.plaintext_bytes()];
+                self.seal_in(key, nonce, &mut buffer)
+            }
+            fn open_t(
+                bytes: &[u8],
+                key: &PersonaWrappingKey,
+                net: Network,
+                p_slot: u32,
+            ) -> Result<Self, PersonaBlockError> {
+                <$block>::open(
+                    bytes,
+                    key,
+                    net,
+                    p_slot,
+                    &mut reserve(&<$block>::PLAINTEXT_NEED),
+                    &mut reserve(&<$block>::NEED),
+                )
+            }
+            fn from_handoff_t(
+                form: &PersonaHandoff,
+                net: Network,
+                p_slot: u32,
+            ) -> Result<Self, PersonaBlockError> {
+                <$block>::from_handoff(form, net, p_slot, &mut reserve(&<$block>::NEED))
+            }
+        }
+    };
+}
+
+in_test!(PersonaCustodyBlock<InArena>, PersonaBlockKind::Custody);
+in_test!(PersonaServingBlock<InArena>, PersonaBlockKind::Serving);
+
+/// The body-store key's arena form, each call drawing from its own
+/// reservation.
+trait BodyInTest: Sized {
+    fn seal_t(&self, key: &PersonaWrappingKey, net: Network) -> Result<Vec<u8>, PersonaBlockError>;
+    fn open_t(
+        bytes: &[u8],
+        key: &PersonaWrappingKey,
+        net: Network,
+    ) -> Result<Self, PersonaBlockError>;
+}
+
+impl BodyInTest for PersonaBodyStoreKey {
+    fn seal_t(&self, key: &PersonaWrappingKey, net: Network) -> Result<Vec<u8>, PersonaBlockError> {
+        self.seal(key, net, &mut reserve(&Self::PLAINTEXT_NEED))
+    }
+    fn open_t(
+        bytes: &[u8],
+        key: &PersonaWrappingKey,
+        net: Network,
+    ) -> Result<Self, PersonaBlockError> {
+        Self::open(bytes, key, net, &mut reserve(&Self::NEED))
+    }
+}
+
+fn custody_keys_of(
+    block: &PersonaCustodyBlock<InArena>,
+) -> Result<PersonaCustodyKeys<InArena>, crate::archival_p::PersonaHalfError> {
+    PersonaCustodyKeys::from_seeds(block, &mut reserve(&PersonaCustodyKeys::<InArena>::NEED))
+}
+
+fn serving_keys_of(
+    block: &PersonaServingBlock<InArena>,
+) -> Result<PersonaServingKeys<InArena>, crate::archival_p::PersonaHalfError> {
+    PersonaServingKeys::from_seeds(block, &mut reserve(&PersonaServingKeys::<InArena>::NEED))
 }
 
 #[test]
 fn the_forms_have_their_kinds_lengths() {
     let key = wrapping_key(1);
     let (custody, serving) = blocks(SLOT);
-    let body = PersonaBodyStoreKey::generate().expect("random");
+    let body = body_store_key();
     let cases = [
         (
             PersonaBlockKind::Custody,
-            custody.seal(&key).expect("seal").len(),
+            custody.seal_t(&key).expect("seal").len(),
         ),
         (
             PersonaBlockKind::Serving,
-            serving.seal(&key).expect("seal").len(),
+            serving.seal_t(&key).expect("seal").len(),
         ),
         (
             PersonaBlockKind::BodyStore,
-            body.seal(&key, NET).expect("seal").len(),
+            body.seal_t(&key, NET).expect("seal").len(),
         ),
     ];
     for (kind, got) in cases {
@@ -72,15 +195,15 @@ fn the_forms_have_their_kinds_lengths() {
 fn a_sealed_block_opens_and_its_keys_check() {
     let key = wrapping_key(2);
     let (custody, serving) = blocks(SLOT);
-    let custody_sealed = custody.seal(&key).expect("seal");
-    let serving_sealed = serving.seal(&key).expect("seal");
+    let custody_sealed = custody.seal_t(&key).expect("seal");
+    let serving_sealed = serving.seal_t(&key).expect("seal");
 
-    let custody_open = PersonaCustodyBlock::open(&custody_sealed, &key, NET, SLOT).expect("open");
-    let serving_open = PersonaServingBlock::open(&serving_sealed, &key, NET, SLOT).expect("open");
-    let custody_keys = PersonaCustodyKeys::from_seeds(&custody_open).expect("custody keys");
-    let serving_keys = PersonaServingKeys::from_seeds(&serving_open).expect("serving keys");
+    let custody_open = PersonaCustodyBlock::open_t(&custody_sealed, &key, NET, SLOT).expect("open");
+    let serving_open = PersonaServingBlock::open_t(&serving_sealed, &key, NET, SLOT).expect("open");
+    let custody_keys = custody_keys_of(&custody_open).expect("custody keys");
+    let serving_keys = serving_keys_of(&serving_open).expect("serving keys");
 
-    let original = PersonaCustodyKeys::from_seeds(&custody).expect("original");
+    let original = custody_keys_of(&custody).expect("original");
     assert_eq!(
         custody_keys.spend_sk.as_canonical_bytes(),
         original.spend_sk.as_canonical_bytes()
@@ -90,11 +213,11 @@ fn a_sealed_block_opens_and_its_keys_check() {
         original.release_tx_key().public_bytes()
     );
     assert_eq!(
-        serving_keys.onion_keypair().public_key(),
+        serving_keys.onion_key().public_key(),
         serving.public().onion_pk().to_owned()
     );
     // A fresh nonce each time: two seals of one block differ.
-    assert_ne!(serving.seal(&key).expect("seal"), serving_sealed);
+    assert_ne!(serving.seal_t(&key).expect("seal"), serving_sealed);
 }
 
 #[test]
@@ -104,13 +227,13 @@ fn a_handoff_reads_back_and_its_keys_check() {
         PersonaHandoff::from_bytes(custody.to_handoff().expect("handoff").as_bytes());
     let serving_handoff = PersonaHandoff::from_bytes(serving.to_handoff().as_bytes());
     let custody_back =
-        PersonaCustodyBlock::from_handoff(&custody_handoff, NET, SLOT).expect("custody");
+        PersonaCustodyBlock::from_handoff_t(&custody_handoff, NET, SLOT).expect("custody");
     let serving_back =
-        PersonaServingBlock::from_handoff(&serving_handoff, NET, SLOT).expect("serving");
-    PersonaCustodyKeys::from_seeds(&custody_back).expect("custody keys");
-    PersonaServingKeys::from_seeds(&serving_back).expect("serving keys");
+        PersonaServingBlock::from_handoff_t(&serving_handoff, NET, SLOT).expect("serving");
+    custody_keys_of(&custody_back).expect("custody keys");
+    serving_keys_of(&serving_back).expect("serving keys");
     assert_eq!(
-        PersonaServingBlock::from_handoff(&serving_handoff, NET, SLOT + 1).err(),
+        PersonaServingBlock::from_handoff_t(&serving_handoff, NET, SLOT + 1).err(),
         Some(PersonaBlockError::Slot {
             expected: SLOT + 1,
             found: SLOT
@@ -122,9 +245,9 @@ fn a_handoff_reads_back_and_its_keys_check() {
 #[test]
 fn the_body_store_key_round_trips_and_has_no_slot() {
     let key = wrapping_key(3);
-    let body = PersonaBodyStoreKey::generate().expect("random");
-    let sealed = body.seal(&key, NET).expect("seal");
-    let opened = PersonaBodyStoreKey::open(&sealed, &key, NET).expect("open");
+    let body = body_store_key();
+    let sealed = body.seal_t(&key, NET).expect("seal");
+    let opened = PersonaBodyStoreKey::open_t(&sealed, &key, NET).expect("open");
     assert_eq!(opened.key_bytes(), body.key_bytes());
     // Magic, version, network, kind: no slot follows.
     assert_eq!(
@@ -142,18 +265,20 @@ fn the_body_store_key_round_trips_and_has_no_slot() {
 /// one byte short, or seed `generate` with zeros.
 #[test]
 fn a_made_wrapping_key_written_and_read_back_opens_its_blocks() {
-    let made = PersonaWrappingKey::generate().expect("random");
+    let made = generated_wrapping_key();
     let mut written = Zeroizing::new(Vec::new());
     made.write_to(&mut *written).expect("write");
     assert_eq!(written.len(), PERSONA_WRAPPING_KEY_BYTES);
     let bytes: &[u8; WRAPPING_KEY_BYTES] = written.as_slice().try_into().expect("32 bytes");
-    let read_back = PersonaWrappingKey::from_bytes(bytes);
+    let read_back =
+        PersonaWrappingKey::from_bytes_in(&mut reserve(&PersonaWrappingKey::NEED), bytes);
 
     let (_, serving) = blocks(SLOT);
-    let sealed = serving.seal(&made).expect("seal");
-    PersonaServingBlock::open(&sealed, &read_back, NET, SLOT).expect("the read-back key opens it");
+    let sealed = serving.seal_t(&made).expect("seal");
+    PersonaServingBlock::open_t(&sealed, &read_back, NET, SLOT)
+        .expect("the read-back key opens it");
 
-    let other = PersonaWrappingKey::generate().expect("random");
+    let other = generated_wrapping_key();
     assert_ne!(made.0.as_array(), other.0.as_array());
     assert_ne!(made.0.as_array(), &[0u8; WRAPPING_KEY_BYTES]);
 }
@@ -162,23 +287,20 @@ fn a_made_wrapping_key_written_and_read_back_opens_its_blocks() {
 fn each_header_field_is_refused_by_name_before_decryption() {
     let key = wrapping_key(4);
     let (custody, serving) = blocks(SLOT);
-    let serving_sealed = serving.seal(&key).expect("seal");
-    let custody_sealed = custody.seal(&key).expect("seal");
-    let body_sealed = PersonaBodyStoreKey::generate()
-        .expect("random")
-        .seal(&key, NET)
-        .expect("seal");
+    let serving_sealed = serving.seal_t(&key).expect("seal");
+    let custody_sealed = custody.seal_t(&key).expect("seal");
+    let body_sealed = body_store_key().seal_t(&key, NET).expect("seal");
 
     // Another kind asked for.
     assert_eq!(
-        PersonaCustodyBlock::open(&serving_sealed, &key, NET, SLOT).err(),
+        PersonaCustodyBlock::open_t(&serving_sealed, &key, NET, SLOT).err(),
         Some(PersonaBlockError::Kind {
             expected: PersonaBlockKind::Custody,
             found: PersonaBlockKind::Serving
         })
     );
     assert_eq!(
-        PersonaBodyStoreKey::open(&custody_sealed, &key, NET).err(),
+        PersonaBodyStoreKey::open_t(&custody_sealed, &key, NET).err(),
         Some(PersonaBlockError::Kind {
             expected: PersonaBlockKind::BodyStore,
             found: PersonaBlockKind::Custody
@@ -186,14 +308,14 @@ fn each_header_field_is_refused_by_name_before_decryption() {
     );
     // Another network asked for.
     assert_eq!(
-        PersonaServingBlock::open(&serving_sealed, &key, Network::Mainnet, SLOT).err(),
+        PersonaServingBlock::open_t(&serving_sealed, &key, Network::Mainnet, SLOT).err(),
         Some(PersonaBlockError::Network {
             expected: Network::Mainnet,
             found: NET
         })
     );
     assert_eq!(
-        PersonaBodyStoreKey::open(&body_sealed, &key, Network::Stagenet).err(),
+        PersonaBodyStoreKey::open_t(&body_sealed, &key, Network::Stagenet).err(),
         Some(PersonaBlockError::Network {
             expected: Network::Stagenet,
             found: NET
@@ -203,7 +325,7 @@ fn each_header_field_is_refused_by_name_before_decryption() {
     let edit = |at: usize, value: u8| {
         let mut bytes = serving_sealed.clone();
         bytes[at] = value;
-        PersonaServingBlock::open(&bytes, &key, NET, SLOT).err()
+        PersonaServingBlock::open_t(&bytes, &key, NET, SLOT).err()
     };
     assert_eq!(edit(0, b'X'), Some(PersonaBlockError::Magic));
     assert_eq!(
@@ -226,7 +348,7 @@ fn each_header_field_is_refused_by_name_before_decryption() {
     // A short block and a long one.
     let short = &serving_sealed[..serving_sealed.len() - 1];
     assert_eq!(
-        PersonaServingBlock::open(short, &key, NET, SLOT).err(),
+        PersonaServingBlock::open_t(short, &key, NET, SLOT).err(),
         Some(PersonaBlockError::Length {
             expected: PersonaBlockKind::Serving.sealed_bytes(),
             got: short.len()
@@ -235,11 +357,11 @@ fn each_header_field_is_refused_by_name_before_decryption() {
     let mut long = serving_sealed.clone();
     long.push(0);
     assert!(matches!(
-        PersonaServingBlock::open(&long, &key, NET, SLOT),
+        PersonaServingBlock::open_t(&long, &key, NET, SLOT),
         Err(PersonaBlockError::Length { .. })
     ));
     assert!(matches!(
-        PersonaServingBlock::open(&[], &key, NET, SLOT),
+        PersonaServingBlock::open_t(&[], &key, NET, SLOT),
         Err(PersonaBlockError::Length { .. })
     ));
 }
@@ -248,7 +370,7 @@ fn each_header_field_is_refused_by_name_before_decryption() {
 fn a_changed_byte_or_another_key_fails_the_tag() {
     let key = wrapping_key(5);
     let (custody, _) = blocks(SLOT);
-    let sealed = custody.seal(&key).expect("seal");
+    let sealed = custody.seal_t(&key).expect("seal");
     let header = PersonaBlockKind::Custody.header_bytes();
     for at in [
         header,
@@ -259,13 +381,13 @@ fn a_changed_byte_or_another_key_fails_the_tag() {
         let mut bytes = sealed.clone();
         bytes[at] ^= 0x01;
         assert_eq!(
-            PersonaCustodyBlock::open(&bytes, &key, NET, SLOT).err(),
+            PersonaCustodyBlock::open_t(&bytes, &key, NET, SLOT).err(),
             Some(PersonaBlockError::Tag),
             "byte {at}"
         );
     }
     assert_eq!(
-        PersonaCustodyBlock::open(&sealed, &wrapping_key(6), NET, SLOT).err(),
+        PersonaCustodyBlock::open_t(&sealed, &wrapping_key(6), NET, SLOT).err(),
         Some(PersonaBlockError::Tag)
     );
 }
@@ -297,9 +419,9 @@ fn the_block_carries_and_seals_the_persona_anchor() {
     let key = wrapping_key(7);
     let (custody, _) = blocks(SLOT);
     let anchors = derive_slot_claim_anchors(&SEED, NET, SLOT);
-    let sealed = custody.seal(&key).expect("seal");
-    let opened = PersonaCustodyBlock::open(&sealed, &key, NET, SLOT).expect("open");
-    let keys = PersonaCustodyKeys::from_seeds(&opened).expect("custody keys");
+    let sealed = custody.seal_t(&key).expect("seal");
+    let opened = PersonaCustodyBlock::open_t(&sealed, &key, NET, SLOT).expect("open");
+    let keys = custody_keys_of(&opened).expect("custody keys");
     assert_eq!(keys.payment_destination().anchor(), &anchors.persona());
     assert_eq!(keys.exit_destination().anchor(), &anchors.exit());
 
@@ -307,15 +429,15 @@ fn the_block_carries_and_seals_the_persona_anchor() {
     let at = persona_anchor_offset();
     let mut form = custody.to_handoff().expect("handoff").as_bytes().to_vec();
     form[header + at] ^= 0x01;
-    let read = PersonaCustodyBlock::from_handoff(&PersonaHandoff::from_bytes(&form), NET, SLOT)
+    let read = PersonaCustodyBlock::from_handoff_t(&PersonaHandoff::from_bytes(&form), NET, SLOT)
         .expect("the handoff form reads");
-    let keys = PersonaCustodyKeys::from_seeds(&read).expect("the seeds still check");
+    let keys = custody_keys_of(&read).expect("the seeds still check");
     assert_ne!(keys.payment_destination().anchor(), &anchors.persona());
 
     let mut bytes = sealed;
     bytes[header + NONCE_BYTES + at] ^= 0x01;
     assert_eq!(
-        PersonaCustodyBlock::open(&bytes, &key, NET, SLOT).err(),
+        PersonaCustodyBlock::open_t(&bytes, &key, NET, SLOT).err(),
         Some(PersonaBlockError::Tag)
     );
 }
@@ -335,15 +457,16 @@ fn a_block_whose_stored_destination_is_altered_is_refused() {
     let stored = derive_exit_keys(&SEED, NET, SLOT)
         .expect("exit keys derive")
         .destination(&derive_slot_claim_anchors(&SEED, NET, SLOT));
-    let sealed = custody.seal(&key).expect("seal");
+    let sealed = custody.seal_t(&key).expect("seal");
     let handoff = custody.to_handoff().expect("handoff");
     let header = PersonaBlockKind::Custody.header_bytes();
     for at in destination_offsets() {
         let mut form = handoff.as_bytes().to_vec();
         form[header + at] ^= 0x01;
-        let read = PersonaCustodyBlock::from_handoff(&PersonaHandoff::from_bytes(&form), NET, SLOT)
-            .expect("the handoff form reads");
-        let keys = PersonaCustodyKeys::from_seeds(&read).expect("the seeds still check");
+        let read =
+            PersonaCustodyBlock::from_handoff_t(&PersonaHandoff::from_bytes(&form), NET, SLOT)
+                .expect("the handoff form reads");
+        let keys = custody_keys_of(&read).expect("the seeds still check");
         assert_ne!(
             keys.exit_destination(),
             &stored,
@@ -353,13 +476,13 @@ fn a_block_whose_stored_destination_is_altered_is_refused() {
         let mut bytes = sealed.clone();
         bytes[header + NONCE_BYTES + at] ^= 0x01;
         assert_eq!(
-            PersonaCustodyBlock::open(&bytes, &key, NET, SLOT).err(),
+            PersonaCustodyBlock::open_t(&bytes, &key, NET, SLOT).err(),
             Some(PersonaBlockError::Tag),
             "offset {at}"
         );
     }
-    let opened = PersonaCustodyBlock::open(&sealed, &key, NET, SLOT).expect("open");
-    let keys = PersonaCustodyKeys::from_seeds(&opened).expect("custody keys");
+    let opened = PersonaCustodyBlock::open_t(&sealed, &key, NET, SLOT).expect("open");
+    let keys = custody_keys_of(&opened).expect("custody keys");
     assert_eq!(keys.exit_destination(), &stored);
 }
 
@@ -391,11 +514,10 @@ fn built_release_hash(amounts: [u64; 2]) -> shekyl_types::ExitOutputsHash {
 fn the_custody_hash_is_the_hash_of_a_release_built_from_the_same_keys() {
     let key = wrapping_key(8);
     let (custody, _) = blocks(SLOT);
-    let sealed = custody.seal(&key).expect("seal");
-    let restarted = PersonaCustodyKeys::from_seeds(
-        &PersonaCustodyBlock::open(&sealed, &key, NET, SLOT).expect("open"),
-    )
-    .expect("custody keys");
+    let sealed = custody.seal_t(&key).expect("seal");
+    let restarted =
+        custody_keys_of(&PersonaCustodyBlock::open_t(&sealed, &key, NET, SLOT).expect("open"))
+            .expect("custody keys");
     let bundle = derive_archival_p_keys(
         &SEED,
         &derive_exit_keys(&SEED, NET, SLOT).expect("exit keys derive"),
@@ -417,7 +539,7 @@ fn the_custody_hash_is_the_hash_of_a_release_built_from_the_same_keys() {
     }
     // Another slot's keys hash another release.
     let (other, _) = blocks(SLOT + 1);
-    let other = PersonaCustodyKeys::from_seeds(&other).expect("custody keys");
+    let other = custody_keys_of(&other).expect("custody keys");
     assert_ne!(other.exit_outputs_hash().expect("hash"), from_bundle);
 }
 
@@ -432,12 +554,18 @@ fn a_block_under_another_slots_name_is_refused_at_the_header_then_the_tag() {
     let slot_at = HEADER_FIXED_BYTES;
 
     for (sealed, kind) in [
-        (custody.seal(&key).expect("seal"), PersonaBlockKind::Custody),
-        (serving.seal(&key).expect("seal"), PersonaBlockKind::Serving),
+        (
+            custody.seal_t(&key).expect("seal"),
+            PersonaBlockKind::Custody,
+        ),
+        (
+            serving.seal_t(&key).expect("seal"),
+            PersonaBlockKind::Serving,
+        ),
     ] {
         let open = |bytes: &[u8]| match kind {
-            PersonaBlockKind::Custody => PersonaCustodyBlock::open(bytes, &key, NET, other).err(),
-            _ => PersonaServingBlock::open(bytes, &key, NET, other).err(),
+            PersonaBlockKind::Custody => PersonaCustodyBlock::open_t(bytes, &key, NET, other).err(),
+            _ => PersonaServingBlock::open_t(bytes, &key, NET, other).err(),
         };
         // Renamed: the file says `other`, the header says SLOT.
         assert_eq!(
@@ -483,9 +611,9 @@ fn a_plaintext_of_the_wrong_length_is_refused_at_seal() {
     ];
     for (id, right) in cases {
         for got in [right - 1, right + 1] {
-            let plaintext = vec![0u8; got];
+            let mut plaintext = vec![0u8; got];
             assert_eq!(
-                seal(id, NET, &plaintext, &key, &[0u8; NONCE_BYTES]),
+                seal(id, NET, &mut plaintext, &key, &[0u8; NONCE_BYTES]),
                 Err(PersonaBlockError::Length {
                     expected: right,
                     got
@@ -494,7 +622,7 @@ fn a_plaintext_of_the_wrong_length_is_refused_at_seal() {
                 id.kind()
             );
         }
-        assert!(seal(id, NET, &vec![0u8; right], &key, &[0u8; NONCE_BYTES]).is_ok());
+        assert!(seal(id, NET, &mut vec![0u8; right], &key, &[0u8; NONCE_BYTES]).is_ok());
     }
 }
 
@@ -514,7 +642,6 @@ fn a_block_id_carries_a_slot_exactly_for_the_kinds_with_one() {
 /// wrapping key and nonce. `schema-snapshot.yml` runs this module by its
 /// path and holds each kind's version constant to its snapshot.
 mod snapshot {
-    use super::super::PersonaSlotBlock;
     use super::*;
     use std::path::PathBuf;
 
@@ -536,33 +663,55 @@ mod snapshot {
     /// block through the start's mismatch alarm anyway (STS-Q18,
     /// requirement 1). Do not replace the derivation with literals.
     fn kinds() -> [(&'static str, &'static str, u8, Vec<u8>); 3] {
-        let key = PersonaWrappingKey::from_bytes(&SNAP_WRAPPING_KEY);
+        let key = PersonaWrappingKey::from_bytes_in(
+            &mut reserve(&PersonaWrappingKey::NEED),
+            &SNAP_WRAPPING_KEY,
+        );
         let (custody, serving) = derive_persona_handoff(
             &SNAP_SEED,
             &derive_exit_keys(&SNAP_SEED, SNAP_NET, SNAP_SLOT).expect("exit keys derive"),
             &derive_slot_claim_anchors(&SNAP_SEED, SNAP_NET, SNAP_SLOT),
         )
         .expect("handoff");
-        let body = PersonaBodyStoreKey(HeapSecret::copied_from(&SNAP_BODY_KEY));
+        // Sealed as the staking service seals: read into the arena, then
+        // sealed there.
+        let custody = PersonaCustodyBlock::from_handoff_t(
+            &custody.to_handoff().expect("handoff"),
+            SNAP_NET,
+            SNAP_SLOT,
+        )
+        .expect("custody");
+        let serving =
+            PersonaServingBlock::from_handoff_t(&serving.to_handoff(), SNAP_NET, SNAP_SLOT)
+                .expect("serving");
+        let body = PersonaBodyStoreKey(LockedBytes::copied_from_in(
+            &mut reserve(&PersonaBodyStoreKey::NEED),
+            &SNAP_BODY_KEY,
+        ));
         [
             (
                 "persona_custody_block",
                 "PERSONA_CUSTODY_BLOCK_VERSION",
                 PERSONA_CUSTODY_BLOCK_VERSION,
-                custody.seal_with_nonce(&key, &SNAP_NONCE).expect("seal"),
+                custody.seal_with_nonce_t(&key, &SNAP_NONCE).expect("seal"),
             ),
             (
                 "persona_serving_block",
                 "PERSONA_SERVING_BLOCK_VERSION",
                 PERSONA_SERVING_BLOCK_VERSION,
-                serving.seal_with_nonce(&key, &SNAP_NONCE).expect("seal"),
+                serving.seal_with_nonce_t(&key, &SNAP_NONCE).expect("seal"),
             ),
             (
                 "persona_body_store_block",
                 "PERSONA_BODY_STORE_BLOCK_VERSION",
                 PERSONA_BODY_STORE_BLOCK_VERSION,
-                body.seal_with_nonce(&key, SNAP_NET, &SNAP_NONCE)
-                    .expect("seal"),
+                body.seal_with_nonce(
+                    &key,
+                    SNAP_NET,
+                    &SNAP_NONCE,
+                    &mut reserve(&PersonaBodyStoreKey::PLAINTEXT_NEED),
+                )
+                .expect("seal"),
             ),
         ]
     }
@@ -611,15 +760,18 @@ mod snapshot {
     /// A pinned encoding still opens to keys that check.
     #[test]
     fn each_pinned_encoding_opens() {
-        let key = PersonaWrappingKey::from_bytes(&SNAP_WRAPPING_KEY);
+        let key = PersonaWrappingKey::from_bytes_in(
+            &mut reserve(&PersonaWrappingKey::NEED),
+            &SNAP_WRAPPING_KEY,
+        );
         let [(_, _, _, custody), (_, _, _, serving), (_, _, _, body)] = kinds();
         let custody =
-            PersonaCustodyBlock::open(&custody, &key, SNAP_NET, SNAP_SLOT).expect("custody");
+            PersonaCustodyBlock::open_t(&custody, &key, SNAP_NET, SNAP_SLOT).expect("custody");
         let serving =
-            PersonaServingBlock::open(&serving, &key, SNAP_NET, SNAP_SLOT).expect("serving");
-        PersonaCustodyKeys::from_seeds(&custody).expect("custody keys");
-        PersonaServingKeys::from_seeds(&serving).expect("serving keys");
-        let body = PersonaBodyStoreKey::open(&body, &key, SNAP_NET).expect("body");
+            PersonaServingBlock::open_t(&serving, &key, SNAP_NET, SNAP_SLOT).expect("serving");
+        custody_keys_of(&custody).expect("custody keys");
+        serving_keys_of(&serving).expect("serving keys");
+        let body = PersonaBodyStoreKey::open_t(&body, &key, SNAP_NET).expect("body");
         assert_eq!(body.key_bytes(), &SNAP_BODY_KEY);
     }
 

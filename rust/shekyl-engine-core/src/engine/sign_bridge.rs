@@ -594,7 +594,8 @@ pub(crate) fn prepare_tx(
     // position the key derives (R-24), so the change sits anywhere, and
     // writes tx_extra: the tx pubkey, every output's KEM ciphertext, and
     // the `0x07` leaf entries (CEN-I19).
-    let (tx_key, built) = BuiltSpend::hedged(hedge, &network_id, &key_images, &recipients, fee)?;
+    let (tx_key, built) =
+        BuiltSpend::hedged(hedge.lend(), &network_id, &key_images, &recipients, fee)?;
     let built_outputs = built.outputs();
     let tx_extra = built.extra().to_vec();
 

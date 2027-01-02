@@ -31,26 +31,27 @@
 //! release pays it, and the custody seeds make no exit key.
 
 use shekyl_heap_secret::HeapSecret;
-use shekyl_onion_key::{OnionKeypair, ONION_PUBLIC_KEY_BYTES};
+use shekyl_locked_pages::{Need, Reservation};
+use shekyl_onion_key::{OnionKeyRef, OnionKeypair, ONION_PUBLIC_KEY_BYTES};
 
 use super::slot::{ExitDestination, ExitKeys, ReleaseTxKeySeed, SlotClaimAnchors};
 use super::{
-    build_hybrid, p_expand, p_expand_key, payment_keys_from, ArchivalPLabelRef, BondPostKeys,
-    PaymentKeys, PersonaDestination, ARCHIVAL_P_ACCOUNT_SIGN_INFO, ARCHIVAL_P_BOND_SPEND_ED_INFO,
-    ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO, ARCHIVAL_P_HS_ID_INFO, ARCHIVAL_P_KEM_INFO,
-    ARCHIVAL_P_ML_DSA_INFO, ARCHIVAL_P_RECEIPT_ED_INFO, ARCHIVAL_P_RECEIPT_FN_DSA_INFO,
-    ARCHIVAL_P_RELEASE_TX_SEED_INFO, ARCHIVAL_P_SPEND_INFO, ARCHIVAL_P_VIEW_INFO, SEED_LABEL_BYTES,
-    WIDE_LABEL_BYTES,
+    p_expand, p_expand_key, ArchivalPLabelRef, BondPostKeys, Heap, InArena, PaymentKeys,
+    PersonaDestination, PersonaHeld, PersonaHeldMint, ARCHIVAL_P_ACCOUNT_SIGN_INFO,
+    ARCHIVAL_P_BOND_SPEND_ED_INFO, ARCHIVAL_P_BOND_SPEND_ML_DSA_INFO, ARCHIVAL_P_HS_ID_INFO,
+    ARCHIVAL_P_KEM_INFO, ARCHIVAL_P_ML_DSA_INFO, ARCHIVAL_P_RECEIPT_ED_INFO,
+    ARCHIVAL_P_RECEIPT_FN_DSA_INFO, ARCHIVAL_P_RELEASE_TX_SEED_INFO, ARCHIVAL_P_SPEND_INFO,
+    ARCHIVAL_P_VIEW_INFO, SEED_LABEL_BYTES, WIDE_LABEL_BYTES,
 };
-use crate::account::{Network, SaltForKey, MASTER_SEED_BYTES};
+use crate::account::{KeyBytes, Network, SaltForKey, MASTER_SEED_BYTES};
 use crate::claim_key::{ClaimAnchor, CLAIM_ANCHOR_LEN};
 use crate::exit_outputs::{exit_outputs_hash, release_outputs_ahead};
-use crate::fn_dsa_hybrid::{FnDsaHybridPublicKey, FnDsaHybridSecretKey, HybridEd25519FnDsa};
+use crate::fn_dsa_hybrid::FnDsaHybridPublicKey;
 use crate::kem::{ML_KEM_768_EK_LEN, X25519_SECRET_LEN};
-use crate::keys::{MlKem768DecapKey, SpendPublicKey, SpendSecret, ViewPublicKey, ViewSecret};
-use crate::signature::{HybridPublicKey, HybridSecretKey};
+use crate::keys::{SpendPublicKey, ViewPublicKey};
+use crate::signature::HybridPublicKey;
 use crate::tx_key::TX_KEY_LEN;
-use crate::tx_seed_hedge::TxSeedHedgeKey;
+use crate::tx_seed_hedge::{TxSeedHedgeKey, TxSeedHedgeKeyRef};
 use crate::{CryptoError, TxKey};
 use shekyl_types::ExitOutputsHash;
 
@@ -83,9 +84,9 @@ macro_rules! persona_seed_row {
 /// What a row of a seed set holds, by the row's kind. A `key` row is an
 /// ML-KEM `d_z`, held as the [`SaltForKey`] ML-KEM keygen takes.
 macro_rules! persona_seed_holder {
-    (wide) => { HeapSecret<WIDE_LABEL_BYTES> };
-    (seed) => { HeapSecret<SEED_LABEL_BYTES> };
-    (key) => { SaltForKey<WIDE_LABEL_BYTES> };
+    ($s:ident, wide) => { $s::Secret<WIDE_LABEL_BYTES> };
+    ($s:ident, seed) => { $s::Secret<SEED_LABEL_BYTES> };
+    ($s:ident, key) => { SaltForKey<WIDE_LABEL_BYTES, $s::Secret<WIDE_LABEL_BYTES>> };
 }
 
 /// Expand a row under `(master_seed, net, p_slot)`, by the row's kind.
@@ -104,18 +105,19 @@ macro_rules! persona_seed_bytes {
         $v.as_bytes()
     };
     ($kind:ident, $v:expr) => {
-        $v.as_array()
+        KeyBytes::bytes(&$v)
     };
 }
 
-/// Read a row from the front of a cursor, by the row's kind. A `key` row is
-/// the one place a 64-byte [`SaltForKey`] is loaded from bytes.
+/// Read a row from the front of a cursor into storage drawn from `$d`, by
+/// the row's kind. A `key` row is the one place a 64-byte [`SaltForKey`] is
+/// loaded from bytes.
 macro_rules! persona_seed_take {
-    (key, $c:expr) => {
-        take::<WIDE_LABEL_BYTES>($c).map(SaltForKey::from_custody_block)
+    ($s:ident, key, $c:expr, $d:expr) => {
+        take::<WIDE_LABEL_BYTES>($c).map(|bytes| $s::custody_d_z($d, bytes))
     };
-    ($kind:ident, $c:expr) => {
-        take_heap($c)
+    ($s:ident, $kind:ident, $c:expr, $d:expr) => {
+        take($c).map(|bytes| $s::secret($d, bytes))
     };
 }
 
@@ -132,8 +134,8 @@ macro_rules! persona_seed_set {
         }
     ) => {
         $(#[$meta])*
-        pub struct $name {
-            $( $(#[$fmeta])* $field: persona_seed_holder!($width), )+
+        pub struct $name<S: PersonaHeld = Heap> {
+            $( $(#[$fmeta])* $field: persona_seed_holder!(S, $width), )+
         }
 
         /// The labels this seed set expands, in the order its fixed-width
@@ -144,8 +146,9 @@ macro_rules! persona_seed_set {
         /// rows' widths.
         pub const $bytes: usize = 0 $( + persona_seed_width!($width) )+;
 
-        impl $name {
-            /// Expand each row of the list under `(master_seed, net, p_slot)`.
+        impl $name<Heap> {
+            /// Expand each row of the list under `(master_seed, net, p_slot)`:
+            /// the wallet's derivation, on the heap.
             fn derive(
                 master_seed: &[u8; MASTER_SEED_BYTES],
                 net: Network,
@@ -157,24 +160,47 @@ macro_rules! persona_seed_set {
             }
         }
 
-        impl $name {
-            /// Append the fixed-width form: each row's bytes in list order.
-            /// The caller sizes `out` so that this does not reallocate.
-            fn write_to(&self, out: &mut Vec<u8>) {
-                $( out.extend_from_slice(persona_seed_bytes!($width, self.$field)); )+
+        impl<S: PersonaHeld> $name<S> {
+            /// One slot of the locked arena for each row, named `unit`: what
+            /// a block of these seeds draws.
+            const fn rows(unit: &'static str) -> Need {
+                Need::new(unit) $( .bytes::<{ persona_seed_width!($width) }>(1) )+
             }
 
-            /// Read the fixed-width form from the front of `cursor`. Every
-            /// value of a row's width is a seed, so only the length can be
-            /// wrong; `None` when the bytes run out.
-            fn read_from(cursor: &mut &[u8]) -> Option<Self> {
+            /// Write the fixed-width form into `out`, exactly `$bytes` long:
+            /// each row's bytes in list order. The caller's buffer is where
+            /// the seeds go, a slot of the locked arena for a block the
+            /// staking service seals.
+            fn write_into(&self, out: &mut [u8; $bytes]) {
+                let mut rest: &mut [u8] = out;
+                $(
+                    let bytes = persona_seed_bytes!($width, self.$field);
+                    let (row, tail) = rest.split_at_mut(bytes.len());
+                    row.copy_from_slice(bytes);
+                    rest = tail;
+                )+
+                debug_assert!(rest.is_empty());
+            }
+        }
+
+        // The seed set is public so a wallet names it. This reader is
+        // private, and the mint that fills it is crate-private; the bound
+        // does not leave the crate. A concrete impl per storage makes
+        // `Type::read_from` ambiguous under the default type parameter.
+        #[allow(private_bounds)]
+        impl<S: PersonaHeldMint> $name<S> {
+            /// Read the fixed-width form from the front of `cursor`, each
+            /// row into storage drawn from `draw`. Every value of a row's
+            /// width is a seed, so only the length can be wrong; `None` when
+            /// the bytes run out.
+            fn read_from(cursor: &mut &[u8], draw: &mut S::Draw) -> Option<Self> {
                 Some(Self {
-                    $( $field: persona_seed_take!($width, cursor)?, )+
+                    $( $field: persona_seed_take!(S, $width, cursor, draw)?, )+
                 })
             }
         }
 
-        impl std::fmt::Debug for $name {
+        impl<S: PersonaHeld> std::fmt::Debug for $name<S> {
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str(concat!(stringify!($name), "([REDACTED])"))
             }
@@ -220,13 +246,6 @@ persona_seed_set! {
         /// [`TxKey::from_release_seed`] makes a key.
         release_tx: seed ARCHIVAL_P_RELEASE_TX_SEED_INFO,
     }
-}
-
-/// Take `N` bytes from the front of `cursor` into one heap address.
-fn take_heap<const N: usize>(cursor: &mut &[u8]) -> Option<HeapSecret<N>> {
-    let (head, rest) = cursor.split_first_chunk::<N>()?;
-    *cursor = rest;
-    Some(HeapSecret::copied_from(head))
 }
 
 /// Take `N` bytes from the front of `cursor`, borrowed. `None` when the
@@ -344,12 +363,15 @@ impl PersonaServingPublic {
     /// The first key whose rebuilt value differs from this stored half.
     /// Both halves of the struct are named, so a new field is a compile
     /// error until it is compared.
-    fn first_differing(&self, rebuilt: &PersonaServingKeys) -> Option<PersonaKey> {
+    fn first_differing<S: PersonaHeld>(
+        &self,
+        rebuilt: &PersonaServingKeys<S>,
+    ) -> Option<PersonaKey> {
         let Self {
             onion_pk,
             receipt_sign_pk,
         } = self;
-        if *onion_pk != rebuilt.onion_keypair().public_key() {
+        if *onion_pk != S::onion_public(&rebuilt.onion) {
             return Some(PersonaKey::Onion);
         }
         if receipt_sign_pk != &rebuilt.receipt_sign_pk {
@@ -478,9 +500,9 @@ impl PersonaCustodyPublic {
     /// are named and not compared: this half has no seed to rebuild them. Every field is
     /// named, so a new one is a compile error until someone decides whether
     /// the seeds rebuild it.
-    fn first_differing(
+    fn first_differing<S: PersonaHeld>(
         &self,
-        rebuilt: &PersonaCustodyKeys,
+        rebuilt: &PersonaCustodyKeys<S>,
     ) -> Result<Option<PersonaKey>, CryptoError> {
         let Self {
             spend_pk,
@@ -545,15 +567,27 @@ fn hybrid_from_wire(
 
 /// What the serving half keeps for one persona: its network and slot, its
 /// seeds and the public half of the keys they rebuild.
+///
+/// `S` is where the seeds live. The wallet's handoff makes a block on the
+/// heap ([`derive_persona_handoff`]); the staking service's open and
+/// handoff read one into slots of the locked arena, drawn from the caller's
+/// reservation (`PersonaServingBlock::<InArena>::NEED`), and there is no
+/// other way to build that form.
 #[derive(Debug)]
-pub struct PersonaServingBlock {
+pub struct PersonaServingBlock<S: PersonaHeld = Heap> {
     net: Network,
     p_slot: u32,
-    seeds: PersonaServingSeeds,
+    seeds: PersonaServingSeeds<S>,
     public: PersonaServingPublic,
 }
 
-impl PersonaServingBlock {
+impl PersonaServingBlock<InArena> {
+    /// The slots one opened or handed-off serving block draws: one for
+    /// each seed.
+    pub const NEED: Need = PersonaServingSeeds::<InArena>::rows("PersonaServingBlock<InArena>");
+}
+
+impl<S: PersonaHeld> PersonaServingBlock<S> {
     /// The network the seeds were derived under.
     #[must_use]
     pub fn net(&self) -> Network {
@@ -576,15 +610,24 @@ impl PersonaServingBlock {
 /// What the custody half keeps for one persona: its network and slot, its
 /// seeds, the public half of the keys they rebuild and the serving half's
 /// two public keys.
+///
+/// `S` is where the seeds live, as for [`PersonaServingBlock`]
+/// (`PersonaCustodyBlock::<InArena>::NEED`).
 #[derive(Debug)]
-pub struct PersonaCustodyBlock {
+pub struct PersonaCustodyBlock<S: PersonaHeld = Heap> {
     net: Network,
     p_slot: u32,
-    seeds: PersonaCustodySeeds,
+    seeds: PersonaCustodySeeds<S>,
     public: PersonaCustodyPublic,
 }
 
-impl PersonaCustodyBlock {
+impl PersonaCustodyBlock<InArena> {
+    /// The slots one opened or handed-off custody block draws: one for
+    /// each seed.
+    pub const NEED: Need = PersonaCustodySeeds::<InArena>::rows("PersonaCustodyBlock<InArena>");
+}
+
+impl<S: PersonaHeld> PersonaCustodyBlock<S> {
     /// The network the seeds were derived under.
     #[must_use]
     pub fn net(&self) -> Network {
@@ -608,44 +651,74 @@ impl PersonaCustodyBlock {
 
 /// The serving half's keys: the onion keypair and the receipt key.
 ///
-/// Built only from a serving seed set ([`Self::from_seeds`], or the
-/// wallet's [`super::derive_archival_p_keys`]). Each secret wipes on drop
-/// by its own destructor.
-pub struct PersonaServingKeys {
+/// Built only from a serving seed set: on the heap by the wallet's
+/// [`super::derive_archival_p_keys`], and in slots of the locked arena by
+/// the staking service's [`PersonaServingKeys::from_seeds`], from a block
+/// it opened, drawn from the caller's reservation
+/// (`PersonaServingKeys::<InArena>::NEED`). Each secret wipes on drop by its
+/// own destructor.
+pub struct PersonaServingKeys<S: PersonaHeld = Heap> {
     /// The receipt key's public half (Ed25519 + FN-DSA-1024, hybrid scheme
     /// 3): what a JoinMarket commits into the bond record.
     pub receipt_sign_pk: FnDsaHybridPublicKey,
     /// The receipt key's secret half. Signs serve-credit receipts and
-    /// nothing else.
-    pub receipt_sign_sk: FnDsaHybridSecretKey,
-    onion: OnionKeypair,
+    /// nothing else; the arena-held key lends itself to sign.
+    pub receipt_sign_sk: S::Receipt,
+    onion: S::Onion,
 }
 
-impl PersonaServingKeys {
-    /// Build the serving keys from a block's seeds and check each against
-    /// the block's stored public half (STS-Q18, requirement 1). A mismatch
-    /// refuses the persona and names the key.
-    pub fn from_seeds(block: &PersonaServingBlock) -> Result<Self, PersonaHalfError> {
-        let keys = build_serving(&block.seeds)?;
+impl PersonaServingKeys<InArena> {
+    /// The slots one set of serving keys draws: the onion keypair's and the
+    /// receipt key's.
+    pub const NEED: Need = Need::new("PersonaServingKeys<InArena>")
+        .bytes::<{ shekyl_onion_key::ONION_EXPANDED_SECRET_BYTES }>(1)
+        .bytes::<32>(1)
+        .bytes::<{ crate::fn_dsa_hybrid::FN_DSA_1024_SECRET_KEY_LENGTH }>(1);
+
+    /// Build the serving keys from a block's seeds, into slots drawn from
+    /// `reservation`, and check each against the block's stored public
+    /// half (STS-Q18, requirement 1). A mismatch refuses the persona and
+    /// names the key.
+    ///
+    /// # Errors
+    ///
+    /// [`PersonaHalfError`]: a key differs from the block's, or key
+    /// generation refused a seed.
+    pub fn from_seeds(
+        block: &PersonaServingBlock<InArena>,
+        reservation: &mut Reservation,
+    ) -> Result<Self, PersonaHalfError> {
+        let keys = build_serving(&block.seeds, reservation)?;
         match block.public.first_differing(&keys) {
             Some(key) => Err(PersonaHalfError::Mismatch(key)),
             None => Ok(keys),
         }
     }
 
-    /// The onion keypair, borrowed. Its public key is the bond record's
-    /// serving endpoint. A serving request takes
-    /// [`OnionKeypair::duplicate`], a second owner of the same key.
+    /// The onion keypair, lent. Its public key is the bond record's
+    /// serving endpoint.
+    #[must_use]
+    pub fn onion_key(&self) -> OnionKeyRef<'_> {
+        self.onion.lend()
+    }
+}
+
+impl PersonaServingKeys {
+    /// The onion keypair, borrowed: the wallet's serving task. A serving
+    /// request takes [`OnionKeypair::duplicate`], a second owner of the
+    /// same key.
     #[must_use]
     pub fn onion_keypair(&self) -> &OnionKeypair {
         &self.onion
     }
+}
 
+impl<S: PersonaHeld> PersonaServingKeys<S> {
     /// The public half of these keys.
     #[must_use]
     pub fn public(&self) -> PersonaServingPublic {
         PersonaServingPublic {
-            onion_pk: self.onion.public_key(),
+            onion_pk: S::onion_public(&self.onion),
             receipt_sign_pk: self.receipt_sign_pk.clone(),
         }
     }
@@ -655,32 +728,35 @@ impl PersonaServingKeys {
 /// `bond_spend`, and the release transaction's seed and `R`; and, carried,
 /// the serving half's two public keys and the exit destination.
 ///
-/// Built only from a custody seed set ([`Self::from_seeds`], or the
-/// wallet's [`super::derive_archival_p_keys`]). Each secret wipes on drop
-/// by its own destructor.
-pub struct PersonaCustodyKeys {
+/// Built only from a custody seed set: on the heap by the wallet's
+/// [`super::derive_archival_p_keys`], and in slots of the locked arena by
+/// the staking service's [`PersonaCustodyKeys::from_seeds`], from a block
+/// it opened, drawn from the caller's reservation
+/// (`PersonaCustodyKeys::<InArena>::NEED`). Each secret wipes on drop by its
+/// own destructor.
+pub struct PersonaCustodyKeys<S: PersonaHeld = Heap> {
     /// Payment spend public key.
     pub spend_pk: SpendPublicKey,
     /// Payment spend secret.
-    pub spend_sk: SpendSecret,
+    pub spend_sk: S::Spend,
     /// Payment view public key.
     pub view_pk: ViewPublicKey,
     /// Payment view secret.
-    pub view_sk: ViewSecret,
+    pub view_sk: S::View,
     /// ML-KEM-768 encapsulation key.
     pub ml_kem_ek: [u8; ML_KEM_768_EK_LEN],
     /// ML-KEM-768 decapsulation key.
-    pub ml_kem_dk: MlKem768DecapKey,
+    pub ml_kem_dk: S::Kem,
     /// The view key's X25519 image, [`X25519_PUBLIC_BYTES`] wide.
     pub x25519_pk: [u8; X25519_PUBLIC_BYTES],
     /// The identity key's public half; the bond record is named by it.
     pub hybrid_sign_pk: HybridPublicKey,
     /// The identity key's secret half.
-    pub hybrid_sign_sk: HybridSecretKey,
+    pub hybrid_sign_sk: S::Hybrid,
     /// GF-1's bond-debit authorizer, public half.
     pub bond_spend_pk: HybridPublicKey,
     /// GF-1's bond-debit authorizer, secret half.
-    pub bond_spend_sk: HybridSecretKey,
+    pub bond_spend_sk: S::Hybrid,
     /// The serving half's receipt key, carried: the bond post commits it,
     /// and the custody half has no seed to rebuild it from. Private, so
     /// only the authenticated block sets it ([`Self::receipt_sign_pk`]).
@@ -701,30 +777,43 @@ pub struct PersonaCustodyKeys {
     /// The network the keys were derived under; the release hash is bound
     /// to it.
     net: Network,
-    release_tx: HeapSecret<SEED_LABEL_BYTES>,
+    release_tx: S::Secret<SEED_LABEL_BYTES>,
     /// The release transaction's `R`, [`TX_KEY_LEN`] wide.
     release_r: [u8; TX_KEY_LEN],
     /// The key this persona's spends hedge their transaction seeds under,
     /// from the wide spend seed ([`TxSeedHedgeKey::of_persona_spend_seed`]).
-    hedge: TxSeedHedgeKey,
+    hedge: TxSeedHedgeKey<S::Secret<32>>,
 }
 
-impl PersonaCustodyKeys {
-    /// The network the keys were derived under: a persona's id is framed
-    /// under its name (`shekyl/archival-p-id-v2`).
-    #[must_use]
-    pub fn net(&self) -> Network {
-        self.net
-    }
+impl PersonaCustodyKeys<InArena> {
+    /// The slots one set of custody keys draws: the spend, view and
+    /// ML-KEM-768 secrets, the identity key and `bond_spend` (each an
+    /// Ed25519 half and an ML-DSA-65 half), the release seed and the hedge
+    /// key.
+    pub const NEED: Need = Need::new("PersonaCustodyKeys<InArena>")
+        .values::<crate::keys::SpendSecret>(1)
+        .values::<crate::keys::ViewSecret>(1)
+        .values::<crate::keys::MlKem768DecapKey>(1)
+        .bytes::<32>(4)
+        .bytes::<{ crate::signature::ML_DSA_65_SECRET_KEY_LENGTH }>(2);
 
-    /// Build the custody keys from a block's seeds and check each against
-    /// the block's stored public half (STS-Q18, requirement 1). A mismatch
-    /// refuses the persona and names the key. The carried serving keys,
-    /// persona anchor and exit destination are taken from the block as
-    /// stored.
-    pub fn from_seeds(block: &PersonaCustodyBlock) -> Result<Self, PersonaHalfError> {
+    /// Build the custody keys from a block's seeds, into slots drawn from
+    /// `reservation`, and check each against the block's stored public
+    /// half (STS-Q18, requirement 1). A mismatch refuses the persona and
+    /// names the key. The carried serving keys, persona anchor and exit
+    /// destination are taken from the block as stored.
+    ///
+    /// # Errors
+    ///
+    /// [`PersonaHalfError`]: a key differs from the block's, or key
+    /// generation refused a seed.
+    pub fn from_seeds(
+        block: &PersonaCustodyBlock<InArena>,
+        reservation: &mut Reservation,
+    ) -> Result<Self, PersonaHalfError> {
         let keys = build_custody(
             &block.seeds,
+            reservation,
             block.net,
             &block.public.serving,
             Carried {
@@ -736,6 +825,15 @@ impl PersonaCustodyKeys {
             Some(key) => Err(PersonaHalfError::Mismatch(key)),
             None => Ok(keys),
         }
+    }
+}
+
+impl<S: PersonaHeld> PersonaCustodyKeys<S> {
+    /// The network the keys were derived under: a persona's id is framed
+    /// under its name (`shekyl/archival-p-id-v2`).
+    #[must_use]
+    pub fn net(&self) -> Network {
+        self.net
     }
 
     /// The bond-record identity public key. Identical to `hybrid_sign_pk`; the
@@ -797,18 +895,24 @@ impl PersonaCustodyKeys {
     }
 
     /// The key this persona's bond posts, claims and drains hedge their
-    /// transaction keys under ([`TxKey::hedged`]). The release keeps its
-    /// own seed ([`Self::release_tx_key`]).
+    /// transaction keys under ([`TxKey::hedged`]), lent. The release keeps
+    /// its own seed ([`Self::release_tx_key`]).
     #[must_use]
-    pub fn hedge_key(&self) -> &TxSeedHedgeKey {
-        &self.hedge
+    pub fn hedge_key(&self) -> TxSeedHedgeKeyRef<'_> {
+        self.hedge.lend()
     }
 
     /// The release transaction's key, rebuilt from its seed by
     /// [`TxKey::from_release_seed`], the one place that seed becomes a key.
+    ///
+    /// The seed and the key are returned by value
+    /// ([`ReleaseTxKeySeed::from_held`], [`TxKey`]); those stack copies are
+    /// step 2b's to cover (`SECRET_STORAGE.md`).
     #[must_use]
     pub fn release_tx_key(&self) -> TxKey {
-        TxKey::from_release_seed(&ReleaseTxKeySeed::from_held(self.release_tx.as_array()))
+        TxKey::from_release_seed(&ReleaseTxKeySeed::from_held(KeyBytes::bytes(
+            &self.release_tx,
+        )))
     }
 
     /// The exit keys' public half, as the wallet's derivation or the
@@ -857,12 +961,19 @@ impl PersonaCustodyKeys {
 
 // --- the builders: the one key-generation path --------------------------------
 
-/// The serving keys from their seeds.
-fn build_serving(seeds: &PersonaServingSeeds) -> Result<PersonaServingKeys, CryptoError> {
-    let onion = OnionKeypair::from_seed(seeds.hs_id.as_array());
-    let (receipt_sign_pk, receipt_sign_sk) = HybridEd25519FnDsa::keypair_from_seeds(
-        seeds.receipt_ed.as_array(),
-        seeds.receipt_fn_dsa.as_array(),
+/// The serving keys from their seeds, drawn from the same storage the
+/// seeds live in. The one serving builder: the wallet's derivation builds
+/// heap keys from heap seeds, and the staking service builds arena keys
+/// from an opened block's arena seeds.
+fn build_serving<S: PersonaHeldMint>(
+    seeds: &PersonaServingSeeds<S>,
+    draw: &mut S::Draw,
+) -> Result<PersonaServingKeys<S>, CryptoError> {
+    let onion = S::onion(draw, KeyBytes::bytes(&seeds.hs_id));
+    let (receipt_sign_pk, receipt_sign_sk) = S::receipt(
+        draw,
+        KeyBytes::bytes(&seeds.receipt_ed),
+        KeyBytes::bytes(&seeds.receipt_fn_dsa),
     )?;
     Ok(PersonaServingKeys {
         receipt_sign_pk,
@@ -881,13 +992,16 @@ struct Carried<'a> {
 }
 
 /// The custody keys from their seeds, with the serving half's public keys,
-/// the persona anchor and the exit destination carried beside them.
-fn build_custody(
-    seeds: &PersonaCustodySeeds,
+/// the persona anchor and the exit destination carried beside them. The
+/// keys are drawn from the same storage the seeds live in: the one custody
+/// builder, as [`build_serving`] is the serving half's.
+fn build_custody<S: PersonaHeldMint>(
+    seeds: &PersonaCustodySeeds<S>,
+    draw: &mut S::Draw,
     net: Network,
     serving: &PersonaServingPublic,
     carried: Carried<'_>,
-) -> Result<PersonaCustodyKeys, CryptoError> {
+) -> Result<PersonaCustodyKeys<S>, CryptoError> {
     let Carried {
         persona_anchor,
         exit,
@@ -900,17 +1014,27 @@ fn build_custody(
         ml_kem_ek,
         ml_kem_dk,
         x25519_pk,
-    } = payment_keys_from(seeds.spend.as_array(), seeds.view.as_array(), &seeds.kem)?;
-    let (hybrid_sign_pk, hybrid_sign_sk) =
-        build_hybrid(seeds.account_sign.as_array(), seeds.ml_dsa.as_array())?;
-    let (bond_spend_pk, bond_spend_sk) = build_hybrid(
-        seeds.bond_spend_ed.as_array(),
-        seeds.bond_spend_ml_dsa.as_array(),
+    } = S::payment(
+        draw,
+        KeyBytes::bytes(&seeds.spend),
+        KeyBytes::bytes(&seeds.view),
+        seeds.kem.lend(),
     )?;
-    let release_tx = HeapSecret::copied_from(seeds.release_tx.as_array());
-    let release_r = TxKey::from_release_seed(&ReleaseTxKeySeed::from_held(release_tx.as_array()))
-        .public_bytes();
-    let hedge = TxSeedHedgeKey::of_persona_spend_seed(seeds.spend.as_array(), net);
+    let (hybrid_sign_pk, hybrid_sign_sk) = S::hybrid(
+        draw,
+        KeyBytes::bytes(&seeds.account_sign),
+        KeyBytes::bytes(&seeds.ml_dsa),
+    )?;
+    let (bond_spend_pk, bond_spend_sk) = S::hybrid(
+        draw,
+        KeyBytes::bytes(&seeds.bond_spend_ed),
+        KeyBytes::bytes(&seeds.bond_spend_ml_dsa),
+    )?;
+    let release_tx = S::secret(draw, KeyBytes::bytes(&seeds.release_tx));
+    let release_r =
+        TxKey::from_release_seed(&ReleaseTxKeySeed::from_held(KeyBytes::bytes(&release_tx)))
+            .public_bytes();
+    let hedge = S::hedge(draw, KeyBytes::bytes(&seeds.spend), net);
     Ok(PersonaCustodyKeys {
         spend_pk,
         spend_sk,
@@ -959,10 +1083,11 @@ fn derive_persona(
 ) -> Result<PersonaDerivation, CryptoError> {
     let (net, p_slot) = (exit.net(), exit.p_slot());
     let serving_seeds = PersonaServingSeeds::derive(master_seed, net, p_slot);
-    let serving = build_serving(&serving_seeds)?;
+    let serving = build_serving(&serving_seeds, &mut ())?;
     let custody_seeds = PersonaCustodySeeds::derive(master_seed, net, p_slot);
     let custody = build_custody(
         &custody_seeds,
+        &mut (),
         net,
         &serving.public(),
         Carried {

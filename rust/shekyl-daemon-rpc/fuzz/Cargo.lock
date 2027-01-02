@@ -1433,6 +1433,7 @@ dependencies = [
  "shekyl-curve-primitives",
  "shekyl-encoding",
  "shekyl-heap-secret",
+ "shekyl-locked-pages",
  "shekyl-network",
  "shekyl-onion-key",
  "shekyl-types",
@@ -1779,6 +1780,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "shekyl-locked-pages"
+version = "3.1.0"
+dependencies = [
+ "libc",
+ "windows-sys",
+ "zeroize",
+]
+
+[[package]]
 name = "shekyl-logging"
 version = "3.1.0"
 dependencies = [
@@ -1850,6 +1860,7 @@ dependencies = [
  "rand",
  "sha2",
  "shekyl-heap-secret",
+ "shekyl-locked-pages",
  "zeroize",
 ]
 

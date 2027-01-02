@@ -49,6 +49,7 @@ use std::process::ExitStatus;
 use shekyl_crypto_pq::archival_p::{
     PersonaBlockError, PersonaWrappingKey, PERSONA_WRAPPING_KEY_BYTES,
 };
+use shekyl_locked_pages::Reservation;
 use shekyl_os_account::key_file::{read_key_file, KeyFileError};
 use shekyl_os_account::private_file::{
     staged_file, Access, Create, CreateError, Owner, StagedWrite,
@@ -389,14 +390,16 @@ impl BlockStore {
         read_record(self.directory())
     }
 
-    /// The half's wrapping key, from the store the install recorded here.
+    /// The half's wrapping key, from the store the install recorded here,
+    /// into a slot of the locked arena drawn from `reservation`
+    /// (`PersonaWrappingKey::NEED`).
     #[must_use]
-    pub fn wrapping_key(&self) -> Fetched {
-        self.wrapping_key_with(&Tools::system())
+    pub fn wrapping_key(&self, reservation: &mut Reservation) -> Fetched {
+        self.wrapping_key_with(&Tools::system(), reservation)
     }
 
-    fn wrapping_key_with(&self, tools: &Tools) -> Fetched {
-        fetch(self, tools)
+    fn wrapping_key_with(&self, tools: &Tools, reservation: &mut Reservation) -> Fetched {
+        fetch(self, tools, reservation)
     }
 }
 
@@ -462,29 +465,30 @@ pub enum Refusal {
     Run(io::Error),
 }
 
-fn fetch(store: &BlockStore, tools: &Tools) -> Fetched {
+fn fetch(store: &BlockStore, tools: &Tools, reservation: &mut Reservation) -> Fetched {
     let dir = store.directory();
     match read_record(dir) {
         Ok(None) => Fetched::Absent(Absent::Record),
         Err(error) => Fetched::Refused(Refusal::Record(error)),
-        Ok(Some(WrappingStore::KeyFile)) => from_file(&dir.join(KEY_FILE)),
+        Ok(Some(WrappingStore::KeyFile)) => from_file(&dir.join(KEY_FILE), reservation),
         Ok(Some(WrappingStore::UnitCredential { unit, .. })) => from_file(
             &tools
                 .credentials_root
                 .join(unit.as_str())
                 .join(CREDENTIAL_NAME),
+            reservation,
         ),
         Ok(Some(WrappingStore::AccountCredential { .. })) => {
-            from_account_credential(&dir.join(ACCOUNT_CREDENTIAL_FILE), tools)
+            from_account_credential(&dir.join(ACCOUNT_CREDENTIAL_FILE), tools, reservation)
         }
     }
 }
 
 /// The key in the file at `path`, judged as a key file.
-fn from_file(path: &Path) -> Fetched {
+fn from_file(path: &Path, reservation: &mut Reservation) -> Fetched {
     match read_key_file(path, PERSONA_WRAPPING_KEY_BYTES) {
         Ok(None) => Fetched::Absent(Absent::Key),
-        Ok(Some(bytes)) => key_from(&bytes),
+        Ok(Some(bytes)) => key_from(&bytes, reservation),
         Err(error) => Fetched::Refused(Refusal::File(error)),
     }
 }
@@ -492,7 +496,7 @@ fn from_file(path: &Path) -> Fetched {
 /// The account credential at `path`: the key-file reader, then
 /// `systemd-creds` over the bytes it returned. A symlink, a wide mode and
 /// a file past the credential limit never reach the program.
-fn from_account_credential(path: &Path, tools: &Tools) -> Fetched {
+fn from_account_credential(path: &Path, tools: &Tools, reservation: &mut Reservation) -> Fetched {
     let ciphertext = match read_key_file(path, systemd::CREDENTIAL_CIPHERTEXT_LIMIT) {
         Ok(None) => return Fetched::Absent(Absent::Key),
         Ok(Some(bytes)) if bytes.len() > systemd::CREDENTIAL_CIPHERTEXT_LIMIT => {
@@ -501,12 +505,12 @@ fn from_account_credential(path: &Path, tools: &Tools) -> Fetched {
         Ok(Some(bytes)) => bytes,
         Err(error) => return Fetched::Refused(Refusal::File(error)),
     };
-    systemd::decrypt(tools, &ciphertext)
+    systemd::decrypt(tools, &ciphertext, reservation)
 }
 
-pub(super) fn key_from(bytes: &[u8]) -> Fetched {
+pub(super) fn key_from(bytes: &[u8], reservation: &mut Reservation) -> Fetched {
     match <&[u8; PERSONA_WRAPPING_KEY_BYTES]>::try_from(bytes) {
-        Ok(key) => Fetched::Key(PersonaWrappingKey::from_bytes(key)),
+        Ok(key) => Fetched::Key(PersonaWrappingKey::from_bytes_in(reservation, key)),
         Err(_) => Fetched::Refused(Refusal::Length { found: bytes.len() }),
     }
 }
@@ -627,6 +631,9 @@ pub fn detect_host() -> Result<Host, DetectError> {
 /// either no record or a record the half can read. A second install finds
 /// the record and does not replace the key.
 ///
+/// The key is made in a slot of the locked arena drawn from `reservation`
+/// (`PersonaWrappingKey::NEED`).
+///
 /// # Errors
 ///
 /// [`InstallError`].
@@ -634,8 +641,9 @@ pub fn install(
     dir: &Path,
     account: HalfAccount,
     store: &WrappingStore,
+    reservation: &mut Reservation,
 ) -> Result<(), InstallError> {
-    install_with(dir, account, store, &systemd::Tools::system())
+    install_with(dir, account, store, &systemd::Tools::system(), reservation)
 }
 
 fn install_with(
@@ -643,6 +651,7 @@ fn install_with(
     account: HalfAccount,
     store: &WrappingStore,
     tools: &Tools,
+    reservation: &mut Reservation,
 ) -> Result<(), InstallError> {
     let _held = lock_directory(dir)?;
     judge_directory_as(dir, account.uid).map_err(|why| InstallError::Directory {
@@ -653,7 +662,7 @@ fn install_with(
     if std::fs::symlink_metadata(&record).is_ok() {
         return Err(InstallError::Recorded(dir.to_path_buf()));
     }
-    let key = PersonaWrappingKey::generate().map_err(InstallError::Key)?;
+    let key = PersonaWrappingKey::generate_in(reservation).map_err(InstallError::Key)?;
     let material = store.file(dir, tools);
     if let WrappingStore::UnitCredential { .. } = store {
         unit_credential_directory(&tools.unit_credentials)?;

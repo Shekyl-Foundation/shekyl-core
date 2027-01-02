@@ -344,7 +344,7 @@ fn a_hedged_spend_refuses_a_group_on_another_network() {
     let address = group(2, 2);
     let other_network = [0x22; 16];
     match BuiltSpend::hedged(
-        &hedge,
+        hedge.lend(),
         &NET,
         &[[1; 32]],
         &[Recipient {

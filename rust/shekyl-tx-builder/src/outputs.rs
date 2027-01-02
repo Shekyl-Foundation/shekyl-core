@@ -53,7 +53,7 @@ use shekyl_crypto_pq::output_mask::OutputMask;
 use shekyl_crypto_pq::output_order::{OutputOrder, OutputPosition};
 use shekyl_crypto_pq::recipient::SoloRecipient;
 use shekyl_crypto_pq::tx_key::RandomnessUnavailable;
-use shekyl_crypto_pq::tx_seed_hedge::{IntentOutput, SpendIntent, TxSeedHedgeKey};
+use shekyl_crypto_pq::tx_seed_hedge::{IntentOutput, SpendIntent, TxSeedHedgeKeyRef};
 use shekyl_crypto_pq::{CryptoError, TxKey};
 use shekyl_network::NetworkId;
 use shekyl_units::AtomicUnits;
@@ -543,7 +543,7 @@ impl BuiltSpend {
     /// ([`BuildSpendError::GroupNetwork`]) or [`Self::build`] refuses the
     /// list.
     pub fn hedged(
-        hedge: &TxSeedHedgeKey,
+        hedge: TxSeedHedgeKeyRef<'_>,
         network: &NetworkId,
         key_images: &[[u8; 32]],
         recipients: &[Recipient<'_>],

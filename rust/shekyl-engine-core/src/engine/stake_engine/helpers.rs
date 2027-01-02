@@ -18,7 +18,7 @@ use shekyl_standoff::draw::{draw_entry_gap, GapRng};
 use shekyl_tx_weight::MIN_NON_COINBASE_OUTPUTS;
 
 use crate::engine::stake_timing::DEFAULT_ENTRY_GAP;
-use shekyl_crypto_pq::tx_seed_hedge::TxSeedHedgeKey;
+use shekyl_crypto_pq::tx_seed_hedge::TxSeedHedgeKeyRef;
 use shekyl_curve_tree::{WideLeafChunk, WidePath};
 use shekyl_network::NetworkId;
 use shekyl_tx_builder::outputs::{BuiltOutput, BuiltSpend, HedgedSpendError, Payee, Recipient};
@@ -197,7 +197,7 @@ fn pack_vouts(
 /// its recipients differ.
 pub(crate) struct UniformSpend<'a> {
     /// The signer's hedge key.
-    pub(crate) hedge: &'a TxSeedHedgeKey,
+    pub(crate) hedge: TxSeedHedgeKeyRef<'a>,
     /// The chain the intent is framed under.
     pub(crate) network: &'a NetworkId,
     /// The spends' key images, in the transaction's order.

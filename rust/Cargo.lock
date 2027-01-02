@@ -3201,8 +3201,10 @@ dependencies = [
  "shekyl-encoding",
  "shekyl-fcmp",
  "shekyl-heap-secret",
+ "shekyl-locked-pages",
  "shekyl-network",
  "shekyl-onion-key",
+ "shekyl-process",
  "shekyl-stats",
  "shekyl-types",
  "subtle",
@@ -4209,6 +4211,7 @@ dependencies = [
  "rand 0.8.8",
  "sha2",
  "shekyl-heap-secret",
+ "shekyl-locked-pages",
  "shekyl-onion-v3",
  "zeroize",
 ]
@@ -4524,7 +4527,9 @@ name = "shekyl-persona-keystore"
 version = "3.1.0"
 dependencies = [
  "shekyl-crypto-pq",
+ "shekyl-locked-pages",
  "shekyl-os-account",
+ "shekyl-process",
  "shekyl-win-sec",
  "tempfile",
  "thiserror",

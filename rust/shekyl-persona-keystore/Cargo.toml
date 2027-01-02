@@ -20,6 +20,10 @@ shekyl-crypto-pq = { path = "../shekyl-crypto-pq" }
 # file reader: no link followed, the owner judged on the open handle, at
 # most the block's length and one byte more.
 shekyl-os-account = { path = "../shekyl-os-account" }
+# A fetched wrapping key is drawn from the caller's reservation of the
+# locked arena (`SECRET_STORAGE.md`); the keystore never holds a key in
+# ordinary memory.
+shekyl-locked-pages = { path = "../shekyl-locked-pages" }
 thiserror = { workspace = true }
 zeroize = { workspace = true }
 
@@ -29,6 +33,9 @@ shekyl-win-sec = { path = "../shekyl-win-sec" }
 
 [dev-dependencies]
 tempfile = "3"
+# The production start, once for each test process, before the arena's own
+# (`SECRET_STORAGE.md` LS-Q10; step 3 folds the two calls into one).
+shekyl-process = { path = "../shekyl-process" }
 
 [lints]
 workspace = true

@@ -200,6 +200,11 @@ shekyl-onion-key = { path = "../shekyl-onion-key" }
 # FN-DSA secret halves. The onion keypair holds the same buffer type, so
 # the type is not this crate's.
 shekyl-heap-secret = { path = "../shekyl-heap-secret" }
+# The locked arena (`SECRET_STORAGE.md`). The staking service's persona
+# keys, seed sets and keystore keys are drawn from a reservation of it, and
+# each shared key type keeps its arena-held form beside it. It links on
+# every platform a release builds for, with no `cfg` gate (ruling A4).
+shekyl-locked-pages = { path = "../shekyl-locked-pages" }
 # Typed wallet-state JSON ser/des (WALLET_FILE_FORMAT_V1 region 2). Versioned
 # by `state_schema_version`; mismatched version refuses to load, never silently
 # migrates. JSON field names are the wire format; see wallet_state.rs.
@@ -233,6 +238,11 @@ rand_chacha = "0.3"
 # the in-crate `cfg(test)` gate. Standard cargo idiom for feature-enabling
 # one's own tests; a dev edge, so neither feature reaches a shipped build.
 shekyl-crypto-pq = { path = ".", features = ["test-utils", "seeded-rng"] }
+# The production start, once for each test process, before the arena's own
+# (`SECRET_STORAGE.md` LS-Q10; step 3 folds the two calls into one). A dev
+# edge only: the library starts no process, and `shekyl-process` depends on
+# this crate. The self-reference above is the one library build both link.
+shekyl-process = { path = "../shekyl-process" }
 # Note: the ARCHIVAL_P_DERIVE_V2 KAT computes its p_canonical_id via an inline
 # cSHAKE256 (so the `shekyl-archival-retention` cross-check proves the two
 # cSHAKE paths agree). It uses `sha3` directly, which is already a normal

@@ -116,7 +116,6 @@ Rules-queue: encode the rule-15 trinary reading [`15-deletion-and-debt.mdc`](../
 Rules-queue: consolidate the rules-queue itself into 1–2 PRs.
 Rules-queue: encode the pre-flight-FOLLOWUP-scope discipline.
 Non-`Clone` ban on `TransferDetails` — post-M3d structural [`docs/completed/STAGE_1_PR_3_M3D_PREFLIGHT.md`](./completed/STAGE_1_PR_3_M3D_PREFLIGHT.md)
-`fips203` interior `into_bytes()` Copy on the ML-KEM-768 decap-key [`docs/completed/STAGE_1_PR_3_KEY_ENGINE.md`](./completed/STAGE_1_PR_3_KEY_ENGINE.md)
 `derive_output_handle` Python reference script.
 `Engine::ledger()` accessor cleanup.
 PQC Multisig : Rust engine integration design (carrier).
