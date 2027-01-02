@@ -397,9 +397,9 @@ fn samples() -> Vec<WalletRpcError> {
         CollectImmature => [E::CollectImmature],
         CollectDustRemainder => [E::CollectDustRemainder],
         CollectPassInFlight => [E::CollectPassInFlight],
-        StakeRecordsUnloaded => StakeRecordsCause::MEMBERS
+        StakeRecordsUnusable => StakeRecordsCause::MEMBERS
             .iter()
-            .map(|&cause| E::StakeRecordsUnloaded { cause }),
+            .map(|&cause| E::StakeRecordsUnusable { cause }),
         StakeStateVersionUnsupported => [E::StakeStateVersionUnsupported {
             file: text(),
             found: 1,

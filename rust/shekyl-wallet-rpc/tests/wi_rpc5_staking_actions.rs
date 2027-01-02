@@ -191,7 +191,7 @@ async fn a_non_stakers_exit_is_29513() {
 
 /// A wallet whose pending file does not read still opens, and every staking
 /// call that reads or changes its stakes answers `-29559`
-/// (`STAKE_RECORDS_UNLOADED`) with `data.cause` `unreadable`, never
+/// (`STAKE_RECORDS_UNUSABLE`) with `data.cause` `unreadable`, never
 /// `-29110`, `-29513` or `-32603`, and never the file's path. `get_balance`
 /// answers with its staking fields absent, and `collect_unstaked`, which
 /// reads no record, answers as it does on any wallet that never staked.

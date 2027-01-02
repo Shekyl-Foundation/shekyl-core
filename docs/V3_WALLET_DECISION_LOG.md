@@ -8460,13 +8460,21 @@ phantom reconcile its slots, the open its unfunded stake's slot and the
 curve tree's load its records, and seeds what the stake engine publishes,
 which the owner's load reads.
 
-**The refusal.** `STAKE_RECORDS_UNLOADED` (`-29559`), with `data.cause`
+**The refusal.** `STAKE_RECORDS_UNUSABLE` (`-29559`; the name is Rick's,
+2027-01-02: it joins the wallet's refusals about its files,
+`WALLET_FILE_UNUSABLE`, `CURVE_TREE_STORE_UNUSABLE` and
+`SERVING_TOR_UNUSABLE`, and stays apart from `-29530`
+`STAKE_STATE_UNREADABLE`, which refuses the open), with `data.cause`
 `unreadable` (a saved file could not be read) or `conflicting` (the file
 is not one the owner wrote, or it names what the ledger and the wallet's
 keys do not hold). The wallet opens either way: reaching its funds does
 not wait on its staking records. `collect_unstaked` reads no record and
 is not refused, and `get_balance` answers with its staking fields
 absent.
+A `conflicting` file may be one copied in from a backup or from another
+wallet, so its sentence names that as the likely cause and asks for a
+report otherwise (Rick, 2027-01-02). Core writes both sentences; a client
+prints them as they are.
 
 **Why.** Six readers decoded the file before the owner was hosted, each
 with its own reading of a file the owner would refuse, and a failed load

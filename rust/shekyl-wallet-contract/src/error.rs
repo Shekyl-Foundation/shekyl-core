@@ -681,7 +681,7 @@ wallet_rpc_error_codes! {
     /// (`unreadable`), or the saved files disagree (`conflicting`). Never
     /// the not-synced answer: waiting for the wallet to sync does not lift
     /// it. The wallet's other funds are reached as before.
-    StakeRecordsUnloaded = -29559 => "STAKE_RECORDS_UNLOADED",
+    StakeRecordsUnusable = -29559 => "STAKE_RECORDS_UNUSABLE",
     /// `verify_message`: well-formed, intact, and **not** a valid signature
     /// by the claimed address over this message on this network. An answer,
     /// not a fault (SM-R-6).
@@ -1528,8 +1528,8 @@ pub enum WalletRpcError {
     /// `-29559`: the wallet's staking records did not load at its open, or
     /// when its staking started (Rick, 2027-01-02). The detail, which can
     /// name a file, stays in the server's log.
-    #[error("{}", stake_records_unloaded(*.cause))]
-    StakeRecordsUnloaded {
+    #[error("{}", stake_records_unusable(*.cause))]
+    StakeRecordsUnusable {
         /// Why they did not load.
         cause: StakeRecordsCause,
     },
@@ -1849,7 +1849,7 @@ impl WalletRpcError {
             Self::StakePendingVersionUnsupported { .. } => {
                 WalletRpcErrorCode::StakePendingVersionUnsupported
             }
-            Self::StakeRecordsUnloaded { .. } => WalletRpcErrorCode::StakeRecordsUnloaded,
+            Self::StakeRecordsUnusable { .. } => WalletRpcErrorCode::StakeRecordsUnusable,
             Self::StakeSuperseded => WalletRpcErrorCode::StakeSuperseded,
             Self::ShardUnavailable { .. } => WalletRpcErrorCode::ShardUnavailable,
             Self::ShardViewUnserved { .. } => WalletRpcErrorCode::ShardViewUnserved,
@@ -1959,7 +1959,7 @@ impl WalletRpcError {
             // `-29526`'s structured cause (F-2): one cause remains, `pending`;
             // `raced` is retired with the persona-key drain.
             Self::CollectPassInFlight => Some(json!({ "cause": CollectRefusal::Pending })),
-            Self::StakeRecordsUnloaded { cause } => Some(json!({ "cause": cause })),
+            Self::StakeRecordsUnusable { cause } => Some(json!({ "cause": cause })),
             Self::MessageSigUnsupportedScheme { scheme } => Some(json!({ "scheme": scheme })),
             Self::WalletNetworkMismatch { wallet, expected } => {
                 Some(json!({ "wallet": wallet, "expected": expected }))
@@ -3779,13 +3779,16 @@ crate::keyword_set! {
     pub enum StakeRecordsCause {
         /// A saved file could not be read or decoded.
         Unreadable = "unreadable",
-        /// The saved files disagree: one names what another does not hold.
+        /// The saved files do not match this wallet: one names what another,
+        /// or the wallet's ledger and keys, do not hold. A file copied in
+        /// from a backup or another wallet reads so, as a fault of the
+        /// wallet software does.
         Conflicting = "conflicting",
     }
 }
 
 /// `-29559`'s sentence: what is wrong, and what to do (rule 82).
-fn stake_records_unloaded(cause: StakeRecordsCause) -> &'static str {
+fn stake_records_unusable(cause: StakeRecordsCause) -> &'static str {
     match cause {
         StakeRecordsCause::Unreadable => {
             "the wallet's staking records could not be read, so nothing can be done with its \
@@ -3795,10 +3798,11 @@ fn stake_records_unloaded(cause: StakeRecordsCause) -> &'static str {
              else records those stakes"
         }
         StakeRecordsCause::Conflicting => {
-            "the wallet's saved staking records disagree with each other, so nothing can be \
+            "the wallet's saved staking records do not match this wallet, so nothing can be \
              done with its stakes in this session. The wallet's other funds are not \
-             affected. Do not move or delete the wallet's files, and report this: it is a \
-             fault of the wallet software"
+             affected. If any of this wallet's files were copied in from a backup or another \
+             computer, that is the likely cause; otherwise report this, since it is a fault \
+             of the wallet software. Do not move or delete the wallet's files"
         }
     }
 }
@@ -3809,7 +3813,7 @@ impl From<shekyl_engine_core::StakeRecordsFault> for WalletRpcError {
     fn from(fault: shekyl_engine_core::StakeRecordsFault) -> Self {
         use shekyl_engine_core::StakeRecordsFault as F;
         tracing::warn!(%fault, "a staking call was refused: the wallet's staking records are not loaded");
-        Self::StakeRecordsUnloaded {
+        Self::StakeRecordsUnusable {
             cause: match fault {
                 F::Unreadable(_) => StakeRecordsCause::Unreadable,
                 F::Disagree(_) => StakeRecordsCause::Conflicting,
@@ -5985,7 +5989,7 @@ mod tests {
             for (lane, err) in lanes {
                 assert_eq!(
                     err.code(),
-                    WalletRpcErrorCode::StakeRecordsUnloaded,
+                    WalletRpcErrorCode::StakeRecordsUnusable,
                     "{lane}: {err}"
                 );
                 assert_eq!(err.code().as_i32(), -29559, "{lane}");
