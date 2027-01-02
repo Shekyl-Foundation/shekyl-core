@@ -949,43 +949,49 @@ fn two_stems_to_two_successors_are_open_at_once_and_both_arrive_whole() {
     drop(senders);
 }
 
-/// A notice read off a successor's wire, and the test clock's time when
-/// it was read.
-type Read = (Duration, Batch);
+/// A notice read off a successor's wire: the test clock's time when it was
+/// read, and which successor's wire (0 or 1).
+type Read = (Duration, usize, Batch);
 
 /// The word every draw of the owner's is fixed at in the mid-send test: a
 /// quarter of the way up the range, and a stem epoch (its remainder by
 /// 100 is above the fluff percentage).
 const FIXED_WORD: u64 = (1 << 62) + 50;
 
-/// **A long stem whose timer comes round mid-send is not re-stemmed: it
-/// arrives whole at one successor and nowhere else** (Rick, 2026-12-23).
+/// **A timer that comes round while the transaction's notice is going out
+/// neither re-stems nor broadcasts it, and its one re-stem is kept for the
+/// embargo drawn at that notice's last window** (Rick, 2026-12-23).
+///
+/// A lane stem's own timer cannot come round mid-send: from the lane's
+/// first window its observation is in flight, and no deadline ends one
+/// (`StemWatch::expire`). One production path still has a timer running
+/// under a notice in flight: this node's own transaction, already sent and
+/// under its embargo, offered again (the node's `tx_relay` re-offer enters
+/// the stem entry as a local origin). Its embargo keeps running while the
+/// second notice goes out, and the zone's `fire` is what reads the notice
+/// as in flight there.
 ///
 /// Every draw is fixed, so each embargo is the same known span and the
-/// lane's windows come at one interval. One source sends one-window
-/// stems enough to keep its lane busy until its timers are near, and
-/// behind them an eight-window stem, all at once. The lane takes the long
-/// one before its timer and sends its last window after it: the test
-/// checks both from the times the stems arrive. Its timer therefore comes round while its notice is in
-/// flight. The notice finishes on the session it started on, and the
-/// other successor never reads the transaction: a notice in flight is
-/// committed, and its embargo is drawn at its last window.
+/// lane's windows come at one interval, measured from two one-window
+/// origins sent first. An eight-window origin follows them. It is offered
+/// again four windows before its embargo comes round, so that embargo
+/// comes round while the second notice is out. Nothing reaches the other
+/// successor and nothing is shown. At the embargo drawn at the second
+/// notice's last window, the transaction is re-stemmed to the other
+/// successor: its one re-stem was not spent mid-send. All times derive from
+/// the timer and the measured interval.
 ///
-/// What edit reds this: arm at handover. Have the zone's `lane_took` not
-/// mark the notice as in flight; the timer then re-stems the transaction
-/// to the other stem while its first notice is still going out, and both
-/// successors read it. The mark is read in two places, the zone's `fire`
-/// and its `wait_stem`, and removing either check alone leaves this test
-/// green, since the other still stops the second copy: the zone's own
-/// test of a notice in flight holds each.
+/// What edit reds this:
+/// - the zone's `fire` ignores a notice in flight. The fire mid-send then
+///   spends the re-stem on a stem the owner does not send (`send_stem`
+///   sends nothing of a transaction in flight), and the next fire
+///   broadcasts instead.
+/// - the zone's `lane_took` does not mark the notice in flight. No embargo
+///   is then drawn at a last window (`commit_stem` acts only on a notice
+///   in flight), and no re-stem ever comes.
 #[test]
-fn a_long_stem_whose_timer_comes_round_mid_send_reaches_one_successor_only() {
+fn a_timer_that_comes_round_mid_send_neither_re_stems_nor_broadcasts() {
     const LONG: usize = 8;
-    /// Stems ahead of the long one: enough that the lane takes the long
-    /// one about four windows before its timer, and sends its last window
-    /// about three after. A slow host only makes a read later, so the
-    /// wider margin is the later one.
-    const FILLERS: u8 = 8;
     /// One look at a wire between clock steps. A notice written late is
     /// read at a later step.
     const GLANCE: Duration = Duration::from_millis(10);
@@ -995,13 +1001,10 @@ fn a_long_stem_whose_timer_comes_round_mid_send_reaches_one_successor_only() {
     });
     let mut first = rig.outbound(1);
     let mut second = rig.outbound(2);
-    let sender = rig.inbound(1);
     let transit = transit_ms(ConnectorId::Clearnet).expect("clearnet is a stem path");
     let timer = EmbargoTimer::adopted(&DandelionParams::adopted_for_transit_ms(transit));
     let embargo = Duration::from_millis(timer.deadline(0, &mut FixedDraw(FIXED_WORD)));
 
-    // Fillers to hold the lane until the timer is near, and the long
-    // stem behind them, all from one source and all sent now.
     // Just into its eighth window: [`spanning`]'s half window more is
     // past the largest transaction.
     let long = vec![0x77u8; (LONG - 1) * WINDOW.bytes() + 64];
@@ -1010,16 +1013,16 @@ fn a_long_stem_whose_timer_comes_round_mid_send_reaches_one_successor_only() {
         LONG,
         "fixture: the notice takes the longest run"
     );
-    let fillers: Vec<Vec<u8>> = (0..FILLERS).map(|n| vec![n + 1; 16]).collect();
-    for (sent, one) in fillers.iter().chain([&long]).enumerate() {
-        sender.inject_blocking(new_transactions(vec![one.clone()], false));
-        support::wait_until("the stem was admitted", || {
-            rig.pool.admits().len() == sent + 1
-        });
+    let fillers: Vec<Vec<u8>> = (1..=2u8).map(|n| vec![n; 16]).collect();
+    for one in fillers.iter().chain([&long]) {
+        assert!(
+            rig.relay.relay_local(id_of(one), one.clone()),
+            "the owner took it"
+        );
     }
 
     // The clock as this test moves it, and every notice read, with the
-    // time it was read at.
+    // time it was read at and the wire it was read on (0 or 1).
     let now = Cell::new(Duration::ZERO);
     let read: RefCell<Vec<Read>> = RefCell::new(Vec::new());
     let mut step = |until: &dyn Fn(&[Read]) -> bool, limit: Duration| {
@@ -1028,65 +1031,94 @@ fn a_long_stem_whose_timer_comes_round_mid_send_reaches_one_successor_only() {
             rig.advance(STEP);
             now.set(now.get() + STEP);
             thread::sleep(Duration::from_millis(25));
-            for wire in [&mut first, &mut second] {
+            for (at, wire) in [&mut first, &mut second].into_iter().enumerate() {
                 while let Some(heard) = rig.read_within(wire, GLANCE) {
                     read.borrow_mut()
-                        .push((now.get(), support::batch_of(&heard)));
+                        .push((now.get(), at, support::batch_of(&heard)));
                 }
             }
         }
         until(&read.borrow())
     };
+    let copies = |read: &[Read]| -> Vec<(Duration, usize, bool)> {
+        read.iter()
+            .filter(|(_, _, batch)| batch.txs.contains(&long))
+            .map(|(at, wire, batch)| (*at, *wire, batch.fluff))
+            .collect()
+    };
 
-    let arrived = |read: &[Read]| read.iter().any(|(_, batch)| batch.txs.contains(&long));
-    assert!(step(&arrived, embargo * 3), "the long stem did not arrive");
-    // The fillers came one window apart, which measures the interval:
-    // over all of them, since a read is a clock step late at most.
-    let (cadence, done) = {
+    assert!(
+        step(&|read| copies(read).len() == 1, embargo),
+        "the long origin did not arrive"
+    );
+    let (cadence, done, lane) = {
         let read = read.borrow();
         let at = |blob: &Vec<u8>| {
             read.iter()
-                .find(|(_, batch)| batch.txs.contains(blob))
-                .map(|(at, _)| *at)
-                .expect("every stem ahead of the long one arrived first")
+                .find(|(_, _, batch)| batch.txs.contains(blob))
+                .map(|(at, wire, _)| (*at, *wire))
+                .expect("every origin ahead of the long one arrived first")
         };
-        let (first, last) = (&fillers[0], &fillers[fillers.len() - 1]);
-        (
-            at(last).saturating_sub(at(first)) / (u32::from(FILLERS) - 1),
-            at(&long),
-        )
+        let ((one, _), (two, _)) = (at(&fillers[0]), at(&fillers[1]));
+        let (done, lane) = at(&long);
+        (two.saturating_sub(one), done, lane)
     };
     let long_run = cadence * u32::try_from(LONG).expect("fits");
     assert!(
-        cadence > Duration::from_secs(3) && embargo > long_run + cadence * 3,
+        cadence > Duration::from_secs(3) && embargo > long_run + cadence * 4,
         "fixture: the embargo, {embargo:?}, outlasts a long notice at {cadence:?} a window"
     );
-    // Two windows clear on each side: the first window went out at
-    // `done` less seven windows.
+    // Its embargo was drawn at its last window, at `done` or a step before.
+    let fires = done + embargo;
+    let offer_at = fires.saturating_sub(cadence * 4);
+    assert!(!step(&|_| false, offer_at.saturating_sub(now.get())));
     assert!(
-        done > embargo + cadence * 2 && done + cadence * 3 < embargo + long_run,
-        "fixture: the timer, at {embargo:?}, comes round mid-send; the last window went at {done:?}, {cadence:?} a window"
+        rig.relay.relay_local(id_of(&long), long.clone()),
+        "the owner took it again"
     );
-
-    // Long enough for a second copy, re-stemmed at the timer, to have
-    // gone out whole on the other lane; short of the embargo drawn at the
-    // last window.
-    let _quiet = step(&|_| false, long_run + cadence * 2);
-    let read = read.borrow();
-    let copies: Vec<_> = read
-        .iter()
-        .filter(|(_, batch)| batch.txs.contains(&long))
-        .collect();
+    assert!(
+        step(&|read| copies(read).len() == 2, long_run + cadence * 2),
+        "the re-offered origin did not arrive"
+    );
+    let again = copies(&read.borrow())[1];
+    assert_eq!(again.1, lane, "fixture: the re-offer took the same lane");
+    // Its first window went out at `again.0` less seven windows.
+    assert!(
+        again.0 > fires + cadence * 2
+            && again.0 + cadence * 2 < fires + cadence * u32::try_from(LONG - 1).expect("fits"),
+        "fixture: the embargo, at {fires:?}, comes round mid-send; the last window went at {:?}, {cadence:?} a window",
+        again.0
+    );
     assert_eq!(
-        copies.len(),
-        1,
-        "one transaction went down two stem paths: {:?}",
-        copies.iter().map(|(at, _)| at).collect::<Vec<_>>()
+        copies(&read.borrow()).len(),
+        2,
+        "mid-send, nothing went down the other stem path"
     );
-    assert!(!copies[0].1.fluff, "as a stem notice");
     assert!(
         !rig.pool.shown().contains(&id_of(&long)),
-        "and it was not fluffed"
+        "mid-send, it was not broadcast"
     );
-    drop(sender);
+
+    // The embargo drawn at the second notice's last window: the one
+    // re-stem goes to the other successor, as a stem.
+    let restem = |read: &[Read]| copies(read).len() > 2;
+    assert!(
+        step(&restem, embargo + long_run + cadence * 4),
+        "no re-stem or broadcast came after the embargo drawn at the last window"
+    );
+    let copies = copies(&read.borrow());
+    let third = copies[2];
+    assert!(
+        third.0 > (again.0 + embargo).saturating_sub(cadence),
+        "it left before the embargo drawn at the last window: {copies:?}"
+    );
+    assert_eq!(
+        (third.1, third.2),
+        (1 - lane, false),
+        "re-stemmed to the other successor, not broadcast: {copies:?}"
+    );
+    assert!(
+        !rig.pool.shown().contains(&id_of(&long)),
+        "and it was not broadcast"
+    );
 }
