@@ -795,10 +795,11 @@ back, and §4's counts at a 16 KiB page.
 
 ## 15. The crate: `shekyl-locked-pages` (rule 126)
 
-The crate `LS-Q1` ruled, built to `LS-Q2`'s four conditions. Nothing links
-it yet; `shekyl-heap-secret` moves onto it next, then each inventory row
-(§2.1) moves onto that. **Replaced 2027-01-01** by Round 1's order
-(`LS-Q15`, §16.9).
+The crate `LS-Q1` ruled, built to `LS-Q2`'s four conditions.
+`shekyl-crypto-pq`, `shekyl-onion-key` and `shekyl-persona-keystore`
+link it. The staking service's persona keys are drawn from it, but no
+binary calls that path yet (§16.9), so no binary's status read claims
+it. **Replaced 2027-01-01** by Round 1's order (`LS-Q15`, §16.9).
 
 **One arena per process, sized at start.** `start(&Plan, OnRefusal)` makes
 the process's arena once; a second call is `AlreadyStarted`. A `Plan`
@@ -1871,6 +1872,51 @@ and 6 (`STAKING_SERVICE.md` §8) use the crate and do not change it; what
 a slice needs that the crate lacks is asked of Crypto Audit, not added in
 the slice. Between the two lanes: 2a lands before slice 5 starts its
 arena plan, and 2b lands before slice 6 moves the halves' keys.
+
+**The order from 2a (Rick, 2027-01-02).** 2a is merged (#2195). Then:
+
+1. **The persona PR.** It has no prerequisite, and slice 5's PR D waits
+   only on it.
+2. **Step 3**, as above. The GUI wallet's half is a paired PR. The
+   staking service's two binaries take the new form in whichever of step
+   3 and #2203 lands second.
+3. **2b**, its rulings unchanged. The owned stack has its own modules and
+   its own test files.
+4. **The rest of step 4**, then **step 5**.
+
+The persona PR moves the staking service's path, from a stored block to
+keys, onto reservations, and that path has no other constructor:
+
+- the serving and custody keys, spend, view and ML-KEM included;
+- the seed sets opened from a block, and the release seed;
+- the wrapping key and the body-store key.
+
+That path has no production caller yet. The wallet's in-process path
+(`derive_archival_p_keys`, `ArchivalPKeys`, the stake engine's bundles)
+keeps today's storage until slice 7 moves staking out of the wallet.
+Key generation stays one path: the service's form and the wallet's
+come from the same derivation functions, which write into whatever
+storage the caller passes.
+
+The four shared types (`HybridSecretKey`, `FnDsaHybridSecretKey`,
+`OnionKeypair`, `TxSeedHedgeKey`) each gain an arena-held form, defined
+beside the type, and a borrowed form that both it and today's owned type
+can lend. Signing and derivation take the borrowed form. Step 4 moves
+the other holders onto the arena-held form and deletes the heap form.
+Where a library returns a key by value, the persona PR names the copy;
+2b covers it. The copies, by type:
+
+- `HybridSecretKey`: ML-DSA-65's `into_bytes` at keygen and
+  `try_from_bytes` at sign; Ed25519's `SigningKey::from_bytes` at sign.
+- `FnDsaHybridSecretKey`: the FN-DSA key's decode at sign, and
+  Ed25519's `SigningKey::from_bytes`.
+- `MlKem768DecapKey`: fips203's `dk.into_bytes()` at keygen.
+- `SpendSecret`, `ViewSecret`: the reduced `Scalar`s.
+- `TxSeedHedgeKey`: the `hedged_seed` output. The release seed leaves a
+  slot through `release_tx_key` into `TxKey`.
+- `PersonaWrappingKey`: `aead_key` and the cipher's key schedule.
+- In transit: `PersonaHandoff`'s `Zeroizing<Vec<u8>>`, the
+  systemd-creds plaintext, and the keystore's key-file read.
 
 ### 16.10 Attacker objectives (rule 126 A3)
 
