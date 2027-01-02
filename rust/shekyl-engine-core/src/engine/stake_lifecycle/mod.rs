@@ -48,6 +48,8 @@ mod judgment_gate_tests;
 #[cfg(test)]
 mod release_wait_tests;
 #[cfg(test)]
+mod reopen_tests;
+#[cfg(test)]
 mod retirement_tests;
 #[cfg(test)]
 mod save_tests;
@@ -154,6 +156,14 @@ impl Lifecycle {
             hold: None,
         };
         let mut effects = Vec::new();
+        // A signed post's persona serves again (`record::decode`): the
+        // stake engine is told before the snapshot's tick, as it was at
+        // the post's due.
+        if facts.active.is_none() {
+            if let Some(slot) = lifecycle.state.wallet.active {
+                effects.push(Effect::BeginServing { slot });
+            }
+        }
         lifecycle.enqueue(admit::admit(
             &lifecycle.state,
             WorldEvent::Tick(Box::new(snapshot)),

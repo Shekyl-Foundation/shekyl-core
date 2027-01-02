@@ -10,17 +10,14 @@
 
 use std::collections::BTreeMap;
 
-use shekyl_engine_state::pending_post_block::{
-    PendingBondPost, PendingPostBlock, PendingPostParts, PendingPostState, PlannedPosture,
-    RecordKind,
-};
-use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex};
+use shekyl_engine_state::pending_post_block::RecordKind;
+use shekyl_types::{ChainCount, GlobalOutputIndex};
 use shekyl_units::AtomicUnits;
 
 use super::state::{Open, Stage};
 use super::tests::{
     answer_save, claim_tick, empty, funded, persona, plan_tick, planned, proving_post, save_of,
-    sent, stake, written, SLOT,
+    sent, sent_block, stake, written, SLOT,
 };
 use super::*;
 use crate::engine::pscan::end_date::test_scan::scanned_through;
@@ -259,18 +256,26 @@ fn an_ended_plan_awaiting_its_funding_asks_its_fate() {
     assert_eq!(ended.awaiting_funding, None);
 }
 
+/// A load with the ledger's stop for the persona at [`SLOT`], whose sent
+/// post the file kept, and the load's effects.
+fn kept_past_the_stop() -> (Lifecycle, Vec<Effect>) {
+    let mut facts = LoadFacts::default();
+    facts.bonded.insert(SLOT, persona(3));
+    facts.stopped.insert(SLOT);
+    Lifecycle::load(sent_block(), &facts, Tick::default()).expect("load")
+}
+
 /// `C1` after a load: a sent post the file kept although the ledger holds
 /// the persona's stop lands at `P9` when the scan confirms it, with the
-/// post removed and no serving begun. Red edit: drop the `after_post` arm
-/// from `persona::bonding::confirmed`, and the stopped persona serves again.
+/// post removed and no serving begun, at the load or at the confirmation.
+/// Red edits: drop the `after_post` arm from `persona::bonding::confirmed`,
+/// and the stopped persona serves again; drop the `after_post` test from
+/// `record::posting_slot`, and it serves from the load.
 #[test]
 fn a_kept_post_confirms_into_the_ledgers_stop() {
-    let mut lifecycle = sent();
-    lifecycle
-        .state
-        .wallet
-        .after_post
-        .insert(SLOT, super::state::AfterPost::Stopped);
+    let (mut lifecycle, effects) = kept_past_the_stop();
+    assert!(!effects.contains(&Effect::BeginServing { slot: SLOT }));
+    assert_eq!(lifecycle.state.wallet.active, None);
     let confirm = Tick {
         tip: ChainCount::from_raw(170),
         scan: scanned_through(169).confirmed(persona(3)).evidence(),
@@ -292,29 +297,7 @@ fn a_kept_post_confirms_into_the_ledgers_stop() {
 /// its facts in `record::load`, and no stop is kept.
 #[test]
 fn the_load_keeps_the_ledgers_stop_for_a_kept_post() {
-    let mut facts = LoadFacts::default();
-    facts.bonded.insert(SLOT, persona(3));
-    facts.stopped.insert(SLOT);
-    let kept = PendingPostBlock::from_parts(PendingPostParts {
-        posts: vec![PendingBondPost {
-            p_slot: SLOT,
-            persona: persona(3),
-            tx_bytes: vec![9; 4],
-            posture: PlannedPosture::SupportCompleteTree,
-            due: ChainCount::from_raw(150),
-            funded_through: BlockHeight::from_raw(90),
-            funding_gindexes: vec![GlobalOutputIndex::from_raw(11)],
-            state: PendingPostState::Dispatched {
-                at: ChainCount::from_raw(160),
-                attempts: 1,
-            },
-            reference_height: BlockHeight::from_raw(150),
-            terminal: None,
-            wait: None,
-        }],
-        ..PendingPostParts::default()
-    });
-    let (lifecycle, _) = Lifecycle::load(kept, &facts, Tick::default()).expect("load");
+    let (lifecycle, _) = kept_past_the_stop();
     assert!(matches!(
         lifecycle.state.personas[&SLOT].stage,
         Stage::Sent(_)

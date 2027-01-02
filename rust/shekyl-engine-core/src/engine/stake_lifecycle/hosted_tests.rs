@@ -26,10 +26,10 @@ use crate::engine::stake_engine::test_fixtures::spawn_over;
 use crate::engine::stake_engine::{StakeEngineHandle, CLAIM_FAULT_ALARM_THRESHOLD};
 
 /// The persona serving before [`SLOT`]'s plan comes due.
-const PREDECESSOR: PSlot = PSlot::from_raw(2);
+pub(super) const PREDECESSOR: PSlot = PSlot::from_raw(2);
 
 /// The plan at [`SLOT`] as its funding's save wrote it, before its due.
-fn planned_block() -> PendingPostBlock {
+pub(super) fn planned_block() -> PendingPostBlock {
     let mut lifecycle = empty();
     let (_, seq) = funded(&mut lifecycle);
     lifecycle.handle(WorldEvent::Saved {
@@ -52,7 +52,7 @@ fn written_gap(stake: &StakeEngineHandle) -> Option<EntryGap> {
 
 /// Let the tasks the owner's carry spawned run: on this one-thread runtime
 /// each is polled once it is its turn.
-async fn settle() {
+pub(super) async fn settle() {
     for _ in 0..16 {
         tokio::task::yield_now().await;
     }

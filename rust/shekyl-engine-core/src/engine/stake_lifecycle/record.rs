@@ -40,7 +40,8 @@ pub(crate) struct LoadFacts {
     /// scan's prune drops a retired persona's pending release, so this is
     /// read before [`Self::released`] and [`Self::stopped`].
     pub(crate) retired: BTreeSet<PCanonicalId>,
-    /// The persona serving at open, from the chain.
+    /// The persona serving at open, from the chain: the one whose bond the
+    /// scan found. With none, a signed post in the file names its own.
     pub(crate) active: Option<PSlot>,
     /// The session's reorg depth.
     pub(crate) reorg_depth: BlockCount,
@@ -58,6 +59,27 @@ pub(crate) enum LoadError {
     /// Two records of one kind name one persona.
     #[error("the pending file holds two records of one kind for one persona")]
     RecordTwice,
+}
+
+/// The persona a signed post in the file has serving, when the chain names
+/// none ([`LoadFacts::active`]).
+///
+/// A persona begins serving at its due, before its post is signed, and
+/// serves until the post confirms or ends: the post leaves only while its
+/// onion is up (`SINGLE_STAKE_ENTRY.md` SV-Q4), and a stake due after it
+/// waits for it to stop (SV-Q7). The chain names a persona to serve only
+/// once its post is found, so across a restart the signed post is what says
+/// its persona serves. A post the ledger holds a stop or a release for does
+/// not: its confirmation lands there, and it never serves (`AfterPost`).
+/// One persona serves (§6.6): the lowest slot.
+fn posting_slot(
+    personas: &BTreeMap<PSlot, Persona>,
+    after_post: &BTreeMap<PSlot, AfterPost>,
+) -> Option<PSlot> {
+    personas.iter().find_map(|(slot, persona)| {
+        let posting = matches!(persona.stage, Stage::Unsent(_) | Stage::Sent(_));
+        (posting && !after_post.contains_key(slot)).then_some(*slot)
+    })
 }
 
 /// Decode `block` and `facts` into the state, before the snapshot pass.
@@ -191,6 +213,10 @@ pub(super) fn decode(
         };
     }
 
+    let active = facts
+        .active
+        .or_else(|| posting_slot(&personas, &after_post));
+
     let slot_of: BTreeMap<PCanonicalId, PSlot> =
         personas.iter().map(|(slot, p)| (p.id, *slot)).collect();
     let mut records = BTreeMap::new();
@@ -220,7 +246,7 @@ pub(super) fn decode(
         personas,
         records,
         wallet: Wallet {
-            active: facts.active,
+            active,
             outcomes,
             synced: snapshot.scan.frontier(),
             tip: snapshot.tip,

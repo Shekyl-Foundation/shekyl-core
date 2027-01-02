@@ -1,0 +1,215 @@
+// Copyright (c) 2027, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! A wallet opened again while a signed bond post waits in the pending
+//! file (`STAKE_LIFECYCLE.md` §6.0 "Spawn"; `SINGLE_STAKE_ENTRY.md` SV-Q4,
+//! SV-Q7): the post's persona serves again from the load, so its onion
+//! comes up, the post leaves, and a stake due after it waits its turn.
+
+use std::collections::BTreeMap;
+
+use shekyl_engine_state::pending_post_block::{
+    EntryGap, PendingBondPost, PendingPostBlock, PendingPostParts, PendingPostState,
+};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex};
+
+use super::hosted_tests::{planned_block, settle, PREDECESSOR};
+use super::record::LoadFacts;
+use super::state::Stage;
+use super::tests::{
+    acts, answer_save, persona, plan_tick, post_round, proving_post, saved_record, sent_block,
+    signed, DUE, SLOT,
+};
+use super::*;
+use crate::engine::stake_engine::owner_test_world::{host, TestSources, TestWorld};
+use crate::engine::stake_engine::test_fixtures::spawn_over;
+
+/// The pending file as the owner wrote it once the post at [`SLOT`] was
+/// signed, and (`sent`) once it was marked sent.
+fn signed_block(sent: bool) -> PendingPostBlock {
+    let (mut lifecycle, round) = proving_post();
+    let effects = lifecycle.handle(WorldEvent::Proved {
+        round,
+        result: signed(11),
+        reading: None,
+    });
+    if !sent {
+        return saved_record(&effects);
+    }
+    answer_save(&mut lifecycle, &effects, true);
+    saved_record(&lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(DUE + 1)))))
+}
+
+/// The tick a wallet opens on, at the tip after the due: no onion is up
+/// yet.
+fn at_open() -> Tick {
+    let mut tick = plan_tick(DUE + 1);
+    tick.onion_up.clear();
+    tick
+}
+
+/// What the ledger holds for the stake at [`SLOT`]: its slot is recorded
+/// when its funding is built, and the chain names no persona to serve
+/// until the scan finds the post.
+fn ledger_facts() -> LoadFacts {
+    LoadFacts {
+        bonded: BTreeMap::from([(SLOT, persona(3))]),
+        ..LoadFacts::default()
+    }
+}
+
+/// A persona whose signed post the file holds serves again from the load,
+/// whether the post was sent before the restart or not: the stake engine is
+/// told once, before anything is sent, and the owner's state names it. With
+/// its onion up again the unsent post then leaves.
+///
+/// Red edit: drop the `posting_slot` fallback from `record::decode`, and
+/// the load begins no serving; the post waits for an onion that never comes
+/// up.
+#[test]
+fn a_signed_post_serves_again_after_a_restart() {
+    for sent in [false, true] {
+        let (mut lifecycle, effects) =
+            Lifecycle::load(signed_block(sent), &ledger_facts(), at_open()).expect("load");
+        let begun = effects
+            .iter()
+            .filter(|e| **e == Effect::BeginServing { slot: SLOT })
+            .count();
+        assert_eq!(begun, 1, "sent = {sent}: {effects:?}");
+        assert_eq!(lifecycle.state.wallet.active, Some(SLOT), "sent = {sent}");
+        assert_eq!(acts(&effects), 0, "nothing leaves with the onion down");
+        if sent {
+            assert!(matches!(
+                lifecycle.state.personas[&SLOT].stage,
+                Stage::Sent(_)
+            ));
+            continue;
+        }
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(DUE + 1))));
+        let effects = answer_save(&mut lifecycle, &effects, true);
+        assert_eq!(
+            acts(&effects),
+            1,
+            "its onion up, the post leaves: {effects:?}"
+        );
+        assert!(matches!(
+            lifecycle.state.personas[&SLOT].stage,
+            Stage::Sent(_)
+        ));
+    }
+}
+
+/// The chain's serving persona stands: a load that is told one serves
+/// begins none for a signed post, and says nothing to the stake engine,
+/// which spawned on the same fact.
+#[test]
+fn a_load_with_a_serving_persona_begins_none_for_a_signed_post() {
+    let facts = LoadFacts {
+        active: Some(SLOT),
+        ..ledger_facts()
+    };
+    let (lifecycle, effects) =
+        Lifecycle::load(signed_block(true), &facts, at_open()).expect("load");
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::BeginServing { .. })),
+        "{effects:?}"
+    );
+    assert_eq!(lifecycle.state.wallet.active, Some(SLOT));
+}
+
+/// A stake that comes due after a restart waits for the persona whose sent
+/// post the file holds, as it did before the restart: that persona serves
+/// by the owner's state from the load, so the due plan starts no round and
+/// waits for the drop (SV-Q7).
+///
+/// Red edit: drop the `posting_slot` fallback from `record::decode`, and
+/// the due plan finds no persona serving and starts its own round.
+#[test]
+fn a_stake_due_after_a_restart_waits_for_the_signed_post_s_persona() {
+    let mut parts = planned_block().into_parts();
+    let mut posts = sent_block().into_parts().posts;
+    parts.posts = posts
+        .drain(..)
+        .map(|post| PendingBondPost {
+            p_slot: PREDECESSOR,
+            persona: persona(2),
+            due: ChainCount::from_raw(140),
+            funding_gindexes: vec![GlobalOutputIndex::from_raw(21)],
+            state: PendingPostState::Dispatched {
+                at: ChainCount::from_raw(145),
+                attempts: 1,
+            },
+            reference_height: BlockHeight::from_raw(144),
+            ..post
+        })
+        .collect();
+    let block = PendingPostBlock::from_parts(PendingPostParts { ..parts });
+    let facts = LoadFacts {
+        bonded: BTreeMap::from([(PREDECESSOR, persona(2)), (SLOT, persona(3))]),
+        ..LoadFacts::default()
+    };
+    let (lifecycle, effects) = Lifecycle::load(block, &facts, plan_tick(DUE)).expect("load");
+    assert!(
+        effects.contains(&Effect::BeginServing { slot: PREDECESSOR }),
+        "{effects:?}"
+    );
+    assert_eq!(lifecycle.state.wallet.active, Some(PREDECESSOR));
+    assert!(post_round(&effects).is_none(), "{effects:?}");
+    let Stage::Planned(plan) = &lifecycle.state.personas[&SLOT].stage else {
+        panic!("{:?}", lifecycle.state.personas[&SLOT].stage);
+    };
+    assert_eq!(plan.entry_gap, Some(EntryGap::AwaitingDrop));
+}
+
+/// The same through the stake engine, as the persona scan's feed hosts the
+/// owner at open: the engine spawned with no persona serving (the chain
+/// names none before the post is found), the load has it serve the post's
+/// persona, and the next tick, with that persona's onion up, marks the post
+/// sent.
+///
+/// Red edit: drop the `BeginServing` the load emits (`Lifecycle::load`),
+/// and the stake engine serves no persona.
+#[tokio::test]
+async fn a_post_signed_before_a_restart_leaves_once_its_onion_is_up() {
+    let stake = spawn_over(&[3], &[3], None);
+    let sources = TestSources {
+        pending: Some(signed_block(false)),
+        bonded: vec![SLOT],
+        held: BTreeMap::from([(SLOT, persona(3))]),
+        active: None,
+        snapshot: at_open(),
+        ..TestSources::default()
+    };
+    host(&stake, &sources, TestWorld::new(true)).await;
+    settle().await;
+    let serving = stake
+        .active_persona()
+        .await
+        .expect("the stake engine answers");
+    assert_eq!(
+        serving.map(|persona| persona.p_slot),
+        Some(SLOT),
+        "the post's persona serves again"
+    );
+
+    assert!(
+        stake.owner_tick(Box::new(plan_tick(DUE + 1))).await,
+        "the hosted owner takes the tick"
+    );
+    settle().await;
+    let written = stake.written().expect("the owner wrote the post");
+    let post = written
+        .posts()
+        .iter()
+        .find(|post| post.p_slot == SLOT)
+        .expect("the post is written");
+    assert!(
+        matches!(post.state, PendingPostState::Dispatched { .. }),
+        "{:?}",
+        post.state
+    );
+}

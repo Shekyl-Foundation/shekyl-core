@@ -824,7 +824,14 @@ its pending releases and its retired records, and puts those answers into
 
 1. Decodes the pending file and the outcomes into the saved stages of
    §5.2. An in-flight stage resumes as the saved stage that row names.
-   The file's drained lists are `P14`.
+   The file's drained lists are `P14`. The serving persona is the one
+   the chain names (the bonded persona the scan found). With none, it is
+   the persona whose signed post the file holds (`P5`, `P7`), unless the
+   ledger holds its stop or its release: that persona began serving at
+   its due and serves until its post confirms or ends, and the chain
+   names it only once the post is found. The stake engine is told before
+   the tick of step 3, so its onion comes up and the post can leave
+   (SV-Q4), and a stake due after it waits for it (SV-Q7).
 2. Reconciles the ledger snapshot with `reconcile_phantom_bonded_slots`.
    A slot the sweep drops is not a persona (`SLO-C10`).
 3. Applies the snapshots as one tick, through the same `admit` order as

@@ -670,9 +670,9 @@ fn a_withdrawal_during_the_plan_save_is_refused_stage() {
     assert!(answers(&effects).is_empty(), "nothing was held");
 }
 
-/// A wallet whose persona at [`SLOT`] has a sent post, loaded (`P7`).
-pub(super) fn sent() -> Lifecycle {
-    let block = PendingPostBlock::from_parts(PendingPostParts {
+/// A pending file holding a sent post for the persona at [`SLOT`] (`P7`).
+pub(super) fn sent_block() -> PendingPostBlock {
+    PendingPostBlock::from_parts(PendingPostParts {
         posts: vec![PendingBondPost {
             p_slot: SLOT,
             persona: persona(3),
@@ -690,15 +690,22 @@ pub(super) fn sent() -> Lifecycle {
             wait: None,
         }],
         ..PendingPostParts::default()
-    });
-    Lifecycle::load(block, &LoadFacts::default(), Tick::default())
+    })
+}
+
+/// A wallet whose persona at [`SLOT`] has a sent post, loaded (`P7`). The
+/// persona serves, as it has since its due.
+pub(super) fn sent() -> Lifecycle {
+    Lifecycle::load(sent_block(), &LoadFacts::default(), Tick::default())
         .expect("load")
         .0
 }
 
-/// `C1`: serving begins on the commit of the post's removal, and an undo
-/// leaves no persona serving. Red edit: drop `change.active` in
-/// `persona::confirmed`, and the undone wallet still names the persona.
+/// `C1`: the stake engine is told the persona serves on the commit of the
+/// post's removal, not before, and the persona serves by the owner's state
+/// through either outcome, as it has since its due. Red edit: put the
+/// `BeginServing` in the change's `now` in `persona::confirmed`, and it is
+/// emitted before the save.
 #[test]
 fn a_confirmed_bond_serves_only_once_its_save_commits() {
     let confirm = Tick {
@@ -720,11 +727,7 @@ fn a_confirmed_bond_serves_only_once_its_save_commits() {
             outcome: written(ok),
         });
         assert_eq!(effects.contains(&Effect::BeginServing { slot: SLOT }), ok);
-        assert_eq!(
-            lifecycle.state.wallet.active,
-            ok.then_some(SLOT),
-            "ok = {ok}"
-        );
+        assert_eq!(lifecycle.state.wallet.active, Some(SLOT), "ok = {ok}");
     }
 }
 
