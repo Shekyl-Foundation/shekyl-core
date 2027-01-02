@@ -155,7 +155,8 @@ async fn the_drivers_emission_claim_connects_and_pays_the_persona() {
         settled_schedule(),
         first_admissible_compact_join(&rules, *closed),
         1,
-    );
+    )
+    .expect("the join window fits in an epoch");
     mine_to(&mut scenario, &mut mined, join_height).await;
     let linked: Vec<_> = prefix
         .iter()
@@ -655,7 +656,8 @@ async fn a_claim_verifies_after_the_epochs_complete_trees_are_released_and_slash
         settled_schedule(),
         first_admissible_compact_join(&rules, *closed),
         1,
-    );
+    )
+    .expect("the join window fits in an epoch");
     mine_to(&mut scenario, &mut mined, join_height).await;
     let mut drive = Driven::begin(scenario, mined);
     let facts = drive_support_trees(&mut drive, *closed).await;

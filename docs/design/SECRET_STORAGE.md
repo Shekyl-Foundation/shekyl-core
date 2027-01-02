@@ -500,10 +500,16 @@ it.
   an existing Linux job, run when `contrib/packaging/` changes:
   `scripts/ci/check_unit_filter_locks.py` in docs-gates. It reads each
   filtered unit's `SystemCall*` settings from its file, runs a probe under
-  them as a dynamic user (`systemd-run`) that makes the arena's calls
-  (`mmap`, `mprotect`, `mlock`, `madvise`) and reads its page back from
+  them as a dynamic user (`systemd-run`) that makes every libc call the
+  arena makes on Linux (`sysconf`, `getrlimit`, `mmap`, `mprotect`,
+  `mlock`, `madvise`, `munlock`, `munmap`) and reads its page back from
   `/proc/self/smaps` as locked, out of core dumps and wiped on fork, and
-  runs it again without `@memlock`, which must fail.
+  runs it again without `@memlock`, which must refuse `mlock`.
+  **The probe's calls are the arena's. RULED (Rick, 2027-01-01).** The
+  check reads the `libc::` calls a Linux build of
+  `shekyl-locked-pages/src/os/unix.rs` compiles and fails, naming the
+  difference, when they are not the probe's; a change to that file runs
+  it, and its self-test plants a call the probe lacks.
 - **wallet-rpc: yes**, once the setting is read back in a user unit on
   systemd 255 (the floor). If it needs the memory controller delegated to
   the user's manager, the docs say so.
@@ -553,12 +559,57 @@ inline:
 key 17,536, the ML-KEM key 2,400. `shekyl-crypto-pq`'s `MlKemDecapsKey`
 wraps `fips203`'s key, so it is inline too. So the receipt signer is held
 decoded. Each of these types is built by value: its constructor returns
-it, so a key passes through the stack once on its way into its slot, and
-that copy is outside the arena and is not wiped: a move leaves its bytes on
-the stack until the stack is reused. `harden_process` keeps it out of a
-dump, and a service's `MemorySwapMax=0` out of swap. `shekyl-dkg`'s `ThresholdKeys` keeps
+it, so a key can leave a copy on the stack on its way into its slot, in a
+frame the caller cannot reach. That copy is outside the arena and is not
+wiped: its bytes stay until the stack is reused. `harden_process` keeps it
+out of a dump, and a service's `MemorySwapMax=0` out of swap. `shekyl-dkg`'s `ThresholdKeys` keeps
 its core behind an `Arc` of its own; it is first-party, and the build moves
 that allocation into the arena.
+
+**The receipt signer's path into its slot (Rick, 2027-01-01: show the path
+and state the limit).** As the code has it:
+
+1. The encoded key is `ArchivalPKeys::receipt_sign_sk`
+   (`shekyl-crypto-pq/src/archival_p_halves.rs:620`), an
+   `FnDsaHybridSecretKey` whose Ed25519 and FN-DSA halves are each a
+   `HeapSecret` (`shekyl-crypto-pq/src/fn_dsa_hybrid.rs:230`), made when
+   the persona's bundle is derived (`archival_p_halves.rs:863`). From here
+   on it is borrowed, never copied.
+2. The persona's first receipt signature asks for the signer:
+   `HeldPersona::sign_receipt_transcript`
+   (`shekyl-engine-core/src/engine/stake_engine/types.rs:187`) passes
+   `&keys.serving.receipt_sign_sk` to `HeldReceiptKey::signer_over`
+   (`types.rs:196`), which calls `FnDsaHybridSigner::new` in the `NotBuilt`
+   state only (`types.rs:299`).
+3. `FnDsaHybridSigner::new` (`shekyl-crypto-pq/src/fn_dsa_hybrid/signer.rs:132`)
+   copies the Ed25519 half from its heap buffer into a fresh `HeapSecret`
+   (`signer.rs:135`), a byte copy between two heap buffers with no array on
+   the stack, and decodes the FN-DSA half through `fn_dsa_decode_held`
+   (`signer.rs:230`).
+4. `fn_dsa_decode_held` first makes the slot, empty, in a frame of its own
+   (`empty_key_slot`, `Box::new(None)`, `signer.rs:250`). Then
+   `SigningKey1024::decode` returns the decoded key, an
+   `Option<SigningKey1024>`, by value into the local `decoded`
+   (`signer.rs:234`); `std::mem::swap` exchanges the local's bytes with the
+   slot's (`signer.rs:235`), and the local, now holding the empty slot's
+   bytes, is wiped over its whole length (`signer.rs:238`).
+5. The signer, two pointers, moves into `HeldReceiptKey::Built`
+   (`types.rs:300`); no key byte moves with it.
+
+**The limit.** The one copy no wipe reaches is inside the crate.
+`SigningKey1024::decode` (`fn-dsa-sign` 0.4.0) builds the key as a local of
+its own frame, decodes the secret basis (`f`, `g`, `F`, `G`) into it,
+expands it there and returns `Some(sk)`. Whether the compiler builds that
+value straight into the caller's `decoded` is its choice and cannot be read
+from the source, so a copy of the decoded key, up to 118,640 bytes, can
+stay on that dead frame until the stack is reused. It is paid once per
+signer, at the persona's first receipt signature, on the thread that signs
+it. An arena slot (`Locked<Option<SigningKey1024>>`) takes the same path,
+so moving the slot into the arena does not remove it. What covers it is
+what covers a one-computation secret (below): `harden_process` keeps it out
+of a dump and a service's `MemorySwapMax=0` out of swap. Removing it would
+take a decode into a place the caller owns (`&mut` to the slot), which
+`fn-dsa-sign` 0.4.0 does not offer.
 
 **The reasoning.** FN-DSA's
 expansion is 120 times its sign, on the serving path. ML-KEM's adds 77 % to
@@ -781,8 +832,9 @@ has no `Deref` and no `Clone`. `Locked<T>` owns one slot holding a `T` whose
 bytes are all inline (§9 records each foreign type). It is built from a
 value with no secret in it, and the owner then sets the secret through the
 handle, as the receipt signer does with an `Option` that starts `None`. A
-foreign key is built by value, so it passes through the stack once on its
-way into the slot (§9). A type aligned
+foreign key is built by value, so its constructor can leave a copy on the
+stack, in its own frame, on its way into the slot (§9 shows the receipt
+signer's path and that limit). A type aligned
 to more than 16 bytes is refused at compile time. Dropping a handle drops
 its value in place, wipes the slot and gives it back. Which slots are free
 is a list in ordinary memory, allocated at start with room for every slot,

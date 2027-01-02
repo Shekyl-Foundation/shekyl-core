@@ -13,13 +13,13 @@
 # main's copy). Each branch judges itself, and the `workflow_dispatch` `ref`
 # input proves a branch's own set.
 #
-# The set: the two benches (`weights_read_bench`, `slash_scan_bench`) and
-# the RT-W10 floor-device harness (`rt_w10_coinbase_span_cost`), which here
-# writes into a temporary directory it removes: the run proves the harness
-# still runs, and its timings off the floor device are not a measurement.
-# The slash bench starts from the forged shard-fill chain (CHAIN_FORGE.md
-# CF-4a), fetched by its pin before anything runs. An `#[ignore]`d test no
-# scheduled lane runs is a deleted test with a comment on it.
+# The set: the weights bench (`weights_read_bench`) and the RT-W10
+# floor-device harness (`rt_w10_coinbase_span_cost`), which here writes
+# into a temporary directory it removes: the run proves the harness still
+# runs, and its timings off the floor device are not a measurement. The
+# slash-scan bench that was here runs on Chain L's slash wave, in
+# ignored_set_chain_ingest.sh. An `#[ignore]`d test no scheduled lane runs
+# is a deleted test with a comment on it.
 #
 # Rule 47: the lane asserts every subject it owns is in the set before
 # running it — a renamed, deleted or un-ignored member fails here by name,
@@ -43,7 +43,6 @@ branch="${BRANCH:-the checked-out ref}"
 list=$(cargo test --locked "${ignored_set_profile[@]}" -p shekyl-chain-store --lib -- --list --ignored)
 for subject in \
   'store::rt_w10_cost::rt_w10_coinbase_span_cost' \
-  'store::slash_scan_bench_tests::slash_scan_bench' \
   'store::weights_read_bench_tests::weights_read_bench'
 do
   matches=$(printf '%s\n' "$list" | grep -cxF -- "${subject}: test" || true)
@@ -55,11 +54,6 @@ done
 count=$(printf '%s\n' "$list" | grep -c ': test$')
 echo "shekyl-chain-store ignored set: ${count} test(s)"
 ignored_set_stop_after_judgement
-
-# The forged shard-fill chain the slash bench starts from (CHAIN_FORGE.md
-# CF-4a), pulled by its pin and checked layer by layer before anything
-# reads it. A missing or damaged copy stops the lane here, by name.
-python3 ../scripts/ci/fetch_test_chain.py shard-fill
 
 START=$(date +%s)
 cargo test --locked --release -p shekyl-chain-store --lib -- --ignored --nocapture --exact

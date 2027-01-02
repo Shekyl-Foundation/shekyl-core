@@ -187,20 +187,20 @@ jobs:
     name: store-ignored (${{ matrix.branch }})
     needs: [plan]
     if: ${{ !cancelled() && (!inputs.job || inputs.job == 'all' || inputs.job == 'store-ignored') && needs.plan.outputs['store-ignored'] != '{"include":[]}' }}
-    # The chain store's `#[ignore]`d set: the two benches
-    # (`weights_read_bench`, `slash_scan_bench`, which starts from the
-    # forged shard-fill chain) and the RT-W10 harness. This job is the
-    # lane that invokes them: an `#[ignore]`d test no scheduled lane runs is
-    # a deleted test with a comment on it, and before this job none ran the
-    # store's: `slash_scan_bench`'s default persona count overran epoch 0,
-    # and `weights_read_bench`'s block was refused by CEN-B4 and then CEN-F18
-    # — two rows that landed after the bench was written — for as long as
-    # nobody ran them (both found and fixed on PR #1003). The bench figures
-    # a shared runner prints decide nothing (rule 176: the floor device does);
-    # what the lane asserts is that every ignored test still builds a chain
-    # its own constants admit. Budget: the weights bench at its 100 000-block
-    # default is about half an hour in release on a workstation, the slash
-    # bench 25 s, plus the release build.
+    # The chain store's `#[ignore]`d set: the weights bench
+    # (`weights_read_bench`) and the RT-W10 harness. This job is the lane
+    # that invokes them: an `#[ignore]`d test no scheduled lane runs is a
+    # deleted test with a comment on it, and before this job none ran the
+    # store's: the store's former slash-scan bench overran epoch 0 at its
+    # default persona count, and `weights_read_bench`'s block was refused by
+    # CEN-B4 and then CEN-F18 — two rows that landed after the bench was
+    # written — for as long as nobody ran them (both found and fixed on PR
+    # #1003). The slash-scan bench now runs on Chain L in chain-ingest-ignored.
+    # The bench figures a shared runner prints decide nothing (rule 176: the
+    # floor device does); what the lane asserts is that every ignored test
+    # still builds a chain its own constants admit. Budget: the weights bench
+    # at its 100 000-block default is about half an hour in release on a
+    # workstation, plus the release build.
     #
     # Same matrix as above. The set is read from the checked-out ref's
     # scripts/ci/ignored_set_chain_store.sh, so each leg is judged by its
@@ -223,17 +223,6 @@ jobs:
 
       - name: Install Rust toolchain
         uses: ./.github/actions/install-rust
-
-      - name: Cache the hosted test chains, by their pins
-        # CHAIN_FORGE.md §10.4 (CF-4a): keyed by the pin file, so a runner
-        # pulls each pinned digest once; the fetch checks every layer
-        # against the pin whether it pulled or found it here.
-        uses: actions/cache@v5
-        with:
-          path: |
-            rust/shekyl-chain-forge/chains/*/hosted
-            ${{ runner.temp }}/shekyl-oras
-          key: test-chains-${{ hashFiles('rust/shekyl-chain-forge/chains/hosted.toml') }}
 
       - name: Run the chain store's ignored set
         # The set and its assertions are scripts/ci/ignored_set_chain_store.sh,
