@@ -20,7 +20,7 @@ weight limit is accepted; `ICD-R9` the maximum tree depth is 14; `ICD-R10` the
 standoff reserve is computed (deleted with its reader 2026-12-21, `SL-D13`); `ICD-R11` the cap is checked before the weight;
 `ICD-R12` the row floors stay. **Handed to EUP-5 G (§10):** `ICD-Q6`,
 `ICD-F15`, `ICD-F22`. **Ruled 2026-11-27 (§11):** the cover carrier's fragment count is
-8, as derived; whether the carrier keeps fragments is cover-by-shape's.
+8, as derived; the carrier is deleted under `BA-T58`, and the constant with it.
 **2026-12-07 (§11):** the lightest legal transaction, `MIN_TX_WEIGHT` = 13 231
 bytes, derived for the block-weight ceiling's count bounds.
 
@@ -639,18 +639,15 @@ pinned by `max_inputs_is_the_consensus_cap`. It becomes a read of the constant.
 **Relay privacy (copy):** `MAX_TABLE_INPUTS = 8` and the cells it sizes
 (`shekyl-relay-privacy/src/verify_cost.rs:215`), `DoorInputCount::Eight` and the
 8-input operands, the `[7]` row named as "the consensus maximum", the
-diagnostic x86 array in `tests/spec_decision_matrix.rs`, and
-`tests/carrier_window.rs`'s fragment count. **`ICD-F14` — the cover carrier's
-`MAX_FRAGMENTS` is a coupling, not only a failing test.** `MAX_FRAGMENTS = 5`
-(`shekyl-relay-privacy/src/params/carrier.rs:117`) is derived, not chosen:
+and the diagnostic x86 array in `tests/spec_decision_matrix.rs`.
+**`ICD-F14` — the cover carrier's `MAX_FRAGMENTS` was a coupling, not only a
+failing test.** `MAX_FRAGMENTS = 5` was derived, not chosen:
 ⌈S_max / 20 480⌉, where S_max is the structural maximum transaction plus its
-message envelope (97 658 bytes today, so 5), pinned as an equality by
-`tests/carrier_window.rs`. At the derived cap the largest transaction is about
-145 KB, so the constant becomes 8; the epoch's ceiling of 44 windows does not
-bind at 8. A capacity decision then moves a cover constant, mechanically: the
-§80.3 shape, accepted with the rest under `ICD-R8`. Whether the carrier keeps a fragment train at
-all is cover-by-shape's question (`CBS-`, not yet ruled), and it goes to Rick
-with that design, not to this round.
+message envelope (97 658 bytes at the round, so 5), pinned as an equality by
+the carrier's window test. At the derived cap the largest transaction is about
+145 KB, so the constant became 8; the epoch's ceiling of 44 windows does not
+bind at 8. The carrier, its `params/carrier.rs` and its window test are
+deleted under `BA-T58` (§11), so no cover constant moves with the cap.
 
 **Benches and sims (copy):** `shekyl-verify-cost`'s
 `relay_admission_verify.rs` (`1..=8`) and `block_connect_verify.rs`'s
@@ -1323,6 +1320,9 @@ keeps a fragment train at all is the cover lane's question under
 cover-by-shape (`COVER_BY_SHAPE.md`), once its measurement is in; if the
 carrier goes, the constant goes with it.
 
+The carrier is deleted under `BA-T58`, and `MAX_FRAGMENTS` with it; the cap
+no longer moves a cover constant.
+
 ### The surge factor — RULED 2026-11-28 (Rick)
 
 **S = 2**, in this cutover: the floor sweep (§8.2) shows S = 3 false at legal
@@ -1438,5 +1438,5 @@ the relay lane's round (`ICD-R4`).
   (§8.1, `ICD-F21`). Whether the embargo follows the transaction's shape is a
   named question of the relay round (`ICD-R4`), ruled on 2026-11-29: it
   does (`RV-Q1` (a)). The fragment count is 8, as
-  derived, and not a condition for the cutover; whether the carrier keeps
-  fragments is cover-by-shape's (§11). Nothing in this round is open.
+  derived, and not a condition for the cutover; the carrier is deleted under
+  `BA-T58`, and the constant with it (§11). Nothing in this round is open.

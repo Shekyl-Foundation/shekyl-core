@@ -26,7 +26,7 @@ This replaces revision 1 ("Relay verification"), which proposed a shared cap on 
 
 **The pool becomes an actor that owns transaction admission, verification included. Every door sends it offers.** Rick: "yes, carefully review the code to ensure we have this right."
 
-This is the design round `ICD-R4` ordered (`docs/design/CEN_I4_INPUT_CAP_DERIVATION.md:855`). It is also the first concrete case for the ownership report queued after the rules series, and should be read with it.
+This is the design round `ICD-R4` ordered (`docs/design/CEN_I4_INPUT_CAP_DERIVATION.md:980`). It is also the first concrete case for the ownership report queued after the rules series, and should be read with it.
 
 ## 2. What the review of the code found
 
