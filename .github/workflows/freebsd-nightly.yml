@@ -27,16 +27,23 @@
 #   workspace; the `shards` job holds that the two ran, between them,
 #   every test the unpartitioned list selects. The access-list tests and
 #   the doctests run in shard 1. One job had grown to 197 of its 210
-#   minutes (2026-12-31), and the hosted runner's own disk filled in two
-#   of #2181's runs on 2027-01-01, the second with the tests on the VM
-#   root's /tmp. The cause was not found: a file-backed UFS reuses the
-#   blocks it frees (20 rounds of a 480 MB file, each deleted, grew a
-#   64 GB image to 634 MB on FreeBSD 15.1). The split run filled both
-#   shards' runners at about 2 h, though each ran half the tests. The VM
+#   minutes (2026-12-31), and the hosted runner's own disk filled in
+#   #2181's runs on 2027-01-01, and in a run of dev's own file. The VM
 #   runs under QEMU's -snapshot, whose overlay is a deleted file no du
-#   sees, so a watcher on the runner records the free disk and QEMU's open
-#   files each minute, and the VM records where its root grows; under 3 GB
-#   free the tests stop and the logs come back.
+#   sees. The overlay held what the guest held, within 2.3 GB, through the
+#   build: about 72 GB, of the runner's 81 to 85 GB free once the VM is
+#   up. Then each cargo call after the build rebuilt shekyl-chain-ingest,
+#   shekyl-wss-q1b-bench and every crate above them: their build scripts
+#   watched `.git/packed-refs`, which a depth-1 checkout has no copy of,
+#   and cargo reruns a script whose watched file is missing. Each rebuild
+#   wrote 13 to 17 GB and grew the overlay by 5 to 7 GB, while the guest
+#   held 2 GB more. Two runners fell under 3 GB free 3 min into the tests,
+#   the third at the list's rebuild after them (2027-01-01). The scripts
+#   now watch only the files that exist, and the verdict fails a run whose
+#   test phase compiled anything. A watcher on the runner records the free
+#   disk, what QEMU wrote and its open files each minute, and the VM
+#   records where its root grows; under 3 GB free the tests stop, the logs
+#   come back and the run is red.
 # - Memory headroom is held to at least 1 GB: free + inactive + laundry
 #   pages (on UFS the page cache is in the inactive queue and reclaimable),
 #   sampled every 30 s. A run that dips under it is red even if every test
@@ -119,13 +126,12 @@ jobs:
         # watcher records, each minute, the free disk on /, the bytes QEMU
         # has written since it started (its /proc io: every write the guest
         # made to its disks passes through it), and the size of every file
-        # QEMU holds open, the deleted overlay included. If the overlay
-        # tracks the bytes written rather than the bytes the guest holds,
-        # freed blocks are not returned. Under
-        # 3 GB free it stops the tests in the VM and marks the floor there,
-        # so the VM step ends and its logs come back; under 1 GB it ends the
-        # VM. Its record is outside $HOME/work, which the action copies into
-        # the VM.
+        # QEMU holds open, the deleted overlay included, beside the guest's
+        # own free space in memory.log. Under 3 GB free it marks the floor
+        # in the VM and stops the tests there, each reported apart, so the
+        # VM step ends and its logs come back; under 1 GB it ends the VM.
+        # Its record is outside $HOME/work, which the action copies into the
+        # VM.
         run: |
           df -h
           echo "::notice::the runner's free disk before the VM: $(df -h --output=avail / | tail -n 1 | tr -d ' ') on /"
@@ -156,7 +162,10 @@ jobs:
             if [ -z "$stopped" ] && [ "$avail" -lt "$floor_kb" ]; then
               stopped=tests
               echo "$(date -u +%H:%M:%S) under 3 GB free: the tests in the VM are stopped" >> "$log"
-              ssh -o ConnectTimeout=20 -o BatchMode=yes freebsd 'touch /var/tmp/runner-disk-floor; pkill -f "^[^ ]*cargo-nextest "; pkill -x rustdoc' >> "$log" 2>&1 || echo "the VM did not take the stop" >> "$log"
+              # The marker and the stop are asked apart: pkill exits 1
+              # when nothing matched, which is not a failed stop.
+              ssh -o ConnectTimeout=20 -o BatchMode=yes freebsd 'touch /var/tmp/runner-disk-floor' >> "$log" 2>&1 && echo "the VM took the floor marker" >> "$log" || echo "the VM did not take the floor marker" >> "$log"
+              ssh -o ConnectTimeout=20 -o BatchMode=yes freebsd 'pkill -f "^[^ ]*cargo-nextest "; case $? in 0) echo "stopped: nextest" ;; 1) echo "none running: nextest" ;; *) echo "the stop failed: nextest" ;; esac; pkill -x rustdoc; case $? in 0) echo "stopped: rustdoc" ;; 1) echo "none running: rustdoc" ;; *) echo "the stop failed: rustdoc" ;; esac' >> "$log" 2>&1 || echo "the VM did not take the nextest stop" >> "$log"
             elif [ "$stopped" = tests ] && [ "$avail" -lt "$last_kb" ]; then
               stopped=vm
               echo "$(date -u +%H:%M:%S) under 1 GB free: the VM is ended" >> "$log"
@@ -244,7 +253,9 @@ jobs:
             (
               while :; do
                 echo "$(date -u +%H:%M:%S)"
-                du -sk /tmp /var/tmp /root "$T/target" "$T/ws" "$T/.cargo" 2>/dev/null
+                # du exits 1 for a path not made yet; the step runs under
+                # sh -e, which would end the sampler.
+                du -sk /tmp /var/tmp /root "$T/target" "$T/ws" "$T/.cargo" 2>/dev/null || true
                 sleep 600
               done
             ) > "$R/vm-disk.log" 2>&1 &
@@ -385,15 +396,17 @@ jobs:
             cp "$w" fbsd-results/runner-disk.tsv
             least=$(awk -F '\t' 'NR > 1 && $2 ~ /^[0-9]+$/ { if (m == "" || $2 + 0 < m) m = $2 + 0 } END { print m }' "$w")
             echo "::notice::the runner's least free disk while the VM ran: ${least:-unread} KB on /"
-            grep -E 'under [0-9] GB|did not take' "$w" || true
+            grep -E 'under [0-9] GB|floor marker|stopped:|none running:|stop failed|did not take' "$w" || true
             tail -n 3 "$w"
           else
             echo "::warning::the disk watcher left no record"
           fi
 
       - name: verdict
-        # Each phase passed, and the VM kept at least 1 GB available. Shard
-        # 1 also ran the access-list tests and the doctests.
+        # Each phase passed, the VM kept at least 1 GB available, the
+        # runner's watcher recorded and never stopped the run, and no run
+        # after the build compiled anything. Shard 1 also ran the
+        # access-list tests and the doctests.
         run: |
           set -u
           t=fbsd-results/timings.txt
@@ -415,6 +428,32 @@ jobs:
             echo "::error::FreeBSD: the runner's disk fell under 3 GB free; the tests were stopped (runner-disk.tsv in the results)"
             rc=1
           fi
+          # The runner's own record: a stop after the last phase began
+          # leaves no mark in the VM, and is red all the same.
+          w=fbsd-results/runner-disk.tsv
+          if [ ! -f "$w" ]; then
+            echo "::error::FreeBSD: no runner-disk.tsv: the runner's disk was not watched"
+            rc=1
+          elif [ "$(awk -F '\t' 'NR > 1 && $2 ~ /^[0-9]+$/ { n++ } END { print n + 0 }' "$w")" -eq 0 ]; then
+            echo "::error::FreeBSD: runner-disk.tsv holds no sample"
+            rc=1
+          elif grep -E 'under [0-9] GB free' "$w"; then
+            echo "::error::FreeBSD: the runner's disk watcher stopped the run (runner-disk.tsv in the results)"
+            rc=1
+          fi
+          # The build phase built every test. A later cargo call that
+          # compiles anything rewrites the target, and the -snapshot
+          # overlay keeps the blocks the old copies freed.
+          for log in test.log list.log test-lists.log; do
+            f="fbsd-results/$log"
+            [ -f "$f" ] || continue
+            compiled=$(grep -c '^ *Compiling ' "$f") || true
+            if [ "$compiled" -gt 0 ]; then
+              echo "::error::FreeBSD: $log compiled $compiled crates the build phase had built"
+              grep '^ *Compiling ' "$f"
+              rc=1
+            fi
+          done
           least=$(sed -n 's/^least available MB \([0-9][0-9]*\)$/\1/p' "$t")
           if [ -z "$least" ]; then
             echo "::error::FreeBSD: no memory sample recorded"

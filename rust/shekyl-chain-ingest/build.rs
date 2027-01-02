@@ -16,7 +16,14 @@
 //! changes; a packed branch has no loose ref, so `packed-refs` is watched
 //! too. `git rev-parse --git-path` resolves a worktree, whose `.git` is a
 //! file.
+//!
+//! Only a file that exists is watched. Cargo reruns a script whose watched
+//! file is missing on every build, and rebuilds every crate above this one;
+//! a clone fetched at depth 1, as `actions/checkout` makes one, has no
+//! `packed-refs`. When a branch is packed later, its loose ref goes
+//! missing, and that reruns the script.
 
+use std::path::Path;
 use std::process::Command;
 
 fn main() {
@@ -30,12 +37,17 @@ fn main() {
     // rebuilds.
     println!("cargo:rerun-if-changed=build.rs");
     for path in ["HEAD", "packed-refs"] {
-        if let Some(resolved) = git(&["rev-parse", "--git-path", path]) {
-            println!("cargo:rerun-if-changed={resolved}");
-        }
+        watch(path);
     }
     if let Some(branch) = git(&["symbolic-ref", "--quiet", "HEAD"]) {
-        if let Some(resolved) = git(&["rev-parse", "--git-path", &branch]) {
+        watch(&branch);
+    }
+}
+
+/// Watch a git file by its `--git-path`, if it exists.
+fn watch(path: &str) {
+    if let Some(resolved) = git(&["rev-parse", "--git-path", path]) {
+        if Path::new(&resolved).exists() {
             println!("cargo:rerun-if-changed={resolved}");
         }
     }

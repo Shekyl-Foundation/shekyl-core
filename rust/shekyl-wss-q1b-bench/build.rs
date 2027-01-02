@@ -28,6 +28,12 @@
 //! worktree-aware, and both `HEAD` and the branch ref are watched — plus
 //! `packed-refs`, since a packed branch has no loose ref file to watch.
 //!
+//! Only a file that exists is watched. Cargo reruns a script whose watched
+//! file is missing on every build, and rebuilds every crate above this one;
+//! a clone fetched at depth 1, as `actions/checkout` makes one, has no
+//! `packed-refs`. When a branch is packed later, its loose ref goes
+//! missing, and that reruns the script.
+//!
 //! ## This stamp is the FALLBACK, not the pin
 //!
 //! Even watching the right files, a build script cannot close the window:
@@ -39,6 +45,7 @@
 //! capture cannot: a binary built elsewhere and copied to the rig without the
 //! repo. `revision_source` in the record says which one a reader is holding.
 
+use std::path::Path;
 use std::process::Command;
 
 fn main() {
@@ -53,15 +60,11 @@ fn main() {
     // `--git-path` resolves against the real gitdir, so this is correct in a
     // worktree, a submodule, and a plain clone alike.
     for path in ["HEAD", "packed-refs"] {
-        if let Some(resolved) = git(&["rev-parse", "--git-path", path]) {
-            println!("cargo:rerun-if-changed={resolved}");
-        }
+        watch(path);
     }
     if let Some(branch_ref) = git(&["symbolic-ref", "--quiet", "HEAD"]) {
         // The ref whose TARGET moves on every commit to this branch.
-        if let Some(resolved) = git(&["rev-parse", "--git-path", &branch_ref]) {
-            println!("cargo:rerun-if-changed={resolved}");
-        }
+        watch(&branch_ref);
     }
 
     let Some(rev) = git(&["rev-parse", "--short=9", "HEAD"]) else {
@@ -74,6 +77,15 @@ fn main() {
     let dirty = git(&["status", "--porcelain"]).is_some_and(|s| !s.is_empty());
     let suffix = if dirty { "-dirty" } else { "" };
     println!("cargo:rustc-env=SHEKYL_GIT_REVISION={rev}{suffix}");
+}
+
+/// Watch a git file by its `--git-path`, if it exists.
+fn watch(path: &str) {
+    if let Some(resolved) = git(&["rev-parse", "--git-path", path]) {
+        if Path::new(&resolved).exists() {
+            println!("cargo:rerun-if-changed={resolved}");
+        }
+    }
 }
 
 fn git(args: &[&str]) -> Option<String> {
