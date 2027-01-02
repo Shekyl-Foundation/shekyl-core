@@ -334,6 +334,10 @@ async fn a_reads_wait_behind_the_owners_heaviest_tick_on_this_machine() {
 async fn a_reads_wait_behind_a_holds_tick_on_this_machine() {
     const PERSONAS: u32 = 16;
     const ENDINGS: u32 = 1_000;
+    // Every tick here is before the saved transactions' end date, 90 blocks
+    // past `SENT_AT`: a tick at it ends them, and each ending is a write of
+    // its own, which is the heaviest tick's measurement and not this one's.
+    const TICKS: usize = 80;
     let slots: Vec<u32> = (0..=PERSONAS).collect();
     let stake = spawn_over(&slots, &slots[..PERSONAS as usize]);
     let mut held = BTreeMap::new();
@@ -390,7 +394,7 @@ async fn a_reads_wait_behind_a_holds_tick_on_this_machine() {
 
     let (mut ticking, mut waits) = (Vec::new(), Vec::new());
     let mut asks = 0_u64;
-    for _ in 0..ROUNDS {
+    for _ in 0..TICKS {
         tip += 1;
         let before = saves();
         let done = Arc::new(AtomicBool::new(false));
@@ -460,7 +464,7 @@ async fn a_reads_wait_behind_a_holds_tick_on_this_machine() {
          kept ending(s), one stake waiting",
         PERSONAS * 2
     );
-    println!("{state}: {asks} reads over {ROUNDS} ticks");
+    println!("{state}: {asks} reads over {TICKS} ticks");
     report("the hold's tick, its own step", &state, ticking);
     report("a read's longest wait across a hold's tick", &state, waits);
 }
