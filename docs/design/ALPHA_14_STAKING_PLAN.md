@@ -83,16 +83,32 @@ Two alpha.13 bugs blocked staking. Both are fixed on `dev`:
 - **No wallet scans block 0,** so a staker funded at genesis reads a zero balance. Fixed on `dev` by #1873 (merged 2026-12-16). Alpha.14’s seeds are funded at genesis again, so before the cut a seed wallet restored from custody on the release candidate must read its genesis balance.
 - **Nothing refreshed the wallet server on a timer.** The background gather, funding when every shard is held, and the wallet posting its own release all need it. Fixed on `dev` by #1875: the cadence driver's sync leg scans every open wallet on each new tip (`ENGINE_CADENCE_DRIVER.md` §3 leg 7).
 
-Four independent items also gate the cut:
+Five independent items also gate the cut:
 
 - **The embargo by transaction shape (`RV-Q1`, A6).** Each hop prices the transaction’s inputs and depth. A6 includes the relayed lane wait at design load in the floor’s verification term. Rick has yet to rule whether that wait also enters each hop’s price. Both terms come from one floor-device session (`POOL_OWNER_ROUND.md` §5e, ruled 2026-11-29). That derivation still gates the cut. The DRS lane has it (Rick, 2027-01-01).
 - **Challenge reads after a holder’s Tor restarts (`SF-D14`).** Rick ruled 2027-01-01: a read that stalls fetches the holder’s descriptor again through the node’s managed Tor, then redials with a new SOCKS password. The serving lane is building it. The stake rehearsal walks it end to end.
 - **The serve pace and pause acceptance run (`SH-15`, #2189).** The pace and pause are on `dev`. Their acceptance run, on the merged head and with a Windows holder, gates the cut (Rick, 2027-01-01). The serving lane runs it.
-- **The stake rehearsal** (Rick, 2027-01-01). A complete-tree stake runs through `shekyl-cli` and `shekyl-wallet-rpc`, with the persona’s serving Tor up, on private chains of peered daemons. The release lane runs it twice: once when #2185 is on `dev`, to find faults early, and again on the final `dev`, after the owners’ packages and the staking service are in. Only the second run passes the gate. Each run has two legs:
+- **The staked figure after a release** (Rick, 2027-01-02). The staked figure comes from the persona scan, which runs 720 blocks behind the tip, and the collected coins show at the tip. So for about 720 blocks after a release, the wallet counts the returned principal as staked and in its balance. Nothing is spendable twice. The fix is a PR of its own, after #2135 merges. The Wallet lane has it.
+- **The stake rehearsal** (Rick, 2027-01-01). A complete-tree stake runs through `shekyl-cli` and `shekyl-wallet-rpc`, with the persona’s serving Tor up, on private chains of peered daemons. The release lane runs it twice: once when #2185 is on `dev`, to find faults early, and again on the final `dev`, after the owners’ packages and the staking service are in. Only the second run passes the gate. Each run has the first two legs; the run that gates the cut adds the third:
   - On the alpha.14 testnet genesis, a seed wallet restored from custody funds and posts its bond. It passes when the post confirms.
-  - On regtest at the shipped schedule, a wallet holding one 120 SKL output posts, unstakes, releases, collects and drains. It passes when each transaction confirms. On the run that gates the cut, while the bond is up and challenge reads are running, the persona’s Tor is killed, and later draws on that persona must be read (`SF-D14`; Rick, 2027-01-01). The mining daemon runs its managed Tor for this. The record gives the time of the kill, when the onion came back, and for each later draw whether it was read and how long after its read started.
+  - On regtest at the shipped schedule, a wallet holding one 120 SKL output posts, unstakes, releases, collects and drains. It passes when each transaction confirms.
+  - On Chain L, whose epoch is 300 blocks, the persona’s Tor is killed while challenge reads run (`SF-D14`; Rick, 2027-01-01). This leg tests how a shard read recovers, not the schedule. It starts from a Chain L snapshot because a challenge is drawn only on a closed shard the persona held when the epoch opened, and a regtest chain of its own would need about 200 transactions and 8,500 more blocks to have one.
+    - The mining daemon runs its managed Tor on the public Tor network. The persona is bonded, an epoch has opened, and its reads are passing before the kill.
+    - Each outage stays inside one epoch. A read follows a mined block, so mining slows to about a block a minute from the kill until a read has passed; it does not stop.
+    - First, one kill, after the requester has read that persona and its Tor holds the old descriptor. It tests `SF-D14`’s own path: the next read’s first attempt fails, the log shows the descriptor fetched again as `Received`, and the second attempt is served. If the first attempt is served, the path did not run; that is recorded, it does not count as a pass, and the kill is repeated.
+    - Then a long outage. A Tor killed once is back in about a second, and the wallet raises no alarm for that by design. So each replacement is killed as it starts, until the wallet raises `transport-liveness`; then Tor is left to come back. This outage can outlast the old descriptor, so it does not test the path above.
+    - After each, the onion must come back at the same address and a challenge read of the persona started after the kill must pass. After the long outage, `transport-liveness` must also have been raised during it and cleared after it.
+    - The record gives the time of each kill, when the onion came back, and for each later draw whether it was read and how long after its read started.
 
-  Both legs check every fee against the wallet’s quote.
+  The first two legs check every fee against the price for the tree depth its proof was built at, and the sum of the fees against the quoted total. The quote’s lines are for depth 2, where the total is largest over depths 1–3. At depth 3 a one-input transaction, such as the post, is 384 bytes larger and pays more than its line; a two-input transaction, such as the release or the collect, is 832 bytes smaller and pays less.
+
+  The gating run also checks what the wallet shows:
+  - After the post and after the release, a mined transaction whose end date has passed reads `confirming`, not `expired`, until the persona scan reaches it.
+  - After the collect, `get_balance` counts the returned coins once: they are in the balance and not in the staked figure.
+
+  First run, regtest leg, on `dev` at `aafa6ecc19` (2027-01-02): the funding send, post, release and collect were each mined and confirmed, with no alarm. They paid 1.228685, 2.316423, 2.581845 and 1.892159 SKL, 8.019112 SKL in all against 8.139748 SKL quoted, and the wallet ended with the other 111.980888 SKL spendable and nothing staked. The last three were at depth 3. Both display faults above showed, and each cleared when the persona scan reached the transaction. The testnet leg of that run is still under way.
+
+  The Chain L leg tests the mechanism. The shipped 10,000-block schedule gets its check after the cut: the seven-day Tor run on the alpha.14 testnet kills a serving persona’s Tor after that chain’s first epoch opens at block 10,000, with a closed shard held, and a later challenge read of it must pass (Rick, 2027-01-01).
 
 Every persona transaction pays the standard tier's rate on its own weight (`P_LANE_TIER`, `MARKET_STAKE_ENTRY.md` §4): the bond post, the claim, the release and the exit drain. An ordinary send defaults to the same tier, so the exit drain's fee does not mark it.
 
@@ -123,7 +139,7 @@ No run on the alpha.13 chain holds the cut; the owners' packages and the staking
 | --- | --- | --- | --- |
 | Single-stake walk's remaining steps | alpha.13 testnet | Unstake, cooldown, release and drain as alpha.13 builds them | Block 20,000 (about 2027-01-12) |
 | Market walk, local | Re-pinned Chain L snapshot after `settled-on-discarded`, settled schedule | All of SL-D15, including claims, release and the exit drain | After the wallet rows above, on the Chain L pin that carries #2097 |
-| Stake rehearsal, before the cut | Private chains: the alpha.14 testnet genesis, and regtest at the shipped schedule | The seed’s funding and bond post; then the post, release, collect and drain on regtest | First run: once #2185 is on `dev`. The run that gates the cut: on the final `dev`, after the staking service and SF-D14 |
+| Stake rehearsal, before the cut | Private chains: the alpha.14 testnet genesis, regtest at the shipped schedule, and a Chain L snapshot | The seed’s funding and bond post; then the post, release, collect and drain on regtest; then, on the gating run, the Tor outage on Chain L | First run: once #2185 is on `dev`. The run that gates the cut: on the final `dev`, after the staking service, SF-D14 and the staked-figure fix |
 | Market walk, after the cut | alpha.14 testnet, from its new genesis | Paid claims of the fixed shape, the release, the exit drain | Paid claims: one served epoch after a market bond posts on the new chain. The release and the exit drain: block 20,000 of the new chain, about 28 days after the cut |
 | Check the serving-cost prediction | Alpha.14 market personas | Compare the existing served total over an epoch with the persona’s economy draws in admitted bundles. Report the organic residual and its limits under ABS §9. | After the cut, once a market persona has served through a complete epoch |
 
@@ -131,7 +147,7 @@ A shard closes every 3,000,000 archival bytes, so a quiet chain closes few. With
 
 The testnet is wiped whenever a test needs it. The alpha.14 testnet needs its own traffic source from its genesis.
 
-Beyond the staking build, the cut waits for the owners gate, the local walk, the embargo derivation (RV-Q1), the challenge-read build (SF-D14), the serve pace acceptance run (SH-15) and the stake rehearsal. If paid claims, the release or the exit drain fail on the alpha.14 testnet after the cut, the fix goes into alpha.15; alphas are not patched.
+Beyond the staking build, the cut waits for the owners gate, the local walk, the embargo derivation (RV-Q1), the challenge-read build (SF-D14), the serve pace acceptance run (SH-15), the staked-figure fix and the stake rehearsal. If paid claims, the release or the exit drain fail on the alpha.14 testnet after the cut, the fix goes into alpha.15; alphas are not patched.
 
 ## Order of work
 
@@ -168,6 +184,8 @@ flowchart TB
   challenge["SF-D14 build"] --> cut
   challenge --> rehearsal
   pace["SH-15 acceptance run"] --> cut
+  owners --> staked["Staked figure after a release"]
+  staked --> rehearsal
   service --> rehearsal["Stake rehearsal<br/>on the final dev"]
   delayed --> rehearsal
   rehearsal --> cut

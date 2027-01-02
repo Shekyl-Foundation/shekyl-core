@@ -622,8 +622,9 @@ impl Arena {
     /// `empty` should hold no secret: the move copies it through the stack
     /// on its way into the slot. Set the secret afterwards, through the
     /// handle (as the receipt signer does with an `Option` that starts
-    /// `None`). A key whose constructor returns it by value still passes
-    /// through the stack once on that way in.
+    /// `None`). A key whose constructor returns it by value can still leave
+    /// a copy in that constructor's stack frame on its way in, which no wipe
+    /// reaches (`SECRET_STORAGE.md` §9 shows the receipt signer's path).
     ///
     /// # Errors
     ///
