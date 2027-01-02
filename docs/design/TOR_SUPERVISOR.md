@@ -1766,7 +1766,9 @@ and stops the managed Tor (#1088).
 Rick ruled the rule (2027-01-01, `ARCHIVAL_SHARD_FETCH.md` `SF-D14`):
 after a failed dial or a stall, the requester's Tor fetches the holder's
 descriptor, under the requester's own time limit, and the redial goes
-ahead whatever the fetch returns. What follows is how this supervisor
+ahead whatever the fetch returns. An ask that ends `Failed` is asked
+again within that limit, which counts every ask (amended the same day).
+What follows is how this supervisor
 carries it out, built by the Tor and Shard lanes; it is not part of the
 ruling. The host asks
 through `InstancePoster::fetch_descriptor(onion, done)`. This is not one of
@@ -1787,9 +1789,10 @@ the loop and answers `done` with one of four ends:
 
 Tor's own fetches of the same onion (a dial that found no descriptor)
 write the same `HS_DESC` events, and one may be under way when the host
-asks. Read as this fetch's end, its `FAILED` would end the wait early, and
-the redial would use the old descriptor. This fetch's events are told from another's
-by where the stream carries them. Once the `HSFETCH` reply is read, the
+asks. Read as this fetch's end, its `FAILED` would end the ask early and
+spend one of the requester's asks, and at its limit the redial would use
+the old descriptor. This fetch's events are told from another's by where
+the stream carries them. Once the `HSFETCH` reply is read, the
 task asks a fence, `GETINFO version`. Tor sends the `HSFETCH` reply before
 it launches (`control_cmd.c:1496-1499`) and flushes the `REQUESTED` from
 its main loop before it reads the next command (`control_events.c:449-492`),
