@@ -115,7 +115,7 @@ or again.
 | `U4` | Withdraw: end the plan `Withdrawn`, save. The save's commit is `P12`. The funding is drained next. |
 | `C5` | Funding spent, once scanned past `funded_through`: end `SpentElsewhere`, `P12`. |
 | `due` | A limited wait past the maximum: end `WaitedOut`, `P12`. Not due: stay. Due, and another persona serves: set the wait `PredecessorServing` and the entry gap `AwaitingDrop`, save, stay. Due, entry gap reached, and no other persona serves: begin serving this persona, ask the reference block (`D4`), start the post's round, `P3`. |
-| `E1` | The entry gap is `AwaitingDrop`: set it to `Until(tip + gap)`, the gap drawn in the event; save; stay. Otherwise stay. |
+| `E1` | The entry gap is `AwaitingDrop` and no persona serves: set it to `Until(tip + gap)`, the gap drawn in the event, and clear the wait `PredecessorServing` (the plan waits only on its own later due); save; stay. Otherwise stay. |
 | `D3` | Stay (the funding is found). |
 | `C6`, `C7`, `C9`, `C11` | Cannot arise: the persona is not bonded, stopped, drained or retired. |
 | `K*`, `N*`, `D1`, `D2` | Cannot arise. |

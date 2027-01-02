@@ -258,6 +258,12 @@ pub(super) fn planned(
                 return Step::none();
             }
             plan.entry_gap = Some(EntryGap::Until(tip.saturating_add(*gap)));
+            // It no longer waits on the other persona, only on its own
+            // later due: the staking read stops saying another stake is
+            // still served.
+            if plan.wait == Some(PlanWait::PredecessorServing) {
+                plan.wait = None;
+            }
             set_stage(state, slot, Stage::Planned(plan));
             Change::new(slot, persona).save()
         }

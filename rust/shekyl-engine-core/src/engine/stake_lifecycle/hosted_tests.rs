@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use shekyl_engine_state::pending_post_block::EntryGap;
+use shekyl_engine_state::pending_post_block::{EntryGap, PlanWait};
 use shekyl_engine_state::PendingPostBlock;
 use shekyl_operator_alarm::{AlarmCondition, Arming, OperatorAlarm, RaisedAlarm};
 use shekyl_types::{ChainCount, PSlot};
@@ -39,15 +39,20 @@ pub(super) fn planned_block() -> PendingPostBlock {
     saved_record(&lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(140)))))
 }
 
-/// The entry gap of the plan the owner last wrote.
-fn written_gap(stake: &StakeEngineHandle) -> Option<EntryGap> {
+/// The entry gap and the wait of the plan the owner last wrote.
+fn written_plan(stake: &StakeEngineHandle) -> (Option<EntryGap>, Option<PlanWait>) {
     let written = stake.written().expect("the owner wrote the plan");
     let plan = written
         .plans()
         .iter()
         .find(|plan| plan.p_slot == SLOT)
         .expect("the plan is written");
-    plan.entry_gap
+    (plan.entry_gap, plan.wait)
+}
+
+/// The entry gap of the plan the owner last wrote.
+fn written_gap(stake: &StakeEngineHandle) -> Option<EntryGap> {
+    written_plan(stake).0
 }
 
 /// Let the tasks the owner's carry spawned run: on this one-thread runtime
@@ -76,9 +81,12 @@ async fn awaiting_the_drop() -> StakeEngineHandle {
     host(&stake, &sources, TestWorld::new(true)).await;
     settle().await;
     assert_eq!(
-        written_gap(&stake),
-        Some(EntryGap::AwaitingDrop),
-        "the due plan waits for the predecessor's drop"
+        written_plan(&stake),
+        (
+            Some(EntryGap::AwaitingDrop),
+            Some(PlanWait::PredecessorServing)
+        ),
+        "the due plan waits for the predecessor's drop, and says so"
     );
     stake
 }
@@ -95,10 +103,16 @@ async fn awaiting_the_drop() -> StakeEngineHandle {
 /// draw, and not before: the acceptance walk reads that line for the gap
 /// its second stake waits (`regtest_e2e_sv_walk.rs`, `GAP_LINE`).
 ///
+/// With its gap the plan stops saying it waits for another stake: the
+/// staking read shows that wait's sentence, and the gap can last hundreds
+/// of blocks after the other stake has stopped.
+///
 /// Red edits: remove the serving check from the plan's `ServingDown` step
 /// (`persona/bonding.rs`), and the plan takes a gap while the predecessor
 /// serves; remove the line from the lane-down handler
-/// (`stake_engine/owner_host.rs`), and no gap is said.
+/// (`stake_engine/owner_host.rs`), and no gap is said; keep the wait in the
+/// `ServingDown` step, and the plan in its gap still says another stake is
+/// served.
 #[tokio::test]
 async fn the_lane_down_at_open_starts_no_gap_while_a_persona_serves() {
     const GAP_LINE: &str = "the persona that served has stopped; a due stake begins after";
@@ -130,9 +144,13 @@ async fn the_lane_down_at_open_starts_no_gap_while_a_persona_serves() {
     );
     stake.serving_lane_down();
     settle().await;
-    let Some(EntryGap::Until(end)) = written_gap(&stake) else {
+    let (Some(EntryGap::Until(end)), wait) = written_plan(&stake) else {
         panic!("the drop gives the plan its gap: {:?}", written_gap(&stake));
     };
+    assert_eq!(
+        wait, None,
+        "in its gap the plan no longer says another stake is served"
+    );
     assert!(
         end.to_raw() >= DUE,
         "the gap counts from the tip the drop was seen at: {end:?}"
