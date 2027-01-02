@@ -272,7 +272,11 @@ Rust's privacy, not a script:
 - Deleted: `PendingPostGate`, `PendingPostStore`,
   `NoClaimOwed`, `NoExitOwed`, `Covered`, `ReadSeal`, `LoadedSeal`,
   `SealAdmission`, `SealBasis`, `generation`, `raise_generation`,
-  `snapshot_generation`, `ForegroundSession`.
+  `snapshot_generation`, `ForegroundSession`. Retirement has one decider,
+  the owner (Rick, 2027-01-01), so these go too: the persona scan task's
+  three retire paths (`pscan/task.rs`: ended plans, slashed exits, released
+  personas), `RetireBondedPersona`, `RetirementWitness`, the `FundedSlots`
+  gate and `retired_this_session`.
 
 ### SLO-4. Records before acts
 
@@ -488,7 +492,7 @@ the scanned height, and the evidence in the order today's Phase 1 reads it
 | `C3` | records the end-date judge ends: the scan has reached the end date (`pscan::end_date`, Rick 2026-12-31) | `release_ended(judge)` |
 | `C4` | a plan's funding output found | `resolve_funding` |
 | `C5` | a waiting row's funding spent elsewhere | `end_spent_elsewhere` |
-| `C6` | personas the scan retired | `drop_retired_plans`, `drop_retired_slashed_exits` |
+| `C6` | the scan's retired records: retirements the owner ordered, read back to finish one a crash interrupted. Not chain evidence | `drop_retired_plans`, `drop_retired_slashed_exits` |
 | `C7` | personas whose drain is done (no coins left) | `drained_plans`, `drained_slashed_exits` |
 | `C8` | settled epochs a bonded persona has not claimed | the claim leg |
 | `C9` | a stopped persona still bonded and not exited, whose last not-ready answer's wait has lifted | `release_candidates` |
@@ -499,7 +503,8 @@ the scanned height, and the evidence in the order today's Phase 1 reads it
 **The tick carries observations, not conclusions** (Rick, 2027-01-01): the
 daemon tip; the scan's evidence (`pscan::end_date::StakeScan`: its frontier,
 every unspent coin with its paying transaction and heights, the stakes it
-confirmed, the releases it matched, the personas it retired); the ledger's
+confirmed, the releases it matched); the scan's retired records, which are
+the owner's own retirements read back, not chain evidence (`C6`); the ledger's
 verified height and its reorg window's hashes; the slots whose persona's onion the serving lane confirms,
 one reading per slot, since a post leaves only once its persona can be
 reached over Tor (`SINGLE_STAKE_ENTRY.md` SV-Q4); the slots whose serving
@@ -557,9 +562,12 @@ persona's, `N5` not sent (the transport refused before the wire).
 **Persistence:** `S1` saved (n), `S2` save failed (n).
 
 **Other owners' answers** (`SLO-6`): `D1` the ledger owner saved (a bond
-record, a stop, a serving end, a retirement), `D2` the ledger owner
-refused or failed, `D3` the funding fates, `D4` the reference block. `E1`
-the serving lane is down (the predecessor stopped serving).
+record, a stop, a retirement), `D2` the ledger owner refused or failed,
+`D3` the funding fates, `D4` the reference block, `D5` the persona scan's
+answer to a retirement the owner ordered (its record sealed, or nothing
+recorded). `E1` the serving lane is down (the predecessor stopped
+serving). A serving end `C12` asks for has no answer: the next tick reads
+the ledger's record of it.
 
 `K1`'s result is a closed set: signed, wait, gap, unbondable. `F3`'s
 result is a closed set: sent, in flight, not sent, not followed. The arms
@@ -598,6 +606,7 @@ one due delivery per plan that `C5` did not end.
 | `N1`–`N5` | the record or post it answers. An answer for something no longer offered is dropped |
 | `S1`, `S2` | the file-save slot |
 | `D1`, `D2` | the ledger park they answer |
+| `D5` | the persona parked for the scan's record of its retirement. One not parked for it drops the answer |
 | `U6` | `W` |
 | `L1` | the reconstruction in §6.0, then one tick |
 | `due`, `aged`, `select`, `fates` | the plan, the post, or the `P1` persona §6.2 names. `admit` mints these from `T1` |
@@ -751,14 +760,50 @@ earlier tables can find them. They are not a second copy of the stage.
 | --- | --- | --- | --- | --- |
 | record the bond | `O2` on `F1` | Start the plan's file save (the row above). | Discard the built funding. `O1{approved}`. | `U1` refuses `BondInFlight`. `U2`, `U3`, `U4` refuse `Stage`. |
 | record the stop | `P8` on `U4` | End serving. The persona never serves again this session. Answer the stop. `P10`. Claim rounds run on (`SLO-C2`). | Answer the failure. `P8`. | The persona shows `P9`. `U4` refuses `ExitInProgress`. A tick is admitted as `P8`. |
-| retire the slot | `P14`, when the persona is not active and holds no funding | Drop the ended plan or the slashed exit, as that file save's commit, and the persona leaves the state. | `P14`. Asked again on the next tick. | The persona shows `P15`. |
+| retire the slot | `P14` on `D5` (the scan sealed its record), or on `C6` (a crash came after the scan's seal) | Wipe the slot's keys. Drop the ended plan or the slashed exit, as that file save's commit, and the persona leaves the state. | `P14`. Asked again on the next tick. | The persona shows `P15`. |
+
+#### Retirement
+
+Retirement has one decider, the owner (Rick, 2027-01-01). At `P14` the
+owner judges the persona retirable (`admit::retirable`: not serving, no
+coin of its own live, no ask in flight) and orders it. Each step is durable
+before the next:
+
+1. The owner parks the persona and orders the persona scan to record the
+   retirement (`Effect::RecordRetirement`). Nothing is written.
+2. The scan prunes the persona's rows (its bond-post matches, its funding
+   rows and its pending release) and seals its `RetiredPersonaRecord`, in
+   one write, between sweeps (`pscan::retire_order`). It refuses an order
+   its own rows contradict, a persona still holding a coin of its own. Its
+   answer is `D5`; a refusal, a failed seal or a stopped scan un-parks the
+   persona, and the next tick judges it again.
+3. On `D5`, the owner asks the ledger to retire the slot
+   (`LedgerAsk::Retire`), a confirmed save (`stake_persist::retire_bonded_slot_in`):
+   the cursor burns past it, and it leaves the bonded slots, the sightings
+   and the stops.
+4. On `D1`, the stake engine wipes the slot's keys (`wipe_retired`).
+5. The file save drops the pending record, and the persona leaves the
+   state.
+
+The scan's retired records come back to the owner on the tick and at
+`L1`. They are the owner's retirements read back, not chain evidence:
+`C6` finishes one a crash interrupted, by asking the ledger (step 3) for a
+persona the scan holds a record of.
+
+| The crash comes | What is durable | The next open |
+| --- | --- | --- |
+| before the scan's seal (step 2) | Nothing changed. | The persona loads where the file and the ledger put it, reaches `P14` again, and the owner orders the retirement again. |
+| after the scan's seal, before the ledger's save (step 3) | The scan's retired record and its prune, which took the persona's pending release. | The open's reconcile drops the slot from the ledger as it reads the retired record (SP-R0 arm #2), so the stake engine derives no keys for it. `L1` reads `retired` before the stops and the pending releases: an ended plan or a slashed exit still in the file loads at `P14`, and a bonded persona the ledger still lists loads at `P14` too, never at `P10`. The first tick's `C6` asks the ledger (step 3). |
+| after the ledger's save, before the wipe (step 4) | The scan's record and the ledger's retirement. | The ledger lists no bonded slot for it, so no keys are derived. An ended plan or a slashed exit still in the file loads at `P14`, and `C6` asks the ledger again; its answer drops the record. |
+| after the wipe, before the file save (step 5) | As the row above; the wipe held nothing durable. | As the row above. |
+| after the file save | Every step. | Nothing of the persona loads. Its exit keys are still derived from the probe-id cache, so what its release paid them is still collected. |
 
 #### Spawn
 
 The handler's first event is `L1`. The task that spawns the owner asks
 the ledger owner for its bonded slots and stops, and the persona scan for
-its pending releases, and puts those answers into `L1` before any user
-message is queued. The handler does not ask (`OW-R4`). `step` then:
+its pending releases and its retired records, and puts those answers into
+`L1` before any user message is queued. The handler does not ask (`OW-R4`). `step` then:
 
 1. Decodes the pending file and the outcomes into the saved stages of
    §5.2. An in-flight stage resumes as the saved stage that row names.

@@ -115,6 +115,11 @@ pub(crate) trait LoadSources {
     fn pending_releases(
         &self,
     ) -> impl Future<Output = Result<BTreeSet<PCanonicalId>, SpawnError>> + Send;
+    /// The personas the persona scan holds a retired record for: the
+    /// retirements the owner ordered, read back (`C6`).
+    fn retired_personas(
+        &self,
+    ) -> impl Future<Output = Result<BTreeSet<PCanonicalId>, SpawnError>> + Send;
     /// The persona serving at open, from the chain.
     fn active(&self) -> Option<PSlot>;
     /// The persona scan's reading of the chain at open, applied as one tick.
@@ -165,6 +170,7 @@ pub(crate) async fn spawn(sources: &impl LoadSources) -> Result<(Host, Vec<Effec
         bonded,
         stopped: sources.stopped_slots().await?,
         released: sources.pending_releases().await?,
+        retired: sources.retired_personas().await?,
         active: sources.active(),
         reorg_depth: sources.reorg_depth(),
     };

@@ -107,9 +107,10 @@ impl Coin {
 /// What the saved staking scan shows, as one value: how far it has
 /// verified, every persona's unspent funding output with its slot, amount,
 /// paying transaction and heights, the personas whose JoinMarket post it has
-/// confirmed, the personas whose release it matched, and the personas it
-/// retired. It is the owner's tick's scan evidence: observations, never a
-/// lifecycle judgment (Rick, 2027-01-01).
+/// confirmed, and the personas whose release it matched. It is the owner's
+/// tick's scan evidence: observations, never a lifecycle judgment (Rick,
+/// 2027-01-01). The scan's retired records are not chain evidence and are
+/// not here: they record retirements the owner ordered (`Tick::retired`).
 ///
 /// Built only by [`Self::from_saved`]. The owner's tick carries it; the
 /// release, the held query and alarm, and the read judge from it.
@@ -127,8 +128,6 @@ pub(crate) struct StakeScan {
     confirmed: BTreeSet<PCanonicalId>,
     /// Personas whose `Release` the scan matched (`P10` to `P11`).
     released: BTreeSet<PCanonicalId>,
-    /// Personas the scan retired.
-    retired: BTreeSet<PCanonicalId>,
 }
 
 impl std::fmt::Debug for StakeScan {
@@ -138,7 +137,6 @@ impl std::fmt::Debug for StakeScan {
             .field("coins", &self.coins.len())
             .field("confirmed", &self.confirmed.len())
             .field("released", &self.released.len())
-            .field("retired", &self.retired.len())
             .finish()
     }
 }
@@ -185,11 +183,6 @@ impl StakeScan {
             coins,
             confirmed,
             released: saved.pending_releases().keys().copied().collect(),
-            retired: saved
-                .retired_records()
-                .iter()
-                .map(|record| record.p_canonical_id)
-                .collect(),
         }
     }
 
@@ -244,11 +237,6 @@ impl StakeScan {
     /// Personas whose `Release` the scan matched.
     pub(crate) fn released(&self) -> &BTreeSet<PCanonicalId> {
         &self.released
-    }
-
-    /// Personas the scan retired.
-    pub(crate) fn retired(&self) -> &BTreeSet<PCanonicalId> {
-        &self.retired
     }
 
     /// Every unspent output with the place a plan's due reads: its slot,

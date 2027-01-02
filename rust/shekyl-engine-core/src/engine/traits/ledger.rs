@@ -100,16 +100,13 @@ pub(crate) trait LedgerEngine: Clone + Send + Sync + 'static {
         tip: BlockHeight,
     ) -> impl Future<Output = Result<Result<bool, PersistenceError>, LedgerStopped>> + Send;
 
-    /// Retire `slot` from the live staking record this session, the way the
-    /// open-time reconcile does for a durably retired persona (SP-R0 arm #2):
-    /// the cursor is burned past it first, then it leaves `bonded_slots`, and
-    /// staking turns off when no bonded slot is left. Called once the slot's
-    /// retired record is durable in the persona scan's seal, so the next
-    /// save writes what that record already proves.
+    /// Durably retire `slot` from the live staking record
+    /// ([`crate::engine::stake_persist::retire_bonded_slot_in`]). Called once
+    /// the slot's retired record is durable in the persona scan's seal.
     fn retire_bonded_slot(
         &self,
         slot: u32,
-    ) -> impl Future<Output = Result<(), LedgerStopped>> + Send;
+    ) -> impl Future<Output = Result<Result<(), PersistenceError>, LedgerStopped>> + Send;
 
     /// What became of each stake's funding send in `txs`
     /// (`SINGLE_STAKE_ENTRY.md` SV-Q2), read from the send journal under this
@@ -172,7 +169,7 @@ impl LedgerEngine for LedgerHandle {
     fn retire_bonded_slot(
         &self,
         slot: u32,
-    ) -> impl Future<Output = Result<(), LedgerStopped>> + Send {
+    ) -> impl Future<Output = Result<Result<(), PersistenceError>, LedgerStopped>> + Send {
         LedgerHandle::retire_bonded_slot(self, slot)
     }
 

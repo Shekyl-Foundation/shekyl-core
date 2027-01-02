@@ -765,8 +765,18 @@ where
             let ledger = engine.read().await.ledger.clone();
             // A closing wallet's open-time reconcile retires the slot at the
             // next open, from the same durable record.
-            if ledger.retire_bonded_slot(p_slot.index()).await.is_err() {
-                tracing::debug!("staking: the wallet closed before a retired slot left its record");
+            match ledger.retire_bonded_slot(p_slot.index()).await {
+                Ok(Ok(())) => {}
+                // The open-time reconcile retires the slot at the next open,
+                // from the scan's retired record.
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "staking: a retired slot's record was not saved; the next open retires it");
+                }
+                Err(_) => {
+                    tracing::debug!(
+                        "staking: the wallet closed before a retired slot left its record"
+                    );
+                }
             }
         }
     }

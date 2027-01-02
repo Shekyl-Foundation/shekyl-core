@@ -313,6 +313,30 @@ impl Owner {
         Self::keep(&mut self.tasks, task);
     }
 
+    /// Have the persona scan record the retirement the owner ordered; its
+    /// answer is `D5`.
+    pub(super) fn record_retirement(
+        &mut self,
+        actor: &Answers,
+        slot: PSlot,
+        persona: PCanonicalId,
+    ) {
+        let world = Arc::clone(&self.world);
+        let failed = OwnerMsg::Event(WorldEvent::ScanRetired {
+            slot,
+            recorded: false,
+        });
+        let task = Self::run(
+            actor,
+            async move {
+                let recorded = world.record_retirement(slot, persona).await;
+                OwnerMsg::Event(WorldEvent::ScanRetired { slot, recorded })
+            },
+            failed,
+        );
+        Self::keep(&mut self.tasks, task);
+    }
+
     /// `C12`: record a stopped persona's serving end. Nothing answers: the
     /// next tick carries the record, or the owner asks again.
     pub(super) fn record_serving_end(&mut self, slot: PSlot, tip: BlockHeight) {

@@ -622,6 +622,11 @@ impl PScanAccrual {
         true
     }
 
+    /// Whether the scan holds a retired record for `id`.
+    pub(crate) fn has_retired(&self, id: &PCanonicalId) -> bool {
+        self.retired.contains(id)
+    }
+
     /// Test-only pending-release seeder (the production writer is
     /// `record_releases` in the scan task, fed by real `Release` matches).
     #[cfg(test)]

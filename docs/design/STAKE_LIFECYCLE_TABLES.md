@@ -231,12 +231,15 @@ release `R`, and claims-first (§6.6) is what keeps it from starting early.
 
 | Event | Decision |
 | --- | --- |
-| `C6`, `C7` | The persona is not active and holds no funding: park the retirement (§6.0). The persona shows `P15` while it is parked. |
+| `C7` | Retirable (not active, no coin of its own live, no ask in flight): park, and order the persona scan to record the retirement (§6.0, "Retirement"). |
+| `D5` recorded | Park the ledger's retirement of the slot. The persona shows `P15` while it is parked. |
+| `D5` not recorded | Un-park. The next tick judges it again. |
+| `C6` | The scan holds a retired record for it: a crash came after the scan's seal. Park the ledger's retirement of the slot. |
 | `U4` | Refuse `ExitInProgress`. |
 
-**`P15 Retiring`** is that ledger park's label (§6.0). `C6` after the
-commit has arrived drops the persona with the commit. `C6` before it
-stays.
+**`P15 Retiring`** is that ledger park's label (§6.0). `D1` wipes the
+slot's keys and drops the persona with the file save's commit. `D2`
+returns it to `P14`.
 
 ### 6.3 A persona's records (`R`: claim, drain, release)
 

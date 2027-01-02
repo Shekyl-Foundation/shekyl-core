@@ -154,7 +154,19 @@ fn an_ended_plan_leaves_a_stray_coin_and_retires() {
         "{:?}",
         lifecycle.state.personas[&SLOT].stage
     );
+    // The owner orders the retirement; the scan records it first, and the
+    // ledger's retirement follows its answer.
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(stray(201))));
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::RecordRetirement { slot, .. } if *slot == SLOT)),
+        "{effects:?}"
+    );
+    let effects = lifecycle.handle(WorldEvent::ScanRetired {
+        slot: SLOT,
+        recorded: true,
+    });
     assert!(
         effects.iter().any(|e| matches!(
             e,

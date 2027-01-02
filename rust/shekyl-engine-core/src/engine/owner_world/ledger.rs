@@ -23,10 +23,7 @@ pub(crate) async fn ledger_ask(ledger: &LedgerHandle, slot: PSlot, ask: &LedgerA
     let answered = match ask {
         LedgerAsk::RecordBond => flatten(ledger.record_bond(slot).await),
         LedgerAsk::RecordStop => flatten(ledger.record_stop(slot).await),
-        LedgerAsk::Retire => ledger
-            .retire_bonded_slot(slot.to_raw())
-            .await
-            .map_err(|stopped| stopped.to_string()),
+        LedgerAsk::Retire => flatten(ledger.retire_bonded_slot(slot.to_raw()).await),
     };
     match answered {
         Ok(()) => true,

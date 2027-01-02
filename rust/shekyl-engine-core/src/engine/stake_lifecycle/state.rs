@@ -213,11 +213,13 @@ pub(super) enum Drained {
     Released,
 }
 
-/// A ledger ask in flight for a persona.
+/// An ask in flight for a persona: the ledger's, or the persona scan's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PersonaPark {
     /// `P9`: recording the stop of a bonded persona.
     Stop { ask: AskId },
+    /// `P14`: the persona scan recording the retirement the owner ordered.
+    ScanRetire,
     /// `P15`: retiring the slot.
     Retire,
 }

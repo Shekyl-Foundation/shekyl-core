@@ -52,6 +52,8 @@ use super::reference::{round_reference, NoReference, ReferenceRule};
 use super::release::{run_release_round, ReleaseRound, ReleaseRoundParts, ReleaseSubject};
 use super::submit::submit_saved;
 use super::{Follow, OwnerWorld};
+use crate::engine::pscan::retire_order::order_retirement;
+use crate::engine::pscan::task::PScanSlot;
 
 /// The engine a funding send is offered again through, held weakly: the
 /// engine holds the stake actor, which holds this.
@@ -71,6 +73,7 @@ where
     alarms: Arc<OperatorAlarms>,
     dest: DrainDestination,
     engine: WeakEngine<S, D, L, E, R, P>,
+    scan: PScanSlot,
 }
 
 impl<S, D, L, E, R, P> EngineOwnerWorld<S, D, L, E, R, P>
@@ -83,19 +86,22 @@ where
     P: PendingTxEngine,
 {
     /// The world over `services` and the operator's `alarms`, draining to
-    /// the wallet's own principal address `dest` and offering funding sends
-    /// again through `engine`.
+    /// the wallet's own principal address `dest`, offering funding sends
+    /// again through `engine`, and ordering retirements through the persona
+    /// scan's `scan` slot.
     pub(crate) fn new(
         services: Arc<EngineStakeServices<D, P>>,
         alarms: Arc<OperatorAlarms>,
         dest: DrainDestination,
         engine: WeakEngine<S, D, L, E, R, P>,
+        scan: PScanSlot,
     ) -> Self {
         Self {
             services,
             alarms,
             dest,
             engine,
+            scan,
         }
     }
 }
@@ -378,5 +384,9 @@ where
 
     fn record_serving_end(&self, slot: PSlot, tip: BlockHeight) -> Boxed<'_, ()> {
         Box::pin(async move { record_serving_end(&self.services.ledger, slot, tip).await })
+    }
+
+    fn record_retirement(&self, slot: PSlot, persona: PCanonicalId) -> Boxed<'_, bool> {
+        Box::pin(order_retirement(self.scan.orders(), slot, persona))
     }
 }

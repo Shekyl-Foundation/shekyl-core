@@ -20,6 +20,8 @@ pub(super) fn unresolved(
     event: PersonaEvent,
 ) -> Step {
     match event {
+        // `D5` reaches only a persona parked for it.
+        PersonaEvent::ScanRetired { .. } => cannot_arise("a scan's answer reaches its park only"),
         // `C12` reaches a stopped persona only.
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
@@ -157,6 +159,8 @@ pub(super) fn planned(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `D5` reaches only a persona parked for it.
+        PersonaEvent::ScanRetired { .. } => cannot_arise("a scan's answer reaches its park only"),
         // `C12` reaches a stopped persona only.
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
@@ -289,6 +293,8 @@ pub(super) fn proving(
     let mut persona = persona;
     persona.stage = Stage::Planned(plan.clone());
     match event {
+        // `D5` reaches only a persona parked for it.
+        PersonaEvent::ScanRetired { .. } => cannot_arise("a scan's answer reaches its park only"),
         // `C12` reaches a stopped persona only.
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
@@ -433,6 +439,8 @@ pub(super) fn unsent(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `D5` reaches only a persona parked for it.
+        PersonaEvent::ScanRetired { .. } => cannot_arise("a scan's answer reaches its park only"),
         // `C12` reaches a stopped persona only.
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
@@ -526,6 +534,8 @@ pub(super) fn resigning(
     let mut persona = persona;
     persona.stage = Stage::Unsent(post.clone());
     match event {
+        // `D5` reaches only a persona parked for it.
+        PersonaEvent::ScanRetired { .. } => cannot_arise("a scan's answer reaches its park only"),
         // `C12` reaches a stopped persona only.
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
@@ -665,6 +675,8 @@ pub(super) fn sent_post(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `D5` reaches only a persona parked for it.
+        PersonaEvent::ScanRetired { .. } => cannot_arise("a scan's answer reaches its park only"),
         // `C12` reaches a stopped persona only.
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")

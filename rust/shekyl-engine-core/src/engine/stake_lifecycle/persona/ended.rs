@@ -16,6 +16,8 @@ pub(super) fn bonded(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `D5` reaches only a persona parked for it.
+        PersonaEvent::ScanRetired { .. } => cannot_arise("a scan's answer reaches its park only"),
         // `C12` reaches a stopped persona only.
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
@@ -64,6 +66,8 @@ pub(super) fn stopped(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `D5` reaches only a persona parked for it.
+        PersonaEvent::ScanRetired { .. } => cannot_arise("a scan's answer reaches its park only"),
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::ExitInProgress),
         PersonaEvent::ZeroJudged { kept, verdict, at } => {
             zero_judged(state, slot, persona, *kept, *verdict, *at)
@@ -109,6 +113,8 @@ pub(super) fn exited(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `D5` reaches only a persona parked for it.
+        PersonaEvent::ScanRetired { .. } => cannot_arise("a scan's answer reaches its park only"),
         // `C12` reaches a stopped persona only.
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
@@ -150,6 +156,8 @@ pub(super) fn ended_plan(
     event: PersonaEvent,
 ) -> Step {
     match event {
+        // `D5` reaches only a persona parked for it.
+        PersonaEvent::ScanRetired { .. } => cannot_arise("a scan's answer reaches its park only"),
         // `C12` reaches a stopped persona only.
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
@@ -219,6 +227,8 @@ pub(super) fn slashed(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `D5` reaches only a persona parked for it.
+        PersonaEvent::ScanRetired { .. } => cannot_arise("a scan's answer reaches its park only"),
         // `C12` reaches a stopped persona only.
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
@@ -260,21 +270,28 @@ pub(super) fn drained_persona(
     event: &PersonaEvent,
 ) -> Step {
     match event {
+        // `D5` reaches only a persona parked for it.
+        PersonaEvent::ScanRetired { .. } => cannot_arise("a scan's answer reaches its park only"),
         // `C12` reaches a stopped persona only.
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
         }
-        // `admit` delivers these only when the persona is not active and
-        // holds no funding: park the retirement.
-        PersonaEvent::Retired | PersonaEvent::NoCoins => {
-            if let Some(p) = state.personas.get_mut(&slot) {
-                p.park = Some(PersonaPark::Retire);
+        // `C7`: retirable, as `admit` judges it. The owner orders the
+        // retirement, and the persona scan records it first: each step is
+        // durable before the next (Rick, 2027-01-01).
+        PersonaEvent::NoCoins => match state.personas.get_mut(&slot) {
+            Some(p) => {
+                p.park = Some(PersonaPark::ScanRetire);
+                Step::effects(vec![Effect::RecordRetirement {
+                    slot,
+                    persona: p.id,
+                }])
             }
-            Step::effects(vec![Effect::Ledger {
-                slot,
-                ask: LedgerAsk::Retire,
-            }])
-        }
+            None => cannot_arise("a delivered persona is in the state"),
+        },
+        // `C6`: the scan recorded a retirement a crash interrupted; the
+        // ledger's finishes it.
+        PersonaEvent::Retired => retire_in_ledger(state, slot),
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::ExitInProgress),
         PersonaEvent::Fate { .. }
         | PersonaEvent::Fates
@@ -326,6 +343,22 @@ pub(super) fn parked(
             effects.push(answer(ask, Done::Stopped));
             Step::effects(effects)
         }
+        // `D5`: the scan recorded the retirement. The ledger's is next.
+        (PersonaPark::ScanRetire, PersonaEvent::ScanRetired { recorded: true }) => {
+            retire_in_ledger(state, slot)
+        }
+        // The scan recorded nothing: the persona is as it was, and the next
+        // tick judges it again.
+        (PersonaPark::ScanRetire, PersonaEvent::ScanRetired { recorded: false }) => {
+            if let Some(p) = state.personas.get_mut(&slot) {
+                p.park = None;
+            }
+            Step::none()
+        }
+        (PersonaPark::Stop { .. } | PersonaPark::Retire, PersonaEvent::ScanRetired { .. })
+        | (PersonaPark::ScanRetire, PersonaEvent::Ledger { .. }) => {
+            cannot_arise("an answer reaches the park that asked for it only")
+        }
         (PersonaPark::Retire, PersonaEvent::Ledger { ok }) => {
             if !ok {
                 if let Some(p) = state.personas.get_mut(&slot) {
@@ -340,14 +373,17 @@ pub(super) fn parked(
             prior.park = None;
             Change::new(slot, prior).save()
         }
-        (PersonaPark::Stop { .. } | PersonaPark::Retire, PersonaEvent::Unstake { ask, .. }) => {
-            refuse(ask, Refusal::ExitInProgress)
-        }
+        (
+            PersonaPark::Stop { .. } | PersonaPark::ScanRetire | PersonaPark::Retire,
+            PersonaEvent::Unstake { ask, .. },
+        ) => refuse(ask, Refusal::ExitInProgress),
         // A tick is admitted as the parked stage, and nothing in it changes
         // a parked persona: a final zero seen while the stop is saved is
         // seen again by the next tick, at `P10`, and a retiring persona
         // waits for its commit.
-        (PersonaPark::Stop { .. } | PersonaPark::Retire, _) => Step::none(),
+        (PersonaPark::Stop { .. } | PersonaPark::ScanRetire | PersonaPark::Retire, _) => {
+            Step::none()
+        }
     }
 }
 
@@ -369,4 +405,16 @@ fn zero_judged(
         p.zero_kept = kept;
     }
     Step::none()
+}
+
+/// `P15`: park the ledger's retirement of the slot. Its `D1` wipes the
+/// slot's keys and drops the persona's pending record in one file save.
+fn retire_in_ledger(state: &mut State, slot: PSlot) -> Step {
+    if let Some(p) = state.personas.get_mut(&slot) {
+        p.park = Some(PersonaPark::Retire);
+    }
+    Step::effects(vec![Effect::Ledger {
+        slot,
+        ask: LedgerAsk::Retire,
+    }])
 }

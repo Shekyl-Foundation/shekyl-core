@@ -219,6 +219,7 @@ struct Sources {
     stopped: BTreeSet<PSlot>,
     held: BTreeMap<PSlot, PCanonicalId>,
     released: BTreeSet<PCanonicalId>,
+    retired: BTreeSet<PCanonicalId>,
 }
 
 impl LoadSources for Sources {
@@ -240,6 +241,10 @@ impl LoadSources for Sources {
 
     async fn pending_releases(&self) -> Result<BTreeSet<PCanonicalId>, SpawnError> {
         Ok(self.released.clone())
+    }
+
+    async fn retired_personas(&self) -> Result<BTreeSet<PCanonicalId>, SpawnError> {
+        Ok(self.retired.clone())
     }
 
     fn active(&self) -> Option<PSlot> {

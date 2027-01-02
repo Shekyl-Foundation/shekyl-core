@@ -107,6 +107,10 @@ pub(crate) enum WorldEvent {
     Ledger { slot: PSlot, ok: bool },
     /// `D3`: the funding fates of the plans at `P1` and `P12`.
     Fates(BTreeMap<PSlot, FundingFateSeen>),
+    /// `D5`: the persona scan's answer to a retirement the owner ordered:
+    /// `recorded` once it pruned the persona's rows and sealed its retired
+    /// record, `false` when it recorded nothing.
+    ScanRetired { slot: PSlot, recorded: bool },
     /// `D4`: the reference block a round is anchored to.
     Reference {
         round: RoundId,
@@ -285,11 +289,16 @@ pub(crate) struct Tick {
     /// The daemon-claimed tip.
     pub(crate) tip: ChainCount,
     /// The saved scan's evidence (`StakeScan::from_saved`): its frontier,
-    /// every persona's unspent coin, the stakes it confirmed, the releases
-    /// it matched (`C9`, `C10`: `P10` to `P11`) and the personas it retired
-    /// (`C6`). The end-date judge reads it for `C1`, `C2`, and `C3`; `C5`,
-    /// `C7`, and `C10` read its coins and frontier.
+    /// every persona's unspent coin, the stakes it confirmed and the
+    /// releases it matched (`C9`, `C10`: `P10` to `P11`). The end-date judge
+    /// reads it for `C1`, `C2`, and `C3`; `C5`, `C7`, and `C10` read its
+    /// coins and frontier.
     pub(crate) scan: StakeScan,
+    /// `C6`: the personas the saved scan holds a retired record for. Each is
+    /// the scan's record of a retirement the owner ordered, read back so the
+    /// owner can finish one a crash interrupted. It is not chain evidence,
+    /// and nothing here decides that a persona retires.
+    pub(crate) retired: BTreeSet<PCanonicalId>,
     /// The wallet ledger's verified height and the hashes of its reorg
     /// window. `C11` judges a kept zero reading's depth against it
     /// ([`super::zero::slash_depth`]); the daemon's claimed tip is not used

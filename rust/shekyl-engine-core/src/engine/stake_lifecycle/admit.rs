@@ -269,6 +269,13 @@ pub(super) fn admit(state: &State, event: WorldEvent) -> Vec<Work> {
                 Some(_) | None => Vec::new(),
             }
         }
+        WorldEvent::ScanRetired { slot, recorded } => match state.personas.get(&slot) {
+            Some(p) if p.park == Some(PersonaPark::ScanRetire) => deliver(Delivery::Persona(
+                slot,
+                PersonaEvent::ScanRetired { recorded },
+            )),
+            Some(_) | None => Vec::new(),
+        },
         WorldEvent::Fates(fates) => fates
             .into_iter()
             .filter(|(slot, _)| {
@@ -455,8 +462,11 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
             })
             .collect(),
         TickStage::Plans => plans(state, tick),
+        // `C6`: the scan holds a retired record for a persona the owner has
+        // not finished retiring: it ordered the retirement and a crash came
+        // before the ledger's. The ledger's retirement finishes it.
         TickStage::Retired => personas
-            .filter(|(_, p)| tick.scan.retired().contains(&p.id))
+            .filter(|(_, p)| tick.retired.contains(&p.id))
             .filter(|(slot, p)| retirable(state, tick, **slot, &p.stage))
             .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::Retired))
             .collect(),
@@ -690,17 +700,16 @@ fn holds_no_coins(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> boo
     }
 }
 
-/// Whether a drained persona may be retired: not serving, and holding no
-/// coin it owes back ([`owed_coins`]). A stray coin stays at the retired
-/// persona's address (SL-D13, "A stray coin is never recovered").
+/// Whether a drained persona may be retired: not serving, holding no coin
+/// it owes back ([`owed_coins`]), and with no ask in flight. The owner is
+/// retirement's one decider, and this is its judgment (Rick, 2027-01-01).
+/// A stray coin stays at the retired persona's address (SL-D13, "A stray
+/// coin is never recovered").
 fn retirable(state: &State, tick: &Tick, slot: PSlot, stage: &Stage) -> bool {
     matches!(stage, Stage::Drained(_))
         && state.wallet.active != Some(slot)
         && owed_coins(tick, slot, stage).is_empty()
-        && !state
-            .personas
-            .get(&slot)
-            .is_some_and(|p| matches!(p.park, Some(PersonaPark::Retire)))
+        && state.personas.get(&slot).is_some_and(|p| p.park.is_none())
 }
 
 /// `C4`: the outputs `funding_tx` paid `slot`, among the scan's live coins,

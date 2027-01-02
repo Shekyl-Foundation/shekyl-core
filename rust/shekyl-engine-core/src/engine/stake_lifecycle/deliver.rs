@@ -186,6 +186,8 @@ pub(super) enum PersonaEvent {
     Answered { answer: NodeAnswer },
     /// `D1`, `D2` of the persona's park.
     Ledger { ok: bool },
+    /// `D5` of the persona's park.
+    ScanRetired { recorded: bool },
     /// `E1`, with the entry gap drawn.
     ServingDown { gap: BlockCount, tip: ChainCount },
     /// `C12`: the stopped persona's serving host is down and its end is not

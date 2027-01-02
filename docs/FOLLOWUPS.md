@@ -11,6 +11,10 @@ There is no V3.1 / V3.2 / V3.x release train.
 
 ## Pre-genesis
 
+- **The retired set moves into the ledger's staking block (`STAKE_LIFECYCLE.md` `SLO-Q4`; Rick, 2027-01-01).** The owner orders every retirement, and the persona scan seals the retired record before the ledger retires the slot (`STAKE_LIFECYCLE.md` §6.0, "Retirement"). The scan still keeps the retired set, and is still handed the personas of slots already retired. Once the set is the ledger's, the scan is handed only the slots still live, and drops the rows of a slot it is no longer handed. *Falsifier:* after a retirement, the scan state still holds a `RetiredPersonaRecord`, or the scan is still handed the retired slot's persona.
+  - Owner: package 14 ([`STAKE_LIFECYCLE.md`](design/STAKE_LIFECYCLE.md) `SLO-Q4`)
+  - Target: pre-genesis
+
 - **An alarm when an owed reward nears the end of its claim window (Rick, 2027-01-01).** An expired claim does not lose its reward: an epoch stays claimable for `max_claim_age_w` epochs (26, about a year), the wallet claims it again on its own, and a stopped stake's release waits for its claims ([`WALLET_RPC_STAKING_OUTCOMES.md`](design/WALLET_RPC_STAKING_OUTCOMES.md)). Nothing tells the user when an owed epoch is close to the end of that window, the one case where a reward could still be lost. *Falsifier:* a wallet whose oldest owed epoch is within a few epochs of `max_claim_age_w` raises no alarm.
   - Owner: wallet lane, with the input grammar lane for the alarm's name ([`STAKE_LIFECYCLE.md`](design/STAKE_LIFECYCLE.md))
   - Target: pre-genesis

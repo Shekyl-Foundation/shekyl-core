@@ -16,12 +16,13 @@
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use shekyl_archival_retention::consensus_state::settlement_epoch_at_height;
 use shekyl_archival_retention::{effective_archival_reorg_depth_blocks, BondPostKind};
 use shekyl_engine_state::pscan_state::PScanState;
 use shekyl_types::{BlockCount, BlockHash, BlockHeight, ChainCount, PCanonicalId, SettlementEpoch};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::accrual::{AccrualError, PScanAccrual};
@@ -29,6 +30,7 @@ use super::block_source::{BlockSource, BlockSourceError};
 use super::cadence::ScanSchedule;
 use super::dispatch::{DispatchError, DispatchTick, TickEvidence};
 use super::exhaustiveness::{verify_exhaustive, ExhaustivenessError};
+use super::retire_order::{record_retirement, RetireOrder, RetireOrders, RETIRE_ORDERS_QUEUED};
 use super::scan_step::{BlockRange, BondPostMatch, FundingOutputMatch, MAX_SCAN_STEP_BLOCKS};
 use crate::engine::stake_engine::{
     FundedSlots, PSlot, RetireOutcome, RetirementWitness, StakeEngineError, StakeEngineHandle,
@@ -96,9 +98,14 @@ impl PScanConfig {
 /// crash — one writer — not two concurrent writers). Cloneable; the slot is
 /// reference-counted — the engine holds one handle, the running task's
 /// [`PScanSlotGuard`] holds another for its lifetime.
+///
+/// The slot also holds the sender of the running task's retirement orders
+/// ([`super::retire_order`]): the stake lifecycle's owner reaches the task
+/// through it, and finds none while no task holds the slot.
 #[derive(Clone, Debug)]
 pub(crate) struct PScanSlot {
     flag: Arc<AtomicBool>,
+    orders: Arc<Mutex<Option<mpsc::Sender<RetireOrder>>>>,
 }
 
 impl PScanSlot {
@@ -106,21 +113,39 @@ impl PScanSlot {
     pub(crate) fn new() -> Self {
         Self {
             flag: Arc::new(AtomicBool::new(false)),
+            orders: Arc::new(Mutex::new(None)),
         }
     }
 
     /// Claim the slot, or `None` if a scan task already holds it. Single CAS
-    /// (`Acquire` on success, pairs with the guard's `Release` on drop).
+    /// (`Acquire` on success, pairs with the guard's `Release` on drop). A
+    /// claim opens the task's retirement orders; the guard holds their
+    /// receiving end for the task.
     pub(crate) fn try_claim(&self) -> Option<PScanSlotGuard> {
         match self
             .flag
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
         {
-            Ok(_) => Some(PScanSlotGuard {
-                flag: self.flag.clone(),
-            }),
+            Ok(_) => {
+                let (sender, receiver) = mpsc::channel(RETIRE_ORDERS_QUEUED);
+                *self.orders.lock().expect("the scan slot's orders lock") = Some(sender);
+                Some(PScanSlotGuard {
+                    flag: self.flag.clone(),
+                    orders: Arc::clone(&self.orders),
+                    receiver: Some(receiver),
+                })
+            }
             Err(_) => None,
         }
+    }
+
+    /// The running task's retirement orders, or `None` while no task holds
+    /// the slot.
+    pub(crate) fn orders(&self) -> Option<mpsc::Sender<RetireOrder>> {
+        self.orders
+            .lock()
+            .expect("the scan slot's orders lock")
+            .clone()
     }
 
     /// Whether a scan task currently holds the slot (for the engine's `Debug`).
@@ -135,10 +160,22 @@ impl PScanSlot {
 #[derive(Debug)]
 pub(crate) struct PScanSlotGuard {
     flag: Arc<AtomicBool>,
+    orders: Arc<Mutex<Option<mpsc::Sender<RetireOrder>>>>,
+    receiver: Option<RetireOrders>,
+}
+
+impl PScanSlotGuard {
+    /// The task's retirement orders; `None` once taken.
+    pub(crate) fn take_orders(&mut self) -> Option<RetireOrders> {
+        self.receiver.take()
+    }
 }
 
 impl Drop for PScanSlotGuard {
     fn drop(&mut self) {
+        // An order sent after the task stopped finds no sender, and is
+        // answered not recorded.
+        *self.orders.lock().expect("the scan slot's orders lock") = None;
         self.flag.store(false, Ordering::Release);
     }
 }
@@ -782,7 +819,7 @@ pub(crate) async fn run_pscan_task<B, S, Sched, D>(
     initial: Option<PScanState>,
     mut dispatch: D,
     cancel: CancellationToken,
-    _slot_guard: PScanSlotGuard,
+    mut slot_guard: PScanSlotGuard,
 ) where
     B: BlockSource + Sync,
     S: PScanStore,
@@ -791,11 +828,21 @@ pub(crate) async fn run_pscan_task<B, S, Sched, D>(
 {
     let mut accrual = accrual_from_stored(initial.as_ref());
     let mut retired_this_session: BTreeSet<PCanonicalId> = BTreeSet::new();
+    // A guard whose orders were taken already answers none here: its
+    // sender went with the claim that took them.
+    let mut orders = slot_guard
+        .take_orders()
+        .unwrap_or_else(|| mpsc::channel(1).1);
 
     loop {
         tokio::select! {
             biased;
             () = cancel.cancelled() => return,
+            // A retirement the owner ordered, between sweeps (`retire_order`).
+            Some(order) = orders.recv() => {
+                record_retirement(&store, &mut accrual, order).await;
+                continue;
+            }
             () = schedule.next_tick() => {}
         }
         let swept = pscan_sweep(

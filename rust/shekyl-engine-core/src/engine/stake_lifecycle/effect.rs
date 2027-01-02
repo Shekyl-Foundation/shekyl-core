@@ -13,7 +13,7 @@ use shekyl_engine_state::pending_post_block::{
     PendingBondPlan, PendingBondPost, PendingPostBlock, RecordKind,
 };
 use shekyl_engine_state::UnfundedStake;
-use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PSlot, TxHash};
+use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash};
 use shekyl_units::AtomicUnits;
 
 use super::event::{AskId, FundingId, OpeningId, RoundId, SaveSeq};
@@ -59,6 +59,10 @@ pub(crate) enum Effect {
     /// ended at `tip`. Nothing answers: the next tick carries the record,
     /// or asks again.
     RecordServingEnd { slot: PSlot, tip: BlockHeight },
+    /// Have the persona scan record the retirement of `persona`, at `slot`,
+    /// that the owner ordered: prune its rows and seal its retired record.
+    /// The answer comes back as `D5`.
+    RecordRetirement { slot: PSlot, persona: PCanonicalId },
     /// Ask the fates of these plans' funding sends, by slot (`D3`).
     AskFates { sends: Vec<(PSlot, TxHash)> },
     /// Resend a pending funding, `tx`, once this session.
@@ -131,6 +135,7 @@ impl Effect {
             | Self::EndFunding { .. }
             | Self::Ledger { .. }
             | Self::RecordServingEnd { .. }
+            | Self::RecordRetirement { .. }
             | Self::AskFates { .. }
             | Self::BeginServing { .. }
             | Self::EndServing { .. }
@@ -162,6 +167,7 @@ impl Effect {
             | Self::SubmitFunding { .. }
             | Self::Ledger { .. }
             | Self::RecordServingEnd { .. }
+            | Self::RecordRetirement { .. }
             | Self::AskFates { .. }
             | Self::BeginServing { .. }
             | Self::EndServing { .. }

@@ -34,6 +34,12 @@ pub(crate) struct LoadFacts {
     pub(crate) stopped: BTreeSet<PSlot>,
     /// The scan's pending releases: personas whose release confirmed.
     pub(crate) released: BTreeSet<PCanonicalId>,
+    /// The personas the saved scan holds a retired record for: the scan's
+    /// record of a retirement the owner ordered, read back so the owner can
+    /// finish one a crash interrupted (`C6`). Not chain evidence. The
+    /// scan's prune drops a retired persona's pending release, so this is
+    /// read before [`Self::released`] and [`Self::stopped`].
+    pub(crate) retired: BTreeSet<PCanonicalId>,
     /// The persona serving at open, from the chain.
     pub(crate) active: Option<PSlot>,
     /// The session's reorg depth.
@@ -138,6 +144,16 @@ pub(super) fn decode(
     }
     let mut after_post = BTreeMap::new();
     for (slot, id) in &facts.bonded {
+        // The scan holds a retired record for it: the owner ordered its
+        // retirement and a crash came before the ledger's. Its pending
+        // release went with the scan's prune, so this is read first (`C6`
+        // finishes it).
+        if facts.retired.contains(id) {
+            if !personas.contains_key(slot) {
+                put(&mut personas, *slot, *id, Stage::Drained(Drained::Released))?;
+            }
+            continue;
+        }
         let after = if facts.released.contains(id) {
             Some(AfterPost::Exited)
         } else if facts.stopped.contains(slot) {
@@ -159,6 +175,20 @@ pub(super) fn decode(
             None => Stage::Bonded,
         };
         put(&mut personas, *slot, *id, stage)?;
+    }
+
+    // An ended plan or a slashed exit the scan retired waits only for the
+    // ledger's retirement (`C6`).
+    for persona in personas.values_mut() {
+        if !facts.retired.contains(&persona.id) {
+            continue;
+        }
+        let stage = std::mem::replace(&mut persona.stage, Stage::Drained(Drained::Released));
+        persona.stage = match stage {
+            Stage::Ended(ended) => Stage::Drained(Drained::Plan(ended)),
+            Stage::Slashed(exit) => Stage::Drained(Drained::Slashed(exit)),
+            other => other,
+        };
     }
 
     let slot_of: BTreeMap<PCanonicalId, PSlot> =

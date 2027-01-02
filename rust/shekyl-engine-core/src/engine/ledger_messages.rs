@@ -324,24 +324,18 @@ pub(crate) struct RetireBondedSlot {
 }
 
 impl Message<RetireBondedSlot> for LedgerActor {
-    type Reply = Answer<()>;
+    type Reply = Answer<Result<(), PersistenceError>>;
 
     async fn handle(
         &mut self,
         msg: RetireBondedSlot,
         _: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        let staking = &mut self.state.ledger.staking;
-        // Burn first: once the slot leaves `bonded_slots` the cursor can no
-        // longer see it (`reconcile_staking_at_open`'s order).
-        staking.p_slot = staking.monotone_current_slot(Some(msg.slot));
-        staking.bonded_slots.retain(|s| *s != msg.slot);
-        staking.bond_sightings.remove(&msg.slot);
-        staking.stopped_slots.remove(&msg.slot);
-        if staking.bonded_slots.is_empty() {
-            staking.staking_enabled = false;
-        }
-        Ok(())
+        Ok(super::super::stake_persist::retire_bonded_slot_in(
+            &mut self.state.ledger,
+            &*self.store,
+            msg.slot,
+        ))
     }
 }
 
@@ -633,7 +627,10 @@ impl LedgerHandle {
 
     /// Retire `slot`: burn its cursor position, then drop it from the bonded
     /// set. Rides the next save.
-    pub(crate) async fn retire_bonded_slot(&self, slot: u32) -> Result<(), LedgerStopped> {
+    pub(crate) async fn retire_bonded_slot(
+        &self,
+        slot: u32,
+    ) -> Result<Result<(), PersistenceError>, LedgerStopped> {
         self.ask(RetireBondedSlot { slot }).await
     }
 

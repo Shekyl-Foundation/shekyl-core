@@ -172,4 +172,8 @@ pub(crate) trait OwnerWorld: Send + Sync + 'static {
     /// as ended at `tip` (`C12`). A save that did not hold is logged; the
     /// next tick sees the end unrecorded and asks again.
     fn record_serving_end(&self, slot: PSlot, tip: BlockHeight) -> Boxed<'_, ()>;
+
+    /// Have the persona scan record the retirement of `persona`, at `slot`,
+    /// that the owner ordered (`D5`): `true` once its record is sealed.
+    fn record_retirement(&self, slot: PSlot, persona: PCanonicalId) -> Boxed<'_, bool>;
 }

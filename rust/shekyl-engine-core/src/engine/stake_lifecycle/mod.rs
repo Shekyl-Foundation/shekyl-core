@@ -52,6 +52,8 @@ mod judgment_gate_tests;
 #[cfg(test)]
 mod release_wait_tests;
 #[cfg(test)]
+mod retirement_tests;
+#[cfg(test)]
 mod save_tests;
 #[cfg(test)]
 mod serving_end_tests;

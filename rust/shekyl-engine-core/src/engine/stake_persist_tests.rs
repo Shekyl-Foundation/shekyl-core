@@ -825,7 +825,8 @@ async fn a_persona_retired_in_session_loses_its_stop() {
         .ledger
         .retire_bonded_slot(7)
         .await
-        .expect("the owner runs");
+        .expect("the owner runs")
+        .expect("the retirement saves");
     assert_eq!(
         engine.ledger.stopped_slots().await.expect("the owner runs"),
         [5u32].into_iter().collect()
