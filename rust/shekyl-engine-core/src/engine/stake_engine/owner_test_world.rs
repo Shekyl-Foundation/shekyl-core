@@ -12,13 +12,15 @@
 //!
 //! The world answers the ledger, the scan's record and the file's save;
 //! every round, reference and submit waits for ever, so a test that
-//! reaches one sees the owner wait, not a made-up answer.
+//! reaches one sees the owner wait, not a made-up answer. A world built
+//! to claim ([`TestWorld::claiming`]) also answers each round's reference,
+//! and each claim round with the next answer its test sends.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::sync::Notify;
+use tokio::sync::{mpsc, Notify};
 
 use kameo::actor::ActorRef;
 use shekyl_engine_file::Durability;
@@ -67,6 +69,9 @@ pub(crate) struct TestWorld {
     /// holds this slot, as the engine's world orders it; otherwise the
     /// scan's record is sealed at once.
     scan: Option<PScanSlot>,
+    /// When set, a round's reference is answered at once and each claim
+    /// round waits for the next answer its test sends.
+    claims: Option<tokio::sync::Mutex<mpsc::UnboundedReceiver<ClaimRound>>>,
     pub(crate) asked: Mutex<Asked>,
 }
 
@@ -77,8 +82,25 @@ impl TestWorld {
             ledger,
             gate: None,
             scan: None,
+            claims: None,
             asked: Mutex::default(),
         })
+    }
+
+    /// A world ([`Self::new`], its ledger answering `true`) whose claim
+    /// rounds answer what is sent on the returned sender, one round each,
+    /// in order. A round with no answer sent yet waits for one.
+    pub(crate) fn claiming() -> (Arc<Self>, mpsc::UnboundedSender<ClaimRound>) {
+        let (answers, rounds) = mpsc::unbounded_channel();
+        let world = Arc::new(Self {
+            alarms: OperatorAlarms::new(),
+            ledger: true,
+            gate: None,
+            scan: None,
+            claims: Some(tokio::sync::Mutex::new(rounds)),
+            asked: Mutex::default(),
+        });
+        (world, answers)
     }
 
     /// A world whose ledger answers `true` once the returned gate is
@@ -100,6 +122,7 @@ impl TestWorld {
             ledger: true,
             gate: Some(Arc::clone(&gate)),
             scan,
+            claims: None,
             asked: Mutex::default(),
         });
         (world, gate)
@@ -144,7 +167,15 @@ impl OwnerWorld for TestWorld {
     }
 
     fn reference(&self, _rule: ReferenceRule) -> Boxed<'_, Result<ReferenceBlock, NoReference>> {
-        never()
+        if self.claims.is_none() {
+            return never();
+        }
+        Box::pin(async {
+            Ok(ReferenceBlock {
+                height: BlockHeight::from_raw(1),
+                hash: [0x4e; 32],
+            })
+        })
     }
 
     fn claim_round(
@@ -155,7 +186,17 @@ impl OwnerWorld for TestWorld {
         _reserved: Vec<GlobalOutputIndex>,
         _reference: ReferenceBlock,
     ) -> Boxed<'_, ClaimRound> {
-        never()
+        let Some(rounds) = &self.claims else {
+            return never();
+        };
+        Box::pin(async move {
+            match rounds.lock().await.recv().await {
+                Some(round) => round,
+                // The test is done sending: the round waits, as every
+                // other world's does.
+                None => std::future::pending().await,
+            }
+        })
     }
 
     fn drain_round(

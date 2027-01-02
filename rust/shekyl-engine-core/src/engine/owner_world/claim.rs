@@ -58,6 +58,24 @@ pub(crate) struct ClaimRound {
     /// came to; `None` when it read none it may act on. The owner judges a
     /// zero bond from it (`STAKE_LIFECYCLE.md` §6.0).
     pub(crate) reading: Option<BondReading>,
+    /// What a round that read the chain found of the persona's epochs;
+    /// `None` for a failed round, which read none. The owner keeps the
+    /// forfeit floor from it.
+    pub(crate) epochs: Option<EpochsRead>,
+}
+
+/// What a claim round that read the chain found of its persona's epochs
+/// (`ENGINE_CADENCE_DRIVER.md` §4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum EpochsRead {
+    /// The claim it built carries these epochs.
+    Claimed(Vec<u64>),
+    /// Every claimable epoch is held below the claim's own fee: each
+    /// epoch with its reward. The reward is kept because it cannot be
+    /// derived once the claim window drops the epoch.
+    Held(Vec<(u64, u64)>),
+    /// No settled epoch to claim.
+    Nothing,
 }
 
 impl ClaimRound {
@@ -68,6 +86,7 @@ impl ClaimRound {
             result: ProofResult::Failed,
             fault: Some(cause.to_string()),
             reading: None,
+            epochs: None,
         }
     }
 }
@@ -139,34 +158,42 @@ pub(crate) async fn run_claim_round<R: WalletChainReader>(
             },
             fault: None,
             reading,
+            epochs: Some(EpochsRead::Claimed(claim.assembled.claimed_epochs)),
         },
         Err(refused) => match nothing_owed(&refused) {
-            Some(read_in) => ClaimRound {
+            Some((read_in, epochs)) => ClaimRound {
                 result: ProofResult::NoneOwed { read_in },
                 fault: None,
                 reading,
+                epochs: Some(epochs),
             },
             None => ClaimRound {
                 result: ProofResult::Failed,
                 fault: (!lifted_by_blocks(&refused)).then(|| refused.to_string()),
                 reading,
+                epochs: None,
             },
         },
     }
 }
 
-/// The settlement epoch a refusal read "nothing owed" in: no settled epoch
-/// to claim, or every claimable epoch held below the claim's own fee. `None`
-/// for every other refusal, which read nothing.
-fn nothing_owed(refused: &ClaimOrchestrationError) -> Option<u64> {
+/// The settlement epoch a refusal read "nothing owed" in, and what it read
+/// of the persona's epochs: no settled epoch to claim, or every claimable
+/// epoch held below the claim's own fee. `None` for every other refusal,
+/// which read nothing.
+fn nothing_owed(refused: &ClaimOrchestrationError) -> Option<(u64, EpochsRead)> {
     let (ClaimOrchestrationError::Shape(claim)
     | ClaimOrchestrationError::Stake(StakeEngineError::EmissionClaim(claim))) = refused
     else {
         return None;
     };
     match claim {
-        EmissionClaimError::NoClaimableEpochs { read_in }
-        | EmissionClaimError::ValueDeferred { read_in, .. } => Some(*read_in),
+        EmissionClaimError::NoClaimableEpochs { read_in } => Some((*read_in, EpochsRead::Nothing)),
+        EmissionClaimError::ValueDeferred {
+            read_in,
+            value_deferred,
+            ..
+        } => Some((*read_in, EpochsRead::Held(value_deferred.clone()))),
         _ => None,
     }
 }

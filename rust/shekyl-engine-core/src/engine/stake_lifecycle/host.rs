@@ -265,6 +265,16 @@ impl Host {
         }
     }
 
+    /// Whether the persona at `slot` still gets claim rounds (`C8`): it is
+    /// held in a stage a claim can be owed in.
+    pub(crate) fn claims(&self, slot: PSlot) -> bool {
+        self.lifecycle
+            .state
+            .personas
+            .get(&slot)
+            .is_some_and(|p| super::admit::claims_from(&p.stage))
+    }
+
     /// The epoch the claims of the persona at `slot` were read in, which
     /// its release names (`C9`).
     pub(crate) fn claims_read(&self, slot: PSlot) -> Option<u64> {

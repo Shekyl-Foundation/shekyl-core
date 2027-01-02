@@ -540,6 +540,18 @@ lifecycle judgment computed outside `stake_lifecycle`
 halts on an exhaustiveness failure sends no tick (`pscan/task.rs:826-838`);
 the owner answers asks from its last state.
 
+A claim round also answers what it read of the persona's epochs: the
+epochs its claim carries, the epochs it holds below the claim's own fee
+with each one's reward, or none. The host keeps the operator's two claim
+alarms from those answers, in memory only (`stake_engine/owner_claims.rs`).
+A round that failed at a fault counts toward the claims row. An epoch still
+held when the claim window drops it is recorded on the expired-rewards row
+at the reward it was held at: by the persona's next round that read the
+chain, or by the tick once the persona gets no more claim rounds. Both rows
+read checked only from a round that read the chain while no persona's round
+is faulting. These are the operator's readings of the rounds; no event of
+`step` is judged from them.
+
 **Rounds:**
 
 | Id | Event | Today |

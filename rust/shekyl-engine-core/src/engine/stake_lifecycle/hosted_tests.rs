@@ -8,14 +8,20 @@
 //! from sources and hosts it as the persona scan's feed does
 //! ([`owner_test_world`](crate::engine::stake_engine::owner_test_world)).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use shekyl_engine_state::pending_post_block::EntryGap;
 use shekyl_engine_state::PendingPostBlock;
-use shekyl_types::PSlot;
+use shekyl_operator_alarm::{AlarmCondition, Arming, OperatorAlarm, RaisedAlarm};
+use shekyl_types::{ChainCount, PSlot};
 
-use super::tests::{empty, funded, persona, plan_tick, saved_record, DUE, SLOT};
+use super::tests::{claim_tick, empty, funded, persona, plan_tick, saved_record, DUE, SLOT};
 use super::*;
+use crate::engine::cadence::CLAIM_FAULT_ALARM_THRESHOLD;
+use crate::engine::owner_world::claim::{ClaimRound, EpochsRead};
+use crate::engine::owner_world::OwnerWorld;
+use crate::engine::pscan::end_date::test_scan::scanned_through;
 use crate::engine::stake_engine::owner_test_world::{host, TestSources, TestWorld};
 use crate::engine::stake_engine::test_fixtures::spawn_over;
 use crate::engine::stake_engine::StakeEngineHandle;
@@ -107,4 +113,240 @@ async fn the_lane_down_gives_a_gap_only_once_no_persona_serves() {
         end.to_raw() >= DUE,
         "the gap counts from the tip the drop was seen at: {end:?}"
     );
+}
+
+/// A chain count whose next block is in settlement epoch `epoch`.
+fn tip_in(epoch: u64) -> u64 {
+    let tip = epoch * shekyl_archival_retention::effective_settlement_epoch_blocks();
+    assert_eq!(
+        shekyl_archival_retention::connecting_epoch(ChainCount::from_raw(tip)).to_raw(),
+        epoch
+    );
+    tip
+}
+
+/// How many epochs back a claim reaches.
+fn claim_window() -> u64 {
+    shekyl_archival_retention::archival_params().max_claim_age_w
+}
+
+/// A claim round that read the chain in `read_in` and found nothing owed:
+/// it holds `held`, each epoch with its reward, below the claim's own fee.
+fn nothing_owed(read_in: u64, held: &[(u64, u64)]) -> ClaimRound {
+    ClaimRound {
+        result: ProofResult::NoneOwed { read_in },
+        fault: None,
+        reading: None,
+        epochs: Some(if held.is_empty() {
+            EpochsRead::Nothing
+        } else {
+            EpochsRead::Held(held.to_vec())
+        }),
+    }
+}
+
+/// An owner hosted with the persona at [`SLOT`] bonded (`stopped`: and
+/// stopped by the user), holding two coins, at a tip in `epoch`.
+async fn hosted_bonded(world: &Arc<TestWorld>, epoch: u64, stopped: bool) -> StakeEngineHandle {
+    let stake = spawn_over(&[3], &[3], (!stopped).then_some(3));
+    let sources = TestSources {
+        bonded: vec![SLOT],
+        stopped: if stopped {
+            BTreeSet::from([SLOT])
+        } else {
+            BTreeSet::new()
+        },
+        held: BTreeMap::from([(SLOT, persona(3))]),
+        active: (!stopped).then_some(SLOT),
+        snapshot: claim_tick(tip_in(epoch), &[7, 8]),
+        ..TestSources::default()
+    };
+    host(&stake, &sources, Arc::clone(world)).await;
+    stake
+}
+
+/// Wait (a minute at most) until `done`, giving the owner `tick` before
+/// each look, as the persona scan's feed gives it one each sweep.
+async fn until(stake: &StakeEngineHandle, tick: &Tick, what: &str, done: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            settle().await;
+            if done() {
+                return;
+            }
+            assert!(
+                stake.owner_tick(Box::new(tick.clone())).await,
+                "the hosted owner takes the tick"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("within a minute: {what}"));
+}
+
+/// The expired-rewards row's alarm: the last epoch recorded, and the
+/// session's total.
+fn forfeited(world: &TestWorld) -> Option<(u64, u64)> {
+    match world
+        .alarms()
+        .board()
+        .condition(AlarmCondition::ClaimForfeiture)
+        .live()
+        .map(RaisedAlarm::alarm)
+    {
+        Some(OperatorAlarm::ClaimForfeited {
+            epoch,
+            forfeited_atomic,
+        }) => Some((epoch, forfeited_atomic)),
+        Some(other) => panic!("not a forfeit: {other:?}"),
+        None => None,
+    }
+}
+
+fn arming(world: &TestWorld, condition: AlarmCondition) -> Arming {
+    world.alarms().board().condition(condition).arming()
+}
+
+/// A claim whose reward does not exceed its own fee is not made, and its
+/// round answers nothing owed with the epochs it holds. An epoch still held
+/// when the claim window drops it was let expire: the persona's next round
+/// that read the chain records it, at the reward it was held at, and the
+/// alarm carries the session's total (`ENGINE_CADENCE_DRIVER.md` §4). An
+/// epoch still in the window is kept.
+///
+/// Red edit: drop the `record_forfeit` call in `ClaimAlarms::forfeit`, and
+/// no alarm is raised.
+#[tokio::test]
+async fn an_epoch_held_below_its_fee_is_recorded_once_the_window_drops_it() {
+    let read_in = claim_window() + 10;
+    let (older, newer) = (read_in - 2, read_in - 1);
+    // The first epoch in which `older` is past the window and `newer` is
+    // not.
+    let older_gone = older + claim_window() + 1;
+    let (world, rounds) = TestWorld::claiming();
+    let send = |round| rounds.send(round).expect("the world takes the round");
+
+    send(nothing_owed(read_in, &[(older, 40), (newer, 2)]));
+    let stake = hosted_bonded(&world, read_in, false).await;
+    let tick = claim_tick(tip_in(read_in), &[7, 8]);
+    until(&stake, &tick, "the first round is read", || {
+        arming(&world, AlarmCondition::ClaimForfeiture) == Arming::Armed
+    })
+    .await;
+    assert_eq!(forfeited(&world), None, "both epochs are in the window");
+    assert_eq!(arming(&world, AlarmCondition::EpochClaim), Arming::Armed);
+
+    send(nothing_owed(older_gone, &[(newer, 2)]));
+    let tick = claim_tick(tip_in(older_gone), &[7, 8]);
+    until(&stake, &tick, "the older epoch is recorded", || {
+        forfeited(&world).is_some()
+    })
+    .await;
+    assert_eq!(forfeited(&world), Some((older, 40)), "the newer is kept");
+
+    send(nothing_owed(older_gone + 1, &[]));
+    let tick = claim_tick(tip_in(older_gone + 1), &[7, 8]);
+    until(&stake, &tick, "the newer epoch is recorded", || {
+        forfeited(&world).is_some_and(|(epoch, _)| epoch == newer)
+    })
+    .await;
+    assert_eq!(forfeited(&world), Some((newer, 42)), "the session's total");
+}
+
+/// A released persona gets no more claim rounds: its release followed a
+/// reading that found nothing owed, which epochs held below the fee are,
+/// and its coins are spent. What it held can never be claimed, so the tick
+/// records each epoch once the claim window drops it.
+///
+/// Red edit: drop the departed sweep from `ClaimAlarms::tick`, and the
+/// epoch the released persona held is never recorded.
+#[tokio::test]
+async fn a_released_persona_forfeits_what_it_held() {
+    let read_in = claim_window() + 10;
+    let held = read_in - 1;
+    let (world, rounds) = TestWorld::claiming();
+    rounds
+        .send(nothing_owed(read_in, &[(held, 40)]))
+        .expect("the world takes the round");
+    let stake = hosted_bonded(&world, read_in, true).await;
+    let tick = claim_tick(tip_in(read_in), &[7, 8]);
+    until(&stake, &tick, "the stopped persona's round is read", || {
+        arming(&world, AlarmCondition::ClaimForfeiture) == Arming::Armed
+    })
+    .await;
+
+    // The scan matched the persona's release, at a tip where the held
+    // epoch is past the window. No claim round answers again.
+    let tip = tip_in(held + claim_window() + 1);
+    let released = Tick {
+        tip: ChainCount::from_raw(tip),
+        scan: scanned_through(tip - 1)
+            .own_coins(&[7, 8], SLOT)
+            .released(persona(3))
+            .evidence(),
+        ..Tick::default()
+    };
+    until(&stake, &released, "the held epoch is recorded", || {
+        forfeited(&world).is_some()
+    })
+    .await;
+    assert_eq!(forfeited(&world), Some((held, 40)));
+}
+
+/// The two claim rows read checked only from a round that read the chain.
+/// A round that failed at a fault checks nothing: at the threshold the
+/// claims row is raised, and the expired-rewards row stays unreported. The
+/// round that reads the chain clears the claims row and checks both.
+///
+/// Red edit: drop the `report_forfeit_evaluated` call in
+/// `ClaimAlarms::round`, and the expired-rewards row never reads checked.
+#[tokio::test]
+async fn only_a_round_that_read_the_chain_checks_the_claim_rows() {
+    let read_in = claim_window() + 10;
+    let (world, rounds) = TestWorld::claiming();
+    for _ in 0..CLAIM_FAULT_ALARM_THRESHOLD {
+        rounds
+            .send(ClaimRound::failed("the node did not answer"))
+            .expect("the world takes the round");
+    }
+    let stake = hosted_bonded(&world, read_in, false).await;
+    let tick = claim_tick(tip_in(read_in), &[7, 8]);
+    let behind = || {
+        world
+            .alarms()
+            .board()
+            .condition(AlarmCondition::EpochClaim)
+            .live()
+            .is_some()
+    };
+    until(
+        &stake,
+        &tick,
+        "the faulted rounds raise the claims row",
+        behind,
+    )
+    .await;
+    assert_ne!(
+        arming(&world, AlarmCondition::ClaimForfeiture),
+        Arming::Armed,
+        "a failed round swept nothing"
+    );
+
+    rounds
+        .send(nothing_owed(read_in, &[]))
+        .expect("the world takes the round");
+    until(
+        &stake,
+        &tick,
+        "a round that read clears the claims row",
+        || !behind(),
+    )
+    .await;
+    assert_eq!(arming(&world, AlarmCondition::EpochClaim), Arming::Armed);
+    assert_eq!(
+        arming(&world, AlarmCondition::ClaimForfeiture),
+        Arming::Armed
+    );
+    assert_eq!(forfeited(&world), None);
 }

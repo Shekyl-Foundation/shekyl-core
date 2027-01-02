@@ -17,7 +17,7 @@
 //! stays full. A task the owner ends (a round's end, the actor's stop)
 //! answers nothing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,12 +25,10 @@ use std::time::Duration;
 use kameo::actor::{ActorRef, WeakRecipient};
 use shekyl_engine_file::Durability;
 use shekyl_engine_state::pending_post_block::RecordKind;
-use shekyl_operator_alarm::cadence::{apply_claim, ClaimObservation};
 use shekyl_types::{BlockHeight, ChainCount, PCanonicalId, PSlot, TxHash};
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
-use super::super::cadence::CLAIM_FAULT_ALARM_THRESHOLD;
 use super::super::emission_source::BondReading;
 use super::super::owner_world::claim::ClaimRound;
 use super::super::owner_world::reference::ReferenceRule;
@@ -39,6 +37,7 @@ use super::super::stake_lifecycle::{
     Effect, FundingId, Host, LedgerAsk, NodeAnswer, ProofResult, ReferenceBlock, RoundId,
     SaveCause, SaveOutcome, SaveReport, WorldEvent,
 };
+use super::owner_claims::{ClaimAlarms, ClaimRoundRead};
 use super::owner_funding::{Funding, FundingAnswer, PlanOrder};
 use super::owner_host::Written;
 use super::StakeEngine;
@@ -127,7 +126,7 @@ pub(crate) struct Owner {
     saves: Vec<JoinHandle<()>>,
     /// The other short tasks: parks, fates, resends. The stop ends them.
     pub(super) tasks: Vec<JoinHandle<()>>,
-    claims: ClaimsBehind,
+    claims: ClaimAlarms,
     /// The open stake's gather rounds, by opening (`owner_open.rs`).
     pub(super) gathers:
         BTreeMap<super::super::stake_lifecycle::OpeningId, super::owner_open::Gather>,
@@ -154,7 +153,7 @@ impl Owner {
             sends: BTreeMap::new(),
             saves: Vec::new(),
             tasks: Vec::new(),
-            claims: ClaimsBehind::default(),
+            claims: ClaimAlarms::default(),
             gathers: BTreeMap::new(),
             written,
             fundings: BTreeMap::new(),
@@ -454,6 +453,7 @@ impl Owner {
                     result,
                     fault,
                     reading,
+                    epochs,
                 } = world
                     .claim_round(stake, slot, persona, reserved, block)
                     .await;
@@ -467,7 +467,7 @@ impl Owner {
                 let read = ClaimRoundRead {
                     slot,
                     faulted: fault.is_some(),
-                    read: !matches!(result, ProofResult::Failed),
+                    epochs,
                 };
                 RoundDone {
                     result,
@@ -478,17 +478,19 @@ impl Owner {
         })
     }
 
-    /// A claim round's reading, for the claims-behind alarm.
+    /// A claim round's reading, for the two claim alarms
+    /// (`owner_claims.rs`).
     pub(super) fn claim_read(&mut self, read: ClaimRoundRead) {
-        let observation = self.claims.note(read);
-        if let Some(observation) = observation {
-            apply_claim(self.world.alarms(), observation);
-        }
+        self.claims.round(self.world.alarms(), read);
     }
 
-    /// The tip of the latest tick, for the claims-behind alarm's epochs.
+    /// The tip of the latest tick, at which the claim alarms judge their
+    /// epochs, and the tick's sweep of the personas that get no more claim
+    /// rounds.
     pub(super) fn note_tip(&mut self, tip: ChainCount) {
-        self.claims.tip = tip;
+        let host = &self.host;
+        self.claims
+            .tick(self.world.alarms(), tip, |slot| host.claims(slot));
     }
 
     /// `Submit`: after `delay`, submit the saved record's bytes, whose save
@@ -568,51 +570,4 @@ pub(super) async fn answer_owner(actor: &Answers, answer: OwnerMsg) {
     };
     // An owner that is stopping takes no more answers.
     owner.tell(answer).await.ok();
-}
-
-/// A claim round's reading: whether it failed at a fault, and whether it
-/// read the chain.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ClaimRoundRead {
-    slot: PSlot,
-    faulted: bool,
-    read: bool,
-}
-
-/// The claims-behind alarm's count: consecutive faulted rounds by persona.
-#[derive(Debug, Default)]
-struct ClaimsBehind {
-    faults: BTreeMap<PSlot, u32>,
-    behind: BTreeSet<PSlot>,
-    tip: ChainCount,
-}
-
-impl ClaimsBehind {
-    /// Count `read`; the alarm's new reading when it changes.
-    fn note(&mut self, read: ClaimRoundRead) -> Option<ClaimObservation> {
-        let was_behind = !self.behind.is_empty();
-        if read.faulted {
-            let faults = self.faults.entry(read.slot).or_insert(0);
-            *faults = faults.saturating_add(1);
-            if *faults >= CLAIM_FAULT_ALARM_THRESHOLD {
-                self.behind.insert(read.slot);
-            }
-        } else if read.read {
-            self.faults.remove(&read.slot);
-            self.behind.remove(&read.slot);
-        }
-        if !self.behind.is_empty() {
-            // The settled epoch the faulted rounds owe; how many are
-            // outstanding is not known while the derivation faults, so one
-            // is claimed, never more (as the cadence leg's alarm does).
-            let settled = shekyl_archival_retention::settlement_epoch_at_height(
-                self.tip.next_height().to_raw(),
-            );
-            return Some(ClaimObservation::Behind {
-                oldest_epoch: settled,
-                outstanding_epochs: 1,
-            });
-        }
-        was_behind.then_some(ClaimObservation::Current)
-    }
 }

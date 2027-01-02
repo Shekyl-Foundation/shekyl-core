@@ -87,6 +87,7 @@ mod helpers;
 mod open_stake;
 mod owner;
 mod owner_carry;
+mod owner_claims;
 mod owner_funding;
 pub(crate) mod owner_host;
 mod owner_open;

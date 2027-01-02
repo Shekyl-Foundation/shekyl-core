@@ -616,7 +616,7 @@ fn read_epoch(tick: &Tick) -> u64 {
 /// served none. A released persona (`P11`) owes none: its release followed
 /// a reading of its own epoch that found nothing owed, and a stopped
 /// persona serves no later epoch (`STAKE_LIFECYCLE.md` §4).
-fn claims_from(stage: &Stage) -> bool {
+pub(super) fn claims_from(stage: &Stage) -> bool {
     match stage {
         Stage::Bonded | Stage::Stopped | Stage::Slashed(_) => true,
         Stage::Exited
