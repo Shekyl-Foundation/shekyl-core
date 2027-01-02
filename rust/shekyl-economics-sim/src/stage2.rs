@@ -351,7 +351,12 @@ impl FoldedScenario {
 
 /// Fold every stage-2 scenario once, out to at least the report horizon.
 pub(crate) fn fold_all(params: &SimParams) -> Vec<FoldedScenario> {
-    all_scenarios(params)
+    fold(params, all_scenarios(params))
+}
+
+/// Each of `configs` folded to the report horizon, in order.
+fn fold(params: &SimParams, configs: Vec<ScenarioConfig>) -> Vec<FoldedScenario> {
+    configs
         .into_iter()
         .map(|config| {
             let native_years = config.sim_years;
@@ -1560,6 +1565,36 @@ pub fn run_stage2(
     out: &mut impl fmt::Write,
     params: &SimParams,
 ) -> Result<Stage2Report, fmt::Error> {
+    narrate(out, params, &fold_all(params))
+}
+
+/// One scenario's stage of the `--stage2` narration: the same report over
+/// that scenario's fold alone (`baseline::tests::every_declared_reader_moves_its_report`).
+/// A line that depends on that scenario, or on no scenario, is the full
+/// report's line; a line over the set (the envelope, the medians and
+/// maxima) is a figure over this one scenario, which the full report does
+/// not print. The reader test compares only lines the full report prints.
+#[cfg(test)]
+pub(crate) fn run_stage2_scenario(
+    out: &mut impl fmt::Write,
+    params: &SimParams,
+    scenario: &str,
+) -> fmt::Result {
+    let configs: Vec<ScenarioConfig> = all_scenarios(params)
+        .into_iter()
+        .filter(|config| config.name == scenario)
+        .collect();
+    assert_eq!(configs.len(), 1, "{scenario} is one --stage2 scenario");
+    narrate(out, params, &fold(params, configs)).map(|_| ())
+}
+
+/// The `--stage2` report over `folded`, the first of which is the
+/// baseline.
+fn narrate(
+    out: &mut impl fmt::Write,
+    params: &SimParams,
+    folded: &[FoldedScenario],
+) -> Result<Stage2Report, fmt::Error> {
     if let Some(traffic) = params.traffic.report_line() {
         writeln!(out, "{traffic}")?;
     }
@@ -1592,11 +1627,10 @@ pub fn run_stage2(
     // One fold per scenario, out to the report horizon. Arms that judge the
     // scenario as written read `native()`; the traffic table, the envelope
     // and the admission map read the whole series.
-    let folded = fold_all(params);
     let baseline = folded.first().expect("the stage-2 set has a baseline");
 
     let mut trajectories: Vec<BurdenTrajectory> = Vec::new();
-    for scenario in &folded {
+    for scenario in folded {
         let traj = trajectory_from(
             scenario.name.clone(),
             scenario.description.clone(),
@@ -1624,9 +1658,9 @@ pub fn run_stage2(
     print_escalation_family(out, params)?;
     let admission = AdmissionAtShards::from_aggs(&baseline.aggs);
     print_stuffer_cost_curve(out, params, &admission)?;
-    crate::miner_stuffer::print_envelope(out, params, &folded)?;
-    crate::horizon::traffic_report(out, params, &folded)?;
-    let a1_levers = crate::horizon::lever_report(out, params, &folded)?;
+    crate::miner_stuffer::print_envelope(out, params, folded)?;
+    crate::horizon::traffic_report(out, params, folded)?;
+    let a1_levers = crate::horizon::lever_report(out, params, folded)?;
     a3_stranding_report(out, params, baseline)?;
     crate::distribution::oq1_probe_report(out, params)?;
     // OQ-2's corpus samples are the baseline trajectory's early / mid / late
@@ -1661,11 +1695,11 @@ pub fn run_stage2(
         );
         crate::swing::a6_report(out, &ESCALATION_PREVIEW_N, forfeit, &admission, params)?;
     }
-    let mut a4 = a4_stuffing_report(None, out, &folded, params)?;
+    let mut a4 = a4_stuffing_report(None, out, folded, params)?;
     a4.extend(a4_stuffing_report(
         Some(A4_CARRY_SENSITIVITY),
         out,
-        &folded,
+        folded,
         params,
     )?);
 
@@ -1673,7 +1707,7 @@ pub fn run_stage2(
     // (see [`shard_reward_operands`]). A5 takes the MAX (stronger forfeit ⇒
     // conservative deterrent); TJ-4/TJ-7 take MEDIAN + MAX (larger flow is
     // alarm-raising for the attacker).
-    let rewards = shard_reward_operands(&folded, params);
+    let rewards = shard_reward_operands(folded, params);
     // A5, at the test≡job payload. The absorption DP prices the stream
     // forgone FROM the slash epoch, so it takes the per-epoch rate rather
     // than a horizon lump.

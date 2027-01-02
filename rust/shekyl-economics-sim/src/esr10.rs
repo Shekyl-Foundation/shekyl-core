@@ -490,12 +490,28 @@ pub(crate) const REACH_SCENARIOS: [&str; 4] = [
 /// that moves the probe moves the report.
 #[cfg(test)]
 pub(crate) fn run_reach_probe(out: &mut impl fmt::Write, base: &SimParams) -> fmt::Result {
+    run_reach_probe_on(out, base, &REACH_SCENARIOS)
+}
+
+/// The reach probe's cell on `scenarios` alone, printed as `--esr10`
+/// prints it: one scenario's stage of the reader test. Its summary and
+/// cell rows are the full probe's rows for those scenarios; its header
+/// and headline span the runs it folds.
+#[cfg(test)]
+pub(crate) fn run_reach_probe_on(
+    out: &mut impl fmt::Write,
+    base: &SimParams,
+    scenarios: &[&str],
+) -> fmt::Result {
     narrate(
         out,
         base,
         &[Arm::inherited(base)],
         &[Cell::Mixed(RungMix::DEFAULTED)],
-        &REACH_SCENARIOS.map(String::from),
+        &scenarios
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect::<Vec<_>>(),
     )
     .map(|_| ())
 }
