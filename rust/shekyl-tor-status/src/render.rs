@@ -523,7 +523,7 @@ pub fn fix_sentence(fix: &Fix) -> Option<&'static str> {
         Fix::Operator => Some("Or use a Tor you run yourself."),
         Fix::ClearnetOn => Some("Or turn clearnet on and keep Tor managed."),
         Fix::ClearnetOnly => Some(
-            "Or turn Tor off and send over the open network. The link is encrypted, but the peers this node connects to will see your address, and someone watching your network line may tell when you send.",
+            "Or turn Tor off, with clearnet on, and send over the open network. The link is encrypted, but the peers this node connects to will see your address, and someone watching your network line may tell when you send.",
         ),
         Fix::Unknown { .. } => None,
     }

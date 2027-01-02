@@ -1166,14 +1166,31 @@ are three choices:
   [using bridges with Tor](https://support.torproject.org/little-t-tor/circumvention/using-bridges/),
   says where to get bridges and how to set them in your Tor's
   configuration. Shekyl has no bridge settings and ships no bridges: the
-  bridge is set in your Tor, not in the node.
-- **Turn Tor off** with `tor = off` (with `clearnet = on`, the default) and
-  send over the open network. The link is encrypted, but the peers your
-  node connects to will see your address, and someone watching your network
-  line may tell when you send.
+  bridge is set in your Tor, not in the node. Changing the setting
+  restarts the node, which empties its pool; your wallet, while it stays
+  open, offers a payment it was holding again, and it goes out over your
+  Tor.
+- **Turn Tor off**, with clearnet on, and send over the open network. Before
+  you do, know what happens to a payment the node is holding: restarting
+  the node with `tor = off` empties its pool, and your wallet, while it
+  stays open, offers that payment again, and it goes out over the open
+  network without asking you again. To decide one by one, close the wallet
+  before the restart: a wallet opened afterwards asks before it sends an
+  earlier payment again. Then set `tor = off` (with `clearnet = on`, the
+  default). The link is encrypted, but the peers your node connects to will
+  see your address, and someone watching your network line may tell when
+  you send.
 
-The node's status offers the last two as its fixes, in the same words; it
-applies neither.
+An open wallet offers a held payment again by itself only when that
+session sent it, the wallet still has its signed copy, and the node was
+not already holding it past its time. Otherwise the wallet lists it among
+its held sends and asks you first, and your resend goes the way the node
+is then set. A stake's own transactions (its bond, claims, exit and drain)
+are not covered by this: one the node had accepted before the restart is
+not offered again while the wallet stays open.
+
+The node's status offers the last two choices as its fixes, in the same
+words; it applies neither.
 
 ---
 

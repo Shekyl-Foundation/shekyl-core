@@ -1037,16 +1037,18 @@ fn the_node_offers_the_install_fixes_the_core_offered() {
 /// and off: the status names `cause` and offers a Tor of the person's own,
 /// then clearnet only, and the line the log and both clients render from it
 /// says them after the clock and firewall advice. The clearnet-only words
-/// say that peers see the person's address and that someone watching the
-/// line may tell when they send (Rick, 2027-01-02). Red edit, run
-/// 2027-01-02: the clearnet-only words without the watching line (both
-/// tests fail).
+/// name both settings, since with clearnet off turning Tor off leaves the
+/// node offline, and say that peers see the person's address and that
+/// someone watching the line may tell when they send (Rick, 2027-01-02).
+/// Red edits, run 2027-01-02: the clearnet-only words without the watching
+/// line, or without "with clearnet on" (both tests fail, each time).
 fn offers_the_two_ways_out(said: &Input, cause: &shekyl_tor_status::TorCause) {
     use shekyl_tor_status::{fix_sentence, Fix};
     let operator = fix_sentence(&Fix::Operator).expect("known");
     let clearnet_only = fix_sentence(&Fix::ClearnetOnly).expect("known");
     assert!(
-        clearnet_only.contains("peers this node connects to will see your address")
+        clearnet_only.contains("turn Tor off, with clearnet on, and send")
+            && clearnet_only.contains("peers this node connects to will see your address")
             && clearnet_only.contains("someone watching your network line may tell when you send"),
         "{clearnet_only}"
     );

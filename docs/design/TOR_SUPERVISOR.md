@@ -111,7 +111,7 @@ into words (`TSR-Q13`).
 | `UpgradeShekyl` | No setting: a release that updates the bundled Tor. Offered only with the version flag, on a pinned target |
 | `Operator` | `Tor::Operator`. Bridges are this route, not a managed-Tor option |
 | `ClearnetOn` | `Clearnet::On`, and Tor stays `Tor::Managed` |
-| `ClearnetOnly` | `Tor::Off` and `Clearnet::On`. Its words say that the peers the node connects to will see the person's address and that someone watching their network line may tell when they send (Rick, 2027-01-02) |
+| `ClearnetOnly` | `Tor::Off` and `Clearnet::On`. Its words name both settings, since `Tor::Off` alone under `Clearnet::Off` is offline, and say that the peers the node connects to will see the person's address and that someone watching their network line may tell when they send (Rick, 2027-01-02) |
 
 `Tor::Off` with `Clearnet::Off` is offline. The message does not offer that pair.
 
