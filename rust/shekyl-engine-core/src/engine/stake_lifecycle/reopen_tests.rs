@@ -8,10 +8,11 @@
 //! SV-Q7): the post's persona serves again from the load, so its onion
 //! comes up, the post leaves, and a stake due after it waits its turn.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_engine_state::pending_post_block::{
     EntryGap, PendingBondPost, PendingPostBlock, PendingPostParts, PendingPostState, RecordKind,
+    SlashedExit,
 };
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex};
 
@@ -19,10 +20,11 @@ use super::hosted_tests::{planned_block, settle, PREDECESSOR};
 use super::record::LoadFacts;
 use super::state::Stage;
 use super::tests::{
-    acts, answer_save, persona, plan_tick, post_round, proving_post, saved_record, sent_block,
-    signed, DUE, SLOT,
+    acts, answer_save, persona, plan_scan, plan_tick, post_round, proving_post, saved_record,
+    sent_block, signed, DUE, SLOT,
 };
 use super::*;
+use crate::engine::pscan::end_date::test_scan::scanned_through;
 use crate::engine::stake_engine::owner_test_world::{host, TestSources, TestWorld};
 use crate::engine::stake_engine::test_fixtures::spawn_over;
 
@@ -146,24 +148,102 @@ fn a_post_marked_sent_before_a_restart_is_offered_again() {
     );
 }
 
-/// The chain's serving persona stands: a load that is told one serves
-/// begins none for a signed post, and says nothing to the stake engine,
-/// which spawned on the same fact.
+/// A load whose scan holds the bond of the persona at [`SLOT`] reads that
+/// it serves, reports the reading for the serve-persona alarm, and begins
+/// its serving once, though the file still holds that persona's sent post:
+/// the chain and the post name the same persona.
+///
+/// Red edits: drop `ReportServing` from `Lifecycle::load`, and the reading
+/// is not reported; hand `serving_at_load` no live bond in
+/// `record::decode`, and the load reads that none serves.
 #[test]
-fn a_load_with_a_serving_persona_begins_none_for_a_signed_post() {
-    let facts = LoadFacts {
-        active: Some(SLOT),
-        ..ledger_facts()
+fn a_load_reads_the_chains_serving_persona_and_begins_it_once() {
+    let snapshot = Tick {
+        scan: plan_scan(DUE + 1).confirmed(persona(3)).evidence(),
+        ..at_open()
     };
     let (lifecycle, effects) =
-        Lifecycle::load(signed_block(true), &facts, at_open()).expect("load");
+        Lifecycle::load(signed_block(true), &ledger_facts(), snapshot).expect("load");
+    assert!(
+        effects.contains(&Effect::ReportServing(ServingAtLoad::Serve(SLOT))),
+        "{effects:?}"
+    );
+    assert_eq!(
+        effects
+            .iter()
+            .filter(|e| **e == Effect::BeginServing { slot: SLOT })
+            .count(),
+        1,
+        "{effects:?}"
+    );
+    assert_eq!(lifecycle.state.wallet.active, Some(SLOT));
+}
+
+/// A persona stopped before a restart does not serve after it, though its
+/// bond stays matched in the scan through its cooldown: the load reads that
+/// none serves, and a plan due behind it is proved at once, with no drop
+/// left to wait for.
+///
+/// Red edit: drop the `stopped` check from `serving_at_load`, and the load
+/// has the stopped persona serve: the due plan waits for a drop that has
+/// already happened.
+#[test]
+fn a_persona_stopped_before_a_restart_does_not_serve_after_it() {
+    let facts = LoadFacts {
+        bonded: BTreeMap::from([(PREDECESSOR, persona(2))]),
+        stopped: BTreeSet::from([PREDECESSOR]),
+        ..LoadFacts::default()
+    };
+    let snapshot = Tick {
+        scan: plan_scan(DUE).confirmed(persona(2)).evidence(),
+        ..plan_tick(DUE)
+    };
+    let (lifecycle, effects) = Lifecycle::load(planned_block(), &facts, snapshot).expect("load");
+    assert!(
+        effects.contains(&Effect::ReportServing(ServingAtLoad::Idle)),
+        "{effects:?}"
+    );
+    assert!(
+        post_round(&effects).is_some(),
+        "the due plan is proved: {effects:?}"
+    );
+    assert_eq!(lifecycle.state.wallet.active, Some(SLOT));
+}
+
+/// A persona whose exit the file holds slashed does not serve after a
+/// restart. The owner ended its serving when the slash was judged, and no
+/// Release will ever end its bond in the scan, so the scan's match alone
+/// would have it serve at every load.
+///
+/// Red edit: drop the stage check from `bond_live` (`record.rs`), and the
+/// slashed persona serves again.
+#[test]
+fn a_slashed_persona_does_not_serve_after_a_restart() {
+    let block = PendingPostBlock::from_parts(PendingPostParts {
+        slashed_exits: vec![SlashedExit {
+            p_slot: SLOT,
+            persona: persona(3),
+            noted_at: BlockHeight::from_raw(100),
+        }],
+        ..PendingPostParts::default()
+    });
+    let snapshot = Tick {
+        tip: ChainCount::from_raw(141),
+        scan: scanned_through(140).confirmed(persona(3)).evidence(),
+        ..Tick::default()
+    };
+    let (lifecycle, effects) = Lifecycle::load(block, &ledger_facts(), snapshot).expect("load");
+    assert!(
+        effects.contains(&Effect::ReportServing(ServingAtLoad::Idle)),
+        "{effects:?}"
+    );
     assert!(
         !effects
             .iter()
             .any(|e| matches!(e, Effect::BeginServing { .. })),
         "{effects:?}"
     );
-    assert_eq!(lifecycle.state.wallet.active, Some(SLOT));
+    assert_eq!(lifecycle.state.wallet.active, None);
 }
 
 /// A stake that comes due after a restart waits for the persona whose sent
@@ -225,7 +305,6 @@ async fn a_post_signed_before_a_restart_leaves_once_its_onion_is_up() {
         pending: Some(signed_block(false)),
         bonded: vec![SLOT],
         held: BTreeMap::from([(SLOT, persona(3))]),
-        active: None,
         snapshot: at_open(),
         ..TestSources::default()
     };

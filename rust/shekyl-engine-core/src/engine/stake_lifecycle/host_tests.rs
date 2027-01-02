@@ -17,7 +17,7 @@ use shekyl_units::AtomicUnits;
 use super::super::state::Stage;
 use super::super::tests::{empty, persona, plan, save_of, stake, SLOT};
 use super::super::{
-    Done, Effect, FundingBuild, GatherResult, Refusal, SaveOutcome, Tick, WorldEvent,
+    Done, Effect, FundingBuild, GatherResult, Refusal, SaveOutcome, ServingAtLoad, Tick, WorldEvent,
 };
 use super::{spawn, write, Host, LoadSources, Reply, SaveCause, SpawnError};
 use crate::engine::error::PersistenceError;
@@ -247,10 +247,6 @@ impl LoadSources for Sources {
         Ok(self.retired.clone())
     }
 
-    fn active(&self) -> Option<PSlot> {
-        None
-    }
-
     async fn snapshot(&self) -> Result<Tick, SpawnError> {
         Ok(Tick::default())
     }
@@ -267,7 +263,7 @@ impl LoadSources for Sources {
 #[tokio::test]
 async fn the_spawn_reads_every_source_into_its_first_event() {
     let (host, effects, _) = spawn(&Sources::default()).await.expect("an empty wallet");
-    assert_eq!(effects, Vec::new());
+    assert_eq!(effects, [Effect::ReportServing(ServingAtLoad::Idle)]);
     assert!(host.lifecycle.state.personas.is_empty());
 
     let bonded = Sources {

@@ -20,7 +20,7 @@ use shekyl_units::AtomicUnits;
 
 use super::state::{Kind, Open, Record, Stage};
 use super::*;
-use crate::engine::pscan::end_date::test_scan::scanned_through;
+use crate::engine::pscan::end_date::test_scan::{scanned_through, SavedScan};
 
 pub(super) const SLOT: PSlot = PSlot::from_raw(3);
 
@@ -65,7 +65,11 @@ pub(super) fn empty() -> Lifecycle {
         Tick::default(),
     )
     .expect("an empty file loads");
-    assert!(effects.is_empty(), "an empty wallet does nothing at open");
+    assert_eq!(
+        effects,
+        [Effect::ReportServing(ServingAtLoad::Idle)],
+        "an empty wallet does nothing at open but report that no persona serves"
+    );
     lifecycle
 }
 
@@ -636,7 +640,8 @@ fn what_a_save_writes_loads_back_as_the_saved_stages() {
         outcome: SaveOutcome::Confirmed,
     });
     let block = record::encode(&lifecycle.state);
-    let loaded = record::decode(block, &LoadFacts::default(), &Tick::default()).expect("decode");
+    let (loaded, _serving) =
+        record::decode(block, &LoadFacts::default(), &Tick::default()).expect("decode");
     assert!(matches!(
         loaded.personas[&SLOT].stage,
         Stage::Unresolved { funding: None, .. }
@@ -908,12 +913,17 @@ pub(super) const DUE: u64 = 150;
 pub(super) fn plan_tick(tip: u64) -> Tick {
     Tick {
         tip: ChainCount::from_raw(tip),
-        scan: scanned_through(tip - 1)
-            .paid(FUNDING, SLOT, TxHash::from_bytes([0x57; 32]), 120, 138)
-            .evidence(),
+        scan: plan_scan(tip).evidence(),
         onion_up: BTreeSet::from([SLOT]),
         ..Tick::default()
     }
+}
+
+/// The saved scan of [`plan_tick`] at `tip`: it holds the plan's funding.
+/// A test adds the bond of a persona that serves to it
+/// ([`SavedScan::confirmed`]).
+pub(super) fn plan_scan(tip: u64) -> SavedScan {
+    scanned_through(tip - 1).paid(FUNDING, SLOT, TxHash::from_bytes([0x57; 32]), 120, 138)
 }
 
 /// The post round a tick started.

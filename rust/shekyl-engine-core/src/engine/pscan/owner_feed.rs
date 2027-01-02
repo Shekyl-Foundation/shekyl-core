@@ -294,16 +294,15 @@ struct Sources {
     ids: BTreeMap<PSlot, PCanonicalId>,
     released: BTreeSet<PCanonicalId>,
     retired: BTreeSet<PCanonicalId>,
-    active: Option<PSlot>,
     snapshot: Tick,
     reorg_depth: BlockCount,
 }
 
 impl Sources {
     /// Read each source once: the pending file, the ledger's bonded and
-    /// stopped slots, the personas the stake engine holds at them, the
-    /// saved scan's matched releases and retired records, and the serving
-    /// persona.
+    /// stopped slots, the personas the stake engine holds at them, and the
+    /// saved scan's matched releases and retired records. Who serves is
+    /// the owner's to read from them (`stake_lifecycle/serving.rs`).
     async fn read(feed: &OwnerFeed, snapshot: Tick) -> Result<Self, SpawnError> {
         let pending = WalletFilePendingSealStore::new(feed.files.clone())
             .load()
@@ -343,12 +342,6 @@ impl Sources {
                     .collect(),
             )
         });
-        let active = feed
-            .stake
-            .active_persona()
-            .await
-            .map_err(|e| SpawnError::Scan(e.to_string()))?
-            .map(|persona| persona.p_slot);
         Ok(Self {
             pending,
             bonded,
@@ -356,7 +349,6 @@ impl Sources {
             ids: read.ids,
             released,
             retired,
-            active,
             snapshot,
             reorg_depth: feed.reorg_depth,
         })
@@ -386,10 +378,6 @@ impl LoadSources for Sources {
 
     async fn retired_personas(&self) -> Result<BTreeSet<PCanonicalId>, SpawnError> {
         Ok(self.retired.clone())
-    }
-
-    fn active(&self) -> Option<PSlot> {
-        self.active
     }
 
     async fn snapshot(&self) -> Result<Tick, SpawnError> {

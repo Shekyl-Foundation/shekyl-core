@@ -217,6 +217,14 @@ impl StakeScan {
             .map(|(gindex, _)| *gindex)
     }
 
+    /// Whether the bond of `persona` is live by the scan: it matched the
+    /// persona's JoinMarket post and no `Release` of it since. The same
+    /// rule over the saved state is `staking_read::live_bonded_personas`,
+    /// which also leaves out the retired.
+    pub(crate) fn bond_live(&self, persona: &PCanonicalId) -> bool {
+        self.confirmed.contains(persona) && !self.released.contains(persona)
+    }
+
     /// Personas whose `Release` the scan matched.
     pub(crate) fn released(&self) -> &BTreeSet<PCanonicalId> {
         &self.released

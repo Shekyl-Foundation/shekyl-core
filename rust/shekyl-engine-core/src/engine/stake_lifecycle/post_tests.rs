@@ -18,8 +18,8 @@ use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PSlot
 
 use super::ending_tests::{proved, tick};
 use super::tests::{
-    acts, answer_save, answers, persona, plan, plan_tick, planned, post_round, proving_post,
-    saved_record, sent, sent_block, signed, DUE, FUNDING, SLOT,
+    acts, answer_save, answers, persona, plan, plan_scan, plan_tick, planned, post_round,
+    proving_post, saved_record, sent, sent_block, signed, DUE, FUNDING, SLOT,
 };
 use super::*;
 use crate::engine::pscan::end_date::test_scan::scanned_through;
@@ -180,7 +180,8 @@ fn a_signed_or_sent_post_refuses_withdrawal() {
 const BEFORE: PSlot = PSlot::from_raw(5);
 
 /// A wallet whose plan at [`SLOT`] holds its funding, with the entry gap
-/// `gap` in the file, beside a bonded persona at [`BEFORE`] that serves.
+/// `gap` in the file, beside a bonded persona at [`BEFORE`] that serves:
+/// the scan holds its bond. It loads ten blocks before the plan's due.
 fn behind_a_serving_persona(gap: Option<EntryGap>) -> Lifecycle {
     let mut waiting = plan(SLOT, persona(3), &[FUNDING]);
     waiting.entry_gap = gap;
@@ -190,12 +191,21 @@ fn behind_a_serving_persona(gap: Option<EntryGap>) -> Lifecycle {
     };
     let facts = LoadFacts {
         bonded: BTreeMap::from([(BEFORE, persona(5))]),
-        active: Some(BEFORE),
         ..LoadFacts::default()
     };
-    Lifecycle::load(PendingPostBlock::from_parts(parts), &facts, Tick::default())
-        .expect("the file loads")
-        .0
+    let snapshot = Tick {
+        tip: ChainCount::from_raw(DUE - 10),
+        scan: plan_scan(DUE - 10).confirmed(persona(5)).evidence(),
+        ..Tick::default()
+    };
+    let (lifecycle, _) = Lifecycle::load(PendingPostBlock::from_parts(parts), &facts, snapshot)
+        .expect("the file loads");
+    assert_eq!(
+        lifecycle.state.wallet.active,
+        Some(BEFORE),
+        "the persona whose bond the scan holds serves"
+    );
+    lifecycle
 }
 
 fn lane_down(gap: u64) -> WorldEvent {

@@ -767,6 +767,51 @@ mod tests {
         }
     }
 
+    /// The stake lifecycle's owner reads whose bond is live from the scan's
+    /// evidence at each load (`StakeScan::bond_live`, less the retired),
+    /// and that is this set: a matched JoinMarket with no Release since and
+    /// no retired record.
+    ///
+    /// Red edit: drop the `released` check from `StakeScan::bond_live`, and
+    /// the owner would have a released persona serve.
+    #[test]
+    fn the_scan_evidence_names_the_same_live_bonds() {
+        use crate::engine::pscan::end_date::StakeScan;
+        let retired = RetiredPersonaRecord {
+            p_slot: PSlot::from_raw(3),
+            p_canonical_id: persona(3),
+            release_epoch: SettlementEpoch::from_raw(1),
+            retired_epoch: SettlementEpoch::from_raw(2),
+        };
+        let s = state(
+            vec![
+                bond_match(1, JOIN),
+                bond_match(2, JOIN),
+                bond_match(3, JOIN),
+                bond_match(4, 0),
+            ],
+            BTreeMap::from([(persona(2), SettlementEpoch::from_raw(1))]),
+            vec![retired],
+            Vec::new(),
+        );
+        let live = live_bonded_personas(&s);
+        assert_eq!(live, BTreeSet::from([persona(1)]));
+        let scan = StakeScan::from_saved(Some(&s));
+        let retired: BTreeSet<PCanonicalId> = s
+            .retired_records()
+            .iter()
+            .map(|record| record.p_canonical_id)
+            .collect();
+        for id in 1..=5u8 {
+            let id = persona(id);
+            assert_eq!(
+                scan.bond_live(&id) && !retired.contains(&id),
+                live.contains(&id),
+                "{id:?}"
+            );
+        }
+    }
+
     /// A bond that has confirmed **and** entered pending-release within the
     /// reconcile window is excluded from pending (keyed on the raw match set,
     /// not the live set) — it counts in neither leg, not as phantom pending.

@@ -780,10 +780,10 @@ pub(crate) struct StakeEngineArgs {
     /// rest are [`HeldPersona::Ephemeral`]. A reconcilable hint, not
     /// consensus truth.
     pub bonded: BTreeSet<PSlot>,
-    /// The slot serving at open (`serving_slot_at_open`: the one bonded
-    /// persona whose stake the chain shows posted and not released), or `None`
-    /// when none serves. Must be present in `bundles` when `Some` (a bonded
-    /// slot is always in the derive-forward set).
+    /// The slot serving at spawn. `None` in production: the stake
+    /// lifecycle's owner reads who serves in its load
+    /// (`stake_lifecycle/serving.rs`) and tells the engine. Must be present
+    /// in `bundles` when `Some`.
     pub active: Option<PSlot>,
     /// The network the personas are on: the spends the engine assembles
     /// sign under its id (`NETWORK_IDENTITY.md` NI-Q4), and a persona's id

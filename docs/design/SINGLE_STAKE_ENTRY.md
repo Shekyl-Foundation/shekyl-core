@@ -295,8 +295,13 @@ FOLLOWUPS row.
 
 ### 4.2 Serving (SV-Q4, SV-Q7)
 
-- Open computes the serving slot from the record (§2 SV-Q4) and hands it
-  to the actor's spawn. Two candidates: serve neither, alarm.
+- The stake lifecycle's owner computes the serving slot in each of its
+  loads, from that load's own facts and snapshot (§2 SV-Q4;
+  `stake_lifecycle/serving.rs`), and tells the stake engine; the open
+  computes nothing. Two candidates: serve neither, and the stake engine
+  raises the alarm as it hosts the owner. A persona whose exit the pending
+  file holds slashed is no candidate: the owner ended its serving when the
+  slash was judged, and no Release will end its bond in the scan.
 - `ActivatePersona`, `activate_persona` and
   `active_persona_payment_destination` are deleted.
 - The token is the process's `Admission` (`serving/admission.rs`): a

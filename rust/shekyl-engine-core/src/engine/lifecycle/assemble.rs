@@ -26,7 +26,6 @@ use crate::engine::pscan::pending_file::{open_pending_records, PendingFileError}
 use crate::engine::stake_engine::{PSlot, StakeEngineHandle, ARCHIVAL_PERSONA_LOOKAHEAD};
 use crate::engine::{Capability, DaemonClient, Engine, SoloSigner};
 
-use super::serving_slot::{serving_slot_at_open, ServingAtOpen};
 use super::support::rederivation_failure_detail;
 use super::StakeIntent;
 
@@ -202,17 +201,11 @@ impl Engine<SoloSigner> {
         // re-arms the watch.
         let mut probe_retired: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
         let mut bond_watch_enabled = true;
-        // SV-Q4: which persona serves, read from the same sealed record after
-        // the reconcile has settled the bonded hint. `None` when the record
-        // cannot be read: nothing serves and the serve-persona row stays
-        // unreported, since the record's answer is unknown, not "none".
-        let mut serving_at_open: Option<ServingAtOpen> = None;
         match load_open_staking_evidence(&file, &state_wrap_key) {
             Ok(Some(OpenStakingEvidence {
                 evidence,
                 pending_slots,
                 retired_slots,
-                live_bonded,
             })) => {
                 crate::engine::stake_persist::reconcile_staking_at_open(
                     &mut ledger.staking,
@@ -223,16 +216,9 @@ impl Engine<SoloSigner> {
                     &id_of_slot,
                 )?;
                 probe_retired = retired_slots;
-                serving_at_open = Some(serving_slot_at_open(
-                    &ledger.staking.bonded_slots,
-                    &live_bonded,
-                    &ledger.staking.stopped(),
-                    &id_of_slot,
-                )?);
             }
-            // No sealed scan state yet — nothing to reconcile against, and
-            // no bond has been matched, so no persona serves.
-            Ok(None) => serving_at_open = Some(ServingAtOpen::Idle),
+            // No sealed scan state yet — nothing to reconcile against.
+            Ok(None) => {}
             Err(detail) => {
                 bond_watch_enabled = false;
                 tracing::warn!(
@@ -455,23 +441,11 @@ impl Engine<SoloSigner> {
         });
         let curve_tree = crate::engine::curve_tree_actor::CurveTreeHandle::spawn(curve_tree_client);
         let operator_alarms = std::sync::Arc::new(shekyl_operator_alarm::OperatorAlarms::new());
-        let stake = match stake_ready {
-            None => None,
-            Some(ready) => {
-                let serving = serving_at_open.and_then(ServingAtOpen::slot);
-                if let Some(reading) = serving_at_open {
-                    shekyl_operator_alarm::serving_persona::apply(
-                        &operator_alarms,
-                        reading.observation(),
-                    );
-                }
-                Some(Self::spawn_prepared_stake_engine(
-                    ready,
-                    serving,
-                    prover.clone(),
-                ))
-            }
-        };
+        // No persona serves by the open: the stake lifecycle's owner reads
+        // who serves in its load, at the persona scan's start
+        // (`stake_lifecycle/serving.rs`), and tells the stake engine.
+        let stake =
+            stake_ready.map(|ready| Self::spawn_prepared_stake_engine(ready, prover.clone()));
 
         let persistence = std::sync::Arc::new(file);
         let state_wrap_key = std::sync::Arc::new(state_wrap_key);
@@ -579,10 +553,10 @@ impl Engine<SoloSigner> {
     /// is refused ([`KeyError::BundleSlotWithoutExitKeys`]), never derived a
     /// second time. The seed is **not** moved in (it
     /// stays owned by the caller and drops at the caller's function end), and
-    /// it never reaches the spawned actor. Which slot the actor starts active
-    /// is not decided here: the open reads it from the sealed record
-    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4) and hands it to
-    /// [`Self::spawn_prepared_stake_engine`].
+    /// it never reaches the spawned actor. Which persona serves is not
+    /// decided here, or at the open at all: the stake lifecycle's owner
+    /// reads it in its load (`SINGLE_STAKE_ENTRY.md` SV-Q4;
+    /// `stake_lifecycle/serving.rs`).
     ///
     /// # Cost
     ///
@@ -730,19 +704,18 @@ impl Engine<SoloSigner> {
         }))
     }
 
-    /// Spawn the stake actor over `ready`, active on `serving`: the one
-    /// persona the sealed record names to serve (SV-Q4), or `None`. Cannot
-    /// fail: the body store and the bundles are already values, and the
-    /// conformance self-cert ran while they were prepared.
+    /// Spawn the stake actor over `ready`, with no persona serving: the
+    /// stake lifecycle's owner says who serves once it has loaded (SV-Q4).
+    /// Cannot fail: the body store and the bundles are already values, and
+    /// the conformance self-cert ran while they were prepared.
     fn spawn_prepared_stake_engine(
         ready: PreparedStakeEngine,
-        serving: Option<PSlot>,
         prover: crate::engine::prover_owner::ProverHandle,
     ) -> StakeEngineHandle {
         StakeEngineHandle::spawn(
             ready.bundles,
             ready.bonded,
-            serving,
+            None,
             ready.bodies,
             ready.network,
             prover,
@@ -881,7 +854,6 @@ struct OpenStakingEvidence {
     evidence: crate::engine::pscan::reconcile::PReconcileSet,
     pending_slots: std::collections::BTreeSet<u32>,
     retired_slots: std::collections::BTreeSet<u32>,
-    live_bonded: std::collections::BTreeSet<shekyl_types::PCanonicalId>,
 }
 
 fn load_open_staking_evidence(
@@ -904,7 +876,6 @@ fn load_open_staking_evidence(
         .iter()
         .map(|r| r.p_slot.to_raw())
         .collect();
-    let live_bonded = crate::engine::staking_read::live_bonded_personas(&state);
     let pending_slots: std::collections::BTreeSet<u32> =
         open_pending_records(file, state_wrap_key.as_bytes())
             .map_err(|e| format!("pending seal read failed: {e}"))?
@@ -917,7 +888,6 @@ fn load_open_staking_evidence(
         evidence,
         pending_slots,
         retired_slots,
-        live_bonded,
     }))
 }
 

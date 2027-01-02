@@ -19,6 +19,7 @@ use shekyl_engine_state::pending_post_block::{
 use shekyl_types::{BlockCount, PCanonicalId, PSlot};
 
 use super::event::Tick;
+use super::serving::{serving_at_load, ServingAtLoad};
 use super::state::{
     AfterPost, Counters, Drained, Heard, Kind, Open, OpenStake, Persona, Record, Sealed, SentPost,
     Stage, State, Wallet,
@@ -40,9 +41,6 @@ pub(crate) struct LoadFacts {
     /// scan's prune drops a retired persona's pending release, so this is
     /// read before [`Self::released`] and [`Self::stopped`].
     pub(crate) retired: BTreeSet<PCanonicalId>,
-    /// The persona serving at open, from the chain: the one whose bond the
-    /// scan found. With none, a signed post in the file names its own.
-    pub(crate) active: Option<PSlot>,
     /// The session's reorg depth.
     pub(crate) reorg_depth: BlockCount,
 }
@@ -62,7 +60,7 @@ pub(crate) enum LoadError {
 }
 
 /// The persona a signed post in the file has serving, when the chain names
-/// none ([`LoadFacts::active`]).
+/// none ([`serving_at_load`]).
 ///
 /// A persona begins serving at its due, before its post is signed, and
 /// serves until the post confirms or ends: the post leaves only while its
@@ -82,12 +80,38 @@ fn posting_slot(
     })
 }
 
-/// Decode `block` and `facts` into the state, before the snapshot pass.
+/// Whether the persona `id` at `slot` may be the one that serves at a load
+/// (`serving.rs`): the scan matched its bond with no Release since, no
+/// retired record names it, and the file does not hold its serving ended
+/// (an ended plan, a slashed exit, or either drained). The owner ends a
+/// slashed persona's serving in the session, and a load keeps it ended.
+fn bond_live(
+    personas: &BTreeMap<PSlot, Persona>,
+    facts: &LoadFacts,
+    snapshot: &Tick,
+    slot: PSlot,
+    id: &PCanonicalId,
+) -> bool {
+    let ended = personas.get(&slot).is_some_and(|persona| {
+        matches!(
+            persona.stage,
+            Stage::Ended(_) | Stage::Slashed(_) | Stage::Drained(_)
+        )
+    });
+    snapshot.scan.bond_live(id)
+        && !facts.released.contains(id)
+        && !facts.retired.contains(id)
+        && !snapshot.retired.contains(id)
+        && !ended
+}
+
+/// Decode `block` and `facts` into the state, before the snapshot pass,
+/// and read who serves (`serving.rs`).
 pub(super) fn decode(
     block: PendingPostBlock,
     facts: &LoadFacts,
     snapshot: &Tick,
-) -> Result<State, LoadError> {
+) -> Result<(State, ServingAtLoad), LoadError> {
     let PendingPostParts {
         unfunded,
         plans,
@@ -216,8 +240,13 @@ pub(super) fn decode(
         };
     }
 
-    let active = facts
-        .active
+    // The chain's serving persona, or with none the one a signed post
+    // names: it served at its post's due.
+    let serving = serving_at_load(&facts.bonded, &facts.stopped, |slot, id| {
+        bond_live(&personas, facts, snapshot, slot, id)
+    });
+    let active = serving
+        .slot()
         .or_else(|| posting_slot(&personas, &after_post));
 
     let slot_of: BTreeMap<PCanonicalId, PSlot> =
@@ -244,7 +273,7 @@ pub(super) fn decode(
         }
     }
 
-    Ok(State {
+    let state = State {
         open,
         personas,
         records,
@@ -259,7 +288,8 @@ pub(super) fn decode(
         save: None,
         next,
         closed: false,
-    })
+    };
+    Ok((state, serving))
 }
 
 fn sealed_claim(c: PendingEmissionClaim) -> Sealed {

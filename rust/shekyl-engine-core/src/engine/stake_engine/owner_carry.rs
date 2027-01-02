@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 use kameo::actor::ActorRef;
 use kameo::message::{Context, Message};
+use shekyl_operator_alarm::serving_persona::ServingPersonaObservation;
 use shekyl_types::{PCanonicalId, PSlot};
 
 use super::super::bond_orchestrator::StakeError;
@@ -39,7 +40,8 @@ use super::super::owner_world::reference::ReferenceRule;
 use super::super::owner_world::release::ReleaseRound;
 use super::super::owner_world::OwnerWorld;
 use super::super::stake_lifecycle::{
-    Effect, FundingBuild, Kind, LedgerAsk, ProofResult, RoundId, RoundKind, WorldEvent,
+    Effect, FundingBuild, Kind, LedgerAsk, ProofResult, RoundId, RoundKind, ServingAtLoad,
+    WorldEvent,
 };
 use super::open_stake::funding_wait;
 use super::owner::{Answers, Owner, OwnerMsg, RoundDone, RoundWork, Taken};
@@ -164,6 +166,20 @@ impl StakeEngine {
             }
             Effect::AskFates { sends } => owner.fates(answers, sends),
             Effect::ResendFunding { tx, .. } => owner.resend_funding(tx),
+            // The load's reading of who serves, on the serve-persona row:
+            // raised while two personas qualify and the wallet serves
+            // neither, cleared by a load that reads one or none.
+            Effect::ReportServing(read) => {
+                let observation = match read {
+                    ServingAtLoad::Idle | ServingAtLoad::Serve(_) => {
+                        ServingPersonaObservation::Settled
+                    }
+                    ServingAtLoad::Ambiguous { candidates } => {
+                        ServingPersonaObservation::Ambiguous { candidates }
+                    }
+                };
+                shekyl_operator_alarm::serving_persona::apply(owner.world().alarms(), observation);
+            }
             // The serving slot is always one this engine holds.
             Effect::BeginServing { slot } => {
                 if self.held.contains_key(&slot) {

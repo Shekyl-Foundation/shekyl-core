@@ -330,7 +330,6 @@ pub(crate) struct TestSources {
     pub(crate) held: BTreeMap<PSlot, PCanonicalId>,
     pub(crate) released: BTreeSet<PCanonicalId>,
     pub(crate) retired: BTreeSet<PCanonicalId>,
-    pub(crate) active: Option<PSlot>,
     pub(crate) snapshot: Tick,
 }
 
@@ -357,10 +356,6 @@ impl LoadSources for TestSources {
 
     async fn retired_personas(&self) -> Result<BTreeSet<PCanonicalId>, SpawnError> {
         Ok(self.retired.clone())
-    }
-
-    fn active(&self) -> Option<PSlot> {
-        self.active
     }
 
     async fn snapshot(&self) -> Result<Tick, SpawnError> {

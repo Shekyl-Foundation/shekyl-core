@@ -120,8 +120,6 @@ pub(crate) trait LoadSources {
     fn retired_personas(
         &self,
     ) -> impl Future<Output = Result<BTreeSet<PCanonicalId>, SpawnError>> + Send;
-    /// The persona serving at open, from the chain.
-    fn active(&self) -> Option<PSlot>;
     /// The persona scan's reading of the chain at open, applied as one tick.
     fn snapshot(&self) -> impl Future<Output = Result<Tick, SpawnError>> + Send;
     /// The session's reorg depth (`max(17, depth)`).
@@ -176,7 +174,6 @@ pub(crate) async fn spawn(
         stopped: sources.stopped_slots().await?,
         released: sources.pending_releases().await?,
         retired: sources.retired_personas().await?,
-        active: sources.active(),
         reorg_depth: sources.reorg_depth(),
     };
     let snapshot = sources.snapshot().await?;

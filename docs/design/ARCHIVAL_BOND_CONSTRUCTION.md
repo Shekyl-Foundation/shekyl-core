@@ -797,10 +797,10 @@ remembered check.
 **Amendment — no rotation (`SINGLE_STAKE_ENTRY.md` SV-Q4, ruled 2026-12-09,
 built 2026-12-10).** The "rotation" this section describes, an activation that
 switches the active bundle and wipes retired ephemeral personas, is deleted
-with `ActivatePersona`. The actor's `active` slot is the serving slot: set at
-open from the chain (`serving_slot_at_open`, the one bonded persona with no
-matched Release and no persisted stop), set by `BeginServing` when a stake
-comes due, and cleared by `EndServing`. `EndServing` also ends the slot for
+with `ActivatePersona`. The actor's `active` slot is the serving slot: set by
+the stake lifecycle's owner at its load from the chain (`serving_at_load`, the
+one bonded persona with no matched Release and no persisted stop), set by
+`BeginServing` when a stake comes due, and cleared by `EndServing`. `EndServing` also ends the slot for
 the session (a stop, a withdrawal, a plan ended without a bond), and
 `BeginServing` refuses an ended slot in the same turn that reads `active`, so
 an attempt that read its plan before the ending cannot bring the persona

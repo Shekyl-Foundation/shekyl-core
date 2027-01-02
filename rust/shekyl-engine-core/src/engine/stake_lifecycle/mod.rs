@@ -33,6 +33,7 @@ mod record;
 mod records;
 mod rules;
 mod save;
+mod serving;
 mod state;
 mod wallet;
 pub(crate) mod zero;
@@ -94,6 +95,7 @@ pub(crate) use self::host::{
     spawn, write, Host, LoadSources, Reply, SaveCause, SaveReport, SpawnError,
 };
 pub(crate) use self::record::{LoadError, LoadFacts};
+pub(crate) use self::serving::ServingAtLoad;
 pub(crate) use self::state::Kind;
 
 /// What one delivery did: the effects to carry out now, and the save it
@@ -161,20 +163,18 @@ impl Lifecycle {
         facts: &LoadFacts,
         snapshot: Tick,
     ) -> Result<(Self, Vec<Effect>), LoadError> {
-        let state = record::decode(block, facts, &snapshot)?;
+        let (state, serving) = record::decode(block, facts, &snapshot)?;
         let mut lifecycle = Self {
             state,
             queue: VecDeque::new(),
             hold: None,
         };
-        let mut effects = Vec::new();
-        // A signed post's persona serves again (`record::decode`): the
-        // stake engine is told before the snapshot's tick, as it was at
-        // the post's due.
-        if facts.active.is_none() {
-            if let Some(slot) = lifecycle.state.wallet.active {
-                effects.push(Effect::BeginServing { slot });
-            }
+        // What the load read of who serves, for the serve-persona alarm,
+        // and the persona that serves by it: the stake engine publishes it
+        // before the snapshot's tick, as it was at the post's due.
+        let mut effects = vec![Effect::ReportServing(serving)];
+        if let Some(slot) = lifecycle.state.wallet.active {
+            effects.push(Effect::BeginServing { slot });
         }
         lifecycle.enqueue(admit::admit(
             &lifecycle.state,

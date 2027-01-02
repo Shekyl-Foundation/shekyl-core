@@ -16,7 +16,9 @@ use shekyl_engine_state::PendingPostBlock;
 use shekyl_operator_alarm::{AlarmCondition, Arming, OperatorAlarm, RaisedAlarm};
 use shekyl_types::{ChainCount, PSlot};
 
-use super::tests::{claim_tick, empty, funded, persona, plan_tick, saved_record, DUE, SLOT};
+use super::tests::{
+    claim_tick, empty, funded, persona, plan_scan, plan_tick, saved_record, DUE, SLOT,
+};
 use super::*;
 use crate::engine::owner_world::claim::{ClaimRound, EpochsRead};
 use crate::engine::owner_world::OwnerWorld;
@@ -74,8 +76,10 @@ async fn awaiting_the_drop() -> StakeEngineHandle {
         pending: Some(planned_block()),
         bonded: vec![PREDECESSOR],
         held: BTreeMap::from([(PREDECESSOR, persona(2)), (SLOT, persona(3))]),
-        active: Some(PREDECESSOR),
-        snapshot: plan_tick(DUE),
+        snapshot: Tick {
+            scan: plan_scan(DUE).confirmed(persona(2)).evidence(),
+            ..plan_tick(DUE)
+        },
         ..TestSources::default()
     };
     host(&stake, &sources, TestWorld::new(true)).await;
@@ -172,6 +176,62 @@ async fn the_lane_down_at_open_starts_no_gap_while_a_persona_serves() {
     );
 }
 
+/// The serve-persona row's live alarm.
+fn serve_persona_alarm(world: &TestWorld) -> Option<OperatorAlarm> {
+    world
+        .alarms()
+        .board()
+        .condition(AlarmCondition::ServingPersona)
+        .live()
+        .map(RaisedAlarm::alarm)
+}
+
+/// Two bonded personas whose bonds the scan holds: two onions from one
+/// wallet would link them, so the load has neither serve, and the stake
+/// engine raises the serve-persona alarm with the count as it hosts the
+/// owner. A load that reads one persona arms the row and raises nothing.
+///
+/// Red edit: drop the `apply` from the `ReportServing` arm of the stake
+/// engine's carry (`owner_carry.rs`), and the row is never reported.
+#[tokio::test]
+async fn two_live_bonded_personas_serve_neither_and_raise_the_alarm() {
+    let stake = spawn_over(&[2, 3], &[2, 3], None);
+    let world = TestWorld::new(true);
+    let sources = TestSources {
+        bonded: vec![PREDECESSOR, SLOT],
+        held: BTreeMap::from([(PREDECESSOR, persona(2)), (SLOT, persona(3))]),
+        snapshot: Tick {
+            tip: ChainCount::from_raw(100),
+            scan: scanned_through(99)
+                .confirmed(persona(2))
+                .confirmed(persona(3))
+                .evidence(),
+            ..Tick::default()
+        },
+        ..TestSources::default()
+    };
+    host(&stake, &sources, Arc::clone(&world)).await;
+    settle().await;
+    assert_eq!(
+        serve_persona_alarm(&world),
+        Some(OperatorAlarm::ServingPersonaAmbiguous { candidates: 2 })
+    );
+    let serving = stake
+        .active_persona()
+        .await
+        .expect("the stake engine answers");
+    assert_eq!(serving.map(|persona| persona.p_slot), None);
+
+    let world = TestWorld::new(true);
+    let _one = hosted_bonded(&world, 1, false).await;
+    settle().await;
+    assert_eq!(
+        arming(&world, AlarmCondition::ServingPersona),
+        Arming::Armed
+    );
+    assert_eq!(serve_persona_alarm(&world), None);
+}
+
 /// A chain count whose next block is in settlement epoch `epoch`.
 fn tip_in(epoch: u64) -> u64 {
     let tip = epoch * shekyl_archival_retention::effective_settlement_epoch_blocks();
@@ -214,8 +274,13 @@ async fn hosted_bonded(world: &Arc<TestWorld>, epoch: u64, stopped: bool) -> Sta
             BTreeSet::new()
         },
         held: BTreeMap::from([(SLOT, persona(3))]),
-        active: (!stopped).then_some(SLOT),
-        snapshot: claim_tick(tip_in(epoch), &[7, 8]),
+        snapshot: Tick {
+            scan: scanned_through(tip_in(epoch) - 1)
+                .own_coins(&[7, 8], SLOT)
+                .confirmed(persona(3))
+                .evidence(),
+            ..claim_tick(tip_in(epoch), &[7, 8])
+        },
         ..TestSources::default()
     };
     host(&stake, &sources, Arc::clone(world)).await;

@@ -45,9 +45,9 @@ pub(crate) struct StakeEngine {
     pub(crate) held: BTreeMap<PSlot, HeldPersona>,
     /// The slot this wallet serves, or `None` when none serves
     /// (`SINGLE_STAKE_ENTRY.md` SV-Q4: at most one onion key is live).
-    /// Always a key of `held` when `Some`. Set at open from the chain
-    /// (`serving_slot_at_open`), by [`BeginServing`] when a stake comes due,
-    /// and cleared by [`EndServing`].
+    /// Always a key of `held` when `Some`. Set by the stake lifecycle's
+    /// owner, at its load from the chain (`stake_lifecycle/serving.rs`) and
+    /// when a stake comes due, and cleared by [`EndServing`].
     ///
     /// [`BeginServing`]: super::persona::BeginServing
     /// [`EndServing`]: super::persona::EndServing

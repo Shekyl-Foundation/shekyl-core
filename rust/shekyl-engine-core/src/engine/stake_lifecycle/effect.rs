@@ -67,6 +67,9 @@ pub(crate) enum Effect {
     AskFates { sends: Vec<(PSlot, TxHash)> },
     /// Resend a pending funding, `tx`, once this session.
     ResendFunding { slot: PSlot, tx: TxHash },
+    /// What a load read of who serves, for the serve-persona alarm
+    /// (`serving.rs`).
+    ReportServing(super::serving::ServingAtLoad),
     /// The persona at `slot` begins serving.
     BeginServing { slot: PSlot },
     /// The persona at `slot` ends serving for good this session.
@@ -137,6 +140,7 @@ impl Effect {
             | Self::RecordServingEnd { .. }
             | Self::RecordRetirement { .. }
             | Self::AskFates { .. }
+            | Self::ReportServing(_)
             | Self::BeginServing { .. }
             | Self::EndServing { .. }
             | Self::AskReference { .. }
@@ -169,6 +173,7 @@ impl Effect {
             | Self::RecordServingEnd { .. }
             | Self::RecordRetirement { .. }
             | Self::AskFates { .. }
+            | Self::ReportServing(_)
             | Self::BeginServing { .. }
             | Self::EndServing { .. }
             | Self::AskReference { .. }

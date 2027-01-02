@@ -824,8 +824,12 @@ its pending releases and its retired records, and puts those answers into
 
 1. Decodes the pending file and the outcomes into the saved stages of
    §5.2. An in-flight stage resumes as the saved stage that row names.
-   The file's drained lists are `P14`. The serving persona is the one
-   the chain names (the bonded persona the scan found). With none, it is
+   The file's drained lists are `P14`. The serving persona is read here,
+   from this load's facts and snapshot (`serving.rs`): the one bonded
+   persona whose bond the scan matched with no Release since, that the
+   ledger does not hold stopped, and that the file does not hold ended or
+   slashed. Two such personas: neither serves, and the load reports it
+   for the serve-persona alarm. With none, it is
    the persona whose signed post the file holds (`P5`, `P7`), unless the
    ledger holds its stop or its release: that persona began serving at
    its due and serves until its post confirms or ends, and the chain

@@ -55,7 +55,6 @@
 
 mod assemble;
 mod open;
-mod serving_slot;
 mod session;
 mod support;
 mod types;
