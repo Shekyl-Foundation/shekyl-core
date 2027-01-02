@@ -47,13 +47,14 @@ pub(crate) fn ephemeral_body_store() -> shekyl_p_store::BodyStore {
 }
 
 /// Spawn a handle over a pre-derived derive-forward set: `held` slots, of
-/// which `bonded` carry a live bond, with optional initial `active` slot.
-pub(crate) fn spawn_over(held: &[u32], bonded: &[u32], active: Option<u32>) -> StakeEngineHandle {
+/// which `bonded` carry a live bond. No persona serves: a test that needs
+/// one serving hosts an owner whose load reads it
+/// (`owner_test_world::serve`).
+pub(crate) fn spawn_over(held: &[u32], bonded: &[u32]) -> StakeEngineHandle {
     spawn_over_on(
         crate::engine::prover_owner::ProverHandle::spawn(),
         held,
         bonded,
-        active,
     )
 }
 
@@ -63,7 +64,6 @@ pub(crate) fn spawn_over_on(
     prover: crate::engine::prover_owner::ProverHandle,
     held: &[u32],
     bonded: &[u32],
-    active: Option<u32>,
 ) -> StakeEngineHandle {
     let bundles: BTreeMap<PSlot, ArchivalPKeys> = held
         .iter()
@@ -73,7 +73,6 @@ pub(crate) fn spawn_over_on(
     StakeEngineHandle::spawn(
         bundles,
         bonded,
-        active.map(PSlot::from_raw),
         ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         prover,

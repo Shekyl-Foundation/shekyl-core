@@ -42,26 +42,24 @@ use crate::engine::stake_engine::{
 };
 use crate::engine::stake_lifecycle::Tick;
 
-/// The slot the walk retires, and the slot serving beside it, so a
-/// retirement is never held back for the wrong reason.
+/// The slot the walk retires, and a slot held beside it: the retirement
+/// wipes the one slot's keys and leaves the other's.
 const RETIRE_SLOT: PSlot = PSlot::from_raw(1);
-const ACTIVE_SLOT: PSlot = PSlot::from_raw(0);
+const BESIDE_SLOT: PSlot = PSlot::from_raw(0);
 
-/// A stake engine holding both slots, with [`ACTIVE_SLOT`] serving and
-/// [`RETIRE_SLOT`] bonded. The id is read off the bundle the actor is
+/// A stake engine holding both slots, with [`RETIRE_SLOT`] bonded. The id is read off the bundle the actor is
 /// handed, so it names the persona the actor holds by construction.
 fn spawn_walk_actor() -> (StakeEngineHandle, PCanonicalId) {
-    let active_bundle = derive_bundle(ACTIVE_SLOT.index());
+    let beside_bundle = derive_bundle(BESIDE_SLOT.index());
     let retire_bundle = derive_bundle(RETIRE_SLOT.index());
     let id = persona_canonical_id(&retire_bundle).expect("fixture key encodes");
     let bundles: BTreeMap<PSlot, ArchivalPKeys> =
-        [(ACTIVE_SLOT, active_bundle), (RETIRE_SLOT, retire_bundle)]
+        [(BESIDE_SLOT, beside_bundle), (RETIRE_SLOT, retire_bundle)]
             .into_iter()
             .collect();
     let handle = StakeEngineHandle::spawn(
         bundles,
         BTreeSet::from([RETIRE_SLOT]),
-        Some(ACTIVE_SLOT),
         ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
@@ -126,7 +124,7 @@ async fn a_retired_persona_is_gone_from_the_actor() {
         "after the retirement the persona's key material is not reachable"
     );
     assert!(
-        still_held(&stake, ACTIVE_SLOT).await,
+        still_held(&stake, BESIDE_SLOT).await,
         "the slot beside it is untouched"
     );
 }

@@ -181,11 +181,17 @@ impl OwnerFeed {
             .into_iter()
             .filter_map(|(slot, end)| end.map(|end| (PSlot::from_raw(slot), end)))
             .collect();
+        let stopped: BTreeSet<PSlot> = self
+            .ledger
+            .stopped_slots()
+            .await?
+            .into_iter()
+            .map(PSlot::from_raw)
+            .collect();
         let mut serving_down = BTreeSet::new();
-        for slot in self.ledger.stopped_slots().await? {
-            let slot = PSlot::from_raw(slot);
-            if self.serving.wait_down(slot, Duration::ZERO).await {
-                serving_down.insert(slot);
+        for slot in &stopped {
+            if self.serving.wait_down(*slot, Duration::ZERO).await {
+                serving_down.insert(*slot);
             }
         }
         // The lane holds one persona's host at most; only its onion can be
@@ -204,6 +210,7 @@ impl OwnerFeed {
             onion_up,
             serving_down,
             serving_ends,
+            stopped,
             dispersal: self.dispersal(),
         })
     }

@@ -104,6 +104,70 @@ fn a_bonded_persona_records_no_serving_end() {
     );
 }
 
+/// `C13`: a stop the ledger saved and answered as refused (the save was not
+/// confirmed durable) leaves the owner's persona bonded. The next tick
+/// carries the ledger's stop: the persona stops serving and is stopped, so
+/// a second stop is refused as an exit in progress, and its serving end is
+/// recorded once the host is down. A tick that carries no stop changes
+/// nothing.
+///
+/// Red edits: answer `Step::none()` for `PersonaEvent::StopSaved` in
+/// `persona::ended::bonded`, and the persona serves on; drop the
+/// `tick.stopped` filter of `TickStage::Stops` in `admit.rs`, and the tick
+/// that carries no stop ends the serving.
+#[test]
+fn a_stop_the_ledger_saved_unheard_is_read_at_the_next_tick() {
+    let ends = |effects: &[Effect]| effects.contains(&Effect::EndServing { slot: SLOT });
+    let stop_saved = |tip| Tick {
+        stopped: BTreeSet::from([SLOT]),
+        ..serving_tick(tip, true, None)
+    };
+    let mut lifecycle = loaded(false);
+    lifecycle.handle(WorldEvent::Unstake {
+        ask: AskId(1),
+        slot: SLOT,
+    });
+    let effects = lifecycle.handle(WorldEvent::Ledger {
+        slot: SLOT,
+        ok: false,
+    });
+    assert_eq!(
+        effects,
+        vec![Effect::Answer {
+            ask: AskId(1),
+            answer: Answer::Refused(Refusal::Ledger),
+        }],
+        "the unconfirmed stop is refused, and the persona serves on"
+    );
+
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(serving_tick(200, true, None))));
+    assert!(!ends(&effects), "no stop in the ledger: {effects:?}");
+
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(stop_saved(201))));
+    assert!(
+        ends(&effects),
+        "the ledger's stop ends serving: {effects:?}"
+    );
+    assert!(recorded(&effects).is_empty(), "stopped by this tick's end");
+
+    let effects = lifecycle.handle(WorldEvent::Unstake {
+        ask: AskId(2),
+        slot: SLOT,
+    });
+    assert_eq!(
+        effects,
+        vec![Effect::Answer {
+            ask: AskId(2),
+            answer: Answer::Refused(Refusal::ExitInProgress),
+        }],
+        "the persona is stopped"
+    );
+
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(stop_saved(202))));
+    assert!(!ends(&effects), "a stopped persona is not stopped again");
+    assert_eq!(recorded(&effects), vec![(SLOT, BlockHeight::from_raw(201))]);
+}
+
 /// A release held because the persona's serving end is not recorded waits
 /// for that record: a fresh reading of the bond record does not lift it,
 /// and the first tick carrying the end does.

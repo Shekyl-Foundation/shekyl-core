@@ -177,8 +177,9 @@ const WIPES: &[&str] = &["wipe_retired", "wipe_bonded"];
 /// test that wiped by another way would show a path the wallet does not
 /// have.
 ///
-/// Red edit: call `wipe_retired` from another handler (say `EndServing`'s
-/// in `stake_engine/persona.rs`), and the gate names it.
+/// Red edit: call `wipe_retired` from another handler (say the
+/// `EndServing` arm of `stake_engine/owner_carry.rs`), and the gate names
+/// it.
 #[test]
 fn only_the_carry_of_the_ledgers_retire_answer_wipes_a_personas_keys() {
     let root = src();

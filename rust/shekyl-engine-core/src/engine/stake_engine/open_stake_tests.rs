@@ -264,7 +264,7 @@ async fn a_finished_scan_sweep_wakes_the_gather() {
     use crate::engine::stake_lifecycle::{Done, Reply, Tick, WorldEvent};
 
     let wallet = Wallet::with_passes([Pass::Fails(DueBlock::Wait(PlanWait::WalletBehind))]);
-    let stake = spawn_over(&[0, 1], &[], None);
+    let stake = spawn_over(&[0, 1], &[]);
     let sources = TestSources {
         snapshot: Tick {
             tip: ChainCount::from_raw(TIP),
@@ -377,7 +377,7 @@ async fn an_agreed_stake_no_longer_asks_for_the_agreement() {
     // The build waits, so the stake stays unfunded while the test reads it.
     let (_let_go, held) = tokio::sync::oneshot::channel();
     *wallet.build_held.lock().expect("build held") = Some(held);
-    let stake = spawn_over(&[0, 1], &[], None);
+    let stake = spawn_over(&[0, 1], &[]);
     let sources = TestSources {
         snapshot: Tick {
             tip: ChainCount::from_raw(TIP),
@@ -474,7 +474,7 @@ async fn a_gathering_stake_waits_for_a_slashed_personas_coins_by_the_owners_reco
         })
     };
     let wallet = Wallet::new();
-    let stake = spawn_over(&[0, 1], &[], None);
+    let stake = spawn_over(&[0, 1], &[]);
     let id = |slot| {
         let stake = stake.clone();
         async move { stake.persona_canonical_id(slot).await.expect("held") }

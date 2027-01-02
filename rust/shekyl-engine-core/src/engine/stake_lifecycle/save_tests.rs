@@ -372,7 +372,7 @@ fn the_first_confirmed_probe_clears_the_hold_and_builds_again() {
     let effects = answer_any(&mut lifecycle, &effects, SaveOutcome::Confirmed);
     assert_eq!(count(&effects, &Effect::HoldCleared), 1, "{effects:?}");
     assert!(lifecycle.hold.is_none());
-    assert!(effects.contains(&Effect::BeginServing { slot: SLOT }));
+    assert_eq!(lifecycle.serving(), Some(SLOT));
     let round = post_round(&effects).expect("the post is proved again");
     let effects = lifecycle.handle(WorldEvent::Proved {
         round,

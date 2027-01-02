@@ -200,7 +200,6 @@ pub mod __test_helpers {
         let stake = StakeEngineHandle::spawn(
             std::collections::BTreeMap::from([(p_slot, keys)]),
             std::collections::BTreeSet::from([p_slot]),
-            Some(p_slot),
             bodies,
             // The holder signs receipts, never a spend: no signature is
             // made under this network's id.

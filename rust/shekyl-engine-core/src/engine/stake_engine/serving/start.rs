@@ -16,6 +16,7 @@ use super::task::{
 };
 use super::tor_config::{tor_service_config, TorConfigError};
 use super::ServingHandle;
+use crate::engine::stake_engine::{ServingNow, StakeEngineError};
 
 /// Why a staker's serving host could not be started.
 #[derive(Debug, thiserror::Error)]
@@ -168,33 +169,45 @@ where
         let tor = tor_service_config(&base_path, &options.tor_file)
             .map_err(ServingStartError::TorConfig)?;
 
-        let Some(active) = stake
-            .active_persona()
-            .await
-            .map_err(|e| ServingStartError::Identity(Box::new(e)))?
-        else {
+        let active = match stake.active_persona().await {
+            Ok(ServingNow::Persona(active)) => active,
             // A staker with no serving persona has nothing to serve yet.
-            return Ok(None);
+            Ok(ServingNow::NoPersona) => return Ok(None),
+            // The owner names a slot this engine holds no keys for (a post
+            // in the file past the held lookahead). It cannot be served,
+            // and that is no reason to fail the wallet's open, which an
+            // error from here does: nothing starts, and it is said.
+            Err(StakeEngineError::LookaheadExhausted { requested }) => {
+                tracing::error!(
+                    p_slot = requested.index(),
+                    "staking: the persona that is to serve is not held by this wallet's stake                      engine; its onion is not started. Reopen the wallet"
+                );
+                return Ok(None);
+            }
+            Err(e) => return Err(ServingStartError::Identity(Box::new(e))),
+            // The stake lifecycle's owner has not loaded, so who serves is
+            // not known and no host starts on a guess. The persona scan
+            // loads the owner at its start or its next sweep, and says so
+            // when a load fails (`pscan/owner_feed.rs`); the owner's
+            // loading wakes the serving leg, which starts the host then.
+            Ok(ServingNow::NotKnown) => {
+                tracing::debug!(
+                    "staking: the stake lifecycle's owner is not loaded; the serving host \
+                     starts once it is"
+                );
+                return Ok(None);
+            }
         };
         // A saved stop is final (SV-Q5): a persona the ledger holds stopped
-        // is not served, whatever the serving slot still says. The slot
-        // still naming it means the stop's own `end_serving` did not reach
-        // the stake engine; it is ended here, or the next due stake would
-        // wait on it for good. The serving leg runs this on every chain
-        // advance, so a refusal now is retried.
+        // is not served, whatever the owner still holds. The owner hears
+        // the stop from the ledger's answer to it, and reads the ledger's
+        // stops again at every load.
         let ledger = self_arc.read().await.ledger.clone();
         let stopped = ledger
             .stopped_slots()
             .await
             .map_err(|_| ServingStartError::LedgerStopped)?;
         if stopped.contains(&active.p_slot.index()) {
-            if let Err(error) = stake.end_serving(active.p_slot).await {
-                tracing::warn!(
-                    %error,
-                    "staking: a stopped persona is still on the serving slot and could not be \
-                     taken off it; the serving leg tries again at the next block"
-                );
-            }
             return Ok(None);
         }
 
@@ -370,23 +383,61 @@ mod tests {
         );
     }
 
+    /// A staker whose stake lifecycle's owner has not loaded gets no host
+    /// and no error: who serves is not known yet, and an embedder's open,
+    /// which fails on a start error, goes on. Once an owner is hosted that
+    /// names no serving persona, the answer is the same. Neither claims the
+    /// serving slot.
+    ///
+    /// An owner that names a slot the engine holds no keys for is
+    /// answered the same way: no host, and no error to fail the open on.
+    ///
+    /// Red edits: answer an error for `ServingNow::NotKnown` in
+    /// `start_serving_if_staker`, and the first start fails; answer the
+    /// `Identity` error for `LookaheadExhausted` there, and the last fails.
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_idle_staker_gets_no_host_and_does_not_claim_the_slot() {
+    async fn a_staker_with_no_serving_persona_gets_no_host_and_does_not_claim_the_slot() {
+        use crate::engine::stake_engine::owner_test_world::{
+            host, serving, TestSources, TestWorld,
+        };
+
         let (_tmp, engine) = staker_engine(3).await;
+        let stake = engine.stake_handle().expect("staker has a StakeEngine");
         let sockets = crate::engine::test_support::TestServing::new();
         let arc = Arc::new(RwLock::new(engine));
-        let started =
-            Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &sockets.options())
-                .await
-                .expect("idle staker is Ok(None), not an error");
-        assert!(
-            started.is_none(),
-            "nothing to serve until a persona is active"
-        );
-        assert!(
-            !arc.read().await.open_slots.serving.is_claimed(),
-            "an idle staker must not occupy the slot an activation will need"
-        );
+        for owner in ["not loaded", "naming no persona", "naming an unheld slot"] {
+            let started =
+                Engine::<SoloSigner>::start_serving_if_staker(arc.clone(), &sockets.options())
+                    .await
+                    .unwrap_or_else(|e| panic!("owner {owner}: Ok(None), not an error: {e:?}"));
+            assert!(started.is_none(), "owner {owner}: nothing to serve");
+            assert!(
+                !arc.read().await.open_slots.serving.is_claimed(),
+                "owner {owner}: the slot a serving persona will need stays free"
+            );
+            match owner {
+                "not loaded" => {
+                    host(&stake, &TestSources::default(), TestWorld::new(true)).await;
+                }
+                // The next owner replaces the closed one, as the feed's
+                // load does after a close that did not finish.
+                "naming no persona" => {
+                    stake.close_owner().await;
+                    let unheld = shekyl_types::PSlot::from_raw(900);
+                    let id = shekyl_types::PCanonicalId::from_bytes([0x90; 32]);
+                    host(&stake, &serving(unheld, id), TestWorld::new(true)).await;
+                    assert!(
+                        matches!(
+                            stake.active_persona().await,
+                            Err(StakeEngineError::LookaheadExhausted { requested })
+                                if requested == unheld
+                        ),
+                        "fixture: the owner names a slot the engine does not hold"
+                    );
+                }
+                _ => {}
+            }
+        }
     }
 
     /// A serving start reports onto the engine's own board, the one

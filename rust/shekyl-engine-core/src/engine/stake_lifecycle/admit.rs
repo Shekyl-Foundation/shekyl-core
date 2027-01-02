@@ -41,7 +41,7 @@ pub(super) enum Work {
 }
 
 /// The stages of `T1`, in §5.4's order: `C1` to `C5`, then each plan's
-/// `due`, `aged` or `select`, then `C6` to `C12`.
+/// `due`, `aged` or `select`, then `C6` to `C13`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TickStage {
     Confirmed,
@@ -57,10 +57,11 @@ pub(super) enum TickStage {
     Drains,
     FinalZero,
     ServingEnds,
+    Stops,
 }
 
 impl TickStage {
-    pub(super) const ORDER: [Self; 13] = [
+    pub(super) const ORDER: [Self; 14] = [
         Self::Confirmed,
         Self::Settled,
         Self::EndDates,
@@ -74,6 +75,7 @@ impl TickStage {
         Self::Drains,
         Self::FinalZero,
         Self::ServingEnds,
+        Self::Stops,
     ];
 }
 
@@ -606,6 +608,13 @@ pub(super) fn tick_stage(state: &State, tick: &Tick, stage: TickStage) -> Vec<De
                 .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::ServingEnded { tip }))
                 .collect()
         }
+        // `C13`: a bonded persona the ledger holds a stop for is stopped.
+        // A persona parked for its stop's answer is left to that answer
+        // (`personas` holds no parked persona).
+        TickStage::Stops => personas
+            .filter(|(slot, p)| matches!(p.stage, Stage::Bonded) && tick.stopped.contains(slot))
+            .map(|(slot, _)| Delivery::Persona(*slot, PersonaEvent::StopSaved))
+            .collect(),
     }
 }
 

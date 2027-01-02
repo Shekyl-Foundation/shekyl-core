@@ -184,6 +184,7 @@ left. The next `select` offers its bytes again
 | --- | --- |
 | `U4` | Stop: park the ledger ask that records the stop (§6.0). The persona shows `P9` while it is parked. Claim rounds run on until the commit (`SLO-C2`). |
 | `C11` | A final zero while serving: `SLO-C11`. Stop serving, note the slashed exit, `P13`. |
+| `C13` | The ledger holds this persona's stop, and the owner did not hear it saved (the write was not confirmed, or its answer was lost). Stop serving. `P10`. Nothing is saved and nothing answers: the ledger owns the stop, and a load reads it the same way. |
 | `E1` | Stay. |
 
 A claim start is `C8` delivered to the claim `R`, not a cell of `P8`.

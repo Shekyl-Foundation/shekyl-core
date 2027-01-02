@@ -26,6 +26,8 @@ pub(super) fn unresolved(
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
         }
+        // `C13` reaches a bonded persona only.
+        PersonaEvent::StopSaved => cannot_arise("only a bonded persona's saved stop is read"),
         PersonaEvent::Unstake { ask, at, .. } => {
             // A submit still in flight ends first; the send journal settles
             // one already under way, so the withdrawal never lands between
@@ -165,6 +167,8 @@ pub(super) fn planned(
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
         }
+        // `C13` reaches a bonded persona only.
+        PersonaEvent::StopSaved => cannot_arise("only a bonded persona's saved stop is read"),
         PersonaEvent::Unstake { ask, at, .. } => end_plan(
             state,
             slot,
@@ -237,7 +241,6 @@ pub(super) fn planned(
                 },
             );
             Step::effects(vec![
-                Effect::BeginServing { slot },
                 Effect::AskReference { round },
                 Effect::StartRound {
                     round,
@@ -312,6 +315,8 @@ pub(super) fn proving(
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
         }
+        // `C13` reaches a bonded persona only.
+        PersonaEvent::StopSaved => cannot_arise("only a bonded persona's saved stop is read"),
         PersonaEvent::Unstake { ask, at, .. } => {
             // The prover skips the proof if it has not started; a late answer
             // is dropped (`SLO-C1`, `SLO-C4`).
@@ -444,6 +449,8 @@ pub(super) fn unsent(
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
         }
+        // `C13` reaches a bonded persona only.
+        PersonaEvent::StopSaved => cannot_arise("only a bonded persona's saved stop is read"),
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::BondConfirming),
         PersonaEvent::SpentElsewhere { at } => end_unsent(
             state,
@@ -584,6 +591,8 @@ pub(super) fn resigning(
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
         }
+        // `C13` reaches a bonded persona only.
+        PersonaEvent::StopSaved => cannot_arise("only a bonded persona's saved stop is read"),
         PersonaEvent::Proved {
             round: seen,
             result,
@@ -685,7 +694,8 @@ pub(super) fn confirmed(state: &mut State, slot: PSlot, persona: Persona) -> Ste
     set_stage(state, slot, Stage::Bonded);
     let mut change = Change::new(slot, persona);
     if rules::serving_ok(state, slot) {
-        change.commit.push(Effect::BeginServing { slot });
+        // Who serves is read from the state, and until this save commits
+        // the answer is who served before it (`Lifecycle::serving`).
         change.active = Some(state.wallet.active);
         state.wallet.active = Some(slot);
     } else {
@@ -713,6 +723,8 @@ pub(super) fn sent_post(
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
         }
+        // `C13` reaches a bonded persona only.
+        PersonaEvent::StopSaved => cannot_arise("only a bonded persona's saved stop is read"),
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::BondConfirming),
         // Admitted this session: a later answer is an older offer's, and
         // does not undo the admission (as a record's, `sealed_record`).

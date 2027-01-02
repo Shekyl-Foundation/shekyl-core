@@ -880,9 +880,9 @@ async fn serving_walk(rig: &Rig) -> Served {
 /// unit tests; this walk reads each onion from outside at each step.
 ///
 /// Red edit: let a second persona begin while another serves (in
-/// `stake_engine/persona.rs`, make `BeginServing`'s `AnotherPersonaServing`
-/// arm set the slot active as the arm below it does). B's due stake then
-/// never waits on A, and the walk fails where it reads the reason.
+/// `stake_lifecycle/persona/bonding.rs`, set `other_serves` to `false` at a
+/// plan's due). B's due stake then never waits on A, and the walk fails
+/// where it reads the reason.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "acceptance lane (run_live_daemon_gates.sh GATE_LANE=acceptance), hours: the wallet server on the pinned Tor serves a persona's onion on the public Tor network, read from outside; needs SHEKYLD_BIN, SHEKYL_WALLET_RPC_BIN and SHEKYL_TEST_TOR_BINARY"]
 async fn a_stake_serves_and_a_second_waits_its_turn() {

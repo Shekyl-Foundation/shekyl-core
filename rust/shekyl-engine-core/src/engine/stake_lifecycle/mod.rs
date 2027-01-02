@@ -155,6 +155,19 @@ struct Hold {
 }
 
 impl Lifecycle {
+    /// The persona that serves (`SINGLE_STAKE_ENTRY.md` SV-Q4): the one
+    /// copy of that answer (Rick, 2027-01-01; `STAKE_LIFECYCLE.md` §5.5).
+    /// A save in flight that began a persona's serving has not committed,
+    /// and its undo holds who served before it: until the save answers,
+    /// that is the answer.
+    pub(crate) fn serving(&self) -> Option<shekyl_types::PSlot> {
+        self.state
+            .save
+            .as_ref()
+            .and_then(|saving| saving.subject.undo.active)
+            .unwrap_or(self.state.wallet.active)
+    }
+
     /// `L1`: decode the pending file and the facts the spawn task gathered,
     /// then apply those facts as one tick through the same admission as
     /// `T1` (§6.0, "Spawn").
@@ -169,13 +182,9 @@ impl Lifecycle {
             queue: VecDeque::new(),
             hold: None,
         };
-        // What the load read of who serves, for the serve-persona alarm,
-        // and the persona that serves by it: the stake engine publishes it
-        // before the snapshot's tick, as it was at the post's due.
+        // What the load read of who serves, for the serve-persona alarm.
+        // The persona that serves by it is the state's (`Self::serving`).
         let mut effects = vec![Effect::ReportServing(serving)];
-        if let Some(slot) = lifecycle.state.wallet.active {
-            effects.push(Effect::BeginServing { slot });
-        }
         lifecycle.enqueue(admit::admit(
             &lifecycle.state,
             WorldEvent::Tick(Box::new(snapshot)),

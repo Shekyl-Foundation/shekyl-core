@@ -1762,14 +1762,12 @@ pub(crate) fn plan_stake(
     })
 }
 
-/// Begin serving persona `slot` on a staker engine.
+/// Have persona `slot` serve on a staker engine: host an owner in its
+/// stake engine whose load reads that persona as the one serving
+/// (`owner_test_world::serve`). Which persona serves is the owner's to say.
 pub(crate) async fn serve_persona(engine: &Engine<SoloSigner>, slot: u32) {
-    engine
-        .stake_handle()
-        .expect("staker has a StakeEngine")
-        .begin_serving(PSlot::from_raw(slot))
-        .await
-        .expect("begin serving persona");
+    let stake = engine.stake_handle().expect("staker has a StakeEngine");
+    crate::engine::stake_engine::owner_test_world::serve(&stake, PSlot::from_raw(slot)).await;
 }
 
 #[cfg(test)]

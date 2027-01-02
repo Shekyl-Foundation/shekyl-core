@@ -117,11 +117,12 @@ Per [`design/PHASE_2B_FSM_RETOOL.md`](PHASE_2B_FSM_RETOOL.md) §2.4 tx-legs tabl
 ## 2. Method surface (signatures frozen per A1 on 2026-07-01; bodies landed per §4a)
 
 Layered on the orchestrator `Engine<…>` over the built `StakeEngineHandle`
-(`spawn` / `begin_serving` / `end_serving` / `active_persona` / `plan_bond_post`
-→ `JoinMarketVin` / `scan_step` / `retire_bonded_persona`). `activate_persona` is
-deleted (SINGLE_STAKE_ENTRY SV-Q4, 2026-12-10): the serving slot is set at spawn
-from the chain, by `begin_serving` at a stake's due, and cleared by `end_serving`,
-which also ends the slot for the session: `begin_serving` refuses it after.
+(`spawn` / `active_persona` / `plan_bond_post`
+→ `JoinMarketVin` / `scan_step`). `activate_persona` is
+deleted (SINGLE_STAKE_ENTRY SV-Q4, 2026-12-10), and so are `begin_serving`,
+`end_serving` and `retire_bonded_persona`: which persona serves is the stake lifecycle owner's to say
+(`STAKE_LIFECYCLE.md` §5.5), `active_persona` reads the hosted owner's answer, and
+the owner alone decides a retirement (§6.0, "Retirement").
 **A1 function-body
 replacement contract:** the signatures below froze on 2026-07-01; each body was filled
 in place by the PR that owns it (§4a PR map) — no signature churn between "surface"

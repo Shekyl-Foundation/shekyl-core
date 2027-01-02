@@ -35,36 +35,20 @@ use crate::engine::stake_lifecycle::WorldEvent;
 /// The `kameo` actor owning the held archival personas (the derive-forward
 /// set), **not** the master seed.
 ///
-/// The single-threaded message loop serializes access to `held`/`active`, so
-/// a change of the serving slot, and a retire wipe, are atomic with respect
-/// to other messages.
+/// The single-threaded message loop serializes access to `held` and to the
+/// hosted owner, so the owner's answer to which persona serves, and a
+/// retire wipe, are atomic with respect to other messages.
 pub(crate) struct StakeEngine {
     /// The held derive-forward set, keyed by slot and tagged bonded/ephemeral.
     /// Only the retire wipe removes a slot mid-session, and it takes only a
     /// bonded persona whose bond is terminal.
     pub(crate) held: BTreeMap<PSlot, HeldPersona>,
-    /// The slot this wallet serves, or `None` when none serves
-    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4: at most one onion key is live).
-    /// Always a key of `held` when `Some`. Set by the stake lifecycle's
-    /// owner, at its load from the chain (`stake_lifecycle/serving.rs`) and
-    /// when a stake comes due, and cleared by [`EndServing`].
-    ///
-    /// [`BeginServing`]: super::persona::BeginServing
-    /// [`EndServing`]: super::persona::EndServing
-    pub(crate) active: Option<PSlot>,
-    /// The slots this session ended for good ([`EndServing`]): a stopped
-    /// persona, a withdrawn plan, a plan that ended without a bond. None of
-    /// them serves again, so [`BeginServing`] refuses each in the same turn
-    /// that reads `active`, and an attempt that read its plan before the
-    /// ending cannot bring the persona back. A later session reads the same
-    /// facts from the ledger and the pending store at open.
-    ///
-    /// [`BeginServing`]: super::persona::BeginServing
-    /// [`EndServing`]: super::persona::EndServing
-    pub(crate) ended: BTreeSet<PSlot>,
-    /// `active`, published to the serving host's owner so a persona's onion
-    /// comes up when it begins serving, at its due, and not at the next
-    /// chain advance (SV-Q4). Written only by [`Self::set_active`].
+    /// The slot the hosted owner has serving, published to the serving
+    /// host's owner so a persona's onion comes up when it begins serving,
+    /// at its due, and not at the next chain advance (SV-Q4). It is a
+    /// signal, never read back here: who serves is the owner's answer
+    /// ([`ActivePersona`](super::persona::ActivePersona)). Written only by
+    /// [`Self::publish_serving`], after each turn of the owner.
     pub(crate) serving: tokio::sync::watch::Sender<Option<PSlot>>,
     /// SP-R0 arm #1 (DQ-A): the key-image watch cache — key images of `P`'s
     /// held, unspent funding outputs, derived in-actor from the vault.
@@ -114,17 +98,10 @@ pub(crate) struct StakeEngine {
 }
 
 impl StakeEngine {
-    /// Change the serving slot and publish the change; an unchanged slot
-    /// wakes no one.
-    pub(crate) fn set_active(&mut self, slot: Option<PSlot>) {
-        // A serving change ends the proof rounds of both slots it touches
-        // (`super::proving`).
-        if self.active != slot {
-            for touched in [self.active, slot].into_iter().flatten() {
-                self.end_rounds_of(touched, RoundEnd::ServingChanged);
-            }
-        }
-        self.active = slot;
+    /// Publish the slot the hosted owner has serving; an unchanged slot
+    /// wakes no one. With no owner hosted nothing is published, and the
+    /// last value stands.
+    pub(super) fn publish_serving(&self, slot: Option<PSlot>) {
         self.serving.send_if_modified(|published| {
             let changed = *published != slot;
             *published = slot;
@@ -395,16 +372,6 @@ impl StakeEngine {
         Ok(())
     }
 
-    /// End the persona at `slot` for good: it stops being the one this wallet
-    /// serves, if it is, and never begins again this session.
-    pub(super) fn end_persona(&mut self, slot: PSlot) {
-        self.end_rounds_of(slot, RoundEnd::PersonaEnded);
-        self.ended.insert(slot);
-        if self.active == Some(slot) {
-            self.set_active(None);
-        }
-    }
-
     /// The draws of the plan of the held persona at `slot`, for the stake
     /// lifecycle's owner: it takes them when the funding is built (`F1`),
     /// before it asks the ledger owner for the bond record, and saves the
@@ -477,8 +444,8 @@ impl StakeEngine {
     /// #4's DQ8 exception) is reached only here. Its proof rounds end in
     /// this step, so none finishes under keys that are gone
     /// (`super::proving`). The stake lifecycle's owner calls it once the
-    /// ledger has retired the slot (`P14`, `D1`): it decided the persona is
-    /// not active and holds no funding.
+    /// ledger has retired the slot (`P14`, `D1`): it decided the persona
+    /// does not serve and holds no funding.
     pub(super) fn wipe_retired(&mut self, slot: PSlot) {
         self.end_rounds_of(slot, RoundEnd::Retired);
         if let Some(HeldPersona::Bonded(persona)) = self.held.remove(&slot) {
@@ -567,15 +534,9 @@ impl Actor for StakeEngine {
             })
             .collect::<BTreeMap<_, _>>();
 
-        // Defensive: the orchestrator guarantees `active ∈ bundles`. Drop a
-        // dangling cursor to idle rather than carry an unresolvable active slot.
-        let active = args.active.filter(|slot| held.contains_key(slot));
-
         Ok(Self {
             held,
-            active,
-            ended: BTreeSet::new(),
-            serving: tokio::sync::watch::Sender::new(active),
+            serving: tokio::sync::watch::Sender::new(None),
             watch_cache: KeyImageWatchSet::new(),
             watch_quarantine: BTreeSet::new(),
             #[cfg(feature = "gf7-hooks")]
@@ -625,7 +586,6 @@ impl Actor for StakeEngine {
             owner.stop().await;
         }
         // Dropping every held bundle runs each secret field's `ZeroizeOnDrop`.
-        self.set_active(None);
         self.held.clear();
         Ok(())
     }

@@ -195,7 +195,6 @@ fn spawn_actor() -> Result<StakeEngineHandle, String> {
     Ok(StakeEngineHandle::spawn(
         BTreeMap::from([(slot, keys)]),
         BTreeSet::from([slot]),
-        Some(slot),
         bodies,
         net,
         crate::engine::prover_owner::ProverHandle::spawn(),

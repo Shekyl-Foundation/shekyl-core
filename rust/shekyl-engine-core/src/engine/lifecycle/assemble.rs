@@ -715,7 +715,6 @@ impl Engine<SoloSigner> {
         StakeEngineHandle::spawn(
             ready.bundles,
             ready.bonded,
-            None,
             ready.bodies,
             ready.network,
             prover,

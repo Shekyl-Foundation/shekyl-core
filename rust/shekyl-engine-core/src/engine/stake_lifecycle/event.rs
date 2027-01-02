@@ -318,6 +318,11 @@ pub(crate) struct Tick {
     /// tip a stopped persona's serving was recorded as ended at. The
     /// release's last wait is measured from it (`C12`).
     pub(crate) serving_ends: BTreeMap<PSlot, BlockHeight>,
+    /// The slots the ledger's staking block holds a stop for (`C13`). A
+    /// stop is the ledger's: the owner asks for one and hears it saved, and
+    /// this reading is how it learns of one saved that it did not hear (a
+    /// save not confirmed durable answers as refused and stays saved).
+    pub(crate) stopped: BTreeSet<PSlot>,
     /// The dispersal delay of this tick's one send, drawn by the owner:
     /// uniform below the tick interval, from the OS
     /// (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.2).

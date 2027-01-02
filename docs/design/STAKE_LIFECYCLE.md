@@ -499,6 +499,7 @@ the scanned height, and the evidence in the order today's Phase 1 reads it
 | `C10` | an exited or slashed persona holding coins | `drain_owed` |
 | `C11` | the ledger's window, against which the owner judges a bonded or stopped persona's kept zero reading final | `note_if_final` |
 | `C12` | the slots whose serving host the serving lane shows down and gone, and the serving ends the ledger records: a stopped persona whose host is down and whose end is unrecorded has it recorded at the tip | `record_serving_ends` |
+| `C13` | the slots the ledger's staking block holds a stop for: a bonded persona among them is stopped and serves no more. The owner hears a stop it asked for from the ledger's answer; this reads one the ledger holds that the owner did not hear saved | the stopped arm of `start_serving_if_staker` |
 
 **The tick carries observations, not conclusions** (Rick, 2027-01-01): the
 daemon tip; the scan's evidence (`pscan::end_date::StakeScan`: its frontier,
@@ -508,8 +509,8 @@ the owner's own retirements read back, not chain evidence (`C6`); the ledger's
 verified height and its reorg window's hashes; the slots whose persona's onion the serving lane confirms,
 one reading per slot, since a post leaves only once its persona can be
 reached over Tor (`SINGLE_STAKE_ENTRY.md` SV-Q4); the slots whose serving
-host the lane shows down and gone, and the serving ends the ledger's
-staking block records; and the dispersal draw.
+host the lane shows down and gone, and the serving ends and the stops the
+ledger's staking block records; and the dispersal draw.
 Every lifecycle judgment is made in the owner from these. `C4` is the
 scan's coins that the plan's funding transaction paid its slot. A plan's
 due, entry gap, maximum wait and an unsent post's age are judged from the
@@ -579,7 +580,9 @@ record, a stop, a retirement), `D2` the ledger owner refused or failed,
 answer to a retirement the owner ordered (its record sealed, or nothing
 recorded). `E1` the serving lane is down (the predecessor stopped
 serving). A serving end `C12` asks for has no answer: the next tick reads
-the ledger's record of it.
+the ledger's record of it. `D2` for a stop says the write was not confirmed;
+when the ledger holds the stop all the same, the next tick carries it
+(`C13`).
 
 `K1`'s result is a closed set: signed, wait, unbondable. The entry gap
 after a predecessor's stop comes in `E1`, drawn when the lane is down, not
@@ -598,8 +601,20 @@ Each is answered from the state at once, as an owned value: the stake's
 progress and quote (`stake_quote`), `staking_info`, `get_staked_balance`,
 `get_staked_outputs`, the balance's staked leg, the outputs the curve tree
 expects (`ownership.rs:407`), the open's reconcile facts
-(`lifecycle/assemble.rs:836`), and the exit evidence `unstake` resolves
-from (`unstake_facade.rs:992`). None changes the state; none is handed back.
+(`lifecycle/assemble.rs:836`), the exit evidence `unstake` resolves
+from (`unstake_facade.rs:992`), and which persona serves
+(`Lifecycle::serving`). None changes the state; none is handed back.
+
+Which persona serves has this one copy (Rick, 2027-01-01). The stake engine
+keeps none: it hosts the owner and reads the answer in its own turn
+(`ActivePersona`), and after each turn of the owner it publishes the answer
+to the serving host's owner, which brings a persona's onion up or takes it
+down. While a save that began a persona's serving is in flight, the answer
+is who served before it. With no owner hosted the engine answers that it
+does not know (`ServingNow::NotKnown`), which is not the answer "none": no
+host starts on it, and a live host is not taken down on it. That is as
+built; whether an owner whose load keeps failing should fail the open
+instead is proposed and not yet ruled.
 
 ### 5.6 What each event reaches
 
@@ -615,6 +630,7 @@ one due delivery per plan that `C5` did not end.
 | `U4`, `E1`, `C4`, `C5`, `C6`, `C7`, `C9`, `C11`, `D3` | the named persona's `P`. `U4` for a persona that does not exist yet reaches `O` |
 | `U5` | no machine. The exit-key sweep (§6.0) |
 | `C12` | the named persona's `P`, at `P10` only. Its cell at any other stage is a defect |
+| `C13` | the named persona's `P`, at `P8` only and not parked. Its cell at any other stage is a defect |
 | `C8` | the persona's claim `R`, when §6.6 lets it start or the record is already live |
 | `C10` | the persona's drain `R` when the persona is `P12` or `P13`; `P` when the persona is `P10` and the release has confirmed (`P11`) |
 | `C1` | the post's `P` |
@@ -668,7 +684,7 @@ A citation of those numbers is a heading there.
 list of deliveries, and `step` runs that list against the state each
 delivery returned.
 
-`T1` expands in §5.4's order, `C1` through `C12`. After `C5` and before
+`T1` expands in §5.4's order, `C1` through `C13`. After `C5` and before
 `C8`, a plan or a post that `C5` did not end receives at most one of
 `due`, `aged` or `select` (§6.2). A persona at `P1` also receives
 `fates`, which asks the funding fates. Each evidence item is delivered
@@ -737,7 +753,7 @@ needs no confirmed write, and its outcome, whatever it is, ends there.
 | a record's answer or end: refused, not sent, settled, or past its end date | the record as it was, never offered again after a load; its end date removes it (`claims`, `drains`, `releases`) | `S1` |
 | the funding found, or the signed post over the plan | the plan, which the scan finds funded again, or which is proved again at its due (`plans`) | `S1` |
 | the write-back | the state before the undone save, which the owner already holds | `S1`, and it ends there |
-| the stop (the ledger owner's save of `stopped_slots`, not this slot's) | no stop: the persona serves again at the next open, against the user's unstake (`staking_block`) | The ledger owner answers it done only on a confirmed write. An unconfirmed one answers the failure (`D2`): the persona keeps serving, and the user's next unstake saves it again |
+| the stop (the ledger owner's save of `stopped_slots`, not this slot's) | no stop: the persona serves again at the next open, against the user's unstake (`staking_block`) | The ledger owner answers it done only on a confirmed write. An unconfirmed one answers the failure (`D2`), and the ledger holds the stop all the same: the serving host goes down on it, the next tick carries it and the owner's persona is stopped (`C13`), and each later save of the ledger writes it again |
 
 #### The hold
 
@@ -776,7 +792,7 @@ earlier tables can find them. They are not a second copy of the stage.
 | Ask | From | Commit (`D1`) | Undo (`D2`) | While parked |
 | --- | --- | --- | --- | --- |
 | record the bond | `O2` on `F1` | Start the plan's file save (the row above). | Discard the built funding. `O1{approved}`. | `U1` refuses `BondInFlight`. `U2`, `U3`, `U4` refuse `Stage`. |
-| record the stop | `P8` on `U4` | End serving. The persona never serves again this session. Answer the stop. `P10`. Claim rounds run on (`SLO-C2`). | Answer the failure. `P8`. | The persona shows `P9`. `U4` refuses `ExitInProgress`. A tick is admitted as `P8`. |
+| record the stop | `P8` on `U4` | End serving. The persona never serves again this session. Answer the stop. `P10`. Claim rounds run on (`SLO-C2`). | Answer the failure. `P8`. A stop the ledger holds all the same is read by the next tick (`C13`). | The persona shows `P9`. `U4` refuses `ExitInProgress`. A tick is admitted as `P8`. |
 | retire the slot | `P14` on `D5` (the scan sealed its record), or on `C6` (a crash came after the scan's seal) | Wipe the slot's keys. Drop the ended plan or the slashed exit, as that file save's commit, and the persona leaves the state. | `P14`. Asked again on the next tick. | The persona shows `P15`. |
 
 #### Retirement
@@ -833,9 +849,10 @@ its pending releases and its retired records, and puts those answers into
    the persona whose signed post the file holds (`P5`, `P7`), unless the
    ledger holds its stop or its release: that persona began serving at
    its due and serves until its post confirms or ends, and the chain
-   names it only once the post is found. The stake engine is told before
-   the tick of step 3, so its onion comes up and the post can leave
-   (SV-Q4), and a stake due after it waits for it (SV-Q7).
+   names it only once the post is found. The owner holds that answer
+   (§5.5), and the stake engine publishes it when it hosts the owner, so
+   the persona's onion comes up and the post can leave (SV-Q4), and a
+   stake due after it waits for it (SV-Q7).
 2. Reconciles the ledger snapshot with `reconcile_phantom_bonded_slots`.
    A slot the sweep drops is not a persona (`SLO-C10`).
 3. Applies the snapshots as one tick, through the same `admit` order as

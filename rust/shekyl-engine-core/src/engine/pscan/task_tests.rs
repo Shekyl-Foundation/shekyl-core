@@ -161,7 +161,6 @@ fn spawn_stake(bonded: &[u32]) -> StakeEngineHandle {
     StakeEngineHandle::spawn(
         bundles,
         bonded,
-        None,
         ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),

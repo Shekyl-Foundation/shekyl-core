@@ -158,9 +158,12 @@ impl<
 ///
 /// # Errors
 ///
-/// [`PersistenceError`] if the save fails or is not confirmed, and the
-/// caller does not shut the host down: a stop that is not on disk is not
-/// a stop. A failed save removes a new stop from memory again.
+/// [`PersistenceError`] if the save fails or is not confirmed. A failed
+/// save removes a new stop from memory again. A save that applied and was
+/// not confirmed leaves the stop in the ledger: its readers follow it (the
+/// serving leg takes the host down on it, and the stake lifecycle's owner
+/// reads it at the next tick, `C13`), and each later save of the ledger
+/// writes it again.
 pub(crate) fn record_stop_in<C: LedgerCommit + ?Sized>(
     wallet: &mut shekyl_engine_state::WalletLedger,
     commit: &C,

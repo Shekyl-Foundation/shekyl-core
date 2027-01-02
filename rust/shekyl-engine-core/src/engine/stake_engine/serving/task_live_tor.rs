@@ -120,7 +120,7 @@ fn serving_the_fixture_shard(
     use crate::engine::stake_engine::serving::receipt_key::ResidentReceiptKey;
     use crate::engine::stake_engine::test_fixtures::{derive_bundle, spawn_over};
 
-    let stake = spawn_over(&[PERSONA_SLOT], &[PERSONA_SLOT], Some(PERSONA_SLOT));
+    let stake = spawn_over(&[PERSONA_SLOT], &[PERSONA_SLOT]);
     let keypair = shekyl_onion_key::OnionKeypair::ephemeral().expect("OS CSPRNG");
     let endpoint = ServingEndpoint::from_record_bytes(keypair.public_key());
     let store =

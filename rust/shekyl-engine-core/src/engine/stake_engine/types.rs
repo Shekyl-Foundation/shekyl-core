@@ -353,6 +353,23 @@ pub(crate) struct PersonaIdentity {
     pub p_slot: PSlot,
 }
 
+/// Which persona this wallet serves, as the stake engine answers it
+/// ([`ActivePersona`](super::persona::ActivePersona)). The answer is the
+/// hosted stake lifecycle's owner's, the one copy of it; with no owner
+/// hosted there is no answer, which is not the answer "none".
+#[derive(Clone, Debug)]
+pub(crate) enum ServingNow {
+    /// No owner is hosted: it has not loaded yet (a wallet that has
+    /// verified no block, or a load that failed and is tried again at the
+    /// next sweep). Who serves is not known, so a running host is left
+    /// running and none is started.
+    NotKnown,
+    /// The owner is hosted, and no persona serves.
+    NoPersona,
+    /// The owner is hosted, and this persona serves.
+    Persona(PersonaIdentity),
+}
+
 impl PersonaIdentity {
     /// Project the public identity out of a (secret) persona bundle.
     pub(crate) fn from_keys(keys: &ArchivalPKeys) -> Self {
@@ -530,27 +547,11 @@ pub(crate) enum StakeEngineError {
 
     /// The persona's slot changed while its transaction was proved, and the
     /// stake engine ended the operation then ([`RoundEnd`]). Nothing was
-    /// signed after the change. Not a fault of the caller's: a retire, a stop
-    /// or a serving change took the slot, and the caller asks again only if it
-    /// still wants the transaction.
+    /// signed after the change. Not a fault of the caller's: a retire or the
+    /// end of the persona's serving took the slot, and the caller asks again
+    /// only if it still wants the transaction.
     #[error("the persona at slot {slot:?} changed while its transaction was proved: {why}")]
     RoundEnded { slot: PSlot, why: RoundEnd },
-
-    /// Another persona is serving, so the one asked to begin serving waits
-    /// (`SINGLE_STAKE_ENTRY.md` SV-Q4: at most one onion key is live). Not a
-    /// fault: the waiting stake begins when the serving one stops.
-    #[error(
-        "another persona (slot {serving:?}) is serving; only one serves at a \
-         time, so this one begins when that one stops"
-    )]
-    AnotherPersonaServing { serving: PSlot },
-
-    /// The persona at `p_slot` was ended for good this session (stopped,
-    /// withdrawn, or its plan ended without a bond), so it does not begin
-    /// serving. Not a fault: the attempt that asked read its plan before the
-    /// ending, and is dropped.
-    #[error("the persona at slot {p_slot:?} has ended and does not serve again")]
-    PersonaEnded { p_slot: PSlot },
 
     /// The OS entropy source failed to supply bytes for the entry-gap timing draw
     /// ([`StakeEngine::draw_plan`](super::actor::StakeEngine::draw_plan), S5 / Round 3). A bond-timing draw requires a functional CSPRNG;
@@ -707,9 +708,6 @@ pub(crate) enum RoundEnd {
     /// The persona was retired and its keys wiped.
     #[error("the persona was retired")]
     Retired,
-    /// The persona stopped or began being the one this wallet serves.
-    #[error("which persona serves changed")]
-    ServingChanged,
     /// The persona was ended for good this session.
     #[error("the persona was ended")]
     PersonaEnded,
@@ -780,11 +778,6 @@ pub(crate) struct StakeEngineArgs {
     /// rest are [`HeldPersona::Ephemeral`]. A reconcilable hint, not
     /// consensus truth.
     pub bonded: BTreeSet<PSlot>,
-    /// The slot serving at spawn. `None` in production: the stake
-    /// lifecycle's owner reads who serves in its load
-    /// (`stake_lifecycle/serving.rs`) and tells the engine. Must be present
-    /// in `bundles` when `Some`.
-    pub active: Option<PSlot>,
     /// The network the personas are on: the spends the engine assembles
     /// sign under its id (`NETWORK_IDENTITY.md` NI-Q4), and a persona's id
     /// is framed under its name.

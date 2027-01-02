@@ -8,7 +8,7 @@
 //! entry gap, a signed post's refusal of a withdrawal, and a sent post's
 //! end date. Each assert reads the save the owner starts, or its answer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_engine_state::pending_post_block::{
     EntryGap, OutcomeKind, PendingPostParts, PendingPostState, PlanEnding, PlanWait, RecordKind,
@@ -276,6 +276,51 @@ fn a_plan_takes_one_gap_per_stop_it_waited_for() {
     assert_eq!(never_waited.handle(lane_down(30)), Vec::new());
     let mut unsent = proved(signed(FUNDING));
     assert_eq!(unsent.handle(lane_down(30)), Vec::new());
+}
+
+/// A plan waits behind a serving persona whose stop the ledger saved and
+/// answered as refused. The owner holds that persona serving, so the lane
+/// down gives the plan no gap. The tick that carries the ledger's stop ends
+/// its serving, and the next lane down gives the gap.
+///
+/// Red edit: answer `Step::none()` for `PersonaEvent::StopSaved` in
+/// `persona::ended::bonded`, and the plan never takes its gap.
+#[test]
+fn a_plan_takes_its_gap_once_the_ledgers_stop_is_read() {
+    let mut lifecycle = behind_a_serving_persona(None);
+    let effects = lifecycle.handle(tick(plan_tick(DUE)));
+    assert_eq!(
+        saved_parts(&effects).plans[0].entry_gap,
+        Some(EntryGap::AwaitingDrop)
+    );
+    answer_save(&mut lifecycle, &effects, true);
+
+    lifecycle.handle(unstake(1, BEFORE));
+    let effects = lifecycle.handle(WorldEvent::Ledger {
+        slot: BEFORE,
+        ok: false,
+    });
+    assert!(!effects.contains(&Effect::EndServing { slot: BEFORE }));
+    assert_eq!(
+        lifecycle.handle(lane_down(30)),
+        Vec::new(),
+        "the owner holds the other persona serving: no gap"
+    );
+
+    let effects = lifecycle.handle(tick(Tick {
+        stopped: BTreeSet::from([BEFORE]),
+        ..plan_tick(DUE + 1)
+    }));
+    assert!(effects.contains(&Effect::EndServing { slot: BEFORE }));
+    assert_eq!(lifecycle.state.wallet.active, None);
+
+    let effects = lifecycle.handle(lane_down(30));
+    let parts = saved_parts(&effects);
+    assert_eq!(
+        parts.plans[0].entry_gap,
+        Some(EntryGap::Until(ChainCount::from_raw(DUE + 1 + 30)))
+    );
+    assert_eq!(parts.plans[0].wait, None);
 }
 
 /// A wallet whose persona's post, funded by `funding`, was sent once

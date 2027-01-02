@@ -20,12 +20,12 @@ use super::hosted_tests::{planned_block, settle, PREDECESSOR};
 use super::record::LoadFacts;
 use super::state::Stage;
 use super::tests::{
-    acts, answer_save, persona, plan_scan, plan_tick, post_round, proving_post, saved_record,
-    sent_block, signed, DUE, SLOT,
+    acts, answer_save, persona, plan_scan, plan_tick, post_round, proving_post, save_of,
+    saved_record, sent_block, signed, written, DUE, SLOT,
 };
 use super::*;
 use crate::engine::pscan::end_date::test_scan::scanned_through;
-use crate::engine::stake_engine::owner_test_world::{host, TestSources, TestWorld};
+use crate::engine::stake_engine::owner_test_world::{host, serving_slot, TestSources, TestWorld};
 use crate::engine::stake_engine::test_fixtures::spawn_over;
 
 /// The pending file as the owner wrote it once the post at [`SLOT`] was
@@ -63,9 +63,9 @@ fn ledger_facts() -> LoadFacts {
 }
 
 /// A persona whose signed post the file holds serves again from the load,
-/// whether the post was sent before the restart or not: the stake engine is
-/// told once, before anything is sent, and the owner's state names it. With
-/// its onion up again the unsent post then leaves.
+/// whether the post was sent before the restart or not: the owner names it
+/// before anything is sent. With its onion up again the unsent post then
+/// leaves.
 ///
 /// Red edit: drop the `posting_slot` fallback from `record::decode`, and
 /// the load begins no serving; the post waits for an onion that never comes
@@ -75,12 +75,7 @@ fn a_signed_post_serves_again_after_a_restart() {
     for sent in [false, true] {
         let (mut lifecycle, effects) =
             Lifecycle::load(signed_block(sent), &ledger_facts(), at_open()).expect("load");
-        let begun = effects
-            .iter()
-            .filter(|e| **e == Effect::BeginServing { slot: SLOT })
-            .count();
-        assert_eq!(begun, 1, "sent = {sent}: {effects:?}");
-        assert_eq!(lifecycle.state.wallet.active, Some(SLOT), "sent = {sent}");
+        assert_eq!(lifecycle.serving(), Some(SLOT), "sent = {sent}");
         assert_eq!(acts(&effects), 0, "nothing leaves with the onion down");
         if sent {
             assert!(matches!(
@@ -149,15 +144,15 @@ fn a_post_marked_sent_before_a_restart_is_offered_again() {
 }
 
 /// A load whose scan holds the bond of the persona at [`SLOT`] reads that
-/// it serves, reports the reading for the serve-persona alarm, and begins
-/// its serving once, though the file still holds that persona's sent post:
-/// the chain and the post name the same persona.
+/// it serves and reports the reading for the serve-persona alarm, though
+/// the file still holds that persona's sent post: the chain and the post
+/// name the same persona.
 ///
 /// Red edits: drop `ReportServing` from `Lifecycle::load`, and the reading
 /// is not reported; hand `serving_at_load` no live bond in
 /// `record::decode`, and the load reads that none serves.
 #[test]
-fn a_load_reads_the_chains_serving_persona_and_begins_it_once() {
+fn a_load_reads_the_chains_serving_persona() {
     let snapshot = Tick {
         scan: plan_scan(DUE + 1).confirmed(persona(3)).evidence(),
         ..at_open()
@@ -168,15 +163,7 @@ fn a_load_reads_the_chains_serving_persona_and_begins_it_once() {
         effects.contains(&Effect::ReportServing(ServingAtLoad::Serve(SLOT))),
         "{effects:?}"
     );
-    assert_eq!(
-        effects
-            .iter()
-            .filter(|e| **e == Effect::BeginServing { slot: SLOT })
-            .count(),
-        1,
-        "{effects:?}"
-    );
-    assert_eq!(lifecycle.state.wallet.active, Some(SLOT));
+    assert_eq!(lifecycle.serving(), Some(SLOT));
 }
 
 /// A persona stopped before a restart does not serve after it, though its
@@ -237,13 +224,7 @@ fn a_slashed_persona_does_not_serve_after_a_restart() {
         effects.contains(&Effect::ReportServing(ServingAtLoad::Idle)),
         "{effects:?}"
     );
-    assert!(
-        !effects
-            .iter()
-            .any(|e| matches!(e, Effect::BeginServing { .. })),
-        "{effects:?}"
-    );
-    assert_eq!(lifecycle.state.wallet.active, None);
+    assert_eq!(lifecycle.serving(), None);
 }
 
 /// A stake that comes due after a restart waits for the persona whose sent
@@ -278,11 +259,7 @@ fn a_stake_due_after_a_restart_waits_for_the_signed_post_s_persona() {
         ..LoadFacts::default()
     };
     let (lifecycle, effects) = Lifecycle::load(block, &facts, plan_tick(DUE)).expect("load");
-    assert!(
-        effects.contains(&Effect::BeginServing { slot: PREDECESSOR }),
-        "{effects:?}"
-    );
-    assert_eq!(lifecycle.state.wallet.active, Some(PREDECESSOR));
+    assert_eq!(lifecycle.serving(), Some(PREDECESSOR));
     assert!(post_round(&effects).is_none(), "{effects:?}");
     let Stage::Planned(plan) = &lifecycle.state.personas[&SLOT].stage else {
         panic!("{:?}", lifecycle.state.personas[&SLOT].stage);
@@ -296,11 +273,12 @@ fn a_stake_due_after_a_restart_waits_for_the_signed_post_s_persona() {
 /// persona, and the next tick, with that persona's onion up, marks the post
 /// sent.
 ///
-/// Red edit: drop the `BeginServing` the load emits (`Lifecycle::load`),
-/// and the stake engine serves no persona.
+/// Red edit: leave `wallet.active` unset for a post's persona in
+/// `record::decode` (drop the `posting_slot` fallback), and the stake
+/// engine serves no persona.
 #[tokio::test]
 async fn a_post_signed_before_a_restart_leaves_once_its_onion_is_up() {
-    let stake = spawn_over(&[3], &[3], None);
+    let stake = spawn_over(&[3], &[3]);
     let sources = TestSources {
         pending: Some(signed_block(false)),
         bonded: vec![SLOT],
@@ -310,12 +288,8 @@ async fn a_post_signed_before_a_restart_leaves_once_its_onion_is_up() {
     };
     host(&stake, &sources, TestWorld::new(true)).await;
     settle().await;
-    let serving = stake
-        .active_persona()
-        .await
-        .expect("the stake engine answers");
     assert_eq!(
-        serving.map(|persona| persona.p_slot),
+        serving_slot(&stake).await,
         Some(SLOT),
         "the post's persona serves again"
     );
@@ -336,4 +310,59 @@ async fn a_post_signed_before_a_restart_leaves_once_its_onion_is_up() {
         "{:?}",
         post.state
     );
+}
+
+/// Who serves is answered from what is saved. A sent post's persona does
+/// not serve while the persona the chain names does. That one stops, and
+/// none serves. The post confirms: while its save is in flight the answer
+/// is still none, a save that holds makes it the post's persona, and a
+/// save that fails leaves none.
+///
+/// Red edits: answer `wallet.active` alone in `Lifecycle::serving`, and the
+/// persona is answered as serving before its save commits; leave
+/// `change.active` unset in `persona::bonding::confirmed`, and a failed save
+/// leaves it serving.
+#[test]
+fn who_serves_is_answered_from_what_is_saved() {
+    let before = PREDECESSOR;
+    let facts = LoadFacts {
+        bonded: BTreeMap::from([(before, persona(2))]),
+        ..LoadFacts::default()
+    };
+    let at = |tip: u64| Tick {
+        tip: ChainCount::from_raw(tip),
+        scan: scanned_through(tip - 1).confirmed(persona(2)).evidence(),
+        ..Tick::default()
+    };
+    let confirm = Tick {
+        tip: ChainCount::from_raw(170),
+        scan: scanned_through(169)
+            .confirmed(persona(2))
+            .confirmed(persona(3))
+            .evidence(),
+        ..Tick::default()
+    };
+    for ok in [true, false] {
+        let (mut lifecycle, _) =
+            Lifecycle::load(sent_block(), &facts, at(165)).expect("the file loads");
+        assert_eq!(lifecycle.serving(), Some(before), "the chain's persona");
+        lifecycle.handle(WorldEvent::Unstake {
+            ask: AskId(1),
+            slot: before,
+        });
+        lifecycle.handle(WorldEvent::Ledger {
+            slot: before,
+            ok: true,
+        });
+        assert_eq!(lifecycle.serving(), None, "it stopped");
+
+        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(confirm.clone())));
+        let seq = save_of(&effects);
+        assert_eq!(lifecycle.serving(), None, "the save is in flight");
+        lifecycle.handle(WorldEvent::Saved {
+            seq,
+            outcome: written(ok),
+        });
+        assert_eq!(lifecycle.serving(), ok.then_some(SLOT), "ok = {ok}");
+    }
 }

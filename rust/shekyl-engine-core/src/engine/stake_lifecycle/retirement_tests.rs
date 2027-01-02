@@ -270,7 +270,7 @@ async fn an_ended_plan_the_ledger_already_retired_leaves_the_file_at_the_next_op
         "the file holds the ended plan"
     );
 
-    let stake = spawn_over(&[BESIDE.index()], &[], None);
+    let stake = spawn_over(&[BESIDE.index()], &[]);
     let world = TestWorld::new(true);
     let sources = TestSources {
         pending: Some(block),

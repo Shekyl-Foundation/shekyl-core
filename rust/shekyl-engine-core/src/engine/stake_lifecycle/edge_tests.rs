@@ -273,17 +273,16 @@ fn kept_past_the_stop() -> (Lifecycle, Vec<Effect>) {
 /// `record::posting_slot`, and it serves from the load.
 #[test]
 fn a_kept_post_confirms_into_the_ledgers_stop() {
-    let (mut lifecycle, effects) = kept_past_the_stop();
-    assert!(!effects.contains(&Effect::BeginServing { slot: SLOT }));
-    assert_eq!(lifecycle.state.wallet.active, None);
+    let (mut lifecycle, _) = kept_past_the_stop();
+    assert_eq!(lifecycle.serving(), None);
     let confirm = Tick {
         tip: ChainCount::from_raw(170),
         scan: scanned_through(169).confirmed(persona(3)).evidence(),
         ..Tick::default()
     };
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(confirm)));
-    let effects = answer_save(&mut lifecycle, &effects, true);
-    assert!(!effects.contains(&Effect::BeginServing { slot: SLOT }));
+    answer_save(&mut lifecycle, &effects, true);
+    assert_eq!(lifecycle.serving(), None);
     assert!(
         matches!(lifecycle.state.personas[&SLOT].stage, Stage::Stopped),
         "{:?}",
@@ -393,10 +392,9 @@ fn a_close_drops_the_work_waiting_on_a_save() {
         outcome: SaveOutcome::Failed,
     });
     assert!(
-        !effects.iter().any(|e| matches!(
-            e,
-            Effect::StartRound { .. } | Effect::Save { .. } | Effect::BeginServing { .. }
-        )),
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::StartRound { .. } | Effect::Save { .. })),
         "{effects:?}"
     );
 }

@@ -23,7 +23,7 @@ use super::*;
 use crate::engine::owner_world::claim::{ClaimRound, EpochsRead};
 use crate::engine::owner_world::OwnerWorld;
 use crate::engine::pscan::end_date::test_scan::scanned_through;
-use crate::engine::stake_engine::owner_test_world::{host, TestSources, TestWorld};
+use crate::engine::stake_engine::owner_test_world::{host, serving_slot, TestSources, TestWorld};
 use crate::engine::stake_engine::test_fixtures::spawn_over;
 use crate::engine::stake_engine::{StakeEngineHandle, CLAIM_FAULT_ALARM_THRESHOLD};
 
@@ -71,7 +71,7 @@ pub(super) async fn settle() {
 /// finds the plan due with another persona serving, and the plan waits for
 /// the drop.
 async fn awaiting_the_drop() -> StakeEngineHandle {
-    let stake = spawn_over(&[2, 3], &[2], Some(2));
+    let stake = spawn_over(&[2, 3], &[2]);
     let sources = TestSources {
         pending: Some(planned_block()),
         bonded: vec![PREDECESSOR],
@@ -195,7 +195,7 @@ fn serve_persona_alarm(world: &TestWorld) -> Option<OperatorAlarm> {
 /// engine's carry (`owner_carry.rs`), and the row is never reported.
 #[tokio::test]
 async fn two_live_bonded_personas_serve_neither_and_raise_the_alarm() {
-    let stake = spawn_over(&[2, 3], &[2, 3], None);
+    let stake = spawn_over(&[2, 3], &[2, 3]);
     let world = TestWorld::new(true);
     let sources = TestSources {
         bonded: vec![PREDECESSOR, SLOT],
@@ -216,11 +216,7 @@ async fn two_live_bonded_personas_serve_neither_and_raise_the_alarm() {
         serve_persona_alarm(&world),
         Some(OperatorAlarm::ServingPersonaAmbiguous { candidates: 2 })
     );
-    let serving = stake
-        .active_persona()
-        .await
-        .expect("the stake engine answers");
-    assert_eq!(serving.map(|persona| persona.p_slot), None);
+    assert_eq!(serving_slot(&stake).await, None);
 
     let world = TestWorld::new(true);
     let _one = hosted_bonded(&world, 1, false).await;
@@ -265,7 +261,7 @@ fn nothing_owed(read_in: u64, held: &[(u64, u64)]) -> ClaimRound {
 /// An owner hosted with the persona at [`SLOT`] bonded (`stopped`: and
 /// stopped by the user), holding two coins, at a tip in `epoch`.
 async fn hosted_bonded(world: &Arc<TestWorld>, epoch: u64, stopped: bool) -> StakeEngineHandle {
-    let stake = spawn_over(&[3], &[3], (!stopped).then_some(3));
+    let stake = spawn_over(&[3], &[3]);
     let sources = TestSources {
         bonded: vec![SLOT],
         stopped: if stopped {

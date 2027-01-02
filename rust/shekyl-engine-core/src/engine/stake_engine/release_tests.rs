@@ -521,7 +521,7 @@ fn exit_funding(slot: u32) -> ([FundingInputContext; PERSONA_SPENDS], TreeContex
 #[tokio::test]
 async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
     let slot = 3u32;
-    let stake = spawn_over(&[slot], &[], Some(slot));
+    let stake = spawn_over(&[slot], &[]);
     let p_slot = PSlot::from_raw(slot);
     // Two identical draws rather than a clone: `FundingInputContext` is
     // deliberately not `Clone` (a funding set is a reservation, not a value
@@ -630,7 +630,7 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
 #[tokio::test]
 async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
     let slot = 5u32;
-    let stake = spawn_over(&[slot], &[], Some(slot));
+    let stake = spawn_over(&[slot], &[]);
     let p_slot = PSlot::from_raw(slot);
     let (funding, tree_ctx) = exit_funding(slot);
 
@@ -800,7 +800,7 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
 #[tokio::test]
 async fn the_actor_builds_no_release_for_a_record_with_another_hash() {
     let slot = 5u32;
-    let stake = spawn_over(&[slot], &[], Some(slot));
+    let stake = spawn_over(&[slot], &[]);
     let p_slot = PSlot::from_raw(slot);
     let pays = release_outputs_hash(&stake, p_slot)
         .await

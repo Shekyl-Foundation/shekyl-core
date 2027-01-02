@@ -70,8 +70,6 @@ pub(crate) enum Effect {
     /// What a load read of who serves, for the serve-persona alarm
     /// (`serving.rs`).
     ReportServing(super::serving::ServingAtLoad),
-    /// The persona at `slot` begins serving.
-    BeginServing { slot: PSlot },
     /// The persona at `slot` ends serving for good this session.
     EndServing { slot: PSlot },
     /// Ask the reference block for a round (`D4`).
@@ -141,7 +139,6 @@ impl Effect {
             | Self::RecordRetirement { .. }
             | Self::AskFates { .. }
             | Self::ReportServing(_)
-            | Self::BeginServing { .. }
             | Self::EndServing { .. }
             | Self::AskReference { .. }
             | Self::HandReference { .. }
@@ -174,7 +171,6 @@ impl Effect {
             | Self::RecordRetirement { .. }
             | Self::AskFates { .. }
             | Self::ReportServing(_)
-            | Self::BeginServing { .. }
             | Self::EndServing { .. }
             | Self::AskReference { .. }
             | Self::HandReference { .. }

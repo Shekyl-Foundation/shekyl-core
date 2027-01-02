@@ -22,6 +22,14 @@ pub(super) fn bonded(
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
         }
+        // `C13`: the ledger holds this persona's stop, and the owner did not
+        // hear it saved (the save was not confirmed, or its answer was
+        // lost). The ledger owns the stop: the persona is stopped, as a
+        // load reads it, and serves no more. No one waits for an answer.
+        PersonaEvent::StopSaved => {
+            set_stage(state, slot, Stage::Stopped);
+            Step::effects(end_serving(state, slot))
+        }
         PersonaEvent::Unstake { ask, .. } => {
             if let Some(p) = state.personas.get_mut(&slot) {
                 p.park = Some(PersonaPark::Stop { ask: *ask });
@@ -83,6 +91,8 @@ pub(super) fn stopped(
         PersonaEvent::ServingEnded { tip } => {
             Step::effects(vec![Effect::RecordServingEnd { slot, tip: *tip }])
         }
+        // `C13` reaches a bonded persona only.
+        PersonaEvent::StopSaved => cannot_arise("only a bonded persona's saved stop is read"),
         PersonaEvent::ServingDown { .. }
         | PersonaEvent::Close
         | PersonaEvent::Fate { .. }
@@ -119,6 +129,8 @@ pub(super) fn exited(
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
         }
+        // `C13` reaches a bonded persona only.
+        PersonaEvent::StopSaved => cannot_arise("only a bonded persona's saved stop is read"),
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::ExitInProgress),
         PersonaEvent::NoCoins => {
             set_stage(state, slot, Stage::Drained(Drained::Released));
@@ -162,6 +174,8 @@ pub(super) fn ended_plan(
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
         }
+        // `C13` reaches a bonded persona only.
+        PersonaEvent::StopSaved => cannot_arise("only a bonded persona's saved stop is read"),
         PersonaEvent::Unstake { ask, .. } => refuse(ask, Refusal::ExitInProgress),
         PersonaEvent::FundingFound {
             gindexes,
@@ -233,6 +247,8 @@ pub(super) fn slashed(
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
         }
+        // `C13` reaches a bonded persona only.
+        PersonaEvent::StopSaved => cannot_arise("only a bonded persona's saved stop is read"),
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::ExitInProgress),
         PersonaEvent::NoCoins => {
             set_stage(state, slot, Stage::Drained(Drained::Slashed(exit)));
@@ -276,6 +292,8 @@ pub(super) fn drained_persona(
         PersonaEvent::ServingEnded { .. } => {
             cannot_arise("only a stopped persona's serving end is recorded")
         }
+        // `C13` reaches a bonded persona only.
+        PersonaEvent::StopSaved => cannot_arise("only a bonded persona's saved stop is read"),
         // `C7`: retirable, as `admit` judges it. The owner orders the
         // retirement, and the persona scan records it first: each step is
         // durable before the next (Rick, 2027-01-01).

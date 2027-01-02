@@ -146,7 +146,6 @@ fn run(
     let stake = crate::engine::stake_engine::StakeEngineHandle::spawn(
         BTreeMap::new(),
         std::collections::BTreeSet::new(),
-        None,
         crate::engine::stake_engine::test_fixtures::ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),

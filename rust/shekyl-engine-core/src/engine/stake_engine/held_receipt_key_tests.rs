@@ -33,7 +33,7 @@ use crate::engine::stake_engine::test_fixtures::{derive_bundle, ephemeral_body_s
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn starting_the_actor_decodes_no_receipt_key() {
     const THIRD_SLOT: u32 = 5;
-    let stake = spawn_over(&[SLOT, OTHER_SLOT, THIRD_SLOT], &[SLOT], Some(SLOT));
+    let stake = spawn_over(&[SLOT, OTHER_SLOT, THIRD_SLOT], &[SLOT]);
     for held in [SLOT, OTHER_SLOT, THIRD_SLOT] {
         assert_eq!(is_built(&stake, held).await, Some(false), "slot {held}");
     }
@@ -189,7 +189,6 @@ fn on_an_actor_with_stack<W, F>(
                 let stake = StakeEngineHandle::spawn(
                     bundles,
                     BTreeSet::from([slot(SLOT)]),
-                    Some(slot(SLOT)),
                     ephemeral_body_store(),
                     shekyl_network::ChainNetwork::HARNESS,
                     crate::engine::prover_owner::ProverHandle::spawn(),

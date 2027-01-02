@@ -23,79 +23,6 @@ use super::types::*;
 // Messages
 // ---------------------------------------------------------------------------
 
-/// Make the persona at `p_slot` the one this wallet serves, returning its
-/// public identity (`SINGLE_STAKE_ENTRY.md` SV-Q4). Sent when its stake
-/// comes due: a persona's onion comes up at its due, not at its funding.
-///
-/// At most one persona serves, so this refuses with
-/// [`StakeEngineError::AnotherPersonaServing`] while a different slot is
-/// serving; that one stops first ([`EndServing`]). A slot this session ended
-/// is [`StakeEngineError::PersonaEnded`]: the check and the change are one
-/// turn of the actor, so an attempt that read its plan before the ending
-/// cannot begin it. Idempotent for the slot already serving. An unheld slot
-/// is [`StakeEngineError::LookaheadExhausted`].
-///
-/// Nothing is wiped and the generation does not advance: changing which
-/// persona serves removes no key, so every handle stays valid.
-pub(crate) struct BeginServing {
-    /// The slot whose stake came due.
-    pub p_slot: PSlot,
-}
-
-impl Message<BeginServing> for StakeEngine {
-    type Reply = Result<PersonaIdentity, StakeEngineError>;
-
-    async fn handle(
-        &mut self,
-        msg: BeginServing,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        if !self.held.contains_key(&msg.p_slot) {
-            return Err(StakeEngineError::LookaheadExhausted {
-                requested: msg.p_slot,
-            });
-        }
-        if self.ended.contains(&msg.p_slot) {
-            return Err(StakeEngineError::PersonaEnded { p_slot: msg.p_slot });
-        }
-        match self.active {
-            Some(serving) if serving != msg.p_slot => {
-                Err(StakeEngineError::AnotherPersonaServing { serving })
-            }
-            _ => {
-                self.set_active(Some(msg.p_slot));
-                Ok(self.identity_of(msg.p_slot))
-            }
-        }
-    }
-}
-
-/// End the persona at `p_slot` for good: it stops being the one this wallet
-/// serves, if it is, and never begins again this session. Its planned stake
-/// ended without a bond (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled
-/// 2026-11-26), was withdrawn, or the persona was stopped (SV-Q5); in each
-/// case staking again is a new persona. The persona stays held (its drain
-/// and exit are signed with its keys); the serving host for it is shut down
-/// by the cadence driver's serving-liveness leg, which sees the serving slot
-/// gone. Idempotent.
-pub(crate) struct EndServing {
-    /// The slot whose plan ended.
-    pub p_slot: PSlot,
-}
-
-impl Message<EndServing> for StakeEngine {
-    type Reply = Result<(), StakeEngineError>;
-
-    async fn handle(
-        &mut self,
-        msg: EndServing,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        self.end_persona(msg.p_slot);
-        Ok(())
-    }
-}
-
 /// Subscribe to the serving slot (`SINGLE_STAKE_ENTRY.md` SV-Q4): the
 /// receiver sees each change of the slot this wallet serves, so the serving
 /// host's owner brings a persona's onion up when it begins serving, at its
@@ -237,19 +164,33 @@ impl Message<ReceiptKeyIsBuilt> for StakeEngine {
     }
 }
 
-/// Report the public identity of the persona this wallet serves, or `None`
-/// when none serves. Inspection only — never the secret bundle.
+/// Which persona this wallet serves (`SINGLE_STAKE_ENTRY.md` SV-Q4). The
+/// stake engine keeps no answer of its own: it reads the hosted stake
+/// lifecycle's owner in this turn (`STAKE_LIFECYCLE.md` §5.5), the one copy
+/// of it (Rick, 2027-01-01). With no owner hosted the answer is
+/// [`ServingNow::NotKnown`], never "none". A slot the owner names and this
+/// engine does not hold is [`StakeEngineError::LookaheadExhausted`].
+/// Inspection only — never the secret bundle.
 pub(crate) struct ActivePersona;
 
 impl Message<ActivePersona> for StakeEngine {
-    type Reply = Result<Option<PersonaIdentity>, StakeEngineError>;
+    type Reply = Result<ServingNow, StakeEngineError>;
 
     async fn handle(
         &mut self,
         _msg: ActivePersona,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        Ok(self.active.map(|slot| self.identity_of(slot)))
+        let Some(owner) = self.owner.as_ref() else {
+            return Ok(ServingNow::NotKnown);
+        };
+        match owner.host.serving() {
+            None => Ok(ServingNow::NoPersona),
+            Some(slot) if self.held.contains_key(&slot) => {
+                Ok(ServingNow::Persona(self.identity_of(slot)))
+            }
+            Some(slot) => Err(StakeEngineError::LookaheadExhausted { requested: slot }),
+        }
     }
 }
 

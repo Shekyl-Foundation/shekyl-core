@@ -711,7 +711,8 @@ DECIDED_DARK=(
 #     Two onions published on the public Tor network, each after its
 #     launch standoff: hours.
 #     Red with a second persona let begin while another serves
-#     (stake_engine/persona.rs, BeginServing): B never names its wait.
+#     (stake_lifecycle/persona/bonding.rs, `other_serves` at a plan's
+#     due): B never names its wait.
 #   never_landed::a_sent_post_that_never_lands_returns_its_coin_to_the_principal
 #     — BD-Q3's ending 1: a sent post passes its end date unmined, and the
 #     driver drains its funding to the principal and retires the persona

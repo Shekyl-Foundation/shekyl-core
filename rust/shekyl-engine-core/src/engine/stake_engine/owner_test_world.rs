@@ -32,7 +32,7 @@ use shekyl_types::{
 };
 
 use super::owner_host::HostOwner;
-use super::{StakeEngine, StakeEngineError, StakeEngineHandle};
+use super::{ServingNow, StakeEngine, StakeEngineError, StakeEngineHandle};
 use crate::engine::drain_orchestrator::DrainCoins;
 use crate::engine::ledger_owner::LedgerStopped;
 use crate::engine::owner_world::claim::ClaimRound;
@@ -44,8 +44,8 @@ use crate::engine::pscan::end_date::test_scan::scanned_through;
 use crate::engine::pscan::retire_order::order_retirement;
 use crate::engine::pscan::task::PScanSlot;
 use crate::engine::stake_lifecycle::{
-    spawn, FundingFateSeen, LedgerAsk, LoadSources, NodeAnswer, ProofResult, ReferenceBlock,
-    SaveOutcome, SaveReport, SaveSeq, SpawnError, Tick,
+    spawn, Done, FundingFateSeen, LedgerAsk, LoadSources, NodeAnswer, ProofResult, ReferenceBlock,
+    Reply, SaveOutcome, SaveReport, SaveSeq, SpawnError, Tick, WorldEvent,
 };
 use crate::engine::stake_services::{Boxed, FundingSent, StakeServices};
 
@@ -382,6 +382,59 @@ pub(crate) async fn host(stake: &StakeEngineHandle, sources: &TestSources, world
             .await,
         "no owner was hosted before"
     );
+}
+
+/// Host an owner in `stake` whose load reads the persona at `slot` as the
+/// one that serves: the ledger holds its bond and the scan confirmed it.
+/// Which persona serves is the owner's to say, so a test that needs one
+/// serving loads an owner that says so.
+pub(crate) async fn serve(stake: &StakeEngineHandle, slot: PSlot) -> Arc<TestWorld> {
+    let persona = stake
+        .persona_canonical_id(slot)
+        .await
+        .expect("the persona is held");
+    let world = TestWorld::new(true);
+    host(stake, &serving(slot, persona), Arc::clone(&world)).await;
+    world
+}
+
+/// The sources [`serve`] loads from: `persona` at `slot` bonded in the
+/// ledger, its bond confirmed by the scan.
+pub(crate) fn serving(slot: PSlot, persona: PCanonicalId) -> TestSources {
+    let tip = 200;
+    TestSources {
+        bonded: vec![slot],
+        held: BTreeMap::from([(slot, persona)]),
+        snapshot: Tick {
+            tip: ChainCount::from_raw(tip),
+            scan: scanned_through(tip - 1).confirmed(persona).evidence(),
+            ..Tick::default()
+        },
+        ..TestSources::default()
+    }
+}
+
+/// Stop the bonded persona at `slot` through the hosted owner, as the user's
+/// unstake does: the world's ledger saves the stop, and the owner ends its
+/// serving.
+pub(crate) async fn stop(stake: &StakeEngineHandle, slot: PSlot) {
+    let reply = stake
+        .ask_owner(move |ask| WorldEvent::Unstake { ask, slot })
+        .await
+        .expect("the hosted owner answers");
+    assert!(
+        matches!(reply, Reply::Done(Done::Stopped)),
+        "the stop is saved: {reply:?}"
+    );
+}
+
+/// The slot `stake` answers as serving, by the hosted owner's state.
+pub(crate) async fn serving_slot(stake: &StakeEngineHandle) -> Option<PSlot> {
+    match stake.active_persona().await.expect("the actor answers") {
+        ServingNow::Persona(identity) => Some(identity.p_slot),
+        ServingNow::NoPersona => None,
+        ServingNow::NotKnown => panic!("no owner is hosted"),
+    }
 }
 
 /// Retire the persona at `slot` of `stake` the one way a persona's keys

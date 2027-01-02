@@ -257,6 +257,11 @@ impl Host {
         self.lifecycle.state.personas.get(&slot).map(|p| p.id)
     }
 
+    /// The persona that serves ([`Lifecycle::serving`]).
+    pub(crate) fn serving(&self) -> Option<PSlot> {
+        self.lifecycle.serving()
+    }
+
     /// What a drain of the persona at `slot` spends (`C10`): an ended
     /// plan's own funding (`P12`), or the persona's own pair, exited or
     /// slashed (`P13`). `None` for a persona no drain is owed for.

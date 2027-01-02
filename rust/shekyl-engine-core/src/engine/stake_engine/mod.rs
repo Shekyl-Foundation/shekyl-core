@@ -177,6 +177,6 @@ pub(crate) use release::{
     AssembleRelease, AssembledReleasePost, ReleaseOutputsHash, ReleaseRecordState,
 };
 pub(crate) use types::{
-    PSlot, ReleaseNotReady, StakeEngineError, ARCHIVAL_PERSONA_LOOKAHEAD,
+    PSlot, ReleaseNotReady, ServingNow, StakeEngineError, ARCHIVAL_PERSONA_LOOKAHEAD,
     ARCHIVAL_PERSONA_PROBE_WINDOW,
 };

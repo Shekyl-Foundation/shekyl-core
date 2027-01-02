@@ -194,6 +194,8 @@ pub(super) enum PersonaEvent {
     /// `C12`: the stopped persona's serving host is down and its end is not
     /// recorded; record it at `tip`.
     ServingEnded { tip: BlockHeight },
+    /// `C13`: the ledger holds the bonded persona's stop.
+    StopSaved,
     /// `L2`, `L3`.
     Close,
 }

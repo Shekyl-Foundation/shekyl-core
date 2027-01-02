@@ -17,8 +17,8 @@
 //! leave the actor; the requests carry none (`SpendProofRequest`).
 //!
 //! The owner ends a slot's rounds in the handler that changes the slot
-//! ([`StakeEngine::end_rounds_of`]): a retire, a serving change, an ended
-//! persona, or the stake engine's stop. It aborts the
+//! ([`StakeEngine::end_rounds_of`]): a retire, the end of a persona's
+//! serving, or the stake engine's stop. It aborts the
 //! task, answers the ask with the reason ([`RoundEnd`]) and forgets the
 //! round, so nothing is compared when the proofs come back: a [`Proved`] for
 //! a round that is no longer there is dropped, and the mailbox's order

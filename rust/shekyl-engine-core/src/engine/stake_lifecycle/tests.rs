@@ -718,36 +718,6 @@ pub(super) fn sent() -> Lifecycle {
         .0
 }
 
-/// `C1`: the stake engine is told the persona serves on the commit of the
-/// post's removal, not before, and the persona serves by the owner's state
-/// through either outcome, as it has since its due. Red edit: put the
-/// `BeginServing` in the change's `now` in `persona::confirmed`, and it is
-/// emitted before the save.
-#[test]
-fn a_confirmed_bond_serves_only_once_its_save_commits() {
-    let confirm = Tick {
-        tip: ChainCount::from_raw(170),
-        scan: scanned_through(169).confirmed(persona(3)).evidence(),
-        ..Tick::default()
-    };
-    for ok in [true, false] {
-        let mut lifecycle = sent();
-        assert!(matches!(
-            lifecycle.state.personas[&SLOT].stage,
-            Stage::Sent(_)
-        ));
-        let effects = lifecycle.handle(WorldEvent::Tick(Box::new(confirm.clone())));
-        assert!(!effects.contains(&Effect::BeginServing { slot: SLOT }));
-        let seq = save_of(&effects);
-        let effects = lifecycle.handle(WorldEvent::Saved {
-            seq,
-            outcome: written(ok),
-        });
-        assert_eq!(effects.contains(&Effect::BeginServing { slot: SLOT }), ok);
-        assert_eq!(lifecycle.state.wallet.active, Some(SLOT), "ok = {ok}");
-    }
-}
-
 /// A tick in which the persona at [`SLOT`] holds `coins`.
 pub(super) fn claim_tick(tip: u64, coins: &[u64]) -> Tick {
     Tick {
@@ -959,10 +929,7 @@ pub(super) fn planned() -> Lifecycle {
 pub(super) fn proving_post() -> (Lifecycle, RoundId) {
     let mut lifecycle = planned();
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(plan_tick(150))));
-    assert!(
-        effects.contains(&Effect::BeginServing { slot: SLOT }),
-        "serving begins at the due"
-    );
+    assert_eq!(lifecycle.serving(), Some(SLOT), "serving begins at the due");
     let round = post_round(&effects).expect("the post round starts");
     assert!(matches!(
         lifecycle.state.personas[&SLOT].stage,

@@ -45,6 +45,7 @@ use super::super::stake_lifecycle::{
 };
 use super::open_stake::funding_wait;
 use super::owner::{Answers, Owner, OwnerMsg, RoundDone, RoundWork, Taken};
+use super::types::RoundEnd;
 use super::{StakeEngine, StakeEngineError};
 
 impl Message<OwnerMsg> for StakeEngine {
@@ -114,6 +115,9 @@ impl StakeEngine {
             let now = self.carry_one(owner, actor, &answers, effect);
             queue.extend(now);
         }
+        // Who serves after this turn of the owner, for the serving host's
+        // owner: every turn of the owner ends here.
+        self.publish_serving(owner.host.serving());
     }
 
     /// One effect. What it returns are the effects of an event the engine
@@ -180,17 +184,9 @@ impl StakeEngine {
                 };
                 shekyl_operator_alarm::serving_persona::apply(owner.world().alarms(), observation);
             }
-            // The serving slot is always one this engine holds.
-            Effect::BeginServing { slot } => {
-                if self.held.contains_key(&slot) {
-                    self.set_active(Some(slot));
-                } else {
-                    tracing::error!(
-                        "staking: a persona the engine does not hold was to serve; it does not"
-                    );
-                }
-            }
-            Effect::EndServing { slot } => self.end_persona(slot),
+            // The persona's serving is over for good: its proof rounds end
+            // in this step (`proving.rs`).
+            Effect::EndServing { slot } => self.end_rounds_of(slot, RoundEnd::PersonaEnded),
             Effect::StartRound { round, slot, what } => {
                 return start_owner_round(owner, actor, answers, round, slot, what);
             }

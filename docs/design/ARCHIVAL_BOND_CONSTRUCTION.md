@@ -797,14 +797,15 @@ remembered check.
 **Amendment — no rotation (`SINGLE_STAKE_ENTRY.md` SV-Q4, ruled 2026-12-09,
 built 2026-12-10).** The "rotation" this section describes, an activation that
 switches the active bundle and wipes retired ephemeral personas, is deleted
-with `ActivatePersona`. The actor's `active` slot is the serving slot: set by
-the stake lifecycle's owner at its load from the chain (`serving_at_load`, the
-one bonded persona with no matched Release and no persisted stop), set by
-`BeginServing` when a stake comes due, and cleared by `EndServing`. `EndServing` also ends the slot for
-the session (a stop, a withdrawal, a plan ended without a bond), and
-`BeginServing` refuses an ended slot in the same turn that reads `active`, so
-an attempt that read its plan before the ending cannot bring the persona
-back. Changing which persona serves wipes
+with `ActivatePersona`. Which persona serves is the stake lifecycle owner's
+to say, and the actor keeps no copy (`Lifecycle::serving`; Rick,
+2027-01-01): the owner reads it at its load from the chain
+(`serving_at_load`, the one bonded persona with no matched Release and no
+persisted stop), begins a persona's serving when its stake comes due, and
+ends it for the session at a stop, a withdrawal, or a plan ended without a
+bond. The actor reads the hosted owner's answer in its own turn
+(`ActivePersona`) and ends the slot's proof rounds when its serving ends.
+Changing which persona serves wipes
 nothing. The only mid-session wipe is the retire wipe, which takes a bonded
 persona whose bond is terminal, and ends that persona's proof rounds in the
 same step (typed contract #2). The bonded union, the lookahead and

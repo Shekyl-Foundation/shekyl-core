@@ -239,7 +239,7 @@ mod end_to_end {
         let owned_block = 100u64;
         let source = source_at_count(chain_height, vec![], vec![member]);
 
-        let stake = spawn_over(&[0], &[], None);
+        let stake = spawn_over(&[0], &[]);
         let keys = derive_bundle(0);
         let p_id = shekyl_archival_retention::p_canonical_id_from_hybrid_pubkey(
             &keys.net().name_id(),

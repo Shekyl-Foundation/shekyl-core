@@ -34,7 +34,7 @@ use shekyl_tx_builder::TreeContext;
 use shekyl_types::{BlockHash, GlobalOutputIndex, PCanonicalId};
 
 use super::owner_test_world::{
-    host, retire_through_the_owner, retired_by_the_scan, until_unheld, TestWorld,
+    self, host, retire_through_the_owner, retired_by_the_scan, until_unheld, TestWorld,
 };
 use super::test_fixtures::{constructed_record, derive_bundle, ephemeral_body_store, spawn_over};
 use super::*;
@@ -48,7 +48,7 @@ use super::*;
 use super::helpers::{
     draw_entry_gap_guarded, entry_gap_degeneracy_run, entry_gap_degeneracy_run_is_minimal,
 };
-use super::persona::{ActivePersona, BeginServing, EndServing};
+use super::persona::ActivePersona;
 use super::types::PersonaIdentity;
 use super::types::RoundEnd;
 use crate::engine::bond_assembly::FundingInputContext;
@@ -76,18 +76,25 @@ async fn id_of(handle: &StakeEngineHandle, identity: &PersonaIdentity) -> PCanon
         .expect("a held persona's id derives")
 }
 
-/// Begin serving `slot`, returning the public identity.
-async fn serve(handle: &StakeEngineHandle, slot: u32) -> Result<PersonaIdentity, StakeEngineError> {
-    handle.begin_serving(PSlot::from_raw(slot)).await
+/// Serve `slot` as the owner says it: host an owner whose load reads the
+/// slot's persona as the one that serves. Returns the public identity the
+/// engine answers for it.
+async fn serve(handle: &StakeEngineHandle, slot: u32) -> PersonaIdentity {
+    owner_test_world::serve(handle, PSlot::from_raw(slot)).await;
+    match handle.active_persona().await.expect("the actor answers") {
+        ServingNow::Persona(identity) => identity,
+        other => panic!("slot {slot} serves by the owner's state: {other:?}"),
+    }
 }
 
 /// The funding a stake pays goes to the slot its message names, whatever
-/// persona is active (SV-Q1, SV-Q4): the destination for slot `b` is `b`'s
-/// keys, not the active slot `a`'s.
+/// persona serves (SV-Q1, SV-Q4): the destination for slot `b` is `b`'s
+/// keys, not the serving slot `a`'s.
 #[tokio::test]
 async fn persona_payment_destination_names_the_asked_slot() {
     let (a, b) = (3u32, 4u32);
-    let stake = spawn_over(&[a, b], &[], Some(a));
+    let stake = spawn_over(&[a, b], &[a]);
+    assert_eq!(serve(&stake, a).await.p_slot, PSlot::from_raw(a));
     let destination = stake
         .persona_payment_destination(PSlot::from_raw(b))
         .await
@@ -100,7 +107,7 @@ async fn persona_payment_destination_names_the_asked_slot() {
     assert_ne!(
         destination.spend_pk().as_canonical_bytes(),
         derive_bundle(a).custody.spend_pk.as_canonical_bytes(),
-        "never to the active slot"
+        "never to the serving slot"
     );
 }
 
@@ -116,7 +123,7 @@ async fn persona_payment_destination_is_recovered_by_p_dual_scan() {
     use shekyl_crypto_pq::output::{construct_output, scan_output_recover};
 
     let slot = 3u32;
-    let stake = spawn_over(&[slot], &[], None);
+    let stake = spawn_over(&[slot], &[]);
     let destination = stake
         .persona_payment_destination(PSlot::from_raw(slot))
         .await
@@ -275,39 +282,40 @@ fn p_source_secrets_bundle_rejects_tampered_ciphertext() {
     ));
 }
 
-// §10.1 — an actor spawned with no initial active slot is idle.
+// Which persona serves is the hosted owner's to say. With no owner hosted
+// the engine does not know, and says so: it is not the answer "none".
+//
+// Red edit: answer `ServingNow::NoPersona` with no owner hosted in the
+// `ActivePersona` handler.
 #[tokio::test]
-async fn idle_actor_has_no_active_persona() {
-    let handle = spawn_over(&[0, 1], &[], None);
-    let active = handle
-        .active_persona()
-        .await
-        .expect("active query succeeds");
-    assert!(active.is_none(), "no initial active slot ⇒ idle");
+async fn with_no_owner_hosted_who_serves_is_not_known() {
+    let handle = spawn_over(&[0, 1], &[]);
+    let serving = handle.active_persona().await.expect("the actor answers");
+    assert!(matches!(serving, ServingNow::NotKnown), "{serving:?}");
 }
 
-// §10.1 — serving a held persona projects its public identity, which
-// matches the genesis-frozen derivation oracle.
+// §10.1 — the persona the owner names as serving is answered with its
+// public identity, which matches the genesis-frozen derivation oracle. An
+// owner that names none is answered as none.
 #[tokio::test]
-async fn serve_returns_genesis_frozen_identity() {
-    let handle = spawn_over(&[0], &[], None);
-    let oracle0 = canonical_id(0);
-
-    let identity = serve(&handle, 0).await.expect("serving a held persona");
+async fn the_serving_persona_is_the_owners_with_its_genesis_frozen_identity() {
+    let handle = spawn_over(&[0], &[0]);
+    let identity = serve(&handle, 0).await;
     assert_eq!(identity.p_slot, PSlot::from_raw(0));
     assert_eq!(
         id_of(&handle, &identity).await,
-        oracle0,
+        canonical_id(0),
         "actor projects the genesis-frozen bond identity"
     );
 
-    let active = handle
-        .active_persona()
-        .await
-        .expect("active query succeeds")
-        .expect("a persona serves");
-    assert_eq!(active.p_slot, PSlot::from_raw(0));
-    assert_eq!(id_of(&handle, &active).await, oracle0);
+    let idle = spawn_over(&[0], &[]);
+    owner_test_world::host(
+        &idle,
+        &owner_test_world::TestSources::default(),
+        owner_test_world::TestWorld::new(true),
+    )
+    .await;
+    assert_eq!(owner_test_world::serving_slot(&idle).await, None);
 }
 
 // §10.1 robustness #3 — identity is deterministic across a respawn: a fresh
@@ -316,14 +324,14 @@ async fn serve_returns_genesis_frozen_identity() {
 #[tokio::test]
 async fn identity_is_deterministic_across_respawn() {
     let first = {
-        let handle = spawn_over(&[0], &[], None);
-        let identity = serve(&handle, 0).await.expect("serve 0");
+        let handle = spawn_over(&[0], &[]);
+        let identity = serve(&handle, 0).await;
         id_of(&handle, &identity).await
         // handle (and its actor) drop here
     };
     let second = {
-        let handle = spawn_over(&[0], &[], None);
-        let identity = serve(&handle, 0).await.expect("serve 0");
+        let handle = spawn_over(&[0], &[]);
+        let identity = serve(&handle, 0).await;
         id_of(&handle, &identity).await
     };
     assert_eq!(
@@ -347,7 +355,7 @@ async fn identity_is_deterministic_across_respawn() {
 // a gap in the test.
 #[tokio::test]
 async fn the_onion_credential_matches_the_pinned_derivation() {
-    let handle = spawn_over(&[0, 1], &[], None);
+    let handle = spawn_over(&[0, 1], &[]);
 
     for slot in [0u32, 1] {
         let minted = handle
@@ -392,7 +400,7 @@ async fn the_onion_credential_matches_the_pinned_derivation() {
 // the credential path must not be the one place that panics or invents a key.
 #[tokio::test]
 async fn onion_credential_for_an_unheld_slot_is_lookahead_exhausted() {
-    let handle = spawn_over(&[0], &[], None);
+    let handle = spawn_over(&[0], &[]);
     let err = handle
         .persona_onion_identity(PSlot::from_raw(9))
         .await
@@ -403,82 +411,26 @@ async fn onion_credential_for_an_unheld_slot_is_lookahead_exhausted() {
     );
 }
 
-// SV-Q4 — at most one persona serves: beginning a second while the first
-// serves is refused and names the one serving; once the first ends, the
-// second begins.
+// A slot the owner names as serving and the engine does not hold is the
+// slot-boundary domain error, not an identity invented for it.
+//
+// Red edit: drop the held check from the `ActivePersona` handler.
 #[tokio::test]
-async fn one_persona_serves_at_a_time() {
-    let handle = spawn_over(&[0, 1], &[0, 1], None);
-
-    let id0 = serve(&handle, 0).await.expect("serve 0");
-    let err = serve(&handle, 1).await.expect_err("slot 0 still serves");
-    assert!(
-        matches!(err, StakeEngineError::AnotherPersonaServing { serving } if serving == PSlot::from_raw(0)),
-        "expected AnotherPersonaServing{{0}}, got {err:?}"
-    );
-    let serving = handle
+async fn a_serving_slot_the_engine_does_not_hold_is_lookahead_exhausted() {
+    let handle = spawn_over(&[0], &[]);
+    let unheld = PSlot::from_raw(5);
+    owner_test_world::host(
+        &handle,
+        &owner_test_world::serving(unheld, canonical_id(5)),
+        owner_test_world::TestWorld::new(true),
+    )
+    .await;
+    let err = handle
         .active_persona()
         .await
-        .expect("active query")
-        .expect("slot 0 serves");
-    assert_eq!(id_of(&handle, &serving).await, id_of(&handle, &id0).await);
-
-    handle
-        .end_serving(PSlot::from_raw(0))
-        .await
-        .expect("end serving 0");
+        .expect_err("slot 5 is not held");
     assert!(
-        handle
-            .active_persona()
-            .await
-            .expect("active query")
-            .is_none(),
-        "none serves once slot 0 ends"
-    );
-    let id1 = serve(&handle, 1).await.expect("serve 1 after 0 ended");
-    assert_ne!(
-        id_of(&handle, &id0).await,
-        id_of(&handle, &id1).await,
-        "distinct slots project distinct personas"
-    );
-    assert_eq!(
-        handle
-            .active_persona()
-            .await
-            .expect("active query")
-            .expect("slot 1 serves")
-            .p_slot,
-        PSlot::from_raw(1)
-    );
-}
-
-// Ending a slot that is not the serving one leaves the serving one serving:
-// a late end for a predecessor cannot stop its successor.
-#[tokio::test]
-async fn end_serving_another_slot_leaves_the_serving_one() {
-    let handle = spawn_over(&[0, 1], &[0, 1], Some(0));
-    handle
-        .end_serving(PSlot::from_raw(1))
-        .await
-        .expect("ending a slot that does not serve is a no-op");
-    assert_eq!(
-        handle
-            .active_persona()
-            .await
-            .expect("active query")
-            .expect("slot 0 still serves")
-            .p_slot,
-        PSlot::from_raw(0)
-    );
-}
-
-// Beginning to serve an unheld slot is the slot-boundary domain error.
-#[tokio::test]
-async fn serve_an_unheld_slot_is_lookahead_exhausted() {
-    let handle = spawn_over(&[0], &[], None);
-    let err = serve(&handle, 5).await.expect_err("slot 5 is not held");
-    assert!(
-        matches!(err, StakeEngineError::LookaheadExhausted { requested } if requested == PSlot::from_raw(5)),
+        matches!(err, StakeEngineError::LookaheadExhausted { requested } if requested == unheld),
         "expected LookaheadExhausted{{5}}, got {err:?}"
     );
 }
@@ -488,17 +440,15 @@ async fn serve_an_unheld_slot_is_lookahead_exhausted() {
 // `retire_through_the_owner`).
 #[tokio::test]
 async fn serving_changes_wipe_no_persona() {
-    let handle = spawn_over(&[0, 1], &[], None); // both ephemeral
+    let handle = spawn_over(&[0, 1], &[0]);
+    let slot = PSlot::from_raw(0);
 
-    serve(&handle, 0).await.expect("serve 0");
-    handle
-        .end_serving(PSlot::from_raw(0))
-        .await
-        .expect("end serving 0");
-    serve(&handle, 1).await.expect("serve 1");
+    serve(&handle, 0).await;
+    owner_test_world::stop(&handle, slot).await;
+    assert_eq!(owner_test_world::serving_slot(&handle).await, None);
 
     handle
-        .persona_payment_destination(PSlot::from_raw(0))
+        .persona_payment_destination(slot)
         .await
         .expect("slot 0 stopped serving and is still held");
 }
@@ -508,7 +458,7 @@ async fn serving_changes_wipe_no_persona() {
 // The slot beside it is untouched.
 #[tokio::test]
 async fn a_retired_slot_is_refused_after_the_wipe() {
-    let handle = spawn_over(&[0, 1], &[0, 1], None);
+    let handle = spawn_over(&[0, 1], &[0, 1]);
     retire_through_the_owner(&handle, PSlot::from_raw(0)).await;
 
     let err = handle
@@ -525,16 +475,6 @@ async fn a_retired_slot_is_refused_after_the_wipe() {
         .expect("slot 1 is still held");
 }
 
-// Beginning to serve the serving slot again is idempotent (same identity, no
-// error): a plan tick re-begins every posted persona.
-#[tokio::test]
-async fn serve_the_serving_slot_is_idempotent() {
-    let handle = spawn_over(&[2], &[], Some(2));
-    let a = serve(&handle, 2).await.expect("serve 2");
-    let b = serve(&handle, 2).await.expect("re-serve 2");
-    assert_eq!(id_of(&handle, &a).await, id_of(&handle, &b).await);
-}
-
 // Require-ambient spawn contract: without an ambient Tokio runtime, `spawn`
 // panics with the contract message. Plain `#[test]` precisely *because* it
 // must run with no ambient runtime.
@@ -544,7 +484,6 @@ fn spawn_without_ambient_runtime_panics() {
     let _handle = StakeEngineHandle::spawn(
         BTreeMap::new(),
         BTreeSet::new(),
-        None,
         ephemeral_body_store(),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
@@ -556,8 +495,6 @@ fn spawn_without_ambient_runtime_panics() {
 #[test]
 fn message_and_reply_types_are_send() {
     fn assert_send<T: Send>() {}
-    assert_send::<BeginServing>();
-    assert_send::<EndServing>();
     assert_send::<ActivePersona>();
     assert_send::<super::body_store_actor::OpenHeldShard>();
     assert_send::<super::body_store_actor::ReadHeldChunk>();
@@ -587,10 +524,10 @@ impl Message<InjectPanic> for StakeEngine {
 // collapse to the terminal error (a retry never recovers).
 #[tokio::test]
 async fn panic_fail_stops_and_calls_are_terminally_unavailable() {
-    let handle = spawn_over(&[0], &[], None);
+    let handle = spawn_over(&[0], &[]);
 
-    // Sanity: a live serve works before the panic.
-    assert!(serve(&handle, 0).await.is_ok());
+    // Sanity: the live actor answers before the panic.
+    assert!(handle.active_persona().await.is_ok());
 
     // Inject the panic; on_panic → Break (fail-stop). The panicking ask
     // resolves to a transport error as the actor dies.
@@ -861,7 +798,6 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
         actor: StakeEngine::spawn(StakeEngineArgs {
             bundles,
             bonded: BTreeSet::from([PSlot::from_raw(0)]),
-            active: None,
             network: shekyl_network::ChainNetwork::HARNESS,
             progress,
             written,
@@ -988,7 +924,7 @@ fn one_block_range(h: u64) -> BlockRange {
 // (public) through the actor's offloaded scan-step; `view_sk` never crosses.
 #[tokio::test]
 async fn scan_step_extracts_funding_and_bond_post_for_a_bonded_persona() {
-    let handle = spawn_over(&[0], &[0], None); // persona 0 held AND bonded
+    let handle = spawn_over(&[0], &[0]); // persona 0 held AND bonded
     let block = with_bond_post(block_funding(0), 0);
 
     let res = handle
@@ -1013,7 +949,7 @@ async fn scan_step_extracts_funding_and_bond_post_for_a_bonded_persona() {
 async fn scan_step_skips_non_bonded_personas_and_foreign_posts() {
     // Persona 0 bonded; the block is addressed to persona 1 (held, not bonded)
     // and carries persona 1's bond-post.
-    let handle = spawn_over(&[0, 1], &[0], None);
+    let handle = spawn_over(&[0, 1], &[0]);
     let block = with_bond_post(block_funding(1), 1);
 
     let res = handle
@@ -1035,7 +971,7 @@ async fn scan_step_skips_non_bonded_personas_and_foreign_posts() {
 // actor answers the next message rather than freezing on the scan.
 #[tokio::test]
 async fn actor_is_responsive_after_a_scan_step() {
-    let handle = spawn_over(&[0], &[0], None);
+    let handle = spawn_over(&[0], &[0]);
     let _ = handle
         .scan_step(
             one_block_range(1),
@@ -1044,8 +980,11 @@ async fn actor_is_responsive_after_a_scan_step() {
         )
         .await
         .expect("scan-step succeeds");
-    let active = handle.active_persona().await.expect("still responsive");
-    assert!(active.is_none(), "actor processed the follow-up message");
+    let serving = handle.active_persona().await.expect("still responsive");
+    assert!(
+        matches!(serving, ServingNow::NotKnown),
+        "actor processed the follow-up message: {serving:?}"
+    );
 }
 
 /// PR-3 commit 4 — [`AssembleEmissionClaim`]'s end-to-end **daemon-side
@@ -1204,7 +1143,7 @@ mod emission_claim_assembly {
     ///    verifier) over the parsed vin and the paired source.
     #[tokio::test(flavor = "multi_thread")]
     async fn assembled_claim_survives_the_daemon_side_differential() {
-        let handle = spawn_over(&[0], &[], None);
+        let handle = spawn_over(&[0], &[]);
         let shape = DifferentialShape::build();
         let DifferentialShape {
             keys,
@@ -1398,7 +1337,7 @@ mod emission_claim_assembly {
         };
         let first = prover.hold_for_test().await;
         queued(0).await;
-        let handle = spawn_over_on(prover.clone(), &[0], &[], None);
+        let handle = spawn_over_on(prover.clone(), &[0], &[]);
         let shape = DifferentialShape::build();
         let claim = tokio::spawn({
             let handle = handle.clone();
@@ -1520,7 +1459,7 @@ mod emission_claim_assembly {
     /// makes extraction the answer instead.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_drivers_assembly_and_the_handler_emit_identical_bytes() {
-        let handle = spawn_over(&[0], &[], None);
+        let handle = spawn_over(&[0], &[]);
         let shape = DifferentialShape::build();
         // One key, pinned, so the two assemblies share it.
         const TX_KEY: [u8; 32] = [0x5cu8; 32];
@@ -1664,7 +1603,7 @@ mod emission_claim_assembly {
     /// assembly passed the handler's own self-check to be returned.
     #[tokio::test(flavor = "multi_thread")]
     async fn one_claim_assembled_twice_draws_two_keys() {
-        let handle = spawn_over(&[0], &[], None);
+        let handle = spawn_over(&[0], &[]);
         let shape = DifferentialShape::build();
         let first = assemble_claim(&handle, differential_claim(&shape))
             .await
@@ -1788,7 +1727,7 @@ mod drain_assembly_shape {
     /// 1-out drain, the distinguishable shape, is never produced (T-DS-6).
     #[tokio::test(flavor = "multi_thread")]
     async fn drain_is_transfer_shaped() {
-        let handle = spawn_over(&[0], &[], None);
+        let handle = spawn_over(&[0], &[]);
         let (funding, tree_ctx, dest, _available) = drain_fixture();
 
         let fee = 10_000u64;
@@ -1895,7 +1834,7 @@ mod drain_assembly_shape {
 
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
         let release = prover.hold_for_test().await;
-        let handle = spawn_over_on(prover, &[0, SLOT], &[], Some(SLOT));
+        let handle = spawn_over_on(prover, &[0, SLOT], &[]);
         // Polled once by hand, the drain's ask is in the stake engine's
         // mailbox before the receipt's, so the receipt is answered after
         // the drain's handler: behind its proof, if the handler proved.
@@ -1948,7 +1887,7 @@ mod drain_assembly_shape {
 
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
         let release = prover.hold_for_test().await;
-        let handle = spawn_over_on(prover.clone(), &[0], &[0], None);
+        let handle = spawn_over_on(prover.clone(), &[0], &[0]);
         let mut drain = Box::pin(assemble_drain(&handle, drain_of(0)));
         assert!(
             still_pending(drain.as_mut()).await,
@@ -2018,7 +1957,7 @@ mod drain_assembly_shape {
         };
         // The hold has left the inbox: the prover is in it.
         queued(0).await;
-        let handle = spawn_over_on(prover.clone(), &[0], &[0], None);
+        let handle = spawn_over_on(prover.clone(), &[0], &[0]);
         let drain = tokio::spawn({
             let handle = handle.clone();
             async move { assemble_drain(&handle, drain_of(0)).await }
@@ -2105,7 +2044,7 @@ mod drain_assembly_shape {
 
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
         let proving = prover.hold_for_test().await;
-        let handle = spawn_over_on(prover.clone(), &[0], &[0], None);
+        let handle = spawn_over_on(prover.clone(), &[0], &[0]);
         let mut drain = Box::pin(assemble_drain(&handle, drain_of(0)));
         assert!(
             still_pending(drain.as_mut()).await,
@@ -2165,7 +2104,7 @@ mod drain_assembly_shape {
     /// panics.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_unheld_slot_is_refused_by_each_operations_own_handler() {
-        let handle = spawn_over(&[0, 1], &[], None);
+        let handle = spawn_over(&[0, 1], &[]);
         let refused = assemble_drain(&handle, drain_of(7)).await;
         assert!(
             matches!(
@@ -2194,7 +2133,7 @@ mod drain_assembly_shape {
         use crate::engine::stake_engine::test_fixtures::spawn_over_on;
 
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
-        let handle = spawn_over_on(prover.clone(), &[0], &[], None);
+        let handle = spawn_over_on(prover.clone(), &[0], &[]);
         prover.shutdown().await;
         let refused = assemble_drain(&handle, drain_of(0)).await;
         assert!(
@@ -2216,7 +2155,7 @@ mod drain_assembly_shape {
     async fn a_panic_while_a_drain_proves_stops_the_stake_engine() {
         use crate::engine::stake_engine::drain::DrainPanickingWhileProved;
 
-        let handle = spawn_over(&[0], &[], None);
+        let handle = spawn_over(&[0], &[]);
         let answered = tokio::time::timeout(
             std::time::Duration::from_secs(30),
             handle.actor.ask(DrainPanickingWhileProved(drain_of(0))),
@@ -2244,7 +2183,7 @@ mod drain_assembly_shape {
 
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
         let release = prover.hold_for_test().await;
-        let handle = spawn_over_on(prover, &[0], &[], None);
+        let handle = spawn_over_on(prover, &[0], &[]);
         let mut first = Box::pin(assemble_drain(&handle, drain_of(0)));
         let mut second = Box::pin(assemble_drain(&handle, drain_of(0)));
         assert!(still_pending(first.as_mut()).await, "the first waits");
@@ -2279,7 +2218,7 @@ mod drain_assembly_shape {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_drain_priced_over_fewer_inputs_than_it_spends_is_refused() {
         use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
-        let handle = spawn_over(&[0], &[], None);
+        let handle = spawn_over(&[0], &[]);
         let (funding, tree_ctx, dest, _available) = drain_fixture();
         let fee = AtomicUnits::from_raw(10_000);
         let layers =
@@ -2326,7 +2265,7 @@ mod drain_assembly_shape {
     /// atomic unit — but the refusal is structural, not best-effort.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_drain_net_below_two_is_refused() {
-        let handle = spawn_over(&[0], &[], None);
+        let handle = spawn_over(&[0], &[]);
         let refused_at = async |net: u64| {
             let (funding, tree_ctx, dest, available) = drain_fixture();
             assemble_drain(
@@ -2418,7 +2357,7 @@ mod bond_post_weight {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_bond_post_priced_over_fewer_inputs_than_it_spends_is_refused() {
-        let handle = spawn_over(&[0], &[0], None);
+        let handle = spawn_over(&[0], &[0]);
         let fee = AtomicUnits::from_raw(10_000);
         let (funding, tree_ctx) = bond_funding(1_000_000);
         let layers = shekyl_tx_weight::ProofLayers::new(BOND_FUNDING_DEPTH).expect("a proof depth");
@@ -2451,21 +2390,23 @@ mod bond_post_weight {
         );
     }
 
-    /// A serving change while a bond post is proved ends the post in the
-    /// change's own step: it is answered with the change while its proof
-    /// still waits on the prover, and the round is gone. The stake engine
-    /// holds no reservation for a post while it proves: the caller records
-    /// one only from a built post's answer, so an ended post leaves none.
-    /// Red edit: drop `end_rounds_of` from `set_active`, and the post is not
-    /// answered until its proof returns.
+    /// The end of a persona's serving while a post of its slot is proved
+    /// ends the post in the same step: it is answered with the end while
+    /// its proof still waits on the prover, and the round is gone. The
+    /// stake engine holds no reservation for a post while it proves: the
+    /// caller records one only from a built post's answer, so an ended post
+    /// leaves none. Red edit: drop `end_rounds_of` from the `EndServing`
+    /// arm of the owner's carry, and the post is not answered until its
+    /// proof returns.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_serving_change_while_a_bond_post_proves_ends_it() {
+    async fn the_end_of_serving_while_a_bond_post_proves_ends_it() {
         use crate::engine::stake_engine::proving::ProofRoundsInFlight;
         use crate::engine::stake_engine::test_fixtures::spawn_over_on;
 
         let prover = crate::engine::prover_owner::ProverHandle::spawn();
         let release = prover.hold_for_test().await;
-        let handle = spawn_over_on(prover, &[0], &[0], None);
+        let handle = spawn_over_on(prover, &[0], &[0]);
+        owner_test_world::serve(&handle, PSlot::from_raw(0)).await;
         let fee = AtomicUnits::from_raw(10_000);
         let (funding, tree_ctx) = bond_funding(1_000_000);
         let layers = shekyl_tx_weight::ProofLayers::new(BOND_FUNDING_DEPTH).expect("a proof depth");
@@ -2491,10 +2432,7 @@ mod bond_post_weight {
         .await;
         assert!(pending, "the post waits for its proofs");
 
-        handle
-            .begin_serving(PSlot::from_raw(0))
-            .await
-            .expect("serve 0");
+        owner_test_world::stop(&handle, PSlot::from_raw(0)).await;
         let refused = tokio::time::timeout(std::time::Duration::from_secs(30), bond)
             .await
             .expect("the post is answered with the prover still held");
@@ -2503,7 +2441,7 @@ mod bond_post_weight {
                 refused.as_ref().err(),
                 Some(StakeEngineError::RoundEnded {
                     slot,
-                    why: RoundEnd::ServingChanged
+                    why: RoundEnd::PersonaEnded
                 }) if *slot == PSlot::from_raw(0)
             ),
             "{:?}",
@@ -2512,7 +2450,7 @@ mod bond_post_weight {
         assert_eq!(
             handle.actor.ask(ProofRoundsInFlight).await.expect("alive"),
             0,
-            "the serving change forgot the round"
+            "the end of serving forgot the round"
         );
         drop(release);
     }

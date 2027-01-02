@@ -35,10 +35,10 @@ use super::owner_host::{
     HostOwner, OwnerAsk, OwnerClose, OwnerEvent, OwnerTick, PendingRead, ServingLaneDown, Written,
 };
 use super::persona::{
-    ActivePersona, EndServing, PersonaOnionIdentityOf, SignReceiptTranscript, SubscribeServing,
+    ActivePersona, PersonaOnionIdentityOf, SignReceiptTranscript, SubscribeServing,
 };
 #[cfg(test)]
-use super::persona::{BeginServing, NoteBondRecorded, PersonaPaymentDestination, PlanBondPost};
+use super::persona::{NoteBondRecorded, PersonaPaymentDestination, PlanBondPost};
 use super::retire::ProjectPersonaCanonicalId;
 use super::types::*;
 use crate::engine::pscan::scan_step::{BlockRange, FundingOutputMatch, ScanStep, ScanStepResult};
@@ -118,8 +118,8 @@ impl StakeEngineHandle {
     /// The bundles were derived at `assemble()` while the master seed was
     /// transiently borrowed; the seed is dropped there and never reaches the
     /// actor (Model D). `bonded` tags which held slots carry a live bond
-    /// (scanned, and retirable on a witness); `active` is the slot serving at
-    /// open.
+    /// (scanned, and retirable on a witness). No persona serves by the
+    /// spawn: the stake lifecycle's owner says who serves once it is hosted.
     ///
     /// **Runtime hosting — require-ambient.** A [`StakeEngine`] is an async
     /// task; spawning one *requires* a Tokio runtime. `spawn` asserts an ambient
@@ -133,7 +133,6 @@ impl StakeEngineHandle {
     pub(crate) fn spawn(
         bundles: BTreeMap<PSlot, ArchivalPKeys>,
         bonded: BTreeSet<PSlot>,
-        active: Option<PSlot>,
         bodies: shekyl_p_store::BodyStore,
         network: shekyl_network::ChainNetwork,
         prover: crate::engine::prover_owner::ProverHandle,
@@ -152,7 +151,6 @@ impl StakeEngineHandle {
         let actor = StakeEngine::spawn(StakeEngineArgs {
             bundles,
             bonded,
-            active,
             network,
             progress,
             written,
@@ -222,30 +220,6 @@ impl StakeEngineHandle {
         CanonicalIdRead { ids, unread }
     }
 
-    /// Test-only: make the persona at `p_slot` the one this wallet serves
-    /// ([`BeginServing`]); refuses while another serves. In production the
-    /// stake lifecycle's owner begins it (`Effect::BeginServing`). This goes
-    /// with the engine's own serving field (`STAKE_LIFECYCLE.md` §5.5).
-    #[cfg(test)]
-    pub(crate) async fn begin_serving(
-        &self,
-        p_slot: PSlot,
-    ) -> Result<PersonaIdentity, StakeEngineError> {
-        self.actor
-            .ask(BeginServing { p_slot })
-            .await
-            .map_err(collapse_send_error)
-    }
-
-    /// Stop the persona at `p_slot` being the one this wallet serves
-    /// ([`EndServing`]).
-    pub(crate) async fn end_serving(&self, p_slot: PSlot) -> Result<(), StakeEngineError> {
-        self.actor
-            .ask(EndServing { p_slot })
-            .await
-            .map_err(collapse_send_error)
-    }
-
     /// Each change of the slot this wallet serves ([`SubscribeServing`]).
     pub(crate) async fn serving_changes(
         &self,
@@ -256,9 +230,10 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// The public identity of the persona this wallet serves, or `None` when
-    /// none serves.
-    pub(crate) async fn active_persona(&self) -> Result<Option<PersonaIdentity>, StakeEngineError> {
+    /// Which persona this wallet serves, by the hosted stake lifecycle's
+    /// owner ([`ActivePersona`]): its public identity, none, or not known
+    /// while no owner is hosted.
+    pub(crate) async fn active_persona(&self) -> Result<ServingNow, StakeEngineError> {
         self.actor
             .ask(ActivePersona)
             .await

@@ -116,7 +116,6 @@ async fn the_stake_engine_shutdown_closes_the_body_store_too() {
     let stake = super::super::handle::StakeEngineHandle::spawn(
         std::collections::BTreeMap::new(),
         std::collections::BTreeSet::new(),
-        None,
         BodyStore::open(&path, key()).expect("create"),
         shekyl_network::ChainNetwork::HARNESS,
         crate::engine::prover_owner::ProverHandle::spawn(),
