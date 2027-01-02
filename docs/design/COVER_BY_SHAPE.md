@@ -1,6 +1,6 @@
 # Round 0: cover by shape — 2026-11-19
 
-**Status: OPEN — Round 0 (Rick). The direction in §2 was ruled on 2026-11-19, and `CBS-E1` and `CBS-E4` on 2026-11-20; `CBS-E7` was closed on 2026-12-24; `CBS-E2`, `CBS-E3`, `CBS-E5` and `CBS-E6` in §6 are open. Last ruling recorded: 2026-12-24 (the send scheduler's rulings beside `CBS-E5`).** The pieces and the pace of §4 are built as the link layer's send scheduler ([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), `WSZ-7`, amended 2026-12-24); the carrier of the volume build is still in the tree (`CBS-E5`, the carrier's revisit). Read at two commits of this repository: `88864d06`, the head of PR #1431's branch on 2026-11-19, and `d86ef32f` on `dev`; the file and line citations in §3 are at those commits unless an item names another. This is a second approach to wire-observer cover, beside the volume build of #1431, which is held and then closed unmerged, its branch kept (`CBS-E4`).
+**Status: OPEN — Round 0 (Rick). The direction in §2 was ruled on 2026-11-19, and `CBS-E1` and `CBS-E4` on 2026-11-20; `CBS-E7` was closed on 2026-12-24; `CBS-E2`, `CBS-E3`, `CBS-E5` and `CBS-E6` in §6 are open. Last ruling recorded: 2027-01-01 (the send pace is removed on every connector, on `BA-T58`'s reading; the carrier is not yet ruled); before it, 2026-12-24 (the send scheduler's rulings beside `CBS-E5`).** The pieces and the pace of §4 are built as the link layer's send scheduler ([`WIRE_SIZE_SYSTEM.md`](WIRE_SIZE_SYSTEM.md), `WSZ-7`, amended 2026-12-24); the carrier of the volume build is still in the tree (`CBS-E5`, the carrier's revisit). Read at two commits of this repository: `88864d06`, the head of PR #1431's branch on 2026-11-19, and `d86ef32f` on `dev`; the file and line citations in §3 are at those commits unless an item names another. This is a second approach to wire-observer cover, beside the volume build of #1431, which is held and then closed unmerged, its branch kept (`CBS-E4`).
 
 **Identifier family:** `CBS-`, registered at birth (rule 194) in [`IMPLEMENTATION_INDEX.md`](IMPLEMENTATION_INDEX.md) §2. `CBS-R1`–`CBS-R6` are the rulings of §2; `CBS-E1`–`CBS-E7` are the decisions of §6, of which `CBS-E1` and `CBS-E4` are ruled, `CBS-E7` is closed, and `CBS-E2`, `CBS-E3`, `CBS-E5` and `CBS-E6` are open.
 
@@ -136,20 +136,22 @@ Ruled beside it with the send scheduler (Rick, 2026-12-24; `WSZ-7`, amended 2026
 
   Read 2026-12-24 on the session harness, two nodes joined in memory on one machine, so the figure is the pace alone with no network in it (`a_block_announcement_crosses_a_hop_in_these_times` in `rust/shekyl-p2p-session/tests/sessions/send.rs`, which prints them). A link is idle when nothing has been sent on it for two seconds; busy when a 900 kB fluff notice and a 2 MB header reply were handed over one second before the block and are still leaving. The largest block is one at the compact-block cap of a tip with empty sections.
 
-  | Block | Link | Before the scheduler | With it |
-  | --- | --- | --- | --- |
-  | 4,000 B | idle | 0.2 ms | 182 ms |
-  | 9,834 B | idle | 0.1 ms | 485 ms |
-  | 100,000 B | idle | 0.2 ms | 2,403 ms |
-  | 4,027,573 B | idle | 7.6 ms | 7,436 ms |
-  | 4,000 B | busy | 1.0 ms | 317 ms |
-  | 9,834 B | busy | 1.9 ms | 712 ms |
-  | 100,000 B | busy | 1.0 ms | 2,894 ms |
-  | 4,027,573 B | busy | 6.3 ms | 7,209 ms |
+  | Block | Link | Before the scheduler | Paced, 2026-12-24 | No pace, 2027-01-01 |
+  | --- | --- | --- | --- | --- |
+  | 4,000 B | idle | 0.2 ms | 182 ms | 1 ms |
+  | 9,834 B | idle | 0.1 ms | 485 ms | 3 ms |
+  | 100,000 B | idle | 0.2 ms | 2,403 ms | 2 ms |
+  | 4,027,573 B | idle | 7.6 ms | 7,436 ms | 26 ms |
+  | 4,000 B | busy | 1.0 ms | 317 ms | 2 ms |
+  | 9,834 B | busy | 1.9 ms | 712 ms | 2 ms |
+  | 100,000 B | busy | 1.0 ms | 2,894 ms | 15 ms |
+  | 4,027,573 B | busy | 6.3 ms | 7,209 ms | 127 ms |
 
   The 9,834 B row is a full block's announcement with no transactions attached: 138 B of header and count and 303 transaction ids of 32 B. Against the goal, 2 % of the 120 s block time is 2.4 s, which at 485 ms a hop on idle links is five hops.
 
-  The largest block is no slower on the busy link because that link's backlog was a second old when the block joined it, and the rate had doubled. Before the scheduler a message left in one write, so the first column is the harness's own time.
+  With the pace, the largest block is no slower on the busy link because that link's backlog was a second old when the block joined it, and the rate had doubled. Before the scheduler a message left in one write, so the first column is the harness's own time.
+
+- **Ruled 2027-01-01 (Rick, `BA-T58`): the pace is removed on every connector.** The "after" run read the pace against no pace on Tor and on clearnet ([`ba_t58_cover_reading_20261228.md`](../benchmarks/ba_t58_cover_reading_20261228.md)). Same-size cells and turns stay, and no faster pace is run. `START_RATE` and `DOUBLING` are deleted; `SEND_CELL_LEN` stays provisional until the CPU and platform tests (`WIRE_SIZE_SYSTEM.md`, `WSZ-8` step 5). The last column of the table above is the same test on the tree with no pace, one reading on the same kind of harness; it is whole milliseconds, as the test prints them. The carrier, and so `CBS-E5`, are not ruled by this.
 
 ### `CBS-E6` — large transactions — OPEN
 
