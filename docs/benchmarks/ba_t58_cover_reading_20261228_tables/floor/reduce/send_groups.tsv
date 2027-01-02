@@ -1,0 +1,19 @@
+connector	scope	group	sends
+clearnet	sum	failed before submit	47
+clearnet	sum	matched	276
+clearnet	sum	not seen	607
+clearnet	links	failed before submit	47
+clearnet	links	matched	247
+clearnet	links	not seen	636
+tor	sum	failed before submit	47
+tor	sum	matched	882
+tor	sum	not seen	1
+tor	links	failed before submit	47
+tor	links	matched	882
+tor	links	not seen	1
+tor_outside	sum	failed before submit	47
+tor_outside	sum	matched	871
+tor_outside	sum	not seen	12
+tor_outside	links	failed before submit	47
+tor_outside	links	matched	867
+tor_outside	links	not seen	16

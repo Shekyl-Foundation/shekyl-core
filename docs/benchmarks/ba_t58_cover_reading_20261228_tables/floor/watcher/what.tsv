@@ -1,0 +1,41 @@
+build	step	against	score	tx_bursts	other_bursts	auc	cycle_low	cycle_high
+paced	high	block	size	362	4	0.430939	0.414894	0.424779
+paced	high	block	spacing	362	4	0.620166	0.450355	0.845133
+paced	high	sync	size	362	8	0.654351	0.65413	0.766204
+paced	high	sync	spacing	362	8	0.653315	0.541298	0.833333
+paced	idle	block	size	230	18	0.435266	0.428571	0.510204
+paced	idle	block	spacing	230	18	0.423188	0.227891	0.453297
+paced	idle	sync	size	230	12	0.655072	0.607143	0.731707
+paced	idle	sync	spacing	230	12	0.758333	0.62439	0.881868
+paced	low	block	size	258	3	0.603359	0.191011	0.915663
+paced	low	block	spacing	258	3	0.53876	0.0240964	0.808989
+paced	low	sync	size	258	7	0.748062	0.668605	0.807229
+paced	low	sync	spacing	258	7	0.71041	0.494186	0.805243
+paced	start	block	size	24	1	0.125	0.125	0.125
+paced	start	block	spacing	24	1	0.916667	0.916667	0.916667
+paced	start	sync	size	24	0		nan	nan
+paced	start	sync	spacing	24	0		nan	nan
+paced	typical	block	size	284	10	0.461796	0.453247	0.492727
+paced	typical	block	spacing	284	10	0.351408	0.327273	0.387013
+paced	typical	sync	size	284	15	0.631808	0.626623	0.645455
+paced	typical	sync	spacing	284	15	0.657981	0.520619	0.957576
+unpaced	high	block	size	1748	36	0.776761	0.761854	0.788077
+unpaced	high	block	spacing	1748	36	0.329027	0.308737	0.356495
+unpaced	high	sync	size	1748	16	0.812947	0.809221	0.828125
+unpaced	high	sync	spacing	1748	16	0.727331	0.640285	0.892422
+unpaced	idle	block	size	513	40	0.731287	0.697315	0.717242
+unpaced	idle	block	spacing	513	40	0.426365	0.420118	0.44211
+unpaced	idle	sync	size	513	25	0.795361	0.741363	0.855346
+unpaced	idle	sync	spacing	513	25	0.678285	0.552832	0.719078
+unpaced	low	block	size	850	19	0.692941	0.668382	0.750945
+unpaced	low	block	spacing	850	19	0.410155	0.375661	0.528676
+unpaced	low	sync	size	850	24	0.779142	0.728824	0.816667
+unpaced	low	sync	spacing	850	24	0.670931	0.598235	0.812963
+unpaced	start	block	size	29	0		nan	nan
+unpaced	start	block	spacing	29	0		nan	nan
+unpaced	start	sync	size	29	2	0.896552	0.896552	0.896552
+unpaced	start	sync	spacing	29	2	0.37931	0.37931	0.37931
+unpaced	typical	block	size	1172	25	0.76471	0.737609	0.77885
+unpaced	typical	block	spacing	1172	25	0.507133	0.136519	0.545585
+unpaced	typical	sync	size	1172	31	0.833893	0.816187	0.856342
+unpaced	typical	sync	spacing	1172	31	0.6554	0.607329	0.813262
