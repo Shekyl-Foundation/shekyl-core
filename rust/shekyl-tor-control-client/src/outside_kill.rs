@@ -200,8 +200,13 @@ mod tests {
 
     use super::*;
 
-    /// After the kill tool has returned, a process it signalled is gone
-    /// within this long. A survivor is still running at the end of it.
+    /// How long a process the kill tool should have left alone is watched
+    /// after the tool returned: one still running at the end of it survived.
+    /// Only a survivor is read over this window. A kill is read by waiting
+    /// for the exit ([`StandIn::end`]): under load a signalled process can
+    /// take longer than any window to be reaped (`the_needle_is_text_not_a_pattern`
+    /// read a killed carrier as running at 500 ms on a loaded FreeBSD host,
+    /// 2027-01-01).
     const KILL_VISIBLE: Duration = Duration::from_millis(500);
     /// How often a stand-in is polled while [`KILL_VISIBLE`] runs.
     const KILL_POLL: Duration = Duration::from_millis(50);
@@ -271,7 +276,7 @@ mod tests {
 
     impl StandIn {
         /// Its [`Fate`], read over [`KILL_VISIBLE`] after the kill tool
-        /// returned.
+        /// returned, for a stand-in the tool should have left alone.
         fn fate(mut self) -> Fate {
             let deadline = Instant::now() + KILL_VISIBLE;
             while Instant::now() < deadline {
@@ -285,6 +290,20 @@ mod tests {
                 std::thread::sleep(KILL_POLL);
             }
             Fate::Running
+        }
+
+        /// Its [`Fate`] once it has ended, for a stand-in the kill tool
+        /// reported killing. It cannot end by itself while the test holds its
+        /// pipe, so the wait ends when the kill lands, however loaded the
+        /// host. A kill that missed it leaves the wait running until the test
+        /// runner ends the test, which then fails by name.
+        fn end(mut self) -> Fate {
+            let status = self.child.wait().expect("the stand-in's end");
+            if by_the_kill(status) {
+                Fate::Killed
+            } else {
+                Fate::EndedOnItsOwn(status)
+            }
         }
     }
 
@@ -411,6 +430,6 @@ mod tests {
             kill_tor_named_by(&needle),
             "the tor carrying the needle is found"
         );
-        assert_eq!(carrier.fate(), Fate::Killed, "and killed");
+        assert_eq!(carrier.end(), Fate::Killed, "and killed");
     }
 }
