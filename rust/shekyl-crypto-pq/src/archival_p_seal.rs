@@ -486,11 +486,16 @@ trait PersonaSlotBlock<S: PersonaHeld>: Sized {
         draw: &mut S::Draw,
     ) -> Result<Self, PersonaBlockError>;
 
+    /// The handoff form: the header, then the plaintext written straight
+    /// into the form's own buffer, so the seeds have no second heap copy.
     fn to_handoff(&self) -> Result<PersonaHandoff, PersonaBlockError> {
         let id = self.block_id();
-        let mut plaintext = Zeroizing::new(vec![0u8; id.kind().plaintext_bytes()]);
-        self.plaintext_into(&mut plaintext)?;
-        Ok(handoff(id, self.network(), &plaintext))
+        let header = header(id, self.network());
+        let mut out = Zeroizing::new(vec![0u8; header.len() + id.kind().plaintext_bytes()]);
+        let (head, plaintext) = out.split_at_mut(header.len());
+        head.copy_from_slice(&header);
+        self.plaintext_into(plaintext)?;
+        Ok(PersonaHandoff(out))
     }
 
     fn from_handoff(
@@ -926,14 +931,6 @@ fn check_header(
         }
     }
     Ok(kind.header_bytes())
-}
-
-fn handoff(id: BlockId, net: Network, plaintext: &[u8]) -> PersonaHandoff {
-    let header = header(id, net);
-    let mut out = Zeroizing::new(Vec::with_capacity(header.len() + plaintext.len()));
-    out.extend_from_slice(&header);
-    out.extend_from_slice(plaintext);
-    PersonaHandoff(out)
 }
 
 /// Encrypt `plaintext` in place, in the caller's buffer, and return the
