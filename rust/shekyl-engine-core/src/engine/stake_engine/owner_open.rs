@@ -7,8 +7,7 @@
 //! (`STAKE_LIFECYCLE.md` §5.1: `StartGather`, `PokeGather`, `EndGather`,
 //! answered by `G1` and `G2`).
 //!
-//! The round is today's gather loop (`open_stake.rs`), answering the owner
-//! instead of asking the actor: each pass brings the owed shards into the
+//! Each pass brings the owed shards into the
 //! body store, prices the stake, reads whether earlier stakes' coins are
 //! still returning, and tells the owner what it found. A pass that waits
 //! shows why on the open stake's progress and tells nothing. The round

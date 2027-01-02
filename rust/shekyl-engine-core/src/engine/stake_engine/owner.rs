@@ -114,8 +114,8 @@ impl RoundDone {
 
 /// A round whose reference could not be read. For a claim round that is a
 /// fault the claims-behind alarm counts: the node gave no tip, or the
-/// wallet holds no anchor for it, and while that lasts no claim is made
-/// (the claim leg counted both). A closing wallet's is not a fault.
+/// wallet holds no anchor for it, and while that lasts no claim is made.
+/// A closing wallet's is not a fault.
 fn no_reference(error: &NoReference, claimant: Option<PSlot>) -> RoundDone {
     let claim = claimant
         .filter(|_| !matches!(error, NoReference::LedgerStopped))

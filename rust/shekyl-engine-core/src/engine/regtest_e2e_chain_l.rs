@@ -40,6 +40,42 @@ pub(super) fn schedule_of(at: &ForgedEvent) -> RegtestSchedule {
 /// replayed it: a warm cache copies, a cold one (an empty cache, or a
 /// consensus source change, which moves the key) replays from genesis.
 pub(super) async fn start_at(event: &str) -> (RegtestDaemon, Arc<ForgedEvent>) {
+    let (at, fill) = snapshot_of(event).await;
+    let schedule = schedule_of(&at);
+    let daemon = RegtestDaemon::start_for_seed_on_store(
+        &shekyl_harness_wallet::HARNESS_SEED,
+        schedule,
+        fill(),
+    )
+    .await;
+    stands_on(&daemon, &at, schedule, event).await;
+    (daemon, at)
+}
+
+/// [`start_at`] for a walk whose persona serves: the daemon has a peer, and
+/// the peer starts on the same snapshot
+/// ([`RegtestDaemon::start_peered`]).
+pub(super) async fn start_at_peered(
+    event: &str,
+) -> (RegtestDaemon, super::tip_gate::Partner, Arc<ForgedEvent>) {
+    let (at, fill) = snapshot_of(event).await;
+    let schedule = schedule_of(&at);
+    let (daemon, partner) = RegtestDaemon::start_peered(
+        &shekyl_harness_wallet::HARNESS_SEED,
+        Some(schedule),
+        Some(super::tip_gate::PeeredFill {
+            wallet_daemon: fill(),
+            partner: fill(),
+        }),
+    )
+    .await;
+    stands_on(&daemon, &at, schedule, event).await;
+    (daemon, partner, at)
+}
+
+/// Chain L's snapshot at `event`, ready in the cache, and a writer of it
+/// into a daemon's store, one for each daemon that starts on it.
+async fn snapshot_of(event: &str) -> (Arc<ForgedEvent>, impl Fn() -> ChainStoreFill) {
     let at = Arc::new(forged_snapshot::event(CHAIN_L, event));
     assert_eq!(
         at.fixed_difficulty(),
@@ -49,22 +85,29 @@ pub(super) async fn start_at(event: &str) -> (RegtestDaemon, Arc<ForgedEvent>) {
     let started = Instant::now();
     let ensured = at.ensure().await;
     eprintln!("{}", ensured.readiness(at.name(), started.elapsed()));
-    let schedule = schedule_of(&at);
     let cached = ensured.cached().clone();
     let fill_from = Arc::clone(&at);
-    let daemon = RegtestDaemon::start_for_seed_on_store(
-        &shekyl_harness_wallet::HARNESS_SEED,
-        schedule,
-        Box::new(move |store| fill_from.open(&cached, store)),
-    )
-    .await;
+    let fill = move || -> ChainStoreFill {
+        let (from, cached) = (Arc::clone(&fill_from), cached.clone());
+        Box::new(move |store| from.open(&cached, store))
+    };
+    (at, fill)
+}
+
+/// Arm the wallet process to the snapshot's schedule and hold `daemon` to
+/// the snapshot's tip.
+async fn stands_on(
+    daemon: &RegtestDaemon,
+    at: &ForgedEvent,
+    schedule: RegtestSchedule,
+    event: &str,
+) {
     schedule.arm();
     assert_eq!(
         daemon.height().await,
         at.height().to_raw() + 1,
         "the daemon's tip is the snapshot's, `{event}`"
     );
-    (daemon, at)
 }
 
 /// SL-D15. A quote reads the wallet process's epoch length. The daemon

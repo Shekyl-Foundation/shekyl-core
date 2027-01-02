@@ -60,23 +60,18 @@ const PERSONA: shekyl_types::PCanonicalId = shekyl_types::PCanonicalId::from_byt
 /// The engine behind the lock the pending seal's one write path takes.
 type SharedEngine = std::sync::Arc<tokio::sync::RwLock<Engine<SoloSigner>>>;
 
-/// Run `f` over the pending seal through its one write path (WI-3
-/// gate 11), under the engine's own pending-post gate.
+/// Run `f` over the wallet's saved staking records and save them, through
+/// the store the stake lifecycle's owner writes with.
 async fn mutate_pending<R>(
     engine: &SharedEngine,
     f: impl FnOnce(&mut shekyl_engine_state::pending_post_block::PendingPostBlock) -> (bool, R),
 ) -> R {
-    engine
-        .read()
-        .await
-        .pending_store()
-        .mutate(f)
-        .await
-        .expect("the pending seal writes")
+    let engine = engine.read().await;
+    crate::engine::test_support::edit_pending(&engine, |block| f(block).1).await
 }
 
-/// Seal `tx` as the persona's one pending drain, through the seal's
-/// one write path, as the dispatch seam does before the first send.
+/// Seal `tx` as the persona's one pending drain, as the stake lifecycle's
+/// owner saves it before the first send.
 async fn seal_pending_drain(engine: &SharedEngine, tx: &shekyl_wire::Transaction) {
     use shekyl_engine_state::pending_post_block::{PendingDrain, PendingPostState, SealAdmission};
 

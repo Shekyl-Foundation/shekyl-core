@@ -30,30 +30,22 @@ use super::actor::StakeEngine;
 use super::claim::AssembleEmissionClaimKeyed;
 #[cfg(test)]
 use super::claim::AssembledEmissionClaim;
-use super::open_stake::{
-    CancelStake, ConfirmStake, OpenStakeError, PauseGather, RequestStake, ResumeStake,
-    StakeProgress, StopPersona, WithdrawPlan,
-};
+use super::open_stake::StakeProgress;
 use super::owner_host::{
     HostOwner, OwnerAsk, OwnerClose, OwnerEvent, OwnerTick, PendingRead, ServingLaneDown, Written,
 };
 use super::persona::{
-    ActivePersona, BeginServing, DrawStopGap, EndServing, PersonaOnionIdentityOf,
-    SignReceiptTranscript, SubscribeServing,
+    ActivePersona, EndServing, PersonaOnionIdentityOf, SignReceiptTranscript, SubscribeServing,
 };
 #[cfg(test)]
-use super::persona::{NoteBondRecorded, PersonaPaymentDestination, PlanBondPost};
+use super::persona::{BeginServing, NoteBondRecorded, PersonaPaymentDestination, PlanBondPost};
 use super::retire::ProjectPersonaCanonicalId;
 use super::types::*;
-use crate::engine::bond_orchestrator::StakeError;
-use crate::engine::error::PersistenceError;
 use crate::engine::pscan::scan_step::{BlockRange, FundingOutputMatch, ScanStep, ScanStepResult};
 use crate::engine::stake_lifecycle::{AskId, Reply, Tick, WorldEvent};
-use crate::engine::stake_services::{StakeServices, WithdrawFailed};
 #[cfg(test)]
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 use shekyl_engine_state::PendingPostBlock;
-use shekyl_engine_state::Withdrawal;
 
 // ---------------------------------------------------------------------------
 
@@ -212,7 +204,7 @@ impl StakeEngineHandle {
     ///
     /// An unread slot is absent from [`CanonicalIdRead::ids`]. A caller that
     /// treats absence as "not this persona" refuses when [`CanonicalIdRead::unread`]
-    /// is non-empty: the claim leg faults, the release leg will not go quiet,
+    /// is non-empty: the claim round faults, the release round will not go quiet,
     /// and a new stake refuses. The three policies stay at those callers; the
     /// walk lives here because the actor is the only place a slot's id is derived.
     pub(crate) async fn read_canonical_ids(&self, slots: &BTreeSet<u32>) -> CanonicalIdRead {
@@ -230,34 +222,17 @@ impl StakeEngineHandle {
         CanonicalIdRead { ids, unread }
     }
 
-    /// Make the persona at `p_slot` the one this wallet serves
-    /// ([`BeginServing`]); refuses while another serves.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
+    /// Test-only: make the persona at `p_slot` the one this wallet serves
+    /// ([`BeginServing`]); refuses while another serves. In production the
+    /// stake lifecycle's owner begins it (`Effect::BeginServing`). This goes
+    /// with the engine's own serving field (`STAKE_LIFECYCLE.md` §5.5).
+    #[cfg(test)]
     pub(crate) async fn begin_serving(
         &self,
         p_slot: PSlot,
     ) -> Result<PersonaIdentity, StakeEngineError> {
         self.actor
             .ask(BeginServing { p_slot })
-            .await
-            .map_err(collapse_send_error)
-    }
-
-    /// Draw the gap after another persona's stop for the plan at `p_slot`
-    /// ([`DrawStopGap`]); refuses while another still serves.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    pub(crate) async fn draw_stop_gap(
-        &self,
-        p_slot: PSlot,
-    ) -> Result<BlockCount, StakeEngineError> {
-        self.actor
-            .ask(DrawStopGap { p_slot })
             .await
             .map_err(collapse_send_error)
     }
@@ -355,18 +330,15 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Test-only: plan the stake for the persona at `p_slot`: draw the
+    /// Test-only: the draws of the plan for the persona at `p_slot`: the
     /// bond-post delay, once (BD-Q2), and the wait for admission's own when
     /// `admissible_from` names one (SL-D17). Nothing is built or signed; see
-    /// [`PlanBondPost`]. The handler refuses a slot that is not held or has
-    /// no saved bond record.
+    /// [`PlanBondPost`]. The handler refuses a slot that is not held.
     ///
     /// # Errors
     ///
     /// - [`StakeEngineError::StakeActorUnavailable`] — actor stopped (terminal).
     /// - [`StakeEngineError::LookaheadExhausted`] — `p_slot` is not held.
-    /// - [`StakeEngineError::BondNotRecorded`] — the slot has no saved bond
-    ///   record.
     /// - [`StakeEngineError::RngSourceFailed`] — OS entropy source unavailable.
     /// - [`StakeEngineError::RngDegeneracy`] — the entry-gap run collided; the source is stuck.
     #[cfg(test)]
@@ -430,45 +402,6 @@ impl StakeEngineHandle {
             .map_err(collapse_send_error)
     }
 
-    /// Save a stake its owner has just approved and start gathering its
-    /// shards ([`RequestStake`]). Returns once it is saved.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    pub(crate) async fn request_stake(&self, msg: RequestStake) -> Result<(), StakeError> {
-        self.actor
-            .ask(msg)
-            .await
-            .map_err(|e| refusal(e, stake_actor_stopped))
-    }
-
-    /// Gather a stake an earlier session left unfunded ([`ResumeStake`]).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    pub(crate) async fn resume_stake(
-        &self,
-        services: Arc<dyn StakeServices>,
-    ) -> Result<(), StakeError> {
-        self.actor
-            .ask(ResumeStake { services })
-            .await
-            .map_err(|e| refusal(e, stake_actor_stopped))
-    }
-
-    /// Stop gathering while the wallet tries to close ([`PauseGather`]).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    pub(crate) async fn pause_gather(&self) {
-        if let Err(not_running) = self.actor.ask(PauseGather).await {
-            tracing::debug!(%not_running, "stake actor already stopped; nothing gathers");
-        }
-    }
-
     /// The staking scan finished a sweep: the owner's gather looks again
     /// (`Poke`). It never waits: the scan's cadence does not depend on what
     /// the stake actor is doing, and a gather that misses this looks again on
@@ -491,69 +424,6 @@ impl StakeEngineHandle {
     pub(crate) fn owner_event(&self, event: WorldEvent) {
         if let Err(not_sent) = self.actor.tell(OwnerEvent(event)).try_send() {
             tracing::debug!(%not_sent, "the stake lifecycle's owner did not take the event");
-        }
-    }
-
-    /// The owner agrees to fund the open stake ([`ConfirmStake`]).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    pub(crate) async fn confirm_stake(&self, msg: ConfirmStake) -> Result<(), OpenStakeError> {
-        self.actor
-            .ask(msg)
-            .await
-            .map_err(|e| refusal(e, || stake_actor_stopped().into()))
-    }
-
-    /// The owner cancels the open stake before it is funded
-    /// ([`CancelStake`]).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    pub(crate) async fn cancel_stake(
-        &self,
-        services: Arc<dyn StakeServices>,
-    ) -> Result<(), OpenStakeError> {
-        self.actor
-            .ask(CancelStake { services })
-            .await
-            .map_err(|e| refusal(e, || stake_actor_stopped().into()))
-    }
-
-    /// The owner withdraws a funded stake before its bond is signed
-    /// ([`WithdrawPlan`]).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    pub(crate) async fn withdraw_plan(
-        &self,
-        msg: WithdrawPlan,
-    ) -> Result<Withdrawal, WithdrawFailed> {
-        self.actor
-            .ask(msg)
-            .await
-            .map_err(|e| refusal(e, || WithdrawFailed::Stopped))
-    }
-
-    /// The owner stops the persona at `slot` for good ([`StopPersona`]). The
-    /// outer error is an actor that is not running; the inner one is the
-    /// stop's save.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    pub(crate) async fn stop_persona(
-        &self,
-        services: Arc<dyn StakeServices>,
-        slot: PSlot,
-    ) -> Result<Result<(), PersistenceError>, StakeEngineError> {
-        match self.actor.ask(StopPersona { services, slot }).await {
-            Ok(()) => Ok(Ok(())),
-            Err(SendError::HandlerError(e)) => Ok(Err(e)),
-            Err(_) => Err(StakeEngineError::StakeActorUnavailable),
         }
     }
 
@@ -642,18 +512,6 @@ pub(crate) fn collapse_send_error<M>(err: SendError<M, StakeEngineError>) -> Sta
     }
 }
 
-/// A handler's own refusal, or `stopped` when the actor did not answer.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "legacy staking: the owner replaced it")
-)]
-fn refusal<M, E>(err: SendError<M, E>, stopped: impl FnOnce() -> E) -> E {
-    match err {
-        SendError::HandlerError(e) => e,
-        _ => stopped(),
-    }
-}
-
 /// Why an ask of the owner has no answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum OwnerAskError {
@@ -664,12 +522,4 @@ pub(crate) enum OwnerAskError {
     /// The wallet closed before the owner answered.
     #[error("the wallet is closing")]
     Closed,
-}
-
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "legacy staking: the owner replaced it")
-)]
-fn stake_actor_stopped() -> StakeError {
-    StakeError::Engine(StakeEngineError::StakeActorUnavailable.to_string())
 }

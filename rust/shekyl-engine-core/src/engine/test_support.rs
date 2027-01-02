@@ -799,20 +799,6 @@ impl TestDaemon {
             .len() as u64
     }
 
-    /// Answer `archival_claim_show` with `source`, written as the daemon
-    /// writes it.
-    pub(crate) fn set_claim_source(
-        &self,
-        source: &crate::engine::emission_source::EmissionClaimSource,
-    ) {
-        self.state
-            .lock()
-            .expect("TestDaemon state poisoned")
-            .claim_source = Some(crate::engine::emission_claim::test_fixtures::source_json(
-            source,
-        ));
-    }
-
     /// Override the [`FeeEstimates`] returned by future
     /// `get_fee_estimates` calls. Persists across subsequent
     /// queries until called again.
@@ -1510,6 +1496,94 @@ pub(crate) async fn start_staking(
     Engine::<SoloSigner>::start_pscan(Arc::clone(engine))
         .await
         .expect("the wallet's staking starts")
+}
+
+/// The persona scan's sealed state, read through the store the scan task
+/// seals it with. `None` before the first seal.
+pub(crate) async fn sealed_scan(
+    engine: Arc<tokio::sync::RwLock<Engine<SoloSigner>>>,
+) -> Result<
+    Option<shekyl_engine_state::pscan_state::PScanState>,
+    crate::engine::pscan::start::WalletFilePScanStoreError,
+> {
+    let files = engine.read().await.sealed_files();
+    crate::engine::pscan::start::load_pscan_state(files).await
+}
+
+/// A fixture's hold on the wallet's saved staking records: the pending
+/// file with its endings, read and written through the store the stake
+/// lifecycle's owner writes with
+/// ([`WalletFilePendingSealStore`](crate::engine::pscan::pending_file::WalletFilePendingSealStore)).
+/// A fixture writes before the wallet's staking starts: the owner reads the
+/// file at its load and is its one writer after.
+pub(crate) struct PendingFixture(crate::engine::pscan::pending_file::WalletFilePendingSealStore);
+
+impl PendingFixture {
+    /// The records of `engine`'s wallet.
+    pub(crate) fn of(engine: &Engine<SoloSigner>) -> Self {
+        Self(
+            crate::engine::pscan::pending_file::WalletFilePendingSealStore::new(
+                engine.sealed_files(),
+            ),
+        )
+    }
+
+    /// What the records read as. An absent file reads as the empty block.
+    pub(crate) async fn read<T>(
+        &self,
+        read: impl FnOnce(&shekyl_engine_state::PendingPostBlock) -> T,
+    ) -> Result<T, crate::engine::pscan::pending_file::PendingFileError> {
+        use crate::engine::pscan::pending_store::PendingSealStore as _;
+
+        let block = self
+            .0
+            .load()
+            .await?
+            .unwrap_or_else(shekyl_engine_state::PendingPostBlock::empty);
+        Ok(read(&block))
+    }
+
+    /// Load the records, apply `edit`, and save them when it answers
+    /// `true` beside its result.
+    pub(crate) async fn mutate<T>(
+        &self,
+        edit: impl FnOnce(&mut shekyl_engine_state::PendingPostBlock) -> (bool, T),
+    ) -> Result<T, crate::engine::pscan::pending_file::PendingFileError> {
+        use crate::engine::pscan::pending_store::PendingSealStore as _;
+
+        let mut block = self
+            .0
+            .load()
+            .await?
+            .unwrap_or_else(shekyl_engine_state::PendingPostBlock::empty);
+        let (changed, out) = edit(&mut block);
+        if changed {
+            self.0.save(&block).await?;
+        }
+        Ok(out)
+    }
+}
+
+/// [`PendingFixture::mutate`] for an edit that always saves.
+pub(crate) async fn edit_pending<T>(
+    engine: &Engine<SoloSigner>,
+    edit: impl FnOnce(&mut shekyl_engine_state::PendingPostBlock) -> T,
+) -> T {
+    PendingFixture::of(engine)
+        .mutate(|block| (true, edit(block)))
+        .await
+        .expect("the pending file loads and saves")
+}
+
+/// [`PendingFixture::read`], for a file that reads.
+pub(crate) async fn read_pending<T>(
+    engine: &Engine<SoloSigner>,
+    read: impl FnOnce(&shekyl_engine_state::PendingPostBlock) -> T,
+) -> T {
+    PendingFixture::of(engine)
+        .read(read)
+        .await
+        .expect("the pending file loads")
 }
 
 /// Put `plan` on `block` the way a stake does: saved unfunded at its request,

@@ -359,7 +359,7 @@ impl EmissionClaimSource {
         // cause-blind whole-batch `SelfCheckFailed` (deflated settled) or a
         // silently-forfeited claimable epoch (inflated settled).
         // The epoch of the next block on this chain, the one function the
-        // claim leg and the release leg use.
+        // claim round and the release round use.
         let derived_settled = connecting_epoch(chain_count).to_raw();
         if current_settled_epoch != derived_settled {
             return Err(EmissionSourceError::Malformed(format!(
@@ -396,9 +396,8 @@ impl EmissionClaimSource {
 /// the daemon-visible query is identical for every claimant regardless of
 /// serve history. Both production callers read from the wallet's daemon.
 ///
-/// - [`orchestrate_emission_claim`](super::claim_orchestrator::orchestrate_emission_claim),
-///   step 1 of the claim pipeline (the consumer the PR-1/PR-2 staging allows
-///   named; the last of them dies here).
+/// - [`claim_at_reference`](super::claim_orchestrator::claim_at_reference),
+///   step 1 of the claim pipeline.
 /// - [`EngineServeSetPinner`](super::stake_engine::serve_set_source::EngineServeSetPinner),
 ///   which derives a serving persona's shard obligations from the same
 ///   connected record (SH-2). It reads `bond.holdings` where the claim

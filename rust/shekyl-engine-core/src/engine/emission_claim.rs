@@ -120,8 +120,8 @@ pub enum EmissionClaimError {
     /// all-deferred assembly has no vin to build (an empty claims leg is
     /// unrepresentable on the wire).
     ///
-    /// Carries `(epoch, reward)` per held epoch so the cadence driver's
-    /// claim leg can both re-evaluate the accumulated set next close and
+    /// Carries `(epoch, reward)` per held epoch so the owner's claim
+    /// round can both re-evaluate the accumulated set next close and
     /// price a later forfeit honestly (the expired epoch's reward is no
     /// longer derivable once the window drops it).
     #[error(

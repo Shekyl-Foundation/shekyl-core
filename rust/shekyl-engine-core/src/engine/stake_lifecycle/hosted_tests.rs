@@ -18,13 +18,12 @@ use shekyl_types::{ChainCount, PSlot};
 
 use super::tests::{claim_tick, empty, funded, persona, plan_tick, saved_record, DUE, SLOT};
 use super::*;
-use crate::engine::cadence::CLAIM_FAULT_ALARM_THRESHOLD;
 use crate::engine::owner_world::claim::{ClaimRound, EpochsRead};
 use crate::engine::owner_world::OwnerWorld;
 use crate::engine::pscan::end_date::test_scan::scanned_through;
 use crate::engine::stake_engine::owner_test_world::{host, TestSources, TestWorld};
 use crate::engine::stake_engine::test_fixtures::spawn_over;
-use crate::engine::stake_engine::StakeEngineHandle;
+use crate::engine::stake_engine::{StakeEngineHandle, CLAIM_FAULT_ALARM_THRESHOLD};
 
 /// The persona serving before [`SLOT`]'s plan comes due.
 const PREDECESSOR: PSlot = PSlot::from_raw(2);

@@ -28,9 +28,9 @@ use shekyl_units::AtomicUnits;
 
 /// Bridges [`rand_core::OsRng`] to the standoff [`GapRng`] trait for the
 /// wallet's **live** entropy draws: the stake engine's entry-gap draw
-/// ([`StakeEngine`](super::stake_engine)) and the WI-3 dispatch driver's
-/// send-time dispersal draw
-/// ([`DispatchDriver`](super::pscan::dispatch)). Zero-state — fresh OS
+/// ([`StakeEngine`](super::stake_engine)) and the send-time dispersal draw
+/// of the owner's tick ([`OwnerFeed`](super::pscan::owner_feed::OwnerFeed)).
+/// Zero-state — fresh OS
 /// entropy per `next_u64` — so a single shared adapter serves both draws
 /// with no per-site copy to drift.
 ///
@@ -255,8 +255,8 @@ pub(crate) const DEFAULT_SERVING_LAUNCH_WINDOW: Duration = Duration::from_secs(1
 /// function would make those vectors ambiguous and couple two windows that have
 /// no reason to move together. The *arithmetic* is shared all the same — this
 /// draws through [`bounded_uniform`], the
-/// standoff family's single unbiased sampler, exactly as the WI-3 dispatch
-/// driver's dispersal draw does. Modulo bias would be privacy-load-bearing here
+/// standoff family's single unbiased sampler, exactly as the owner tick's
+/// dispersal draw does. Modulo bias would be privacy-load-bearing here
 /// for the same reason it is there.
 ///
 /// Millisecond resolution: the observable edge is a network publish, and

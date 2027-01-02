@@ -5,11 +5,13 @@
 
 //! The stake's two halves (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.3,
 //! `ARCHIVAL_BOND_POST_DELAY.md` BD-Q2, BD-Q3, `SINGLE_STAKE_ENTRY.md`
-//! SV-Q1): the request sends the persona's funding and seals a plan that
+//! SV-Q1): the request sends the persona's funding and saves a plan that
 //! waits for it (delay drawn, nothing signed), and the due block signs
-//! it (fill, live fee, sweep at a fresh canonical reference, curve-tree
-//! paths, `AssembleBond` ask, checked seal via an independently constructed
-//! [`PendingPostStore`]). Secrets stay inside the stake actor (rule 36).
+//! it (fill, live fee, sweep at the reference the round was handed,
+//! curve-tree paths, the `AssembleBond` ask). Both are rounds of the stake
+//! lifecycle's owner, which saves what they build (`STAKE_LIFECYCLE.md`);
+//! this module holds the request's guards and each half's building.
+//! Secrets stay inside the stake actor (rule 36).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -25,7 +27,7 @@ use shekyl_curve_tree::{
 use shekyl_engine_file::WalletFile;
 use shekyl_engine_state::pending_post_block::{PlannedPosture, StakeStage};
 use shekyl_engine_state::pscan_state::PScanState;
-use shekyl_types::{BlockHeight, GlobalOutputIndex, PCanonicalId, PSlot, ShardId};
+use shekyl_types::{GlobalOutputIndex, PCanonicalId, PSlot, ShardId};
 use shekyl_units::AtomicUnits;
 use tokio::sync::RwLock;
 
@@ -37,12 +39,8 @@ use super::market_stake::{
     StakeRequest,
 };
 use super::p_lane_fee::{
-    p_lane_estimates, stake_requirement, BondFunding, BondPostFeeError, PLaneLeg, PLaneShape,
-    StakeRequirement,
+    p_lane_estimates, stake_requirement, BondPostFeeError, PLaneLeg, PLaneShape, StakeRequirement,
 };
-use super::pscan::dispatch::PendingPostStore;
-use super::pscan::pending_file::WalletFilePendingSealStore;
-use super::pscan::seal_basis::{load_seal_basis, SealBasisError};
 use super::tx_fee_model::InputCount;
 use super::SendError;
 use shekyl_engine_state::PendingPostBlock;
@@ -258,7 +256,7 @@ pub enum StakeError {
     #[error("staking recovered this session: close and reopen the wallet to finish recovery")]
     RecoveredPendingReopen,
     /// A stake is already in flight: a plan waiting for its due block, or a
-    /// signed post awaiting its send. The dispatch driver finishes it.
+    /// signed post awaiting its send. The stake lifecycle's owner finishes it.
     #[error("a stake is already in flight")]
     BondInFlight,
     /// A stake ended without bonding, or a stopped persona was released,
@@ -417,14 +415,14 @@ pub(crate) fn planned_holdings(
     })
 }
 
-use super::cadence::stopped_drain_owed;
+use super::drain_owed::stopped_drain_owed;
 use super::owner_asks::{stake_not_saved, stake_refused, stake_unasked};
 use super::signer::EngineSignerKind;
 use super::stake_engine::{OpenStakeError, StakeEngineError, StakeEngineHandle};
 use super::stake_lifecycle::{Reply, WorldEvent};
 use super::stake_services::{EngineStakeServices, StakeServices as _};
 use super::stake_stage::StageMismatch;
-use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
+use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine};
 use super::Engine;
 use shekyl_engine_state::UnfundedStake;
 
@@ -562,83 +560,6 @@ pub(crate) fn priced_bond_funding(
         });
     }
     Ok((record, post))
-}
-
-#[allow(private_bounds)] // same Engine-trait privacy posture as start_pscan_with
-impl<S, D, L, E, R, P> Engine<S, D, L, E, R, P, WalletFile>
-where
-    S: EngineSignerKind + Send + Sync + 'static,
-    D: DaemonEngine,
-    L: LedgerEngine,
-    E: EconomicsEngine,
-    R: RefreshEngine,
-    P: PendingTxEngine,
-    Self: Send + Sync,
-{
-    /// The post's funding at due ([`Engine::sign_bond_at_due`]): the plan's
-    /// own output ([`plan_funding`] over `own`) out of the sealed records,
-    /// the floor and fee it must cover (including the
-    /// [`BondAssemblyError::BondFloorZero`] typed refusal), and the reference
-    /// at `horizon`'s (the canonical one for the daemon-claimed tip,
-    /// BD-Q3). The funding is spent only once it is ready at `horizon`:
-    /// in that reference's tree and the session's reorg depth deep.
-    #[allow(clippy::too_many_arguments)] // the post's full funding surface
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    pub(crate) async fn bond_funding_at(
-        self_arc: Arc<RwLock<Self>>,
-        store: &PendingPostStore<WalletFilePendingSealStore>,
-        curve_tree: &CurveTreeHandle,
-        horizon: shekyl_engine_state::SpendHorizon,
-        tip_hash_at: impl FnOnce(BlockHeight) -> Option<BlockHash>,
-        p_slot: PSlot,
-        holdings: &HoldingsDescriptor,
-        estimates: super::fee_policy::ValidatedFeeEstimates,
-        pruning_landed: &SpentRecordsDurablyPruned,
-        own: &[GlobalOutputIndex],
-    ) -> Result<BondFunding, BondAssemblyError> {
-        let reference_height =
-            horizon
-                .reference()
-                .ok_or(BondAssemblyError::ReferenceResyncing {
-                    detail: "chain too short to anchor a reference",
-                })?;
-        let (reference, tree_depth) =
-            reference_block_at(curve_tree, reference_height, tip_hash_at).await?;
-
-        // The seal basis is ONE ordered read — pending block, then pscan seal.
-        // The order is `load_seal_basis`'s guarantee: loading the pscan seal
-        // first (as this path did until review #572 round 6) can pair funding
-        // from before a settlement with a generation from after it, so the seal
-        // admits an input the settled record already spent. The generation
-        // rides out to the seal so `seal_post` can tell whether this
-        // selection's basis still holds.
-        let basis = load_seal_basis(self_arc, store)
-            .await
-            .map_err(|e| match e {
-                SealBasisError::Pending(e) => BondAssemblyError::build("reserved gindexes", e),
-                SealBasisError::PScan(e) => BondAssemblyError::build("pscan state load", e),
-            })?;
-        let snapshot_generation = basis.generation();
-        let (record, post) = priced_bond_funding(
-            basis.pscan().map_or(&[][..], |s| s.funding_outputs()),
-            tree_depth,
-            p_slot,
-            holdings,
-            estimates,
-            pruning_landed,
-            own,
-            horizon,
-        )?;
-        Ok(BondFunding {
-            record,
-            reference,
-            snapshot_generation,
-            post,
-        })
-    }
 }
 
 #[allow(private_bounds)]
@@ -797,7 +718,7 @@ where
     }
 
     /// Whether a stopped persona's funds are still returning
-    /// ([`funds_still_returning`]). The drain the stopped-release leg owes
+    /// ([`funds_still_returning`]). The drain a stopped persona is owed
     /// runs before a new funding. The same read answers the request and the
     /// funding, so the two cannot disagree about an unreadable id.
     async fn returning_funds(

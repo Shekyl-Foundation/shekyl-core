@@ -791,8 +791,7 @@ fn plans(state: &State, tick: &Tick) -> Vec<Delivery> {
         }
     }
     // A post whose persona's onion is not up does not leave (SV-Q4); the
-    // lowest reference, then the persona, among the rest
-    // (`pscan/dispatch_select.rs`).
+    // lowest reference, then the persona, among the rest.
     candidates.retain(|(_, _, slot)| tick.onion_up.contains(slot));
     candidates.sort();
     if let Some((_, _, slot)) = candidates.first() {

@@ -591,6 +591,10 @@ Default. Lands before genesis if it should exist at launch.
 - **Enumerate the greenfield pending set: items whose only callers are tests** (`cargo clippy -p <crate>` vs `--all-targets`).
   - Target: pre-genesis
 
+- **The GF-7 dispersal tripwire has no harness on the owner's send path.** The grader is kept (`shekyl-staking-sim` `--gf7-seal`; [`ARCHIVAL_BOND_WI4_MEASUREMENT.md`](design/ARCHIVAL_BOND_WI4_MEASUREMENT.md) §19.10.3), and nothing in the tree writes the receipts it grades: every staking send is the stake lifecycle owner's ([`STAKE_LIFECYCLE.md`](design/STAKE_LIFECYCLE.md) `SLO-3`), and the owner's bond post reports to no observer (`BondPostDispatched` has no emitter). A harness there is a design round of its own: §19.8's geometry was the dispatch driver's. *Falsifier:* a run of the production bond post on the owner's path writes a receipts artifact that `--gf7-seal` grades.
+  - Owner: `GF-7` — [`ARCHIVAL_BOND_WI4_MEASUREMENT.md`](design/ARCHIVAL_BOND_WI4_MEASUREMENT.md) §19.10.3
+  - Target: pre-genesis
+
 - **GF-7 `stake` change-co-presence residual — shipped with a warning, not closed.** The `stake` funding carries the principal's change beside the persona's output, the shape `stake_in` had (`SINGLE_STAKE_ENTRY.md` §3.4). Falsify by a `stake` funding with no change output, or a ruling that it keeps one.
   - Owner: `GF-7` — [`ARCHIVAL_FIREWALL_GATE6.md`](design/ARCHIVAL_FIREWALL_GATE6.md)
   - Target: pre-genesis

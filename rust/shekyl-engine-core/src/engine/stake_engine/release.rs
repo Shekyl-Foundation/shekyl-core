@@ -104,8 +104,8 @@ pub(crate) struct ReleaseRecordState {
     /// own record of when this persona stopped answering reads, and the exit
     /// waits `L + W₂` blocks past it ([`last_passes_recorded`]).
     served_until: Option<BlockHeight>,
-    /// The settlement epoch of the chain state the epoch-claim leg read when
-    /// it found no claim owed ([`NoClaimOwed::read_in`](crate::engine::pending_post_gate::NoClaimOwed::read_in)). The other fact
+    /// The settlement epoch of the chain state the stake lifecycle's owner
+    /// read the persona's claims in (`STAKE_LIFECYCLE.md` `C8`). The other fact
     /// that is not the daemon's: the exit waits until it is at least
     /// `current_settlement_epoch`.
     claims_read_in: u64,
@@ -140,8 +140,8 @@ impl ReleaseRecordState {
     ///
     /// `claims_read_in` is the claims-first evidence for the persona, the
     /// settlement epoch its claims were last read in
-    /// ([`NoClaimOwed::read_in`](crate::engine::pending_post_gate::NoClaimOwed::read_in), or the stake lifecycle's own reading,
-    /// `C8`), required for the same reason: an exit spends the coins a claim
+    /// (the stake lifecycle's own reading, `C8`), required for the same
+    /// reason: an exit spends the coins a claim
     /// would, so no readiness is built without saying when its claims were
     /// last read.
     pub(crate) fn from_claim_source(
@@ -273,8 +273,8 @@ impl ReleaseRecordState {
     ///
     /// After the cooldown on purpose. Both are judged on one read, so their
     /// order changes no verdict, only which wait is named; a record still
-    /// inside its cooldown is the common case, which the release leg sleeps
-    /// through to the next close.
+    /// inside its cooldown is the common case, which the release round
+    /// waits through.
     pub(crate) fn passes_recorded(&self) -> Result<(), ReleaseNotReady> {
         let Some(served_until) = self.served_until else {
             return Err(ReleaseNotReady::ServingEndNotRecorded);
@@ -357,14 +357,12 @@ impl Message<ReleaseOutputsHash> for StakeEngine {
 /// The exit lane is REACHABLE as of PR-C: native `tx_submit`
 /// admits a `Release` (2026-08-29, `DAEMON_SUBMIT_VERDICT.md` §8.7.1.1;
 /// this producer is the construction leg that fired that reopening
-/// criterion), the dispatch seam ([`Engine::submit_release`]) exists, and
-/// `StakeFacade::unstake` drives it from wallet-RPC and the CLI. What
+/// criterion), and the stake lifecycle's owner builds and sends the exit of
+/// a persona `StakeFacade::unstake` stopped, from wallet-RPC and the CLI. What
 /// protects the irreversible path now is no longer unreachability but the
 /// checks on the path itself — this handler's `ensure_exit_ready` refusal
 /// (consensus's own predicates), the engine-side persona resolution, and
 /// the CLI-side confirmation (`unstake_facade` module docs).
-///
-/// [`Engine::submit_release`]: crate::engine::Engine::submit_release
 ///
 /// The exit carries no ticket and draws no entry-gap offset. That seam exists
 /// to place a *bond post* at a random remove from the private funding intent

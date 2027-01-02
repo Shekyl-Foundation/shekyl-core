@@ -1,18 +1,21 @@
 # Engine cadence driver
 
-**Status: LIVING CONTRACT — implemented 2026-09-07 (legs 1–3 live);
+**Status: LIVING CONTRACT — implemented 2026-09-07 (legs 1 and 2 live);
 leg 4 retired 2026-12-21 (§3); leg 5, pending outcomes, live in #1109;
-one alarm board per open wallet and its reader, 2026-11-28; leg 6, a stopped persona's exit, live 2026-12-10
-(`SINGLE_STAKE_ENTRY.md` SV-Q5); leg 7, sync, ruled 2026-12-15 and
-2026-12-16, in build; last verified 2026-12-21.**
+one alarm board per open wallet and its reader, 2026-11-28; legs 3 (the
+per-epoch claim) and 6 (a stopped persona's exit) retired 2027-01-02: the
+stake lifecycle's owner makes every claim, release and drain
+([`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md)), and their sections below are
+the record of the policy the owner keeps; leg 7, sync, ruled 2026-12-15
+and 2026-12-16; last verified 2027-01-02.**
 
 Ruling of record: `.cursor/plans/wallet_rewrite_audit_cbf7c720.plan.md`
 §"Engine cadence driver" (2026-09-07). This document is the contract of
 record for the driver's leg semantics (rule 05: specification first) —
 code comments cite its §3/§4 by section. Index row:
 `IMPLEMENTATION_INDEX.md` §5. Implementation:
-`rust/shekyl-engine-core/src/engine/cadence/` (scheduler in `mod.rs`; legs in `submit.rs` / `serving.rs` / `claim.rs` /
-`outcomes.rs` / `release.rs` / `sync.rs`).
+`rust/shekyl-engine-core/src/engine/cadence/` (scheduler in `mod.rs`; legs in `submit.rs` / `serving.rs` /
+`outcomes.rs` / `exit_drain.rs` / `body_store.rs` / `sync.rs`).
 
 ---
 
@@ -376,7 +379,13 @@ the second row looking checked.
 The reader is the wallet RPC's `wallet_alarm` (and the CLI's
 `wallet alarm`); see §5.
 
-### Leg 3 — per-epoch claim (every tick; may no-op)
+### Leg 3 — per-epoch claim — RETIRED 2027-01-02
+
+The number is not reused. The claim is the stake lifecycle owner's claim
+round ([`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md) `C8`), fed by the
+persona scan's tick; the cadence has no claim leg. What follows, and §4,
+is the claim policy as this document ruled it, which the owner's round
+keeps.
 
 Fires on settlement close, uniform across all wallets, **no jitter** —
 see §4. Reads epoch geometry as **data** (rule 171): the leg computes
@@ -420,8 +429,8 @@ qualifier.
 ### Leg 4 — RETIRED 2026-12-21
 
 The number is not reused. A sealed bond post, claim, drain or exit is
-offered again, and ended, by one owner: the P-scan's dispatch tick
-(`pscan/dispatch.rs`, `pscan/offer.rs`;
+offered again, and ended, by one owner: the stake lifecycle's, on the
+persona scan's tick ([`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md);
 [`ARCHIVAL_BOND_WI3_DISPATCH.md`](ARCHIVAL_BOND_WI3_DISPATCH.md) §3.4). A
 second loop here would have offered the same records on another clock, and
 the bond post's schedule (one a tick, after its dispersal draw, while its
@@ -433,7 +442,7 @@ Re-derives the `PendingFundsIntegrity` operator alarm
 (`ReservationSpentElsewhere`, lifetime `LatchedRederived`) from the
 durable `spent-elsewhere` outcomes in the sealed pending block
 (`engine/cadence/outcomes.rs`). The outcome is the system of record; the
-dispatch tick writes it when a record reaches its end date with part of
+stake lifecycle's owner writes it when a record reaches its end date with part of
 its reservation spent by another transaction, which nothing outside the
 wallet can do (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3). Re-deriving on
 every fire raises the alarm again after a restart and drops it once the
@@ -441,7 +450,13 @@ outcome is acknowledged or replaced. The leg only reads, so it sits
 outside retire-before-assemble; it is registered after leg 2 and before
 leg 3.
 
-### Leg 6 — a stopped persona's exit (every tick; may no-op) — live 2026-12-10
+### Leg 6 — a stopped persona's exit — RETIRED 2027-01-02
+
+The number is not reused. A stopped persona's `Release`, and the drain of
+one with no release, are the stake lifecycle owner's
+([`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md) `C9`, `C10`); the cadence has
+no release leg. What follows is the exit's policy as this document ruled
+it.
 
 `unstake` on a live bond saves a stop and takes the persona's onion down
 (`SINGLE_STAKE_ENTRY.md` SV-Q5); nothing more is asked of the user. Leg 6

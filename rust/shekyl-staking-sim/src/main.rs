@@ -25,9 +25,9 @@
 //! timeline recorded through production's broadcast seam, its axis coverage,
 //! and the §19 leg-(b) wall-clock arm; ARCHIVAL_BOND_WI4_MEASUREMENT.md, WI-4);
 //! `--gf7-seal <artifact>` (also `--gf7-seal=<artifact>`; the §19.8 leg-(b)
-//! sealing-form grader of the receipts artifact the `shekyl-engine-core`
-//! `gf7_sealing_run` harness writes from a live-driver run; per WI-4 §19.10.3
-//! a dispersal-regression tripwire).
+//! sealing-form grader of the receipts artifact a harness writes from a run
+//! of the production bond post; per WI-4 §19.10.3 a dispersal-regression
+//! tripwire).
 #![deny(unsafe_code)]
 
 mod gf7_seal;
@@ -614,11 +614,9 @@ fn print_gf7_seal_report(report: &gf7_seal::GF7SealReport) {
         "shekyl-staking-sim — GF-7 leg-(b) SEALING form (ARCHIVAL_BOND_WI4_MEASUREMENT.md §19.8)"
     );
     eprintln!(
-        "Receipt-timestamped live-driver re-run: production task+dispatch code path against a"
+        "Receipt-timestamped re-run: the production bond post against a live regtest shekyld"
     );
-    eprintln!(
-        "  live regtest shekyld (harness: shekyl-engine-core gf7_sealing_run.rs, gf7-hooks)."
-    );
+    eprintln!("  (the harness: ARCHIVAL_BOND_WI4_MEASUREMENT.md §19.10.3).");
     eprintln!(
         "  Same statistic and bound as §19.4 (circular mean/distance; r = P(link)·(N−1) < {:.1});",
         report.ratio_bound

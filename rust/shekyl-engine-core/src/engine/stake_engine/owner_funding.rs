@@ -7,8 +7,7 @@
 //! (`STAKE_LIFECYCLE.md` §5.1: `StartFunding`, `SubmitFunding`,
 //! `EndFunding`, `RebindSaved`, answered by `F1` to `F5`).
 //!
-//! The round is today's funding task (`stake_funding.rs`) with its writes
-//! moved to the owner. A task builds the funding and hands it to the owner,
+//! A task builds the funding and hands it to the owner,
 //! and the stake engine takes the plan's draws and answers `F1`
 //! ([`PlanOrder`]). The ledger owner then saves the bond record (`D1`) and
 //! the owner saves the plan, whose commit is the submit. The submit runs in

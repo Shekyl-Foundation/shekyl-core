@@ -58,8 +58,8 @@ const FUNDING_NEEDS_BLOCKS: [i64; 3] = [-29110, -29111, -29112];
 const PREDECESSOR_SERVING: &str = "Your stake is due, but another of your stakes is still \
      being served from this wallet. Only one is served at a time, so this one starts when that \
      one stops.";
-/// The server's line when a plan that waited on another persona draws its
-/// gap (`pscan/plan_tick.rs`), and the field that carries the draw.
+/// The server's line when a plan that waited on another persona is given
+/// its gap, and the field that carries the draw.
 const GAP_LINE: &str = "the persona that served has stopped; a due stake begins after";
 const GAP_FIELD: &str = "gap=";
 /// The prefix of every line the persona's own Tor says through the server's
@@ -625,7 +625,7 @@ async fn from_funding_to_bond(rig: &Rig, slot: u32, not_before: Option<u64>) -> 
             rig.fail(&format!(
                 "slot {slot}'s post did not go out within {:?} of its due: an onion the public \
                  Tor network never published is a rerun; an onion that was up with no send is \
-                 the driver's",
+                 the owner's",
                 posted_at_due_budget()
             ));
         }
@@ -701,7 +701,7 @@ fn alarm_row(board: &Value, condition: &str) -> Value {
         .clone()
 }
 
-/// The claim leg evaluated the bonded persona and found nothing: both of
+/// The owner's claim round evaluated the bonded persona and found nothing: both of
 /// its rows read checked with no fault, no claim is in flight, and no
 /// reward was received. A complete tree earns nothing, so that is the
 /// whole of its claim.
@@ -717,9 +717,9 @@ async fn the_claim_leg_finds_nothing(rig: &Rig) {
             break;
         }
         if mined >= BLOCK_MARGIN {
-            rig.fail("the claim leg did not evaluate the bonded persona");
+            rig.fail("no claim round evaluated the bonded persona");
         }
-        // The leg fires on a chain advance.
+        // A claim round starts on a chain advance.
         rig.round(1).await;
         mined += 1;
     }
@@ -867,7 +867,7 @@ async fn serving_walk(rig: &Rig) -> Served {
 /// 3. a read from outside, through a Tor the wallet does not own, returns
 ///    shard 0 from the onion A's bond record names, checked against the
 ///    chain's rows and the record's receipt key;
-/// 4. the claim leg evaluates A and finds nothing;
+/// 4. the owner's claim round evaluates A and finds nothing;
 /// 5. `stake` B while A serves: B's due passes and `staking_info` gives the
 ///    wait's reason; A still serves and B's onion does not answer;
 /// 6. `unstake` A: its onion is down at the reply and does not answer;

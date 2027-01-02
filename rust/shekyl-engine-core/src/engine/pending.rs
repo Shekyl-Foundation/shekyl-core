@@ -63,8 +63,8 @@
 //! mistake the reference bodies for the shipped path:
 //!
 //! - **`tx_bytes`** is filled from `shekyl-tx-builder` by the
-//!   production build paths (`transfer/`, `claim_dispatch`,
-//!   `drain_dispatch`); only `build_pending_tx_in_state`, a
+//!   production build paths (`transfer/` and the staking rounds'
+//!   orchestrators); only `build_pending_tx_in_state`, a
 //!   `cfg(test)` reference body, leaves it empty.
 //! - **Fee resolution** goes through the `FeeEstimator` seam and a
 //!   [`ValidatedFeeEstimates`](super::fee_policy::ValidatedFeeEstimates)

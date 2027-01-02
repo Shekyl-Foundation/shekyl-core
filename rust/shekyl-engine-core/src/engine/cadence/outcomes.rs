@@ -8,7 +8,7 @@
 //! stakes the end-date release holds because every reserved input is spent
 //! with no confirmation seen (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3).
 //!
-//! The outcome is written by the dispatch driver when a record reaches its
+//! The outcome is written by the stake lifecycle's owner when a record reaches its
 //! end date with part of its reservation spent by another transaction; a
 //! stake with all of it spent is held instead, in the pending seal. Both are
 //! the system of record; the board's alarm is `LatchedRederived`, so this leg
@@ -49,8 +49,8 @@ pub(super) fn spent_elsewhere_count(block: &PendingPostBlock) -> u64 {
 /// board by `shekyl_operator_alarm::cadence::apply_pending_outcomes`.
 ///
 /// A wallet that does not stake reports nothing: its board has no row for
-/// this condition, which reads as "not watched" rather than "not checking",
-/// the same as the claim leg's. A staker with nothing in progress and no
+/// this condition, which reads as "not watched" rather than "not checking".
+/// A staker with nothing in progress and no
 /// ending has neither file, and its row is armed and quiet. A seal that will
 /// not open is
 /// logged and reports nothing this fire; it is not read as "no outcomes".
@@ -250,9 +250,8 @@ mod tests {
         // A drain reserving two inputs reaches its end date (reference 94 + 100)
         // with one of them spent by something else.
         let who = PCanonicalId::from_bytes([0x09; 32]);
-        let store = arc.read().await.pending_store();
-        let released = store
-            .mutate(move |block| {
+        let released =
+            crate::engine::test_support::edit_pending(&*arc.read().await, move |block| {
                 let g = block.generation();
                 let drain = PendingDrain {
                     persona: who,
@@ -275,10 +274,9 @@ mod tests {
                     &std::collections::BTreeSet::new(),
                 );
                 let out = block.release_ended(&scan, BlockHeight::from_raw(194));
-                (true, out.released.len())
+                out.released.len()
             })
-            .await
-            .expect("seal the outcome");
+            .await;
         assert_eq!(released, 1);
         assert!(
             !arc.read().await.persistence().pending_path().exists(),
@@ -312,6 +310,7 @@ mod tests {
 
         // A new drain sealed for the same persona does not clear it: a
         // `spent_elsewhere` outcome clears only on acknowledgement.
+        let store = crate::engine::test_support::PendingFixture::of(&*arc.read().await);
         store
             .mutate(move |block| {
                 let g = block.generation();

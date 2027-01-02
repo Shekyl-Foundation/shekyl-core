@@ -244,10 +244,12 @@ fn a_live_persona_missing_from_the_index_fails_closed() {
 ///    would steer the exit; the active persona would strand rotated
 ///    personas).
 /// 2. **Collect drains the exit keys:** `collect.rs` runs the cadence's own
-///    drain (`drain_exit_slot`) and never the persona-key drain seam
-///    (`submit_drain`, `NoExitOwed`): a release paid the exit keys.
-/// 3. **The façade sends no exit**: `unstake` stops the persona, and the exit is the
-///    cadence release leg's (`SINGLE_STAKE_ENTRY.md` SV-Q5).
+///    drain (`drain_exit_slot`) and never the persona-key drain
+///    (`assemble_drain_of`, `DrainCoins`), which is the stake lifecycle
+///    owner's: a release paid the exit keys.
+/// 3. **The façade sends no exit**: `unstake` stops the persona, and the exit
+///    is the stake lifecycle owner's release round (`build_release`;
+///    `SINGLE_STAKE_ENTRY.md` SV-Q5).
 #[test]
 fn facade_cannot_steer_slot_or_mint_test_witnesses() {
     let production_of = |path: &str| {
@@ -289,15 +291,23 @@ fn facade_cannot_steer_slot_or_mint_test_witnesses() {
         "collect runs the drain the cadence runs, from the exit keys"
     );
     assert!(
-        !code.contains("NoExitOwed")
-            && !code.contains("submit_drain(")
-            && !collect.contains("NoExitOwed")
-            && !collect.contains("submit_drain("),
+        !code.contains("DrainCoins")
+            && !code.contains("assemble_drain_of(")
+            && !collect.contains("DrainCoins")
+            && !collect.contains("assemble_drain_of("),
         "collect never drains a persona's own keys: a release paid the exit keys"
     );
     assert!(
-        !code.contains("submit_release") && !collect.contains("submit_release"),
-        "unstake sends no exit; the release leg does once the cooldown ends"
+        !code.contains("build_release") && !collect.contains("build_release"),
+        "unstake sends no exit; the owner's release round does once the cooldown ends"
+    );
+    // The names above exist: a rename would leave these guards searching
+    // for nothing.
+    assert!(
+        include_str!("drain_orchestrator.rs").contains("pub(crate) async fn assemble_drain_of(")
+            && include_str!("drain_orchestrator.rs").contains("pub(crate) enum DrainCoins")
+            && include_str!("release_dispatch.rs").contains("pub(crate) async fn build_release<"),
+        "the persona-key drain and the release build are still named as this test names them"
     );
 }
 
@@ -504,279 +514,6 @@ fn a_sealed_exit_is_excluded_so_the_next_live_bond_can_exit() {
         UnstakeTarget::Stop(PSlot::from_raw(2)),
         "the sealed-exit persona 1 is excluded; the next live bond (slot 2) is the target"
     );
-}
-
-/// An in-memory pending store: the block is the store. Its first save
-/// reports the durability `first` names, every later one is confirmed: a
-/// seal on a volume Windows cannot confirm, then its removal.
-struct MemPending {
-    block: std::sync::Mutex<Option<PendingPostBlock>>,
-    first: std::sync::Mutex<Option<shekyl_engine_file::Durability>>,
-}
-
-impl MemPending {
-    fn first_save(first: shekyl_engine_file::Durability) -> StdArc<Self> {
-        StdArc::new(Self {
-            block: std::sync::Mutex::new(None),
-            first: std::sync::Mutex::new(Some(first)),
-        })
-    }
-}
-
-impl crate::engine::pscan::dispatch::PendingSealStore for StdArc<MemPending> {
-    type Error = std::convert::Infallible;
-
-    async fn load(&self) -> Result<Option<PendingPostBlock>, Self::Error> {
-        Ok(self.block.lock().expect("mem pending").clone())
-    }
-
-    async fn save(
-        &self,
-        block: &PendingPostBlock,
-    ) -> Result<shekyl_engine_file::Durability, Self::Error> {
-        *self.block.lock().expect("mem pending") = Some(block.clone());
-        Ok(self
-            .first
-            .lock()
-            .expect("mem pending")
-            .take()
-            .unwrap_or(shekyl_engine_file::Durability::Confirmed))
-    }
-
-    fn save_cause(
-        error: Self::Error,
-    ) -> Result<crate::engine::error::PersistenceError, Self::Error> {
-        match error {}
-    }
-}
-
-/// Seal persona 1's exit through `store` as the seam does
-/// (`seal_reporting`, its removal the unseal), and the save's durability.
-async fn seal_exit(
-    store: &crate::engine::pscan::dispatch::PendingPostStore<StdArc<MemPending>>,
-) -> shekyl_engine_file::Durability {
-    let (admission, durability) = store
-        .seal_reporting(
-            |block| {
-                let g = block.generation();
-                let admission = block.seal_release(
-                    PendingRelease {
-                        persona: persona(1),
-                        tx_bytes: vec![0xEE; 4],
-                        funding_gindexes: Vec::new(),
-                        state: PendingPostState::Pending,
-                        reference_height: BlockHeight::from_raw(1_000_000),
-                        terminal: None,
-                    },
-                    ChainCount::from_raw(5_000),
-                    g,
-                );
-                (admission == SealAdmission::Admit, admission)
-            },
-            |block| block.remove_release(&persona(1)).is_some(),
-        )
-        .await
-        .expect("an in-memory seal");
-    assert_eq!(admission, SealAdmission::Admit);
-    durability
-}
-
-/// What `unstake` resolves for persona 1's live bond against `store`'s
-/// block.
-async fn retry_target(
-    store: &crate::engine::pscan::dispatch::PendingPostStore<StdArc<MemPending>>,
-) -> UnstakeTarget {
-    let block = store.read(Clone::clone).await.expect("an in-memory read");
-    let bonded = pscan(
-        vec![bond_match(1, JOIN)],
-        BTreeMap::new(),
-        Vec::new(),
-        Vec::new(),
-    );
-    resolve_unstake_target(&evidence(Some(bonded), Some(block), &[(1, 1)])).expect("resolvable")
-}
-
-/// An exit whose seal was saved but not confirmed on disk sent nothing
-/// (Rick, 2026-11-19): the seam refuses with the save's own cause; the seal
-/// is removed under the seal's own guard, so no pending record is left and
-/// no other writer ever saw it; and the bond is unsealed again, so the
-/// release leg's next look exits it, never "an exit is in progress". The
-/// test first asserts its own subject: a confirmed seal closes the lane.
-/// Red edit: drop the unseal from `seal_reporting`, and the seal stays and
-/// the bond resolves `ExitInProgress`.
-#[tokio::test]
-async fn an_unconfirmed_exit_seal_answers_its_save_code_and_reopens_the_lane() {
-    use crate::engine::dispatch_durability::require_confirmed;
-    use crate::engine::error::PersistenceError;
-    use crate::engine::pending_post_gate::PendingPostGate;
-    use crate::engine::pscan::dispatch::PendingPostStore;
-    use shekyl_engine_file::{Durability, Unconfirmed};
-
-    let confirmed = PendingPostStore::new(
-        MemPending::first_save(Durability::Confirmed),
-        PendingPostGate::new(),
-    );
-    assert!(matches!(seal_exit(&confirmed).await, Durability::Confirmed));
-    assert_eq!(
-        retry_target(&confirmed).await,
-        UnstakeTarget::ExitInProgress { unfunded: false },
-        "the test's own subject: a sealed exit closes the lane"
-    );
-
-    let fat = || Unconfirmed::FileSystem("FAT32".to_owned());
-    let unconfirmed = PendingPostStore::new(
-        MemPending::first_save(Durability::Unconfirmed(fat())),
-        PendingPostGate::new(),
-    );
-    let durability = seal_exit(&unconfirmed).await;
-    // What the seam's `submit_bound` refuses for that durability.
-    let refused =
-        require_confirmed(durability).expect_err("an unconfirmed seal is refused before any send");
-    assert!(
-        matches!(
-            refused,
-            PersistenceError::DurabilityUnconfirmed(Unconfirmed::FileSystem(ref name))
-                if name == "FAT32"
-        ),
-        "the save's cause is the refusal"
-    );
-    let left = unconfirmed
-        .read(Clone::clone)
-        .await
-        .expect("an in-memory read");
-    assert_eq!(
-        left.sealed_records().count(),
-        0,
-        "no pending record is left"
-    );
-    assert_eq!(
-        retry_target(&unconfirmed).await,
-        UnstakeTarget::Stop(PSlot::from_raw(1)),
-        "the same bond is unsealed again, never an exit in progress"
-    );
-}
-
-/// A pending store whose every save fails with a read-only wallet file:
-/// nothing is written.
-struct ReadOnlyPending;
-
-impl crate::engine::pscan::dispatch::PendingSealStore for StdArc<ReadOnlyPending> {
-    type Error = shekyl_engine_file::WalletFileError;
-
-    async fn load(&self) -> Result<Option<PendingPostBlock>, Self::Error> {
-        Ok(None)
-    }
-
-    async fn save(
-        &self,
-        _block: &PendingPostBlock,
-    ) -> Result<shekyl_engine_file::Durability, Self::Error> {
-        Err(shekyl_engine_file::WalletFileError::ReadOnly {
-            target: std::path::PathBuf::from("wallet.pending"),
-        })
-    }
-
-    fn save_cause(
-        error: Self::Error,
-    ) -> Result<crate::engine::error::PersistenceError, Self::Error> {
-        Ok(error.into())
-    }
-}
-
-/// An exit whose seal's save fails outright is refused with the save's
-/// cause, as an unconfirmed one is, never an internal fault (Rick,
-/// 2026-11-19): here a read-only wallet file. Nothing was written, so no
-/// pending record is left. Red edit: fold a failed seal save into
-/// `SealError::Store`, and the refusal is a store fault.
-#[tokio::test]
-async fn a_failed_exit_seal_answers_its_save_cause() {
-    use crate::engine::error::PersistenceError;
-    use crate::engine::pending_post_gate::PendingPostGate;
-    use crate::engine::pscan::dispatch::PendingPostStore;
-    use crate::engine::pscan::pending_store::SealError;
-
-    let store = PendingPostStore::new(StdArc::new(ReadOnlyPending), PendingPostGate::new());
-    let failed = store
-        .seal_reporting(
-            |block| {
-                let g = block.generation();
-                let admission = block.seal_release(
-                    PendingRelease {
-                        persona: persona(1),
-                        tx_bytes: vec![0xEE; 4],
-                        funding_gindexes: Vec::new(),
-                        state: PendingPostState::Pending,
-                        reference_height: BlockHeight::from_raw(1_000_000),
-                        terminal: None,
-                    },
-                    ChainCount::from_raw(5_000),
-                    g,
-                );
-                (admission == SealAdmission::Admit, ())
-            },
-            |block| block.remove_release(&persona(1)).is_some(),
-        )
-        .await
-        .expect_err("a read-only file refuses the seal");
-    let SealError::NotSaved(cause) = failed else {
-        panic!("a failed save is the save's cause, not a store fault: {failed:?}");
-    };
-    assert!(
-        matches!(
-            cause,
-            PersistenceError::WalletFile(shekyl_engine_file::WalletFileError::ReadOnly { .. })
-        ),
-        "{cause:?}"
-    );
-}
-
-/// Every seal a broadcast follows (the bond post, the claim, the drain, the
-/// exit) is taken through `seal_reporting`, which removes an unconfirmed
-/// seal under its own guard (Rick, 2026-11-19), never through
-/// `mutate_reporting`, which would leave it for the dispatch driver to
-/// select. Comment lines are dropped, and each file's test module.
-#[test]
-fn every_broadcast_seal_is_taken_through_seal_reporting() {
-    let seams = [
-        // The funding send, whose plan names it. This file also withdraws a
-        // plan, which no broadcast follows, so only the seal's own body is
-        // read; it ends the file's production text at the next method.
-        (
-            "stake_services.rs",
-            include_str!("stake_services.rs")
-                .rsplit_once("fn record_funding(")
-                .expect("the funding's seal")
-                .1
-                .split_once("fn send_funding")
-                .expect("the method after it")
-                .0,
-        ),
-        ("claim_dispatch.rs", include_str!("claim_dispatch.rs")),
-        ("drain_dispatch.rs", include_str!("drain_dispatch.rs")),
-        ("release_dispatch.rs", include_str!("release_dispatch.rs")),
-    ];
-    for (name, text) in seams {
-        let production = if name == "stake_services.rs" {
-            text
-        } else {
-            text.split_once("\n#[cfg(test)]\n")
-                .unwrap_or_else(|| panic!("{name} carries its test-module marker"))
-                .0
-        };
-        let code: String = production
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            code.contains(".seal_reporting("),
-            "{name} seals through seal_reporting"
-        );
-        assert!(
-            !code.contains(".mutate_reporting("),
-            "{name} takes no seal through mutate_reporting"
-        );
-    }
 }
 
 /// The assembly constructor keeps a signer fault and stringifies everything

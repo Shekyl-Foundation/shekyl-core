@@ -36,11 +36,10 @@
 #           2026-09-08 local Release; sum ~20 min).
 #   slow  — ARMED_SLOW, the nightly live-daemon workflow (depth-3 spend
 #           780 s measured 2026-09-08 local Release, and the two slice-7
-#           gates — too heavy per-PR, still consensus gates; four bonded
-#           walks since the DRS-X flip, two of which close and price an
-#           archival shard with real spends before they stake; and the
-#           persona body-store fill's two walks, which start on Chain L's
-#           snapshots, each built when the lane reaches that walk).
+#           gates — too heavy per-PR, still consensus gates; the walks of
+#           a stake that never posts; and the walks that start on Chain
+#           L's snapshots and post no bond, each snapshot built when the
+#           lane reaches its walk).
 #   embargo — ARMED_EMBARGO, its own leg of the nightly live-daemon
 #           workflow: the relay embargo's two live walks. Each waits for
 #           a real embargo fire, which is a random draw (mean 230 s on
@@ -52,7 +51,11 @@
 #           with the pinned bundle staged: the walks whose subject waits
 #           on a persona's onion being published on the public Tor
 #           network (SINGLE_STAKE_ENTRY.md SV-Q4: a bond post is sent
-#           only once its persona's onion is up). Tor's bootstrap and
+#           only once its persona's onion is up). Every walk that bonds
+#           a persona is here: the post is the stake lifecycle owner's
+#           act, and no walk sends one past the owner. Two of them start
+#           on Chain L's snapshots, each built when the lane reaches
+#           that walk. Tor's bootstrap and
 #           publication take minutes and vary with the network, so a
 #           slow network reddens this leg and not the consensus gates
 #           (Rick, 2026-12-10). Needs SHEKYL_TEST_TOR_BINARY, the pinned
@@ -325,30 +328,11 @@ ARMED=(
 # Consensus gates too heavy for the per-PR lane (depth-3 spend, 13 min
 # measured 2026-09-08; the two slice-7 gates ~5 min each in a debug build,
 # fifty spends apiece). The nightly live-daemon workflow runs these with
-# GATE_LANE=slow. The two bonded walks joined on 2026-10-29, when the
-# Rust daemon first admitted a kind-5 JoinMarket (the DRS-X flip), each
-# observed green on that daemon before it moved here:
-#   The two market-bond walks stake a compact join onto shard 0, which
-#     CEN-J15 admits only once the shard is closed, final and priced by a
-#     slash pass. Each opens with `close_shard_through_the_daemon` from
-#     the staker wallet it then stakes from: 289 real wallet spends
-#     (10 579 B of archival good apiece, sixteen a block) close the shard,
-#     `reorg_cap` blocks make it final, the wallet's P-scan covers the
-#     fill ahead of the retention prune, and the chain is mined through
-#     the pass that prices it — the daemon's `shard_coverage`
-#     is the exit, never arithmetic. That fill is most of each walk's
-#     time (the box's block pace, 1–3 s, sets the rest), and why they are
-#     here rather than per-PR. Observed red on the flip binary 2026-10-29
-#     before the fill existed, each at its first stake (the pool door's
-#     J15 refusal), and green with it, local debug build:
-#     e2e_release_accepted_and_connected — 1 385 s (SEB 32, cap 8).
-#     e2e_unstake_collect_retire_composed_arc — 1 348 s (SEB 8, cap 2;
-#       the 248-block claim window included).
+# GATE_LANE=slow.
 # The withdrawn-plan walk (BD-Q3, how a plan ends, ruled 2026-11-26) runs
-# the production dispatch driver against the wallet's own node, local
-# debug build, 2026-11-27. Its plan never reaches its due, so it waits on
-# no onion and stays here; its sibling, the plan signed at its due, is on
-# ARMED_TOR.
+# the persona scan and the stake lifecycle's owner against the wallet's
+# own node. Its plan never reaches its due, so it waits on no onion and
+# stays here; its sibling, the plan signed at its due, is on ARMED_TOR.
 #   e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired — a
 #     withdrawn plan, a reopen between its ending's save and the drain,
 #     one drain to the principal, the persona retired, and the drain's
@@ -411,17 +395,6 @@ ARMED_SLOW=(
   engine::regtest_e2e::e2e_fcmp_spend_over_depth3_tree_on_chain_l
   engine::regtest_e2e::e2e_cxx_template_fills_to_its_median
   engine::regtest_e2e::e2e_a_rust_block_at_the_consensus_bound_is_judged_by_the_cxx
-  engine::regtest_e2e::e2e_release_accepted_and_connected
-  engine::regtest_e2e::e2e_unstake_collect_retire_composed_arc
-  # The exit-key scan and the drain from the exit keys (STAKING_SERVICE.md
-  # §7): a complete-tree bond whose join registers its release's outputs,
-  # the product unstake and the cadence's release leg paying the slot's
-  # exit keys (REGISTERED_EXIT_OUTPUTS.md REO-D4), the scan, a close and
-  # reopen, and the cadence's drain leg. No shard fill and no levered
-  # schedule: the walk mines the exit's late-pass wait (504 blocks on the
-  # shipped schedule). Green on a build VM, debug test build, release
-  # daemon, 2026-12-28: 1491 s.
-  engine::regtest_e2e::exit_drain::a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal
   engine::regtest_e2e::e2e_a_withdrawn_plan_is_drained_to_the_principal_and_retired
   engine::regtest_e2e::e2e_a_stake_refused_after_its_funding_is_built_releases_the_funding
   # Observed red 2026-10-30 (the handed-over span removed from the queue
@@ -432,30 +405,13 @@ ARMED_SLOW=(
   # restart each, on a live daemon with one simulated peer.
   engine::regtest_e2e::pool_owner::a_restarted_daemon_starts_empty_and_holds_its_peers_refill_shown
   engine::regtest_e2e::pool_owner::a_held_send_lost_with_the_pool_is_offered_again_and_stemmed
-  # The persona body-store fill (WSS-Q4, WSS-Q15..Q18). Each walk starts on
-  # Chain L at the cut its steps begin from: the daemon's chain store is
-  # that event's snapshot, built by the production replay from genesis and
-  # held to the pinned trace (regtest_e2e_chain_l.rs, CHAIN_FORGE.md §8).
-  # CHAIN_L_WALKS pairs the walk with the ignored test that builds its
-  # snapshot, and chain_l_snapshot_before runs that test when the lane
-  # reaches the walk, after the gates above. Measured on the hosted runner
-  # (2026-12-03, a dispatch on dev, while each walk still had its own job
-  # and the step included the replay): CompleteTree 1 004 s, market 818 s.
-  # The snapshot times alone are in CHAIN_FORGE.md §8.
-  #   At `body-fill-complete-tree` (shard 0 closed at 681 and final, shard
-  #   1 closed at 698 and not): a CompleteTree bond filled, posted, served,
-  #   shard 1 pulled before its freeze epoch opens at 900, a corrupt body
-  #   and a deleted store repaired, and the fill refused past the discard
-  #   boundary at 1 200.
-  engine::regtest_e2e::body_fill::e2e_complete_tree_bond_fills_serves_pulls_and_reconciles
-  #   At `body-fill-market` (shards 0 and 1 final, shard 2 open): a market
-  #   bond refused on the open shard, then shard 0 filled before its discard
-  #   at 1 200, priced by the pass at 899, joined at 900 where the forge's
-  #   first compact join did, and served.
-  engine::regtest_e2e::body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
-  #   At the same cut: a wallet created there starts a finality window below
-  #   the chain and finds the payment of the next block. It shares the
-  #   market walk's snapshot (CHAIN_L_WALKS) and mines one block.
+  # Two walks that start on Chain L and post no bond (regtest_e2e_chain_l.rs,
+  # CHAIN_FORGE.md §8). CHAIN_L_WALKS pairs each with the ignored test that
+  # builds its snapshot, and chain_l_snapshot_before runs that test when the
+  # lane reaches the walk, after the gates above.
+  #   At `body-fill-market`: a wallet created there starts a finality window below
+  #   the chain and finds the payment of the next block. It mines one
+  #   block. The epoch quote below it opens the same snapshot.
   engine::regtest_e2e::genesis::a_wallet_created_on_a_long_chain_finds_its_first_payment
   engine::regtest_e2e::chain_l::a_wallet_server_quotes_the_chain_l_epoch
   # RT-W12 acceptance 3: a wallet server holding another real node's
@@ -555,8 +511,8 @@ ARMED_EMBARGO=(
 #   e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six — the
 #     bond-post delay round's falsifier (BD-Q3): the production stake
 #     entry, the cadence driver's serving leg bringing the persona's onion
-#     up on the pinned managed Tor, the dispatch driver signing at the due
-#     block, the first send carrying reference age 6 within 8 blocks of
+#     up on the pinned managed Tor, the stake lifecycle's owner signing at
+#     the due block, the first send carrying reference age 6 within 8 blocks of
 #     its due, and the bond landing, its swept funding pruned and its
 #     change found again. The due is read from the sealed plan and the
 #     found funding (`bond_plan::plan_due`): under SV-Q1 the funding comes
@@ -594,9 +550,74 @@ ARMED_EMBARGO=(
 #     Two publications on the public Tor network. Red with the tip watch
 #     given the host's posture again and clearing the cache when a ready
 #     Tor reads starting: the stamp is gone.
+#
+# The walks that bond a persona and go on from the bond. Each takes the
+# bond from `stake_persona_to_confirmed_bond`, which runs the wallet's
+# persona scan and cadence on the pinned Tor: the stake lifecycle's owner
+# signs the post at its due and sends it once the onion is confirmed, so
+# each adds one publication on the public Tor network. They were on
+# ARMED_SLOW while a walk could sign and send a post past the owner; the
+# entry points that allowed it are deleted (STAKE_LIFECYCLE.md, SLO-3).
+# After the bond a claim, an exit and a drain are the owner's own acts on
+# a scan tick, and the walk waits for the owner's saved record. Each
+# daemon has a peer. None has run on a runner since the move: the times
+# below are from ARMED_SLOW, before the publication was part of the walk.
+#   The two market-bond walks stake a compact join onto shard 0, which
+#     CEN-J15 admits only once the shard is closed, final and priced by a
+#     slash pass. Each opens with `close_shard_through_the_daemon` from
+#     the staker wallet it then stakes from: 289 real wallet spends
+#     (10 579 B of archival good apiece, sixteen a block) close the shard,
+#     `reorg_cap` blocks make it final, the wallet's P-scan covers the
+#     fill ahead of the retention prune, and the chain is mined through
+#     the pass that prices it — the daemon's `shard_coverage`
+#     is the exit, never arithmetic. That fill is most of each walk's
+#     time (the box's block pace, 1–3 s, sets the rest). Observed red on
+#     the flip binary 2026-10-29 before the fill existed, each at its
+#     first stake (the pool door's J15 refusal), and green with it, local
+#     debug build:
+#     e2e_release_accepted_and_connected — 1 385 s (SEB 32, cap 8).
+#     e2e_unstake_collect_retire_composed_arc — 1 348 s (SEB 8, cap 2;
+#       the 248-block claim window included).
+#   exit_drain::a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal
+#     — the exit-key scan and the drain from the exit keys
+#     (STAKING_SERVICE.md §7): a complete-tree bond whose join registers
+#     its release's outputs, the product unstake and the owner's exit
+#     paying the slot's exit keys (REGISTERED_EXIT_OUTPUTS.md REO-D4), the
+#     scan, a close and reopen, and the cadence's drain leg. No shard fill
+#     and no levered schedule: the walk mines the exit's late-pass wait
+#     (504 blocks on the shipped schedule). Green on a build VM, debug
+#     test build, release daemon, 2026-12-28: 1491 s.
+#   The persona body-store fill (WSS-Q4, WSS-Q15..Q18). Each walk starts
+#     on Chain L at the cut its steps begin from: the chain store of its
+#     daemon, and of that daemon's peer, is that event's snapshot, built
+#     by the production replay from genesis and held to the pinned trace
+#     (regtest_e2e_chain_l.rs, CHAIN_FORGE.md §8). CHAIN_L_WALKS pairs the
+#     walk with the ignored test that builds its snapshot, and
+#     chain_l_snapshot_before runs that test when the lane reaches the
+#     walk. The plan's drawn delay is zero on these two: Chain L's pinned
+#     heights leave no room for one. Measured on the hosted runner
+#     (2026-12-03, a dispatch on dev, while each walk still had its own
+#     job and the step included the replay): CompleteTree 1 004 s, market
+#     818 s. The snapshot times alone are in CHAIN_FORGE.md §8.
+#     body_fill::e2e_complete_tree_bond_fills_serves_pulls_and_reconciles
+#       — at `body-fill-complete-tree` (shard 0 closed at 681 and final,
+#       shard 1 closed at 698 and not): a CompleteTree bond filled,
+#       posted, served, shard 1 pulled before its freeze epoch opens at
+#       900, a corrupt body and a deleted store repaired, and the fill
+#       refused past the discard boundary at 1 200.
+#     body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
+#       — at `body-fill-market` (shards 0 and 1 final, shard 2 open): a
+#       market bond refused on the open shard, then shard 0 filled before
+#       its discard at 1 200, priced by the pass at 899, joined at 900
+#       where the forge's first compact join did, and served.
 ARMED_TOR=(
   engine::regtest_e2e::e2e_a_plan_signed_at_its_due_block_lands_at_reference_age_six
   engine::regtest_e2e::tip_gate::a_tor_restart_under_a_fresh_stamp_keeps_answering_reads
+  engine::regtest_e2e::e2e_release_accepted_and_connected
+  engine::regtest_e2e::e2e_unstake_collect_retire_composed_arc
+  engine::regtest_e2e::exit_drain::a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal
+  engine::regtest_e2e::body_fill::e2e_complete_tree_bond_fills_serves_pulls_and_reconciles
+  engine::regtest_e2e::body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
 )
 
 # Deliberately never run here, with the reason recorded (rule 23: a decided

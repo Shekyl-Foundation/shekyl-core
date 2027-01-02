@@ -33,7 +33,7 @@ use crate::engine::pscan::scan_step::DualExtractError;
 /// Persona-slot ordinal — re-exported from [`shekyl_types::PSlot`] so the
 /// stake-engine surface and the persisted pscan funding records share one
 /// domain type (WI-2 domain-newtype carrier).
-pub(crate) use shekyl_types::{BlockCount, PSlot};
+pub(crate) use shekyl_types::PSlot;
 
 /// How many slots past the current cursor `assemble()` pre-derives into the
 /// held set (`ARCHIVAL_BOND_CONSTRUCTION.md` §10.2, Model D).
@@ -478,7 +478,7 @@ pub(crate) enum ReleaseNotReady {
     /// block right after the fold that makes its last served epoch claimable
     /// (the cooldown is the slash grace plus one), so evidence read before
     /// that fold can have missed that epoch's claim. The exit waits for the
-    /// claim leg to read the chain again (`STAKE_LIFECYCLE.md` §4, claims
+    /// claim round to read the chain again (`STAKE_LIFECYCLE.md` §4, claims
     /// first).
     ///
     /// Not a consensus cause: the chain would admit the exit, and the persona
@@ -488,7 +488,7 @@ pub(crate) enum ReleaseNotReady {
          {release_epoch} the release would connect in, so the release waits"
     )]
     ClaimsReadInAnEarlierEpoch {
-        /// The settlement epoch of the chain state the claim leg read.
+        /// The settlement epoch of the chain state the claim round read.
         claims_read_in: u64,
         /// The settlement epoch of the block the release would connect in,
         /// read with the bond record.
@@ -553,7 +553,7 @@ pub(crate) enum StakeEngineError {
     PersonaEnded { p_slot: PSlot },
 
     /// The OS entropy source failed to supply bytes for the entry-gap timing draw
-    /// ([`StakeEngine::plan_bond_post`](super::actor::StakeEngine::plan_bond_post), S5 / Round 3). A bond-timing draw requires a functional CSPRNG;
+    /// ([`StakeEngine::draw_plan`](super::actor::StakeEngine::draw_plan), S5 / Round 3). A bond-timing draw requires a functional CSPRNG;
     /// a source failure is fail-loud and terminal for this request — no silent
     /// fallback to a weaker source. The cause may be **transient** (very early
     /// boot, before the entropy pool is seeded) or **persistent** (a sandbox /

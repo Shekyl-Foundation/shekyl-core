@@ -8,20 +8,19 @@
 //! 2026-11-26).
 //!
 //! Pure arithmetic over the plan and the live records of the funding it
-//! reserved. The dispatch driver reads it to decide what to sign, and the
+//! reserved. The stake lifecycle's owner reads it to decide what to sign, and the
 //! staking read reads the same functions, so the two cannot disagree about
 //! whether a plan is due.
 
 use std::collections::BTreeMap;
 
 use shekyl_curve_tree::reference::{select_reference_height, REF_ANCHOR_AGE};
-use shekyl_engine_state::pending_post_block::{AdmissionWait, EntryGap, PlanWait};
+use shekyl_engine_state::pending_post_block::{end_date, AdmissionWait, EntryGap};
 use shekyl_engine_state::pscan_state::PFundingOutputRecord;
-use shekyl_engine_state::PendingBondPlan;
-use shekyl_types::{
-    BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
-};
+use shekyl_engine_state::{PendingBondPlan, PendingBondPost, PendingPostState};
+use shekyl_types::{BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PSlot, TxHash};
 
+use super::pscan::end_date::REFERENCE_MAX_AGE;
 use super::stake_timing::DEFAULT_ENTRY_GAP;
 
 /// How long a plan may wait past its due block for a limited reason (a fee
@@ -61,24 +60,6 @@ impl From<&PFundingOutputRecord> for FundingPlace {
             spendable_height: record.spendable_height,
         }
     }
-}
-
-/// The scan's live coins by the slot they were paid to and the transaction
-/// that paid them, as
-/// [`PendingPostBlock::resolve_funding`](shekyl_engine_state::PendingPostBlock::resolve_funding)
-/// takes them.
-pub(crate) type LandedFunding = BTreeMap<(PSlot, TxHash), Vec<(GlobalOutputIndex, BlockHeight)>>;
-
-/// Group the scan's live coins by the transaction that paid them.
-pub(crate) fn landed_funding(funding: &BTreeMap<GlobalOutputIndex, FundingPlace>) -> LandedFunding {
-    let mut landed = LandedFunding::new();
-    for (gindex, place) in funding {
-        landed
-            .entry((place.p_slot, place.tx_hash))
-            .or_default()
-            .push((*gindex, place.height));
-    }
-    landed
 }
 
 /// The first tip at which the funding output can be swept into a bond
@@ -149,80 +130,26 @@ pub(crate) fn canonical_reference(tip: ChainCount) -> Option<BlockHeight> {
     tip.tip().and_then(select_reference_height)
 }
 
-/// The stake one tick signs, and the count its maximum wait is measured
-/// from. A plan contributes its scheduling due (`plan_due`). A post never
-/// sent contributes the count it was signed at. The two are the same fact
-/// by the time the tick holds them, so the stage is not a second field:
-/// [`shekyl_engine_state::StakeStage`] already named the row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct SignSubject {
-    persona: PCanonicalId,
-    due: ChainCount,
+/// Whether bytes proved against `reference_height` can still land at `tip`:
+/// the next block is the soonest they can, and past the end date every node
+/// refuses the reference.
+fn can_still_land(reference_height: BlockHeight, tip: ChainCount) -> bool {
+    tip.next_height() <= end_date(reference_height, REFERENCE_MAX_AGE)
 }
 
-impl SignSubject {
-    /// A sign this tick, for `persona`, whose maximum wait is measured from `due`.
-    pub(crate) fn at(persona: PCanonicalId, due: ChainCount) -> Self {
-        Self { persona, due }
-    }
-
-    /// The persona this tick signs for.
-    pub(crate) fn persona(self) -> PCanonicalId {
-        self.persona
-    }
-
-    /// The due the maximum wait is measured from.
-    pub(crate) fn due(self) -> ChainCount {
-        self.due
-    }
-}
-
-/// What one attempt to sign a stake at its due block came to
-/// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3; how a plan ends, ruled 2026-11-26).
+/// Whether a sealed post would be sent for the first time at `tip`: no
+/// terminal verdict, still able to land, still [`PendingPostState::Pending`],
+/// at the canonical reference, and due.
 ///
-/// Defined with the plan, not in the dispatch driver: the engine that signs
-/// produces it, and the driver only decides what to do with it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PlanAttempt {
-    /// The plan (or a post never sent) was replaced by a post signed at the
-    /// canonical reference for this tick's tip. The driver marks and sends
-    /// it in the same tick.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    Signed,
-    /// The attempt was blocked. A temporary reason retries every tick; a
-    /// limited one retries until the plan's maximum wait from its due block.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    Wait(PlanWait),
-    /// The shards the bond owes can no longer be bonded. The plan ends at
-    /// once and its funding is drained.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    Unbondable,
-    /// The plan came due while another persona served, and that one has
-    /// now stopped: the gap after its stop was drawn (`SINGLE_STAKE_ENTRY.md`
-    /// SV-Q7, built against `DEFAULT_ENTRY_GAP_WINDOW`). The driver seals the
-    /// gap's end, this tick's tip plus the draw, and the plan is due no
-    /// earlier. Nothing was signed and nothing serves.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    StopGap(BlockCount),
-    /// The record changed under the attempt, or it was already sent (BD-Q3
-    /// Rule 1): nothing to record, and the next tick reads the new state.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    Raced,
+/// `staking_info`'s serve sentence asks this, so "due and signed" is the
+/// send's own gate ([`is_due`], BD-Q3 Rule 1). A resubmit is not this: it
+/// was already sent.
+pub(crate) fn first_send_ready(post: &PendingBondPost, tip: ChainCount) -> bool {
+    matches!(post.state, PendingPostState::Pending)
+        && post.terminal.is_none()
+        && can_still_land(post.reference_height, tip)
+        && Some(post.reference_height) == canonical_reference(tip)
+        && is_due(post.due, tip)
 }
 
 #[cfg(test)]

@@ -32,7 +32,7 @@ use super::dispatch::{DispatchError, DispatchTick, TickEvidence};
 use super::exhaustiveness::{verify_exhaustive, ExhaustivenessError};
 use super::retire_order::{record_retirement, RetireOrder, RetireOrders, RETIRE_ORDERS_QUEUED};
 use super::scan_step::{BlockRange, BondPostMatch, FundingOutputMatch, MAX_SCAN_STEP_BLOCKS};
-use crate::engine::stake_engine::{PSlot, StakeEngineError, StakeEngineHandle};
+use crate::engine::stake_engine::{StakeEngineError, StakeEngineHandle};
 
 /// The wire post-kind byte of a `Release` bond-post — the terminal post that makes
 /// a persona retire-eligible (DQ8). Single-sourced from the consensus
@@ -43,7 +43,7 @@ use crate::engine::stake_engine::{PSlot, StakeEngineError, StakeEngineHandle};
 /// Release is a genesis-valid archival bond-post kind (wire `Other(2)` ==
 /// [`BondPostKind::Release`]). This retire path fires when pscan sees a
 /// confirmed Release, and with PR-C the whole arc feeding it is live: the
-/// producer (`AssembleRelease`), the dispatch seam (`Engine::submit_release`),
+/// producer (`AssembleRelease`), the owner's release round that sends it,
 /// and the user-facing verb (`StakeFacade::unstake` stops the persona). The
 /// `Release` spends the persona's coins with its bond and pays the slot's
 /// exit keys, so the release itself empties the slot and the funded gate
@@ -414,50 +414,27 @@ where
             .map_err(|e| PScanTaskError::Store(Box::new(e)))?;
     }
 
-    // WI-3 end-of-sweep dispatch tick (§3.1): rides *this sweep's own* tip read
-    // — no second network fetch, no separate timer task — and hands the driver
-    // the accrual's reorg-deep JoinMarket confirmations (§3.5: our own verified
-    // scan, never a daemon claim). Runs after the catch-up loop so a due-check
-    // against a fresh tip never races the same sweep's confirmation retire.
+    // The end-of-sweep tick: it rides this sweep's own tip read, with no
+    // second network fetch and no separate timer task, and hands the feed
+    // the saved scan's evidence (our own verified scan, never a daemon
+    // claim). It runs after the catch-up loop, so a due-check against a
+    // fresh tip never races the same sweep's confirmations.
     // The evidence is the saved scan's, through the one constructor the
     // read and the owner use too: each batch above sealed `to_state()`, so
     // this is what the file holds. One scan, one frontier, one reorg depth
     // for every kind's evidence, and the end-date judge's only clock.
     let scan = super::end_date::StakeScan::from_saved(Some(&accrual.to_state()));
-    let funding_places: std::collections::BTreeMap<_, _> = accrual
-        .funding_outputs()
-        .iter()
-        .map(|f| {
-            (
-                f.gindex,
-                crate::engine::bond_plan::FundingPlace {
-                    p_slot: f.p_slot,
-                    tx_hash: f.tx_hash,
-                    height: f.height,
-                    spendable_height: f.spendable_height,
-                },
-            )
-        })
-        .collect();
     let retired: BTreeSet<PCanonicalId> = accrual
         .retired_records()
         .iter()
         .map(|r| r.p_canonical_id)
-        .collect();
-    let own_coin_slots: BTreeSet<PSlot> = accrual
-        .funding_outputs()
-        .iter()
-        .filter(|f| f.lineage.is_personas_own())
-        .map(|f| f.p_slot)
         .collect();
     dispatch
         .on_tick(
             claimed,
             TickEvidence {
                 scan: &scan,
-                funding: &funding_places,
                 retired: &retired,
-                own_coin_slots: &own_coin_slots,
             },
             cancel,
         )

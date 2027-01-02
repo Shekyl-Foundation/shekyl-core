@@ -23,8 +23,7 @@
 //! the live dispatch driver, named as the carrier in §19.1. The grade below
 //! is therefore PROVISIONAL by construction, exactly like every §7
 //! synthesis conclusion. The sealing form's standing lives in the
-//! measurement doc (§19.9 record, §19.10 scope; harness
-//! `shekyl-engine-core::gf7_sealing_run`, grader `gf7_seal.rs` /
+//! measurement doc (§19.9 record, §19.10 scope; grader `gf7_seal.rs` /
 //! `--gf7-seal`) — asserted there, never here; this module remains the
 //! model-side checkpoint it always was.
 //!

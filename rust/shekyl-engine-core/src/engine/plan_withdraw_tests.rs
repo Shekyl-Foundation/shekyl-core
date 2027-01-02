@@ -30,33 +30,28 @@ use tokio::sync::RwLock as TokioRwLock;
 /// stake left it. Before the wallet's staking starts: the owner reads the
 /// file at its load and is its one writer after.
 async fn seal_plan(arc: &StdArc<TokioRwLock<Engine<SoloSigner>>>, persona: PCanonicalId) {
-    arc.read()
-        .await
-        .pending_store()
-        .mutate(|block| {
-            let planned = plan_stake(
-                block,
-                PendingBondPlan {
-                    p_slot: PSlot::from_raw(4),
-                    persona,
-                    posture: PlannedPosture::Market {
-                        shard_ids: Vec::new(),
-                    },
-                    draw: BlockCount::from_raw(37),
-                    planned_at: ChainCount::from_raw(1_000),
-                    funding_tx: TxHash::from_bytes([0x52; 32]),
-                    funding_gindexes: vec![GlobalOutputIndex::from_raw(1)],
-                    funded_through: BlockHeight::from_raw(1_000),
-                    wait: None,
-                    entry_gap: None,
-                    admission: None,
+    let planned = crate::engine::test_support::edit_pending(&*arc.read().await, |block| {
+        plan_stake(
+            block,
+            PendingBondPlan {
+                p_slot: PSlot::from_raw(4),
+                persona,
+                posture: PlannedPosture::Market {
+                    shard_ids: Vec::new(),
                 },
-            );
-            (planned, planned)
-        })
-        .await
-        .map(|planned| assert!(planned))
-        .expect("the plan is saved");
+                draw: BlockCount::from_raw(37),
+                planned_at: ChainCount::from_raw(1_000),
+                funding_tx: TxHash::from_bytes([0x52; 32]),
+                funding_gindexes: vec![GlobalOutputIndex::from_raw(1)],
+                funded_through: BlockHeight::from_raw(1_000),
+                wait: None,
+                entry_gap: None,
+                admission: None,
+            },
+        )
+    })
+    .await;
+    assert!(planned, "the plan is saved");
 }
 
 /// A rescan keeps the staking records and clears the tip, and a

@@ -13,9 +13,9 @@
 //!
 //! It saves the persona's stop, then takes its onion down. That is the whole
 //! user step. The persona serves out its cooldown (CEN-J16: the cooldown
-//! elapsed and its slashes settled), and the cadence driver's release leg
-//! (`cadence/release.rs`) then sends its `Release` exit on its own, once
-//! consensus admits it. The `Release` spends the persona's two coins with
+//! elapsed and its slashes settled), and the stake lifecycle owner's release
+//! round (`stake_engine/release.rs`) then sends its `Release` exit on its
+//! own, once consensus admits it. The `Release` spends the persona's two coins with
 //! its bond and pays the slot's exit keys (`STAKING_SERVICE.md` §7), so the
 //! persona's keys are empty after it and the persona retires on its own. A
 //! stop is never undone: the stopped persona is not served again, at this
@@ -46,8 +46,8 @@
 //! with the persisted slot↔id cache, lowest slot first; a multi-bonded
 //! wallet stops one persona per invocation. `unstake` never resolves the
 //! *active* persona: the one being exited is routinely not it, and an
-//! active-only verb would strand every rotated-away persona's collateral
-//! (the `submit_release` slot rationale, one level up). `collect_unstaked`
+//! active-only verb would strand every rotated-away persona's collateral.
+//! `collect_unstaked`
 //! names no persona at all: it drains the lowest slot whose exit keys can
 //! spend now.
 //!
@@ -59,7 +59,7 @@
 //! wait is the reply — is [`collect`]. One ordinary sweep of a slot's
 //! spendable exit-key outputs goes to the wallet's own address, less the
 //! fee. The persona's keys are not touched; a fully slashed persona's pair,
-//! which has no release, is the release leg's to drain.
+//! which has no release, is the stake lifecycle owner's to drain.
 //!
 //! ## Completion is a reported fact, never an implication
 //!
@@ -77,9 +77,8 @@
 //! persona still serves. Once the stop is saved the step is taken. A host
 //! that is not seen to come down within its bound is reported, not refused
 //! ([`UnstakeOutcome::Stopped`]); the serving leg keeps shutting it down. The
-//! exit's own failures are the release leg's (`release_dispatch` keeps the
-//! seal-before-send dispositions), and the leg looks again at the next
-//! block or settlement close.
+//! exit's own failures are the owner's release round's, which looks again
+//! at a later tick.
 
 #[path = "collect.rs"]
 mod collect;
@@ -138,8 +137,8 @@ pub enum UnstakeOutcome {
 }
 
 /// Why [`StakeFacade::unstake`] refused. Arms are cut by remedy (rule 82).
-/// The exit's own refusals are not here: the release leg sends it and looks
-/// again when one lifts (`cadence/release.rs`).
+/// The exit's own refusals are not here: the owner's release round sends it
+/// and looks again when one lifts (`stake_engine/release.rs`).
 #[derive(Debug, thiserror::Error)]
 pub enum UnstakeError {
     /// This wallet runs no stake engine — it is not an archival staker, and
@@ -484,11 +483,9 @@ where
         // A wallet with no stake engine owns no exit. Answer the seam's
         // `NotStaker` (-29513) here: a non-staker's empty snapshot resolves
         // to `NothingStaked` (-29514), so without this the seam's `NotStaker`
-        // arm is façade-unreachable and one state gets two names. This is the
-        // same `self.stake.is_some()` predicate `submit_release`'s
-        // `stake_handle().ok_or(NotStaker)` rests on (lifted, not restated),
-        // and the drain façade rejects a non-staker before reading evidence
-        // for the same reason.
+        // arm is façade-unreachable and one state gets two names. The drain
+        // façade rejects a non-staker before reading evidence for the same
+        // reason.
         let (gate, stake, lane) = {
             let g = engine.read().await;
             let Some(stake) = g.stake_handle() else {

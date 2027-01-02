@@ -31,18 +31,20 @@ name: nightly/live-daemon-slow-gates
 # have a leg of their own and a slow network reddens it rather than the
 # consensus gates (Rick, 2026-12-10). The walk's failure says which wait it
 # ran out of: the onion never up is a rerun, an onion up with no send is the
-# driver's regression.
+# owner's regression. Every walk that bonds a persona is on this leg: the
+# post is the stake lifecycle owner's act, sent once the onion is
+# confirmed, and no walk sends one past the owner.
 #
-# The persona body-store fill's two walks are the last two gates of the
-# slow leg. Each opens a Chain L snapshot that the lane builds when it
-# reaches that walk, after the consensus gates listed above it
-# (run_live_daemon_gates.sh, chain_l_snapshot_before). While each built
+# The persona body-store fill's two walks bond a persona, so they are the
+# last two gates of the tor leg. Each opens a Chain L snapshot that the
+# lane builds when it reaches that walk, after the gates listed above it
+# (run_live_daemon_gates.sh, chain_l_snapshot_before); the slow leg builds
+# the same two snapshots for its own Chain L walks. While each built
 # its chain with real spends they had a job of their own, one leg a walk.
 # That split was the stopgap in CHAIN_FORGE.md CF-R29, and it ended (as of
 # 2026-12-05, #1639). On 2026-11-21 the CompleteTree walk passed in 7,214 s.
 # On L their two legs took 19.0 and 21.3 minutes (2026-12-03, a dispatch on
-# dev), each paying its own container, apt set and build, so they rejoined
-# the slow leg and the job ended.
+# dev), each paying its own container, apt set and build.
 #
 # The schedule is in schedule-nightly-live-daemon-slow.yml, which calls
 # this file once per branch, each at that branch's own ref: a branch's legs
@@ -137,7 +139,7 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   BUILD_LINUX: 'cd rust && cargo xtask build --out ../build/bin'
-  # python3: the slow lane fetches Chain L (scripts/ci/fetch_test_chain.py).
+  # python3: the slow and tor lanes fetch Chain L (scripts/ci/fetch_test_chain.py).
   APT_INSTALL_LINUX: 'apt -y install build-essential git curl clang libclang-dev python3'
   APT_SET_CONF: |
     tee -a /etc/apt/apt.conf.d/80-custom << EOF
@@ -208,9 +210,12 @@ jobs:
     # part, Chain L's snapshots and the two walks, about 26 minutes); the
     # embargo leg 43 minutes on its first run (2026-11-22, a dispatch on
     # this branch). 330 is about twice the slow leg. The tor leg is not yet
-    # measured on a runner; locally its walk took 365 s at a replayed draw
-    # of 12 blocks (2026-12-10, debug), and a real draw adds up to 600
-    # blocks of mining and the walk's own 30-minute bound on Tor.
+    # measured on a runner; locally its first walk took 365 s at a replayed
+    # draw of 12 blocks (2026-12-10, debug), and a real draw adds up to 600
+    # blocks of mining and the walk's own 30-minute bound on Tor. The five
+    # walks that bond a persona came to it from the slow leg (their times
+    # there are in run_live_daemon_gates.sh); each adds one publication on
+    # the public Tor network, and the leg has not run with them yet.
     timeout-minutes: 330
     strategy:
       fail-fast: false
@@ -354,14 +359,14 @@ jobs:
               per_page: 100,
             });
             const what = {
-              'slow': 'the depth-3 FCMP++ spend, the bonded walks and the body-store fill',
+              'slow': 'the depth-3 FCMP++ spend, the pool-overfill gates and the walks of a stake that never posts',
               'embargo': 'the relay embargo walks',
-              'tor': 'the bond post sent once its persona\'s onion is up on the public Tor network',
+              'tor': 'the bond post sent once its persona\'s onion is up on the public Tor network, and the walks that go on from the bond',
             };
             // What a failed leg is. The tor leg's walk names the wait it ran
             // out of, and one of them is the public network, not the code.
             const failedMeans = {
-              'tor': 'Read the walk\'s panic: "the persona\'s onion was never up" is the public Tor network publishing slowly, a rerun; "the onion was up … and the driver never sent" is a regression and blocks release the same as a per-PR red.',
+              'tor': 'Read the walk\'s panic: "the persona\'s onion was never up" is the public Tor network publishing slowly, a rerun; "the persona\'s onion was up … and the owner never sent the post" is a regression and blocks release the same as a per-PR red.',
             };
             // A leg is routed by its job's id (nightly_red.py's `key`), never
             // by parsing its name alone: `plan` has no matrix values. A lane

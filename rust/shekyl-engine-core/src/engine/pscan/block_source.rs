@@ -70,17 +70,6 @@ impl BlockSourceError {
             Self::DaemonSyncing => None,
         }
     }
-
-    /// The remedy, when folding this into "the daemon did not answer" would
-    /// name the wrong action. Empty for syncing and for a plain transport miss.
-    #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    pub(crate) fn own_remedy(&self) -> Option<DaemonFault> {
-        self.remedy().filter(|fault| fault.has_own_remedy())
-    }
 }
 
 impl From<RpcError> for BlockSourceError {
@@ -364,7 +353,7 @@ mod tests {
         };
         let err = RpcError::Channel(refused, "127.0.0.1:11029".into());
         let source = BlockSourceError::from(err);
-        assert_eq!(source.own_remedy(), Some(DaemonFault::Channel(refused)));
+        assert_eq!(source.remedy(), Some(DaemonFault::Channel(refused)));
         let shown = source.to_string();
         let command = shekyl_rpc_types::operator::Command::ClientAdd {
             fingerprint: &hex::encode([7_u8; 32]),

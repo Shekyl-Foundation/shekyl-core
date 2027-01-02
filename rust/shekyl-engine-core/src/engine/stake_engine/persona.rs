@@ -70,45 +70,6 @@ impl Message<BeginServing> for StakeEngine {
     }
 }
 
-/// Draw the gap after another persona's stop for the plan at `p_slot`
-/// (`SINGLE_STAKE_ENTRY.md` SV-Q7): the plan came due while that persona
-/// served, and the gap `U[0, W]` counts from the first tick that sees it
-/// stopped. The check and the draw are one turn of the actor: while another
-/// slot still serves this refuses with
-/// [`StakeEngineError::AnotherPersonaServing`] and draws nothing. An unheld
-/// slot is [`StakeEngineError::LookaheadExhausted`], and a slot this session
-/// ended is [`StakeEngineError::PersonaEnded`]. Nothing begins serving:
-/// [`BeginServing`] runs at the gap's end.
-pub(crate) struct DrawStopGap {
-    /// The slot whose plan awaited the stop.
-    pub p_slot: PSlot,
-}
-
-impl Message<DrawStopGap> for StakeEngine {
-    type Reply = Result<BlockCount, StakeEngineError>;
-
-    async fn handle(
-        &mut self,
-        msg: DrawStopGap,
-        _ctx: &mut Context<Self, Self::Reply>,
-    ) -> Self::Reply {
-        if !self.held.contains_key(&msg.p_slot) {
-            return Err(StakeEngineError::LookaheadExhausted {
-                requested: msg.p_slot,
-            });
-        }
-        if self.ended.contains(&msg.p_slot) {
-            return Err(StakeEngineError::PersonaEnded { p_slot: msg.p_slot });
-        }
-        match self.active {
-            Some(serving) if serving != msg.p_slot => {
-                Err(StakeEngineError::AnotherPersonaServing { serving })
-            }
-            _ => super::actor::draw_gap_from_os().map(BlockCount::from_raw),
-        }
-    }
-}
-
 /// End the persona at `p_slot` for good: it stops being the one this wallet
 /// serves, if it is, and never begins again this session. Its planned stake
 /// ended without a bond (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled
@@ -335,9 +296,10 @@ impl Message<NoteBondRecorded> for StakeEngine {
     }
 }
 
-/// Test-only: [`StakeEngine::plan_bond_post`] for the persona at `p_slot`,
-/// for a test that drives the plan without an open stake. In production the
-/// funding's handler plans ([`super::open_stake`]).
+/// Test-only: the plan's draws ([`StakeEngine::draw_plan`]) for the persona
+/// at `p_slot`, for a test that reads the draws without an open stake. In
+/// production the stake lifecycle's owner takes them when the funding is
+/// built ([`super::owner_carry`]).
 #[cfg(test)]
 pub(crate) struct PlanBondPost {
     pub p_slot: PSlot,
@@ -353,7 +315,6 @@ impl Message<PlanBondPost> for StakeEngine {
         msg: PlanBondPost,
         _ctx: &mut Context<Self, Self::Reply>,
     ) -> Self::Reply {
-        self.held_keys(msg.p_slot)?;
-        self.plan_bond_post(msg.p_slot, msg.admissible_from)
+        self.draw_plan(msg.p_slot, msg.admissible_from)
     }
 }

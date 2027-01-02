@@ -201,7 +201,7 @@ fn nothing_owed(refused: &ClaimOrchestrationError) -> Option<(u64, EpochsRead)> 
 /// Whether a refusal is a wait that blocks lift, not a fault: the persona's
 /// two coins are in a transaction not yet confirmed or were paid too
 /// recently to be proved, or the persona changed while its claim was
-/// proved. The claim leg read these as a yield (`claim_dispatch.rs`).
+/// proved.
 fn lifted_by_blocks(refused: &ClaimOrchestrationError) -> bool {
     matches!(
         refused,

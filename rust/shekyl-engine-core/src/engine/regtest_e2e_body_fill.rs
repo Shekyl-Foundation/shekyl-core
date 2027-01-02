@@ -47,7 +47,7 @@ use super::super::holdings_fill::{CompleteTreeFillError, FillFailure, MarketFill
 use super::super::stake_engine::body_store_actor::StoredFrame;
 use super::super::stake_engine::serving::receipt_key::ResidentReceiptKey;
 use super::super::stake_engine::PSlot;
-use super::chain_l::{schedule_of, start_at};
+use super::chain_l::{schedule_of, start_at_peered};
 use super::shard::{fill_shard, price_shard};
 
 type Shared = Arc<RwLock<super::super::Engine<super::super::SoloSigner>>>;
@@ -109,7 +109,7 @@ pub(super) async fn expected_shard_from(
 
 /// The sealed P-scan state, as the fill reads it.
 async fn sealed_state(arc: &Shared) -> PScanState {
-    super::super::pscan::start::load_pscan_state_for_engine(arc.clone())
+    super::super::test_support::sealed_scan(arc.clone())
         .await
         .expect("load the sealed P-scan state")
         .expect("the staker has scanned")
@@ -390,9 +390,9 @@ impl Draws {
 ///    shard; the refusal names the node's recovery fetch, the only way the
 ///    bodies come back (§6.5.4). The reconcile's alarm says the same.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN and the fetched chain-l; stakes on Chain L's cut and walks past the discard boundary"]
+#[ignore = "tor lane (run_live_daemon_gates.sh ARMED_TOR): requires SHEKYLD_BIN, SHEKYL_TEST_TOR_BINARY and the fetched chain-l; stakes on Chain L's cut, its post sent once its persona's onion is up on the public Tor network, and walks past the discard boundary"]
 async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
-    let (daemon, at) = start_at("body-fill-complete-tree").await;
+    let (daemon, _partner, at) = start_at_peered("body-fill-complete-tree").await;
     let seed = shekyl_harness_wallet::HARNESS_SEED;
     let schedule = schedule_of(&at);
     let closed = at.closed();
@@ -621,13 +621,9 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
     // Past its discard the node answers `archived`, and the fill asks the
     // node's handoff (`shard_show`, SL-D18). This daemon runs with Tor off,
     // so the handoff refuses as such: typed, and nothing is written.
-    let err = super::super::Engine::fill_complete_tree(
-        arc.clone(),
-        complete_tree,
-        daemon.chain_count().await,
-    )
-    .await
-    .expect_err("a node without Tor cannot hand a discarded shard over");
+    let err = super::fill_complete_tree(&arc, complete_tree)
+        .await
+        .expect_err("a node without Tor cannot hand a discarded shard over");
     assert!(
         matches!(
             &err,
@@ -669,10 +665,10 @@ async fn e2e_complete_tree_bond_fills_serves_pulls_and_reconciles() {
 /// priced at its first admissible join (§6.5.2), and an amount that covers
 /// both priced shards bonds both and serves.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "slow lane (run_live_daemon_gates.sh ARMED_SLOW): requires SHEKYLD_BIN and the fetched chain-l; stakes a market bond onto a shard closed on Chain L"]
+#[ignore = "tor lane (run_live_daemon_gates.sh ARMED_TOR): requires SHEKYLD_BIN, SHEKYL_TEST_TOR_BINARY and the fetched chain-l; stakes a market bond onto a shard closed on Chain L, its post sent once its persona's onion is up on the public Tor network"]
 async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves() {
     let started = Instant::now();
-    let (daemon, at) = start_at("body-fill-market").await;
+    let (daemon, _partner, at) = start_at_peered("body-fill-market").await;
     let seed = shekyl_harness_wallet::HARNESS_SEED;
     let schedule = schedule_of(&at);
     let closed = at.closed();
@@ -693,10 +689,9 @@ async fn e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_
         kind: HoldingsKind::ShardSetCompact,
         shard_ids: ShardSet::new(vec![0, 2]).expect("two shards"),
     };
-    let err =
-        super::super::Engine::fill_market(wallet.0.clone(), with_open, daemon.chain_count().await)
-            .await
-            .expect_err("an open shard is refused");
+    let err = super::fill_market(&wallet.0, with_open)
+        .await
+        .expect_err("an open shard is refused");
     assert!(
         matches!(err, MarketFillError::NotFinal { shard: s } if s == shard(2)),
         "{err}"

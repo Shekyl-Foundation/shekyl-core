@@ -344,6 +344,9 @@ mod end_to_end {
             .expect("the funding outputs register");
 
         let expected_reference = BlockHeight::from_raw(tip) - REF_ANCHOR_AGE;
+        // The reference the claim's round hands it (`STAKE_LIFECYCLE.md`
+        // `D4`): the one the two-sided gate chooses at this tip.
+        let handed = (expected_reference, BlockHash::from_bytes([0xB1u8; 32]));
         let funding_records = vec![other_record, backing_record, unsolicited];
         let reserved = BTreeSet::new();
         let pruned = SpentRecordsDurablyPruned::for_test();
@@ -365,12 +368,12 @@ mod end_to_end {
         // lever moved: the daemon says it is still catching up.
         //
         // The edit that turns this red is deleting the `DaemonSyncing`
-        // early return in `orchestrate_emission_claim`. It bites against
+        // early return in `claim_at_reference`. It bites against
         // assembling a claim on a resyncing view; it does **not** cover a
         // daemon that lies "synchronized".
         {
             let syncing = ClaimSourceDaemon::syncing(Arc::clone(&canned));
-            let err = orchestrate_emission_claim(
+            let err = claim_at_reference(
                 &syncing,
                 PSlot::from_raw(0),
                 ClaimAssemblyContext {
@@ -383,7 +386,8 @@ mod end_to_end {
                     reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
                 },
                 estimates,
-                |_| panic!("a refused lane must not reach the block-hash lookup"),
+                handed,
+                &mut None,
             )
             .await
             .expect_err("a syncing daemon cannot ground a claim");
@@ -405,7 +409,7 @@ mod end_to_end {
         for (claimed, member_views) in [(vec![2], vec![]), (vec![], vec![snapshot(2)])] {
             let open = !member_views.is_empty();
             let source = source_at_count(chain_height, claimed, member_views);
-            let err = orchestrate_emission_claim(
+            let err = claim_at_reference(
                 &ClaimSourceDaemon::synced(Arc::new(source_json(&source))),
                 PSlot::from_raw(0),
                 ClaimAssemblyContext {
@@ -418,7 +422,8 @@ mod end_to_end {
                     reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
                 },
                 estimates,
-                |_| panic!("a refused claim must not reach the block-hash lookup"),
+                handed,
+                &mut None,
             )
             .await
             .expect_err("no output backs a claim");
@@ -441,7 +446,7 @@ mod end_to_end {
 
         let rpc = ClaimSourceDaemon::synced(canned);
 
-        let reply = orchestrate_emission_claim(
+        let reply = claim_at_reference(
             &rpc,
             PSlot::from_raw(0),
             ClaimAssemblyContext {
@@ -454,13 +459,15 @@ mod end_to_end {
                 reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
             },
             estimates,
-            |height| {
-                assert_eq!(height, expected_reference, "anchor per the two-sided gate");
-                Some(BlockHash::from_bytes([0xB1u8; 32]))
-            },
+            handed,
+            &mut None,
         )
         .await
         .expect("the pipeline assembles end-to-end over the real substrate");
+        assert_eq!(
+            reply.reference_height, expected_reference,
+            "the claim is proved against the reference its round was handed"
+        );
 
         // Public facts: epoch 2 claimed, a live reward, and the pair
         // through the WHOLE pipeline — the claim reserves both of the

@@ -42,8 +42,8 @@
 //!    the sole `ClaimOperands` mint).
 //! 6. **Hand off** ([`AssembleEmissionClaim`] to the stake actor) — signing
 //!    stays inside the actor (CB-2); the reply is returned to the caller
-//!    unbroadcast (CB-3: dispatch is the `claim_dispatch` seam, driven by
-//!    the cadence epoch-claim leg — not this builder).
+//!    unbroadcast (CB-3: the send is the stake lifecycle owner's, on the
+//!    save of the record — not this builder's).
 //!
 //! ## Provability
 //!
@@ -120,10 +120,6 @@ pub(crate) enum ClaimOrchestrationError {
     /// a proof the daemon rejects.
     #[error("no submittable reference can be anchored: {detail}")]
     ReferenceUnanchorable { detail: &'static str },
-    /// The ledger has no block hash at the reference height — the wallet's
-    /// header window does not cover the anchor yet. Resync and retry.
-    #[error("no block hash at reference height {height}")]
-    MissingBlockHash { height: u64 },
     /// The persona's two coins could not be designated (none yet, one in
     /// flight, not two, or not yet provable — see [`PersonaPairError`]'s
     /// arms).
@@ -214,58 +210,10 @@ fn claim_reference_height(
     Ok((tip, reference_height))
 }
 
-/// Run the full claim pipeline (module docs, steps 1–6) and return the
-/// actor's reply — the signed, wire-encoded claim plus its public facts —
-/// **unbroadcast** (CB-3).
-///
-/// The claim pays the `P`-lane fee on its own weight (ruled 2026-11-23 and
-/// 2026-12-16; `ENGINE_CADENCE_DRIVER.md` §4), from its mint
-/// (`MARKET_STAKE_ENTRY.md` SL-D13). The kept epochs and the emission input
-/// they complete into are known before any membership path is assembled,
-/// and the spends are always the persona's two coins. The value gate reads
-/// the claim's own fee, so a claim whose reward does not exceed it is
-/// refused ([`EmissionClaimError::ValueDeferred`]) before any path is
-/// assembled. The stake engine prices the same shape and refuses a built
-/// weight that is not the prediction
-/// ([`EmissionClaimError::WeightMispredicted`]).
-///
-/// `block_hash_at` resolves the reference-height block hash from the caller's
-/// ledger (the orchestrator has no ledger access of its own; the engine owns
-/// the header window). `p_slot` names the claiming persona and the
-/// designation's record filter; the stake engine checks it is held when the
-/// assembly arrives.
-///
-/// [`EmissionClaimError::ValueDeferred`]: super::emission_claim::EmissionClaimError::ValueDeferred
-/// [`EmissionClaimError::WeightMispredicted`]: super::emission_claim::EmissionClaimError::WeightMispredicted
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "legacy staking: the owner replaced it")
-)]
-pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
-    rpc: &R,
-    p_slot: PSlot,
-    ctx: ClaimAssemblyContext<'_>,
-    estimates: FeeEstimates,
-    block_hash_at: impl Fn(BlockHeight) -> Option<BlockHash>,
-) -> Result<OrchestratedClaim, ClaimOrchestrationError> {
-    let estimates = p_lane_estimates(estimates).map_err(ClaimOrchestrationError::Fee)?;
-    let anchored = anchor_claim(
-        rpc,
-        &ctx,
-        p_slot,
-        Anchor::Derived(&block_hash_at),
-        &mut None,
-    )
-    .await?;
-    let assembled = build_claim(&anchored, p_slot, &ctx, estimates).await?;
-    Ok(OrchestratedClaim {
-        assembled,
-        reference_height: anchored.reference.height,
-    })
-}
-
-/// [`orchestrate_emission_claim`] against the reference block the claim's
-/// round was handed (`STAKE_LIFECYCLE.md` `D4`), in place of one it chooses.
+/// Build the persona's emission claim against the reference block the
+/// claim's round was handed (`STAKE_LIFECYCLE.md` `D4`): fetch the claim
+/// source, price the claim, assemble its membership paths and have the stake
+/// actor sign it. Nothing is sent here.
 ///
 /// The round's reference is used only if the two-sided gate over the
 /// fetched source's gather tip admits it: at or below the reference that
@@ -285,14 +233,7 @@ pub(crate) async fn claim_at_reference<R: WalletChainReader>(
     read: &mut Option<BondReading>,
 ) -> Result<OrchestratedClaim, ClaimOrchestrationError> {
     let estimates = p_lane_estimates(estimates).map_err(ClaimOrchestrationError::Fee)?;
-    let anchored = anchor_claim(
-        rpc,
-        &ctx,
-        p_slot,
-        Anchor::<fn(BlockHeight) -> Option<BlockHash>>::Given(reference),
-        read,
-    )
-    .await?;
+    let anchored = anchor_claim(rpc, &ctx, p_slot, reference, read).await?;
     let assembled = build_claim(&anchored, p_slot, &ctx, estimates).await?;
     Ok(OrchestratedClaim {
         assembled,
@@ -300,53 +241,21 @@ pub(crate) async fn claim_at_reference<R: WalletChainReader>(
     })
 }
 
-/// Where a claim's reference block comes from.
-enum Anchor<'f, F> {
-    /// Chosen by the two-sided gate over the gather tip and the tree's
-    /// ingested tip; its hash from the caller's ledger.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    Derived(&'f F),
-    /// Handed to the claim's round (`D4`): its height and hash.
-    Given((BlockHeight, BlockHash)),
-}
-
-impl<F: Fn(BlockHeight) -> Option<BlockHash>> Anchor<'_, F> {
-    /// The reference height, at a gather tip whose two-sided gate chose
-    /// `gated`. A handed reference above `gated`, or past the re-anchor
-    /// threshold at `gather_tip`, is not submittable there.
-    fn height(
-        &self,
-        gather_tip: BlockHeight,
-        gated: BlockHeight,
-    ) -> Result<BlockHeight, ClaimOrchestrationError> {
-        match self {
-            Self::Derived(_) => Ok(gated),
-            Self::Given((height, _)) => {
-                if *height > gated || should_reanchor(gather_tip, *height) {
-                    return Err(ClaimOrchestrationError::ReferenceUnanchorable {
-                        detail:
-                            "the round's reference is not submittable at the claim's gather tip",
-                    });
-                }
-                Ok(*height)
-            }
-        }
+/// The height of the reference handed to the claim's round (`D4`), at a
+/// gather tip whose two-sided gate chose `gated`. A handed reference above
+/// `gated`, or past the re-anchor threshold at `gather_tip`, is not
+/// submittable there.
+fn handed_height(
+    height: BlockHeight,
+    gather_tip: BlockHeight,
+    gated: BlockHeight,
+) -> Result<BlockHeight, ClaimOrchestrationError> {
+    if height > gated || should_reanchor(gather_tip, height) {
+        return Err(ClaimOrchestrationError::ReferenceUnanchorable {
+            detail: "the round's reference is not submittable at the claim's gather tip",
+        });
     }
-
-    /// The hash of the block at `height`, the height [`Self::height`] chose.
-    fn hash(&self, height: BlockHeight) -> Result<BlockHash, ClaimOrchestrationError> {
-        match self {
-            Self::Derived(block_hash_at) => {
-                block_hash_at(height).ok_or(ClaimOrchestrationError::MissingBlockHash {
-                    height: height.to_raw(),
-                })
-            }
-            Self::Given((_, hash)) => Ok(*hash),
-        }
-    }
+    Ok(height)
 }
 
 /// What a claim is built on, read once per request: the vouched source, its
@@ -362,11 +271,11 @@ struct AnchoredClaim {
 /// Steps 1–2 and the reference snapshot of step 5: fetch the vouched claim
 /// source, anchor the gather tip and the reference height, and read the
 /// reference's root, depth and block hash.
-async fn anchor_claim<R: WalletChainReader, F: Fn(BlockHeight) -> Option<BlockHash>>(
+async fn anchor_claim<R: WalletChainReader>(
     rpc: &R,
     ctx: &ClaimAssemblyContext<'_>,
     p_slot: PSlot,
-    anchor: Anchor<'_, F>,
+    (handed, block_hash): (BlockHeight, BlockHash),
     read: &mut Option<BondReading>,
 ) -> Result<AnchoredClaim, ClaimOrchestrationError> {
     // 1+2a. Fetch the claim source (single-field query over the wallet's
@@ -421,7 +330,7 @@ async fn anchor_claim<R: WalletChainReader, F: Fn(BlockHeight) -> Option<BlockHa
     //    shared two-sided gate over gather tip × ingested tip), from one
     //    derivation.
     let (gather_tip, gated) = claim_reference_height(source.chain_height, ingested)?;
-    let reference_height = anchor.height(gather_tip, gated)?;
+    let reference_height = handed_height(handed, gather_tip, gated)?;
 
     // 3, refused early. A persona without its two coins is refused here,
     // before any tree or ledger read; each build designates its own (the
@@ -440,7 +349,6 @@ async fn anchor_claim<R: WalletChainReader, F: Fn(BlockHeight) -> Option<BlockHa
         .reference_root_and_depth(reference_height)
         .await
         .map_err(ClaimOrchestrationError::Tree)?;
-    let block_hash = anchor.hash(reference_height)?;
     Ok(AnchoredClaim {
         source,
         gather_tip,
@@ -563,9 +471,9 @@ async fn build_claim(
         })
 }
 
-/// What [`orchestrate_emission_claim`] returns: the actor's unbroadcast reply
+/// What [`claim_at_reference`] returns: the actor's unbroadcast reply
 /// and the reference height every membership path in it was proved against.
-/// The seam seals that height on the pending record, whose end date it sets
+/// The owner saves that height on the pending record, whose end date it sets
 /// (`WALLET_RPC_STAKING_OUTCOMES.md` WR-Q3). It is the backing path's
 /// reference, and its other coin's.
 #[derive(Debug)]

@@ -21,25 +21,22 @@
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use shekyl_crypto_pq::archival_p::PersonaDestination;
-use shekyl_engine_state::pending_post_block::{
-    PendingBondPlan, PlanWait, PlannedPosture, UnsentEnding,
-};
+use shekyl_engine_state::pending_post_block::{PlanWait, PlannedPosture};
 use shekyl_engine_state::pscan_state::PScanState;
-use shekyl_engine_state::{PendingPostBlock, UnfundedEnding, UnfundedStake, Withdrawal};
+use shekyl_engine_state::PendingPostBlock;
 use shekyl_standoff::draw_cover_amount;
-use shekyl_types::{BlockHeight, ChainCount, PCanonicalId, PSlot, TxHash};
+use shekyl_types::{BlockHeight, ChainCount, TxHash};
 use shekyl_units::AtomicUnits;
 
 use super::bond_due::DueBlock;
-use super::bond_funding_send::{follow_reanchored_funding, send_bound_funding, FundingNotFollowed};
-use super::bond_orchestrator::{in_flight_refusal, planned_holdings, probe_entropy, StakeError};
+use super::bond_funding_send::{send_bound_funding, FundingNotFollowed};
+use super::bond_orchestrator::{planned_holdings, probe_entropy, StakeError};
 use super::curve_tree_actor::CurveTreeHandle;
 use super::diagnostics::DiscardReason;
-use super::dispatch_durability::require_confirmed;
-use super::error::{PersistenceError, ReservationAfterSubmit, SubmitError};
+use super::error::{ReservationAfterSubmit, SubmitError};
 use super::fee_estimator::FeePriority;
 use super::holdings_fill::{fill_context, CompleteTreeFillError};
 use super::ledger_owner::LedgerStopped;
@@ -48,12 +45,11 @@ use super::pending::{PendingTx, ReservationId, TxDestination, TxRecipient, TxReq
 use super::pending_post_gate::{ForegroundSession, PendingPostGate, UserPendingPost};
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::pending_file::WalletFilePendingSealStore;
-use super::pscan::pending_store::{PendingPostStore, SealError};
+use super::pscan::pending_store::PendingPostStore;
 use super::pscan::start::{load_pscan_state, SealedFiles};
 use super::signer::EngineSignerKind;
 use super::stake_engine::body_store_actor::BodyStoreHandle;
 use super::stake_engine::StakeEngineHandle;
-use super::stake_stage::StageMismatch;
 use super::stake_timing::OsRngGapAdapter;
 use super::traits::{DaemonEngine, EconomicsEngine, PendingTxEngine, RefreshEngine};
 use super::{Engine, LedgerHandle};
@@ -98,35 +94,8 @@ pub(crate) struct FundingTerms {
     pub(crate) claimed: ChainCount,
 }
 
-/// The wallet's stake in flight, by whether its funding has been recorded.
-#[derive(Debug)]
-pub(crate) enum SavedStake {
-    /// Saved at its request, and not funded.
-    Unfunded(UnfundedStake),
-    /// No stake waits to be funded: this is what the wallet has.
-    Other(StageMismatch),
-}
-
-impl SavedStake {
-    pub(crate) fn of(block: &PendingPostBlock) -> Self {
-        match block.unfunded() {
-            Some(stake) => Self::Unfunded(stake.clone()),
-            None => Self::Other(StageMismatch::of(block, None)),
-        }
-    }
-}
-
-/// What ending an unfunded stake came to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum UnfundedEnd {
-    /// It ended, and its outcome is written.
-    Ended,
-    /// It was not there to end: this is what the wallet has.
-    Other(StageMismatch),
-}
-
 /// What a stopped persona still owes, read together
-/// ([`stopped_drain_owed`](super::cadence::stopped_drain_owed)).
+/// ([`stopped_drain_owed`](super::drain_owed::stopped_drain_owed)).
 pub(crate) struct StoppedRecords {
     pub(crate) slots: BTreeSet<u32>,
     pub(crate) pscan: PScanState,
@@ -139,33 +108,9 @@ pub(crate) trait StakeServices: Send + Sync + 'static {
     fn synced_height(&self) -> Boxed<'_, Result<Option<BlockHeight>, LedgerStopped>>;
 
     /// Register a user's stake on the pending-post gauge for the span of its
-    /// funding (`ENGINE_CADENCE_DRIVER.md` §3): background claims yield, and
-    /// the dispatch driver does not judge the funding missing before it is
-    /// sent.
+    /// funding (`ENGINE_CADENCE_DRIVER.md` §3): the exit-drain leg yields
+    /// while it is in flight.
     fn foreground(&self) -> ForegroundSession;
-
-    /// The saved stake, read by its stage.
-    fn saved_stake(&self) -> Boxed<'_, Result<SavedStake, StakeError>>;
-
-    /// Save `stake`, refusing while another is in flight or its funds are
-    /// returning. The check and the save are one cycle under the store's
-    /// lock.
-    fn save_unfunded(&self, stake: UnfundedStake) -> Boxed<'_, Result<(), StakeError>>;
-
-    /// Save `amount` as what `persona`'s unfunded stake may cost.
-    fn approve(
-        &self,
-        persona: PCanonicalId,
-        amount: AtomicUnits,
-    ) -> Boxed<'_, Result<(), StakeError>>;
-
-    /// End `persona`'s unfunded stake with its outcome.
-    fn end_unfunded(
-        &self,
-        persona: PCanonicalId,
-        ending: UnfundedEnding,
-        at: BlockHeight,
-    ) -> Boxed<'_, Result<UnfundedEnd, StakeError>>;
 
     /// Bring every shard `posture` owes into the body store, reporting each
     /// step. Held shards are not fetched again.
@@ -196,34 +141,6 @@ pub(crate) trait StakeServices: Send + Sync + 'static {
     /// Release a built funding's inputs. A funding that was sent, or is
     /// being sent, holds none of its own any more, and this does nothing.
     fn discard(&self, id: ReservationId);
-
-    /// Save the persona's bond record ([`record_bond_in`](super::stake_persist::record_bond_in)).
-    fn record_bond(&self, slot: PSlot) -> Boxed<'_, Result<(), StakeError>>;
-
-    /// Replace the unfunded stake with `plan`, in one confirmed save. `false`
-    /// when its persona has no unfunded stake any more.
-    fn record_funding(&self, plan: PendingBondPlan) -> Boxed<'_, Result<bool, StakeError>>;
-
-    /// Send `funding` under the id the plan of `persona` names.
-    fn send_funding<'a>(
-        &'a self,
-        persona: PCanonicalId,
-        funding: &'a PendingTx,
-        funding_tx: TxHash,
-    ) -> Boxed<'a, FundingSent>;
-
-    /// End `persona`'s plan unfunded: its funding was never sent.
-    fn end_unpaid(&self, persona: PCanonicalId) -> Boxed<'_, ()>;
-
-    /// Withdraw `persona`'s planned stake in one confirmed save.
-    fn withdraw_plan(
-        &self,
-        persona: PCanonicalId,
-        at: BlockHeight,
-    ) -> Boxed<'_, Result<Withdrawal, WithdrawFailed>>;
-
-    /// Save that the persona at `slot` is stopped ([`record_stop_in`](super::stake_persist::record_stop_in)).
-    fn record_stop(&self, slot: PSlot) -> Boxed<'_, Result<(), PersistenceError>>;
 }
 
 /// What became of a funding handed to the node.
@@ -241,24 +158,6 @@ pub(crate) enum FundingSent {
     NotFollowed(String),
 }
 
-/// Why a withdrawal was not saved.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum WithdrawFailed {
-    /// The ending was written and its save not confirmed.
-    #[error("{0}")]
-    NotConfirmed(#[source] PersistenceError),
-    /// The pending store could not be read or written.
-    #[error("{0}")]
-    Store(String),
-    /// The stake engine is not running.
-    #[error("the staking actor has stopped")]
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "legacy staking: the owner replaced it")
-    )]
-    Stopped,
-}
-
 /// [`StakeServices`] over an open wallet's parts.
 pub(crate) struct EngineStakeServices<D, P> {
     pub(crate) daemon: D,
@@ -272,7 +171,7 @@ pub(crate) struct EngineStakeServices<D, P> {
 
 impl<D, P> EngineStakeServices<D, P> {
     fn store(&self) -> PendingPostStore<WalletFilePendingSealStore> {
-        self.files.pending_store(self.gate.clone())
+        self.files.pending_store()
     }
 }
 
@@ -413,65 +312,6 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
         ForegroundSession::enter(UserPendingPost::Stake, &self.gate)
     }
 
-    fn saved_stake(&self) -> Boxed<'_, Result<SavedStake, StakeError>> {
-        Box::pin(async move {
-            self.store()
-                .read(SavedStake::of)
-                .await
-                .map_err(|e| store_failed("pending read", e))
-        })
-    }
-
-    fn save_unfunded(&self, stake: UnfundedStake) -> Boxed<'_, Result<(), StakeError>> {
-        Box::pin(async move {
-            self.store()
-                .mutate(|block| {
-                    if let Some(refusal) = in_flight_refusal(block) {
-                        return (false, Err(refusal));
-                    }
-                    // Nothing is in flight, so the save is never refused; a
-                    // `false` here would still be the in-flight answer.
-                    let saved = block.save_unfunded(stake);
-                    (saved, saved.then_some(()).ok_or(StakeError::BondInFlight))
-                })
-                .await
-                .map_err(|e| store_failed("saving the stake", e))?
-        })
-    }
-
-    fn approve(
-        &self,
-        persona: PCanonicalId,
-        amount: AtomicUnits,
-    ) -> Boxed<'_, Result<(), StakeError>> {
-        Box::pin(async move {
-            self.store()
-                .mutate(|block| (block.approve_amount(&persona, amount), ()))
-                .await
-                .map_err(|e| store_failed("saving the approved amount", e))
-        })
-    }
-
-    fn end_unfunded(
-        &self,
-        persona: PCanonicalId,
-        ending: UnfundedEnding,
-        at: BlockHeight,
-    ) -> Boxed<'_, Result<UnfundedEnd, StakeError>> {
-        Box::pin(async move {
-            self.store()
-                .mutate(|block| {
-                    if block.end_unfunded(&persona, ending, at).is_some() {
-                        (true, UnfundedEnd::Ended)
-                    } else {
-                        (false, UnfundedEnd::Other(StageMismatch::of(block, None)))
-                    }
-                })
-                .await
-                .map_err(|e| store_failed("ending the stake", e))
-        })
-    }
-
     fn gather<'a>(
         &'a self,
         posture: &'a PlannedPosture,
@@ -604,114 +444,6 @@ impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<
                 tracing::warn!(error = %e, "discarding an unsent stake funding failed");
             }
         }
-    }
-
-    fn record_bond(&self, slot: PSlot) -> Boxed<'_, Result<(), StakeError>> {
-        Box::pin(async move {
-            self.ledger
-                .record_bond(slot)
-                .await
-                .map_err(|e| StakeError::Persist(e.to_string()))?
-                .map_err(|e| StakeError::Persist(e.to_string()))
-        })
-    }
-
-    fn record_funding(&self, plan: PendingBondPlan) -> Boxed<'_, Result<bool, StakeError>> {
-        Box::pin(async move {
-            // What `fund` replaced, for the undo of a save that was not
-            // confirmed: the two closures run one after the other.
-            let replaced = std::sync::Mutex::new(None);
-            let (funded, durability) = self
-                .store()
-                .seal_reporting(
-                    |block| {
-                        let stake = block.fund(plan);
-                        let funded = stake.is_some();
-                        *replaced.lock().unwrap_or_else(PoisonError::into_inner) = stake;
-                        (funded, funded)
-                    },
-                    |block| {
-                        let stake = replaced
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .take();
-                        stake.is_some_and(|stake| block.unfund(stake).is_some())
-                    },
-                )
-                .await
-                .map_err(|e| match e {
-                    SealError::NotSaved(cause) => StakeError::SealNotSaved(cause),
-                    SealError::Store(e) => store_failed("saving the funding", e),
-                })?;
-            require_confirmed(durability).map_err(StakeError::SealNotSaved)?;
-            Ok(funded)
-        })
-    }
-
-    fn send_funding<'a>(
-        &'a self,
-        persona: PCanonicalId,
-        funding: &'a PendingTx,
-        funding_tx: TxHash,
-    ) -> Boxed<'a, FundingSent> {
-        Box::pin(async move {
-            let store = self.store();
-            self.send_following(funding, funding_tx, |txid| {
-                follow_reanchored_funding(&store, &persona, txid)
-            })
-            .await
-        })
-    }
-
-    fn end_unpaid(&self, persona: PCanonicalId) -> Boxed<'_, ()> {
-        Box::pin(async move {
-            // With nothing scanned (a rescan cleared the tip) the outcome has
-            // no height to record, and a failed save leaves the plan too: the
-            // dispatch driver judges a funding with no live send unfunded the
-            // same way.
-            let Ok(Some(at)) = self.ledger.synced_height().await else {
-                tracing::warn!(
-                    "staking: an unfunded plan is left for the dispatch driver; the wallet \
-                     has not scanned a block yet"
-                );
-                return;
-            };
-            if let Err(end) = self
-                .store()
-                .mutate(|block| {
-                    let ended = block.end_plan(&persona, UnsentEnding::Unfunded, at);
-                    (ended.is_some(), ())
-                })
-                .await
-            {
-                tracing::warn!(error = %end, "the unfunded stake's plan could not be ended now");
-            }
-        })
-    }
-
-    fn withdraw_plan(
-        &self,
-        persona: PCanonicalId,
-        at: BlockHeight,
-    ) -> Boxed<'_, Result<Withdrawal, WithdrawFailed>> {
-        Box::pin(async move {
-            let (withdrawal, durability) = self
-                .store()
-                .mutate_reporting(|block| {
-                    let withdrawal = block.withdraw_plan(&persona, at);
-                    (matches!(withdrawal, Withdrawal::Withdrawn(_)), withdrawal)
-                })
-                .await
-                .map_err(|e| WithdrawFailed::Store(e.to_string()))?;
-            if matches!(withdrawal, Withdrawal::Withdrawn(_)) {
-                require_confirmed(durability).map_err(WithdrawFailed::NotConfirmed)?;
-            }
-            Ok(withdrawal)
-        })
-    }
-
-    fn record_stop(&self, slot: PSlot) -> Boxed<'_, Result<(), PersistenceError>> {
-        Box::pin(async move { self.ledger.record_stop(slot).await? })
     }
 }
 

@@ -11,7 +11,7 @@
 //! The passes run one at a time on a task of the leg's own, its runner. A
 //! body sweep opens every owed shard, which for a `CompleteTree` holder on
 //! the Pi 4 floor is minutes of decryption, and the driver awaits each
-//! leg's fire in turn: a sweep inline would hold the claim leg behind it.
+//! leg's fire in turn: a sweep inline would hold the driver's next fire.
 //! `fire` hands the runner the new tip and returns. Opening the wallet never
 //! waits on a pass.
 //!

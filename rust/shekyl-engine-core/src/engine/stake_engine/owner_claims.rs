@@ -44,8 +44,23 @@ use shekyl_operator_alarm::cadence::{
 use shekyl_operator_alarm::OperatorAlarms;
 use shekyl_types::{ChainCount, PSlot};
 
-use super::super::cadence::CLAIM_FAULT_ALARM_THRESHOLD;
 use super::super::owner_world::claim::EpochsRead;
+
+/// Consecutive faulted claim rounds of one persona before
+/// [`EpochClaim`](shekyl_operator_alarm::AlarmCondition::EpochClaim)
+/// raises (rule 175: rationale + bounds).
+///
+/// **Rationale.** One fault is routine (a daemon restart, a transient
+/// transport refusal); the next tick that owes the claim starts its round
+/// again.
+/// Three consecutive faults span ≥ 3 observed block advances — minutes of
+/// wall time over distinct daemon round-trips — at which point the refusal
+/// is a condition, not a blip.
+///
+/// **Bounds.** [2, 10]: 1 alarm-fatigues on transients; past ~10 the
+/// operator has been blind to a real refusal for the better part of an
+/// hour.
+pub(crate) const CLAIM_FAULT_ALARM_THRESHOLD: u32 = 3;
 
 /// A claim round's reading: whether it failed at a fault, and what it read
 /// of its persona's epochs when it read the chain.

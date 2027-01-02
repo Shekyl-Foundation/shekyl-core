@@ -591,10 +591,11 @@ fn record_release_is_idempotent_and_durable() {
     assert_eq!(back.pending_releases().get(&id), Some(&epoch(5)));
 }
 
-/// The dispatch driver's confirmation set reads a JoinMarket by its wire
-/// byte, 5: such a match confirms its persona, and a match recorded with
-/// the retired keyless byte (0), a Release (2) or a refused byte (3, 4)
-/// confirms nobody.
+/// The saved scan's evidence reads a JoinMarket by its wire byte, 5: such
+/// a match confirms its persona, so the end-date judge reads that
+/// persona's stake as landed, and a match recorded with the retired
+/// keyless byte (0), a Release (2) or a refused byte (3, 4) confirms
+/// nobody.
 ///
 /// Red edit: compare `matched.post_kind` to `0` in
 /// `StakeScan::from_saved` — the byte a JoinMarket had before the
@@ -605,13 +606,14 @@ fn a_join_market_match_confirms_its_persona_and_byte_0_does_not() {
     let joined = PCanonicalId::from_bytes([0x15; 32]);
     let mut acc = PScanAccrual::genesis();
     let mut r1 = step(0, 10, &[]);
-    for (height, id, post_kind) in [
+    let matches = [
         (2u64, PCanonicalId::from_bytes([0x10; 32]), 0u8),
         (3, joined, 5),
         (4, PCanonicalId::from_bytes([0x12; 32]), 2),
         (5, PCanonicalId::from_bytes([0x13; 32]), 3),
         (6, PCanonicalId::from_bytes([0x14; 32]), 4),
-    ] {
+    ];
+    for (height, id, post_kind) in matches {
         r1.bond_post_matches.push(BondPostMatch {
             height: BlockHeight::from_raw(height),
             p_canonical_id: id,
@@ -621,8 +623,22 @@ fn a_join_market_match_confirms_its_persona_and_byte_0_does_not() {
     }
     acc.ingest(&r1, &VerifiedBatch::for_test(0, 10, [0x01; 32]))
         .expect("ingest");
-    assert_eq!(
-        crate::engine::pscan::end_date::StakeScan::from_saved(Some(&acc.to_state())).confirmed(),
-        &std::collections::BTreeSet::from([joined])
-    );
+    // A stake referenced at height 1, its funding coin still unspent: only
+    // a match lands it.
+    use shekyl_engine_state::pending_post_block::{Judge as _, Judged, RecordKind, Verdict};
+    let scan = crate::engine::pscan::end_date::StakeScan::from_saved(Some(&acc.to_state()));
+    let landed: Vec<PCanonicalId> = matches
+        .iter()
+        .map(|(_, id, _)| *id)
+        .filter(|id| {
+            scan.judge(Judged {
+                kind: RecordKind::Post,
+                persona: id,
+                reference_height: BlockHeight::from_raw(1),
+                terminal: None,
+                reserved: &[],
+            }) == Verdict::Landed
+        })
+        .collect();
+    assert_eq!(landed, vec![joined]);
 }

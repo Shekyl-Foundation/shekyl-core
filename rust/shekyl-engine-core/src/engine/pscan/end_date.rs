@@ -217,16 +217,6 @@ impl StakeScan {
             .map(|(gindex, _)| *gindex)
     }
 
-    /// Every unspent output's global index.
-    pub(crate) fn live(&self) -> BTreeSet<GlobalOutputIndex> {
-        self.coins.keys().copied().collect()
-    }
-
-    /// Personas whose JoinMarket post the scan matched.
-    pub(crate) fn confirmed(&self) -> &BTreeSet<PCanonicalId> {
-        &self.confirmed
-    }
-
     /// Personas whose `Release` the scan matched.
     pub(crate) fn released(&self) -> &BTreeSet<PCanonicalId> {
         &self.released

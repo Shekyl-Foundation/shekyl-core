@@ -10,9 +10,9 @@
 //! and when a release may be tried again. This gate walks the crate's
 //! sources outside this module and its defining files, and refuses a call
 //! to any of their functions that the allowlist does not name. Each
-//! allowlist entry must still exist, so the list only shrinks: the legacy
-//! entries go with the deletions (item 4), and the list then holds only the
-//! reference selection the rounds make and the regtest walks.
+//! allowlist entry must still exist, so the list only shrinks. It holds
+//! the reference selection a round makes, the release round's readiness
+//! check, and the heights the regtest walks compute.
 //!
 //! A second gate holds retirement's one decider (Rick, 2027-01-01): a
 //! persona's keys are wiped in one place, the stake engine's carry of the
@@ -40,42 +40,12 @@ const DEFINED_IN: &[&str] = &["engine/bond_plan.rs"];
 
 /// The calls allowed outside the owner: `(file, function, why)`.
 const ALLOWED: &[(&str, &str, &str)] = &[
-    // Legacy, deleted at item 4 (SLO-3).
-    ("engine/pscan/plan_tick.rs", "plan_due", "legacy sweep"),
-    ("engine/pscan/plan_tick.rs", "is_due", "legacy sweep"),
-    ("engine/pscan/plan_tick.rs", "past_max_wait", "legacy sweep"),
-    (
-        "engine/pscan/plan_tick.rs",
-        "canonical_reference",
-        "legacy sweep",
-    ),
-    ("engine/pscan/dispatch_select.rs", "is_due", "legacy select"),
-    (
-        "engine/pscan/dispatch_select.rs",
-        "canonical_reference",
-        "legacy select",
-    ),
-    (
-        "engine/cadence/release.rs",
-        "judge_zero",
-        "legacy release leg",
-    ),
     // The reference a round is anchored to (`D4`): the block a proof is made
     // at, not a judgment of the lifecycle.
     (
         "engine/owner_world/reference.rs",
         "canonical_reference",
         "a round's reference",
-    ),
-    (
-        "engine/bond_due.rs",
-        "canonical_reference",
-        "a post's reference",
-    ),
-    (
-        "engine/gf7_sealing_run.rs",
-        "canonical_reference",
-        "the gf7 run's reference",
     ),
     // The release round's own readiness check on the record it read (Rick,
     // 2027-01-01: the round runs `ensure_exit_ready`).
@@ -92,21 +62,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     // The regtest walks compute the heights they drive the chain to.
     (
         "engine/regtest_e2e.rs",
-        "canonical_reference",
-        "a walk's expected height",
-    ),
-    (
-        "engine/regtest_e2e.rs",
         "plan_due",
         "a walk's expected height",
     ),
     (
         "engine/regtest_e2e.rs",
-        "last_passes_recorded_from",
-        "a walk's expected height",
-    ),
-    (
-        "engine/regtest_e2e_exit_drain.rs",
         "last_passes_recorded_from",
         "a walk's expected height",
     ),

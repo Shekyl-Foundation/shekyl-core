@@ -108,39 +108,6 @@ async fn a_funding_with_no_reanchor_is_sent_once_under_the_sealed_id() {
     assert_eq!(bound, id(1));
 }
 
-/// **A follow that was not saved sends nothing.** The answer is the unsaved
-/// send, with the save's own cause, and no second submit is made. Red edit:
-/// treat `NotSaved` as followed — a second submit appears and this fails.
-#[tokio::test]
-async fn a_follow_not_saved_sends_nothing_and_answers_with_its_cause() {
-    let cause = PersistenceError::WalletFile(shekyl_engine_file::WalletFileError::ReadOnly {
-        target: std::path::PathBuf::from("w.wallet"),
-    });
-    let (out, steps) = run(
-        id(1),
-        vec![reanchored(id(2))],
-        vec![Err(FundingNotFollowed::NotSaved(cause))],
-    )
-    .await;
-    assert_eq!(steps, vec![Step::Submit(id(1)), Step::Follow(id(2))]);
-    let (answer, bound) = out.expect("the plan store answered");
-    assert!(
-        matches!(
-            answer,
-            Err(SubmitError::DispatchNotSaved {
-                reservation_id,
-                source: PersistenceError::WalletFile(_)
-            }) if reservation_id == rid()
-        ),
-        "{answer:?}"
-    );
-    assert_eq!(
-        bound,
-        id(1),
-        "nothing moved the plan's id this run knows of"
-    );
-}
-
 /// **A plan store that cannot be read stops the send.**
 #[tokio::test]
 async fn a_plan_store_fault_stops_the_send() {

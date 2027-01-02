@@ -11,8 +11,7 @@
 //! which checks the bytes' persona against its own before the wire
 //! (§3.1 part 4), with the durability of that save. The node's answer comes
 //! back to the owner as one of five events, the closed set the record's
-//! cells match (`pscan/offer.rs` read the same answers as an offer
-//! standing).
+//! cells match.
 
 use std::sync::Arc;
 

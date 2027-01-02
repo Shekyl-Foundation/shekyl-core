@@ -142,7 +142,7 @@ pub(crate) use helpers::{
     UniformSpend,
 };
 pub use open_stake::{GatherWait, OpenStakeError};
-pub(crate) use open_stake::{OpenStakePhase, StakeProgress, WithdrawPlan};
+pub(crate) use open_stake::{OpenStakePhase, StakeProgress};
 
 // `derive_funding_key_image` crosses the boundary for exactly one consumer,
 // `pscan/arm1_fire.rs`, which carries this same gate — so the re-export states
@@ -171,11 +171,11 @@ pub(crate) use actor::StakeEngine;
     )
 )]
 pub(crate) use helpers::derive_p_source_secrets_bundle;
+#[cfg(test)]
+pub(crate) use owner_claims::CLAIM_FAULT_ALARM_THRESHOLD;
 pub(crate) use release::{
     AssembleRelease, AssembledReleasePost, ReleaseOutputsHash, ReleaseRecordState,
 };
-#[cfg(test)]
-pub(crate) use types::RoundEnd;
 pub(crate) use types::{
     PSlot, ReleaseNotReady, StakeEngineError, ARCHIVAL_PERSONA_LOOKAHEAD,
     ARCHIVAL_PERSONA_PROBE_WINDOW,

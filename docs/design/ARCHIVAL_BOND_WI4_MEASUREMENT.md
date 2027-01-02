@@ -4743,9 +4743,14 @@ status-neutral).
   real posts a wallet ever makes acquire an exact-phase corroborator
   — ≈ 400 ms of `T = 60 000 ms` filters a background candidate set
   by ~75–150× — against the entry/exit pair and any user-chosen
-  multi-persona overlap. The hardened harness + grader (§19.9.1) and
-  the `gf7-hooks` CI compile lane are kept for that purpose. No
-  further sealing re-runs are required by anything.
+  multi-persona overlap. The hardened grader (§19.9.1,
+  `shekyl-staking-sim` `--gf7-seal`) and the `gf7-hooks` CI compile
+  lane are kept for that purpose. The grader has no producer for its
+  input: §19.8's harness drove the dispatch driver, and every staking
+  send is now the stake lifecycle owner's (`STAKE_LIFECYCLE.md`
+  `SLO-3`). A harness on the owner's send path is not built
+  ([`FOLLOWUPS.md`](../FOLLOWUPS.md), "The GF-7 dispersal tripwire").
+  No further sealing re-runs are required by anything.
 - **The measurement records.** §19.9.2's two disclosed sessions
   (INVALID + PASS) stand as the record of what the hardened
   instrument measured on its synthetic geometry, including the

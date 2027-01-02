@@ -266,7 +266,7 @@ pub(crate) enum HeldCause {
     ServingEndNotRecorded,
 }
 
-/// The node's answer to a submit (`pscan/offer.rs`).
+/// The node's answer to a submit (`owner_world/submit.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NodeAnswer {
     /// `N1`: admitted (broadcast, or already in the chain).

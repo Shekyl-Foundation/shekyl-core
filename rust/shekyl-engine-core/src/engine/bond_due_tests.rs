@@ -11,7 +11,6 @@ use shekyl_types::{BlockHeight, PSlot, ShardId};
 
 use super::DueBlock;
 use crate::engine::bond_assembly::BondAssemblyError;
-use crate::engine::bond_plan::PlanAttempt;
 use crate::engine::holdings_fill::{CompleteTreeFillError, FillFailure, MarketFillError};
 use crate::engine::stake_engine::StakeEngineError;
 use shekyl_engine_state::PlanWait;
@@ -21,10 +20,6 @@ use shekyl_rpc_types::shard_refusal::{codes, AttemptOutcome, FetchFailed, ShardR
 /// The four-node run: one node at this height, the chain's tip at the other.
 const MEASURED_NODE_HEIGHT: u64 = 3_096;
 const MEASURED_CHAIN_TIP: u64 = 9_412;
-
-fn attempt(block: DueBlock) -> PlanAttempt {
-    block.into_attempt()
-}
 
 fn shard() -> ShardId {
     ShardId::from_raw(7)
@@ -58,17 +53,17 @@ fn refused(refusal: &ShardRefusal) -> FillFailure {
 #[test]
 fn every_handoff_refusal_maps_as_sl_d11_rules() {
     use shekyl_rpc_client::{Diagnostic, ErrorClass};
-    let cases: Vec<(FillFailure, PlanAttempt)> = vec![
+    let cases: Vec<(FillFailure, DueBlock)> = vec![
         (
             refused(&ShardRefusal::Unheld { id: 7 }),
-            PlanAttempt::Unbondable,
+            DueBlock::Unbondable,
         ),
         (
             refused(&ShardRefusal::Unavailable {
                 id: 7,
                 failed: FetchFailed::new(1, vec![AttemptOutcome::Timeout]).unwrap(),
             }),
-            PlanAttempt::Wait(PlanWait::ShardUnavailable),
+            DueBlock::Wait(PlanWait::ShardUnavailable),
         ),
         (
             refused(&ShardRefusal::Unfinal {
@@ -77,7 +72,7 @@ fn every_handoff_refusal_maps_as_sl_d11_rules() {
                 final_height: Height(730),
                 height: Height(700),
             }),
-            PlanAttempt::Wait(PlanWait::NodeMismatch),
+            DueBlock::Wait(PlanWait::NodeMismatch),
         ),
         (
             refused(&ShardRefusal::Open {
@@ -85,45 +80,41 @@ fn every_handoff_refusal_maps_as_sl_d11_rules() {
                 open: 7,
                 remaining: Some(1),
             }),
-            PlanAttempt::Wait(PlanWait::NodeMismatch),
+            DueBlock::Wait(PlanWait::NodeMismatch),
         ),
         (
             refused(&ShardRefusal::TorOff),
-            PlanAttempt::Wait(PlanWait::NodeTorOff),
+            DueBlock::Wait(PlanWait::NodeTorOff),
         ),
         (
             refused(&ShardRefusal::TorDown),
-            PlanAttempt::Wait(PlanWait::NodeTorDown),
+            DueBlock::Wait(PlanWait::NodeTorDown),
         ),
         (
             refused(&ShardRefusal::Behind {
                 height: Height(MEASURED_NODE_HEIGHT),
                 target: Height(MEASURED_CHAIN_TIP),
             }),
-            PlanAttempt::Wait(PlanWait::NodeSyncing),
+            DueBlock::Wait(PlanWait::NodeSyncing),
         ),
         (
             handoff(
                 ErrorClass::OverResourceBound,
                 Diagnostic::new(codes::BOUND, "one in flight"),
             ),
-            PlanAttempt::Wait(PlanWait::ShardFetchBusy),
+            DueBlock::Wait(PlanWait::ShardFetchBusy),
         ),
         (
             handoff(
                 ErrorClass::RefusedByMethod,
                 Diagnostic::new("shard.elsewhere", "not this method's"),
             ),
-            PlanAttempt::Wait(PlanWait::AssemblyFailed),
+            DueBlock::Wait(PlanWait::AssemblyFailed),
         ),
     ];
     for (failure, expected) in cases {
         let rendered = format!("{failure}");
-        assert_eq!(
-            attempt(DueBlock::from_fill(failure.into())),
-            expected,
-            "{rendered}"
-        );
+        assert_eq!(DueBlock::from_fill(failure.into()), expected, "{rendered}");
     }
 }
 
@@ -131,21 +122,21 @@ fn every_handoff_refusal_maps_as_sl_d11_rules() {
 #[test]
 fn every_fill_failure_maps_to_its_class() {
     let detail = || "x".to_owned();
-    let cases: Vec<(CompleteTreeFillError, PlanAttempt)> = vec![
+    let cases: Vec<(CompleteTreeFillError, DueBlock)> = vec![
         (
             CompleteTreeFillError::ScanBehind {
                 scanned: BlockHeight::from_raw(1),
                 needed: BlockHeight::from_raw(2),
             },
-            PlanAttempt::Wait(PlanWait::WalletBehind),
+            DueBlock::Wait(PlanWait::WalletBehind),
         ),
         (
             refused(&ShardRefusal::Unheld { id: 7 }).into(),
-            PlanAttempt::Unbondable,
+            DueBlock::Unbondable,
         ),
         (
             FillFailure::DaemonSyncing.into(),
-            PlanAttempt::Wait(PlanWait::NodeSyncing),
+            DueBlock::Wait(PlanWait::NodeSyncing),
         ),
         (
             FillFailure::Daemon {
@@ -153,11 +144,11 @@ fn every_fill_failure_maps_to_its_class() {
                 detail: detail(),
             }
             .into(),
-            PlanAttempt::Wait(PlanWait::NodeUnreachable),
+            DueBlock::Wait(PlanWait::NodeUnreachable),
         ),
         (
             FillFailure::ScanStateUnreadable { detail: detail() }.into(),
-            PlanAttempt::Wait(PlanWait::WalletBehind),
+            DueBlock::Wait(PlanWait::WalletBehind),
         ),
         (
             FillFailure::DaemonMismatch {
@@ -165,7 +156,7 @@ fn every_fill_failure_maps_to_its_class() {
                 detail: detail(),
             }
             .into(),
-            PlanAttempt::Wait(PlanWait::NodeMismatch),
+            DueBlock::Wait(PlanWait::NodeMismatch),
         ),
         (
             FillFailure::StoreFailed {
@@ -173,16 +164,12 @@ fn every_fill_failure_maps_to_its_class() {
                 detail: detail(),
             }
             .into(),
-            PlanAttempt::Wait(PlanWait::StoreFailed),
+            DueBlock::Wait(PlanWait::StoreFailed),
         ),
     ];
     for (failure, expected) in cases {
         let rendered = format!("{failure}");
-        assert_eq!(
-            attempt(DueBlock::from_fill(failure)),
-            expected,
-            "{rendered}"
-        );
+        assert_eq!(DueBlock::from_fill(failure), expected, "{rendered}");
     }
 }
 
@@ -223,23 +210,19 @@ fn every_market_fill_failure_maps_to_its_class() {
                 scanned: BlockHeight::from_raw(4),
                 needed: BlockHeight::from_raw(9),
             },
-            PlanAttempt::Wait(PlanWait::WalletBehind),
+            DueBlock::Wait(PlanWait::WalletBehind),
         ),
         (
             MarketFillError::NotFinal { shard: shard() },
-            PlanAttempt::Wait(PlanWait::NodeMismatch),
+            DueBlock::Wait(PlanWait::NodeMismatch),
         ),
         (
             MarketFillError::Fill(refused(&ShardRefusal::Unheld { id: 7 })),
-            PlanAttempt::Unbondable,
+            DueBlock::Unbondable,
         ),
     ] {
         let rendered = format!("{failure}");
-        assert_eq!(
-            attempt(DueBlock::from_market_fill(failure)),
-            expected,
-            "{rendered}"
-        );
+        assert_eq!(DueBlock::from_market_fill(failure), expected, "{rendered}");
     }
 }
 
@@ -253,65 +236,37 @@ fn funding_and_assembly_failures_map_to_their_class() {
         required: 2,
     };
     assert_eq!(
-        attempt(DueBlock::from_funding(short())),
-        PlanAttempt::Wait(PlanWait::FeeAboveFunding)
+        DueBlock::from_funding(short()),
+        DueBlock::Wait(PlanWait::FeeAboveFunding)
     );
     assert_eq!(
-        attempt(DueBlock::from_funding(
-            BondAssemblyError::ReferenceResyncing { detail: "behind" }
-        )),
-        PlanAttempt::Wait(PlanWait::WalletBehind)
+        DueBlock::from_funding(BondAssemblyError::ReferenceResyncing { detail: "behind" }),
+        DueBlock::Wait(PlanWait::WalletBehind)
     );
     assert_eq!(
-        attempt(DueBlock::from_funding(BondAssemblyError::PlanFundingGone)),
-        PlanAttempt::Wait(PlanWait::WalletBehind),
+        DueBlock::from_funding(BondAssemblyError::PlanFundingGone),
+        DueBlock::Wait(PlanWait::WalletBehind),
         "the driver ends a plan whose funding was spent; here the scan is behind"
     );
     assert_eq!(
-        attempt(DueBlock::from_funding(BondAssemblyError::BondFloorZero)),
-        PlanAttempt::Wait(PlanWait::AssemblyFailed)
+        DueBlock::from_funding(BondAssemblyError::BondFloorZero),
+        DueBlock::Wait(PlanWait::AssemblyFailed)
     );
     assert_eq!(
-        attempt(DueBlock::from_engine(StakeEngineError::Assembly(short()))),
-        PlanAttempt::Wait(PlanWait::FeeAboveFunding)
+        DueBlock::from_engine(StakeEngineError::Assembly(short())),
+        DueBlock::Wait(PlanWait::FeeAboveFunding)
     );
     assert_eq!(
-        attempt(DueBlock::from_engine(StakeEngineError::Assembly(
+        DueBlock::from_engine(StakeEngineError::Assembly(
             BondAssemblyError::OutputNotYetDrained { gindex: 3 }
-        ))),
-        PlanAttempt::Wait(PlanWait::WalletBehind)
+        )),
+        DueBlock::Wait(PlanWait::WalletBehind)
     );
     assert_eq!(
-        attempt(DueBlock::from_engine(StakeEngineError::BondNotRecorded {
+        DueBlock::from_engine(StakeEngineError::BondNotRecorded {
             p_slot: PSlot::from_raw(0)
-        })),
-        PlanAttempt::Wait(PlanWait::AssemblyFailed)
-    );
-}
-
-/// A due persona that cannot begin serving because another still serves
-/// waits for it, without limit; any other refusal is the limited assembly
-/// failure.
-#[test]
-fn begin_serving_refusals_map_to_their_class() {
-    use shekyl_types::PSlot;
-    assert_eq!(
-        attempt(DueBlock::from_serving_turn(
-            "begin serving",
-            StakeEngineError::AnotherPersonaServing {
-                serving: PSlot::from_raw(0)
-            }
-        )),
-        PlanAttempt::Wait(PlanWait::PredecessorServing)
-    );
-    assert_eq!(
-        attempt(DueBlock::from_serving_turn(
-            "begin serving",
-            StakeEngineError::LookaheadExhausted {
-                requested: PSlot::from_raw(9)
-            }
-        )),
-        PlanAttempt::Wait(PlanWait::AssemblyFailed)
+        }),
+        DueBlock::Wait(PlanWait::AssemblyFailed)
     );
 }
 

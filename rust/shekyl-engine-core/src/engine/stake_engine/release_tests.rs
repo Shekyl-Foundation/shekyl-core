@@ -29,7 +29,6 @@ use crate::engine::synthetic_tree::consistent_synthetic_path;
 use super::super::test_fixtures::{constructed_record, derive_bundle, spawn_over};
 
 use super::*;
-use crate::engine::pending_post_gate::NoClaimOwed;
 
 /// The record-state arms are tested here as PRECONDITIONS, not as verifier
 /// behaviour. Driving `verify_release_bond_post` into `CooldownNotElapsed`
@@ -58,11 +57,8 @@ fn ready() -> ReleaseRecordState {
 
 /// Claims-first evidence read with `fetched` itself: in the epoch the exit
 /// would connect in.
-fn claims_read_with(fetched: &ClaimSourceFor) -> NoClaimOwed {
-    NoClaimOwed::for_test(
-        shekyl_types::PSlot::from_raw(0),
-        fetched.source().current_settled_epoch,
-    )
+fn claims_read_with(fetched: &ClaimSourceFor) -> u64 {
+    fetched.source().current_settled_epoch
 }
 
 /// The hash the record-state tests' records registered, and the hash their
@@ -157,7 +153,7 @@ fn assert_waits_out_its_last_pass(kind: HoldingsKind, stopped: BlockHeight) {
         let record = ReleaseRecordState::from_claim_source(
             &fetched,
             Some(stopped),
-            claims_read_with(&fetched).read_in(),
+            claims_read_with(&fetched),
         )
         .expect("a bond record");
         assert_eq!(
@@ -172,12 +168,9 @@ fn assert_waits_out_its_last_pass(kind: HoldingsKind, stopped: BlockHeight) {
 
     // The wait is over and the pass is recorded. The cooldown counts it.
     let fetched = bonded_source(kind, ready_from, ServeAnchor::ServedAt(served_in));
-    let record = ReleaseRecordState::from_claim_source(
-        &fetched,
-        Some(stopped),
-        claims_read_with(&fetched).read_in(),
-    )
-    .expect("a bond record");
+    let record =
+        ReleaseRecordState::from_claim_source(&fetched, Some(stopped), claims_read_with(&fetched))
+            .expect("a bond record");
     let settled = shekyl_archival_retention::settlement_epoch_at_height(ready_from.to_raw() + 1);
     assert!(
         settled < served_in + RELEASE_COOLDOWN_EPOCHS,
@@ -195,14 +188,10 @@ fn assert_waits_out_its_last_pass(kind: HoldingsKind, stopped: BlockHeight) {
     // And had the persona truly served nothing, the same read is the exit:
     // the wait ends, it does not turn into a refusal of its own.
     let fetched = bonded_source(kind, ready_from, ServeAnchor::OutsideWindow);
-    ReleaseRecordState::from_claim_source(
-        &fetched,
-        Some(stopped),
-        claims_read_with(&fetched).read_in(),
-    )
-    .expect("a bond record")
-    .ensure_exit_ready(REGISTERED)
-    .expect("with its last passes recorded and none in the window, the exit is ready");
+    ReleaseRecordState::from_claim_source(&fetched, Some(stopped), claims_read_with(&fetched))
+        .expect("a bond record")
+        .ensure_exit_ready(REGISTERED)
+        .expect("with its last passes recorded and none in the window, the exit is ready");
 }
 
 /// **Claims first, on the exit's own epoch** (`STAKE_LIFECYCLE.md` §4). The
@@ -210,7 +199,7 @@ fn assert_waits_out_its_last_pass(kind: HoldingsKind, stopped: BlockHeight) {
 /// cooldown is the slash grace plus one, so at the tip `last_block(A + 1)`,
 /// the block that folds `A` and makes it claimable, the record reads ready:
 /// the exit would connect in `A + 2`, the first epoch the cooldown admits.
-/// The claim leg's finding from earlier in `A + 1` was read before that fold
+/// The claim round's finding from earlier in `A + 1` was read before that fold
 /// and could not see `A`'s claim, so the exit refuses it; a finding read in
 /// `A + 2` was read after the fold, and the exit takes it.
 ///
@@ -241,11 +230,9 @@ fn an_exit_takes_only_claims_read_in_the_epoch_it_connects_in() {
     let release_epoch = served + RELEASE_COOLDOWN_EPOCHS;
     assert_eq!(fetched.source().current_settled_epoch, release_epoch);
 
-    let slot = shekyl_types::PSlot::from_raw(2);
-    let before_the_fold = NoClaimOwed::for_test(slot, release_epoch - 1);
-    let record =
-        ReleaseRecordState::from_claim_source(&fetched, Some(stopped), before_the_fold.read_in())
-            .expect("a bond record");
+    let before_the_fold = release_epoch - 1;
+    let record = ReleaseRecordState::from_claim_source(&fetched, Some(stopped), before_the_fold)
+        .expect("a bond record");
     assert_eq!(
         record.ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::ClaimsReadInAnEarlierEpoch {
@@ -255,8 +242,7 @@ fn an_exit_takes_only_claims_read_in_the_epoch_it_connects_in() {
         "claims read before `A`'s fold do not let the exit go"
     );
 
-    let after_the_fold = NoClaimOwed::for_test(slot, release_epoch);
-    ReleaseRecordState::from_claim_source(&fetched, Some(stopped), after_the_fold.read_in())
+    ReleaseRecordState::from_claim_source(&fetched, Some(stopped), release_epoch)
         .expect("a bond record")
         .ensure_exit_ready(REGISTERED)
         .expect("claims read in the exit's own epoch let it go");
@@ -316,7 +302,7 @@ fn a_persona_with_no_recorded_serving_end_is_not_ready() {
         ServeAnchor::OutsideWindow,
     );
     assert_eq!(
-        ReleaseRecordState::from_claim_source(&fetched, None, claims_read_with(&fetched).read_in())
+        ReleaseRecordState::from_claim_source(&fetched, None, claims_read_with(&fetched))
             .expect("a bond record")
             .ensure_exit_ready(REGISTERED),
         Err(ReleaseNotReady::ServingEndNotRecorded)
@@ -573,7 +559,7 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
             record: ReleaseRecordState::from_claim_source(
                 &theirs,
                 LONG_STOPPED,
-                claims_read_with(&theirs).read_in(),
+                claims_read_with(&theirs),
             )
             .expect("bond record"),
             funding,
@@ -603,7 +589,7 @@ async fn a_record_read_for_another_persona_is_refused_at_the_actor() {
             record: ReleaseRecordState::from_claim_source(
                 &ours,
                 LONG_STOPPED,
-                claims_read_with(&ours).read_in(),
+                claims_read_with(&ours),
             )
             .expect("bond record"),
             funding,
@@ -680,7 +666,7 @@ async fn the_exit_authorizes_under_bond_spend_pk_never_the_identity_key() {
             record: ReleaseRecordState::from_claim_source(
                 &ours,
                 LONG_STOPPED,
-                claims_read_with(&ours).read_in(),
+                claims_read_with(&ours),
             )
             .expect("bond record"),
             funding,
@@ -862,7 +848,7 @@ async fn the_actor_builds_no_release_for_a_record_with_another_hash() {
                 ReleaseRecordState::from_claim_source(
                     &fetched,
                     LONG_STOPPED,
-                    claims_read_with(&fetched).read_in(),
+                    claims_read_with(&fetched),
                 )
                 .expect("bond record")
             },
@@ -891,7 +877,7 @@ async fn the_actor_builds_no_release_for_a_record_with_another_hash() {
                 ReleaseRecordState::from_claim_source(
                     &fetched,
                     LONG_STOPPED,
-                    claims_read_with(&fetched).read_in(),
+                    claims_read_with(&fetched),
                 )
                 .expect("bond record")
             },
@@ -934,12 +920,9 @@ fn the_record_carries_the_persona_it_was_read_for() {
         epochs: vec![],
     };
     let fetched = ClaimSourceFor::for_test(want, source);
-    let state = ReleaseRecordState::from_claim_source(
-        &fetched,
-        LONG_STOPPED,
-        claims_read_with(&fetched).read_in(),
-    )
-    .expect("the response carries a bond record");
+    let state =
+        ReleaseRecordState::from_claim_source(&fetched, LONG_STOPPED, claims_read_with(&fetched))
+            .expect("the response carries a bond record");
     assert_eq!(state.p_id(), want);
     assert_ne!(state.p_id(), PCanonicalId::from_bytes([0x5A; 32]));
     // Every fact came from this one response, including the settled epoch
@@ -968,7 +951,7 @@ fn a_response_without_a_bond_record_yields_no_state() {
     assert!(ReleaseRecordState::from_claim_source(
         &fetched,
         LONG_STOPPED,
-        claims_read_with(&fetched).read_in()
+        claims_read_with(&fetched)
     )
     .is_none());
 }

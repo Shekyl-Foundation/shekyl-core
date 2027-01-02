@@ -121,10 +121,10 @@ pub(crate) async fn run_release_round<R: WalletChainReader, L: LedgerEngine>(
         slot,
         persona,
         claims_read_in,
-        ReleaseAnchor::<fn(BlockHeight) -> Option<BlockHash>>::Given(
-            reference.height,
-            BlockHash::from_bytes(reference.hash),
-        ),
+        ReleaseAnchor {
+            height: reference.height,
+            hash: BlockHash::from_bytes(reference.hash),
+        },
         &mut reading,
     )
     .await;

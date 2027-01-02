@@ -31,7 +31,7 @@ use super::types::*;
 /// Assemble the **full, broadcast-ready** JoinMarket bond transaction inside
 /// the actor (`ARCHIVAL_BOND_WI2_ASSEMBLY.md` §3.3), at the plan's due block
 /// (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3). The funding's half is
-/// [`StakeEngine::plan_bond_post`], which draws the delay and builds nothing.
+/// [`StakeEngine::draw_plan`], which draws the delay and builds nothing.
 ///
 /// Names the persona's slot, plus the **public** funding contexts the Engine-side orchestrator selected (§3.2)
 /// and path-assembled: records, membership paths, and the tree context. The

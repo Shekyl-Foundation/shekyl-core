@@ -42,7 +42,7 @@ use super::super::stake_engine::serving::lane::ServingLane;
 use super::super::stake_engine::StakeEngineHandle;
 use super::super::stake_lifecycle::{spawn, LoadSources, SpawnError, Tick};
 use super::super::stake_timing::OsRngGapAdapter;
-use super::dispatch::{DispatchError, DispatchTick, TickEvidence, TickOutcome};
+use super::dispatch::{DispatchError, DispatchTick, TickEvidence};
 use super::end_date::StakeScan;
 use super::pending_file::WalletFilePendingSealStore;
 use super::pending_store::PendingSealStore;
@@ -271,7 +271,7 @@ impl DispatchTick for OwnerFeed {
         tip: ChainCount,
         evidence: TickEvidence<'_>,
         _cancel: &CancellationToken,
-    ) -> Result<TickOutcome, DispatchError> {
+    ) -> Result<(), DispatchError> {
         let tick = self.tick(tip, evidence.scan, evidence.retired).await?;
         if !self.stake.owner_tick(Box::new(tick.clone())).await {
             self.load(tick).await?;
@@ -281,7 +281,7 @@ impl DispatchTick for OwnerFeed {
         if self.serving.is_down() {
             self.stake.serving_lane_down();
         }
-        Ok(TickOutcome::default())
+        Ok(())
     }
 }
 

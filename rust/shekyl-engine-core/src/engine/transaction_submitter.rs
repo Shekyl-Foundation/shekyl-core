@@ -410,8 +410,7 @@ pub(crate) enum BroadcastSubmitError {
     /// The pending-store save that would seal these bytes failed, or was
     /// applied and its durability not confirmed
     /// ([`super::error::PersistenceError`] says which and names the fix).
-    /// Nothing was sent, and the seal was taken back
-    /// ([`PendingPostStore::seal_reporting`](super::pscan::dispatch::PendingPostStore::seal_reporting)).
+    /// Nothing was sent.
     #[error("nothing was sent: {0}")]
     SealNotSaved(#[source] super::error::PersistenceError),
 }
@@ -419,14 +418,11 @@ pub(crate) enum BroadcastSubmitError {
 /// A [`PBoundBytes`] whose record is
 /// durable enough to broadcast.
 ///
-/// [`Self::Fresh`] carries the durability the pending-store save just
-/// returned. [`Self::Loaded`] is a record read back from that store while a
-/// save of it confirmed in this process covered it.
+/// [`Self::Fresh`] carries the durability the pending-file save just
+/// returned.
 pub(crate) enum BoundForSend {
     /// Sealed by the save that returned this durability.
     Fresh(PBoundBytes, shekyl_engine_file::Durability),
-    /// Read back from the pending store, under its coverage.
-    Loaded(super::bond_assembly::LoadedSeal),
 }
 
 impl BoundForSend {
@@ -434,19 +430,6 @@ impl BoundForSend {
     pub(crate) fn persona(&self) -> &PCanonicalId {
         match self {
             Self::Fresh(bound, _) => bound.persona(),
-            Self::Loaded(seal) => seal.persona(),
-        }
-    }
-
-    /// The transaction bytes, before the hand-off consumes them.
-    ///
-    /// Test broadcasts record the bytes they were handed. Production
-    /// reads them through [`Self::into_durable`].
-    #[cfg(test)]
-    pub(crate) fn bytes(&self) -> &[u8] {
-        match self {
-            Self::Fresh(bound, _) => bound.bytes(),
-            Self::Loaded(seal) => seal.bytes(),
         }
     }
 
@@ -456,9 +439,6 @@ impl BoundForSend {
         match self {
             Self::Fresh(bound, durability) => {
                 super::dispatch_durability::DurableTxBytes::from_fresh_seal(bound, durability)
-            }
-            Self::Loaded(seal) => {
-                Ok(super::dispatch_durability::DurableTxBytes::from_loaded_seal(seal))
             }
         }
     }

@@ -3,8 +3,7 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The zero reading's depth, moved here with its judgment from the stopped
-//! release leg.
+//! The zero reading's depth.
 
 use shekyl_types::{BlockCount, BlockHeight};
 

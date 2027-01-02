@@ -28,8 +28,7 @@ use crate::engine::stake_timing::{OsRngGapAdapter, DEFAULT_ENTRY_GAP};
 use shekyl_crypto_pq::archival_p::PersonaDestination;
 
 use super::helpers::{derive_funding_key_image, draw_entry_gap_guarded};
-use super::open_stake::{OpenStake, StakeProgress};
-use super::stake_funding::FundingInFlight;
+use super::open_stake::StakeProgress;
 use super::types::*;
 use crate::engine::stake_lifecycle::WorldEvent;
 
@@ -97,19 +96,7 @@ pub(crate) struct StakeEngine {
     pub(super) prover: crate::engine::prover_owner::ProverHandle,
     /// The spends being proved ([`super::proving`]).
     pub(super) proofs: super::proving::ProofsInFlight,
-    /// The stake being gathered or waiting to be funded, if one is open
-    /// ([`super::open_stake`]).
-    pub(super) open: Option<OpenStake>,
-    /// The funding being built or sent, if one is. It may outlive the
-    /// opening it funds.
-    pub(super) funding: Option<FundingInFlight>,
-    /// The next [`FundingInFlight`] identity.
-    pub(super) next_funding: u64,
-    /// The next [`OpenStake`] identity. A gather result and a confirm name
-    /// the opening they were started for, so a replacement that reuses the
-    /// persona does not inherit them.
-    pub(super) next_opening: u64,
-    /// How far [`Self::open`] is. Readers hold the receiver
+    /// How far the open stake is. Readers hold the receiver
     /// (`StakeEngineHandle::stake_progress`), so a status read asks no
     /// message.
     pub(super) progress: tokio::sync::watch::Sender<Option<StakeProgress>>,
@@ -172,7 +159,7 @@ impl StakeEngine {
     }
 
     /// The bond-post delay draw, taken **once**, when the stake is funded
-    /// ([`Self::plan_bond_post`]): preflight the OS entropy source, draw the
+    /// ([`Self::draw_plan`]): preflight the OS entropy source, draw the
     /// guarded entry gap, and emit the GF-7 hooks. Returns the draw
     /// `s ~ U[0, W]` the plan persists (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q2).
     ///
@@ -418,41 +405,10 @@ impl StakeEngine {
         }
     }
 
-    /// Plan the bond of the persona at `slot` (`ARCHIVAL_BOND_POST_DELAY.md`
-    /// BD-Q2, BD-Q3): draw the bond-post delay, once, and the wait for
-    /// admission's own when `admissible_from` names one
-    /// (`MARKET_STAKE_ENTRY.md` SL-D17). Nothing is built or signed: the post
-    /// is assembled at its due block by
-    /// [`AssembleBond`](super::bond::AssembleBond), which never draws.
-    ///
-    /// The slot must carry its saved bond record: the funding's handler asks
-    /// the ledger owner to save it and tags the persona bonded on the answer
-    /// ([`Self::tag_bonded`]), so a slot not tagged has no record and is
-    /// refused ([`StakeEngineError::BondNotRecorded`]).
-    ///
-    /// The draw preflights the OS entropy source and fails loudly: no silent
-    /// fallback to a weaker one (S4/S5).
-    // GF-7 SCOPE (`ARCHIVAL_BOND_2D2_SP_T4_BROADCAST.md` §4): the delay
-    // decorrelates the bond post from `P`'s own observable funding event
-    // (BD-Q2: measured from the funding's anchor) **only** — NOT from the
-    // principal's lifecycle timeline, nor from `P`'s other broadcasts.
-    // That correlation (GATE6 §10.12 GF-7) remains a **genesis gate**; the
-    // measurement pipeline is the `gf7-hooks` observer seam the draw
-    // emits to (`ARCHIVAL_BOND_2C_GF7_HOOKS.md`).
-    pub(super) fn plan_bond_post(
-        &mut self,
-        slot: PSlot,
-        admissible_from: Option<ChainCount>,
-    ) -> Result<PlannedDelay, StakeEngineError> {
-        self.bonded_keys(slot)?;
-        self.draw_plan(slot, admissible_from)
-    }
-
-    /// The draws of the plan of the held persona at `slot`, as
-    /// [`Self::plan_bond_post`] takes them, for the stake lifecycle's
-    /// owner: it takes them when the funding is built (`F1`), before it asks
-    /// the ledger owner for the bond record, and saves the plan only once
-    /// the record is saved (`D1`).
+    /// The draws of the plan of the held persona at `slot`, for the stake
+    /// lifecycle's owner: it takes them when the funding is built (`F1`),
+    /// before it asks the ledger owner for the bond record, and saves the
+    /// plan only once the record is saved (`D1`).
     pub(super) fn draw_plan(
         &mut self,
         slot: PSlot,
@@ -531,7 +487,7 @@ impl StakeEngine {
     }
 }
 
-/// The delays [`StakeEngine::plan_bond_post`] drew, both sealed in the plan.
+/// The delays [`StakeEngine::draw_plan`] drew, both saved in the plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PlannedDelay {
     /// The delay from the funding's anchor (BD-Q2).
@@ -627,10 +583,6 @@ impl Actor for StakeEngine {
             network: args.network,
             prover: args.prover,
             proofs: super::proving::ProofsInFlight::default(),
-            open: None,
-            funding: None,
-            next_funding: 1,
-            next_opening: 1,
             progress: args.progress,
             owner: None,
             written: args.written,
@@ -658,14 +610,10 @@ impl Actor for StakeEngine {
         _actor_ref: WeakActorRef<Self>,
         _reason: ActorStopReason,
     ) -> Result<(), Self::Error> {
-        // The funding and the gather first, awaited: they hold the wallet
-        // file and the stores, and the close expects them free once this
-        // actor has stopped. The close paused the gather first, which waited
-        // for the funding (`PauseGather`), so a funding is aborted here only
-        // when the actor stops without a close.
-        self.stop_funding().await;
+        // The proofs first, awaited: they hold the wallet file and the
+        // stores, and the close expects them free once this actor has
+        // stopped.
         self.stop_proofs().await;
-        self.forget_open_stake().await;
         // The owner's tasks end, and its saves are written before the keys
         // go: a save cut short would leave its last record unwritten.
         if let Some(mut owner) = self.owner.take() {

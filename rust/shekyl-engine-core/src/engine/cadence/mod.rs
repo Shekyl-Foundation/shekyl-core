@@ -7,16 +7,17 @@
 //!
 //! One engine-owned loop that schedules the wallet's non-interactive
 //! maintenance legs — the entry points that were built with no scheduler
-//! (submit lifecycle, serving liveness, per-epoch claim), and the stopped
-//! persona's exit. The design doc §1
+//! (submit lifecycle, serving liveness). The per-epoch claim and the
+//! stopped persona's exit are the stake lifecycle owner's
+//! (`STAKE_LIFECYCLE.md`). The design doc §1
 //! records why this overturns the prior "cadence is the embedding
 //! runtime's" policy: none of these legs
 //! is interactive, all of them fail silently when unstarted, and the
 //! embedder-called-tick shape already produced exactly that failure once.
 //!
-//! Legs live in sibling modules ([`submit`], [`serving`], [`claim`],
-//! [`release`]); this file is the scheduler — trait, loop, watchdog, handle,
-//! registry.
+//! Legs live in sibling modules ([`submit`], [`serving`], [`sync`],
+//! [`outcomes`], [`exit_drain`], [`body_store`]); this file is the
+//! scheduler — trait, loop, watchdog, handle, registry.
 //!
 //! # Tick architecture (§2)
 //!
@@ -57,10 +58,8 @@
 //! [`AlarmCondition::ChainProgress`]: shekyl_operator_alarm::AlarmCondition::ChainProgress
 
 mod body_store;
-mod claim;
 mod exit_drain;
 mod outcomes;
-mod release;
 mod serving;
 mod submit;
 mod sync;
@@ -94,11 +93,7 @@ use self::submit::SubmitLifecycleLeg;
 use self::sync::SyncLeg;
 use super::body_reconcile::{ShardAlarmReport, ShardAlarms};
 
-#[cfg(test)]
-pub(crate) use self::claim::EpochClaimLeg;
-pub(crate) use self::claim::CLAIM_FAULT_ALARM_THRESHOLD;
 pub(crate) use self::exit_drain::ExitDrain;
-pub(crate) use self::release::stopped_drain_owed;
 
 /// Wall-clock interval between tip polls (rule 175: rationale + bounds).
 ///
@@ -376,7 +371,7 @@ struct LegSlot {
 /// fire-on-advance, watchdog, ordering, isolation — is testable with
 /// scripted polls.
 /// `alarms` is caller-created (production: [`Engine::start_cadence`])
-/// because the claim leg raises through the same board the loop's watchdog
+/// because a leg raises through the same board the loop's watchdog
 /// and the handle's accessor share.
 pub(crate) fn spawn_cadence_loop<Sched, TipFn, TipFut>(
     schedule: Sched,
@@ -440,19 +435,17 @@ where
     }
 }
 
-/// The production leg registry, in fire order (§3: retire before
-/// assemble — leg 1 releases reservations before leg 3 snapshots the
-/// funding set).
+/// The production leg registry, in fire order.
 ///
-/// Leg 1 (submit lifecycle), leg 2 (serving liveness), then the
-/// pending-outcomes read, then the exit-key sweep. The per-epoch claim, the
-/// stopped persona's Release and its drain are the stake lifecycle's
-/// owner's (`STAKE_LIFECYCLE.md` `C8`, `C9`, `C10`, `C12`), fed by the
-/// persona scan's tick; leg 4 is retired with them.
+/// The sync leg, the submit lifecycle, serving liveness, the
+/// pending-outcomes read, the exit-key sweep, then the body store. The
+/// per-epoch claim, the stopped persona's Release and its drain are the
+/// stake lifecycle's owner's (`STAKE_LIFECYCLE.md` `C8`, `C9`, `C10`,
+/// `C12`), fed by the persona scan's tick.
 ///
-/// `WalletFile`-specialized because legs 2 and 3's construction sites
-/// (`start_serving_if_staker`, `submit_emission_claim`) are; the shared
-/// `serving` slot is leg 2's, and `alarms` is leg 3's (the driver-shared
+/// `WalletFile`-specialized because the serving leg's construction site
+/// (`start_serving_if_staker`) is; the shared `serving` slot is that
+/// leg's, and `alarms` is the pending-outcomes read's (the driver-shared
 /// board). Every leg reads the chain through the engine's own daemon
 /// (RT-W12).
 pub(crate) fn production_legs<S, D, E, R, P>(
@@ -499,38 +492,6 @@ where
         // Last: its passes run on its own runner task, so its place in the
         // order costs the legs before it nothing.
         Box::new(BodyStoreLeg::new(engine, shard_alarms.clone())),
-    ]
-}
-
-/// The legacy epoch-claim leg and stopped persona's exit leg, for the walks
-/// that still drive the exit through them. The stake lifecycle's owner took
-/// both over, and [`production_legs`] builds neither; they go with those
-/// walks. The exit waits for the claim leg's finding, so neither is given
-/// alone; the walk fires them apart when it makes its own collect.
-#[cfg(test)]
-pub(crate) fn exit_legs<S, D, L, E, R, P>(
-    engine: WeakEngine<S, D, L, E, R, P, WalletFile>,
-    alarms: &Arc<OperatorAlarms>,
-) -> [Box<dyn CadenceLeg>; 2]
-where
-    S: EngineSignerKind + Send + Sync + 'static,
-    D: DaemonEngine,
-    L: super::traits::LedgerEngine,
-    E: EconomicsEngine,
-    R: RefreshEngine,
-    P: PendingTxEngine,
-    Engine<S, D, L, E, R, P, WalletFile>: Send + Sync + 'static,
-{
-    [
-        Box::new(EpochClaimLeg {
-            engine: Weak::clone(&engine),
-            alarms: Arc::clone(alarms),
-            state: Arc::default(),
-        }),
-        Box::new(release::StoppedReleaseLeg {
-            engine,
-            state: Arc::default(),
-        }),
     ]
 }
 

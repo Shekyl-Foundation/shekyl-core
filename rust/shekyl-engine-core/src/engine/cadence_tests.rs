@@ -7,8 +7,8 @@
 //!
 //! Wired as a `#[path]` child of `cadence::tests`, so `use super::*`
 //! resolves into the driver module and private items stay testable.
-//! The serving-liveness and claim legs keep their suites beside
-//! themselves (`serving_liveness_tests.rs`, `claim_tests.rs`).
+//! The serving-liveness leg keeps its suite beside itself
+//! (`serving_liveness_tests.rs`).
 
 use std::collections::VecDeque;
 use std::sync::Mutex;
