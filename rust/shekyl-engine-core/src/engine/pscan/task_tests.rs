@@ -23,6 +23,7 @@ use shekyl_crypto_pq::TxKey;
 use shekyl_engine_state::pscan_cursor::PScanCursor;
 use shekyl_scanner::bench_fixtures::{fresh_tx_key, scannable_block_for_recipient};
 use shekyl_scanner::ScannableBlock;
+use shekyl_types::ChainCount;
 use shekyl_units::AtomicUnits;
 
 use crate::engine::pscan::scan_step::BondPostMatch;
@@ -478,4 +479,100 @@ fn record_releases_records_only_release_posts() {
         }],
     );
     assert!(accrual2.pending_releases().is_empty());
+}
+
+/// The tips of the ticks a sweep hands the owner's feed, in order.
+#[derive(Clone, Default)]
+struct Ticks(Arc<Mutex<Vec<ChainCount>>>);
+
+impl Ticks {
+    fn seen(&self) -> Vec<ChainCount> {
+        self.0.lock().expect("the ticks").clone()
+    }
+}
+
+impl DispatchTick for Ticks {
+    async fn on_tick(
+        &mut self,
+        tip: ChainCount,
+        _evidence: TickEvidence<'_>,
+        _cancel: &CancellationToken,
+    ) -> Result<(), DispatchError> {
+        self.0.lock().expect("the ticks").push(tip);
+        Ok(())
+    }
+}
+
+/// A schedule that sweeps once for each `go` its test sends, and says on
+/// `waiting` each time it waits for the next: the sweep before it is done.
+struct OnGo {
+    go: mpsc::UnboundedReceiver<()>,
+    waiting: mpsc::UnboundedSender<()>,
+}
+
+impl ScanSchedule for OnGo {
+    async fn next_tick(&mut self) {
+        // A test that stopped listening is done with the sweeps: the
+        // schedule still waits for its next go.
+        self.waiting.send(()).ok();
+        if self.go.recv().await.is_none() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// The tip a sweep's tick carries is the synchronized node's: a node that
+/// is still syncing gives no tip, so its sweep hands the owner no tick, and
+/// the owner records no serving end at a height the node has not reached.
+/// Once the node is synchronized, the sweep's tick carries the node's
+/// count.
+///
+/// Red edit: in `pscan_sweep` (`pscan/task.rs`), go on with the scan's own
+/// frontier as the tip when `tip_height` refuses (`unwrap_or` in place of
+/// `?`), and the syncing node's sweep ticks the owner.
+#[tokio::test]
+async fn a_syncing_node_hands_the_owner_no_tick() {
+    // Three blocks under a reorg depth of four: no block is final, so a
+    // sweep reads the tip and goes straight to its tick.
+    let daemon = TestDaemon::with_seed_and_chain(DEFAULT_TEST_SEED, chain(3, &[]));
+    daemon.set_daemon_syncing(true);
+    let ticks = Ticks::default();
+    let (go, go_rx) = mpsc::unbounded_channel();
+    let (waiting_tx, mut waiting) = mpsc::unbounded_channel();
+    let slot = PScanSlot::new();
+    let cancel = CancellationToken::new();
+    let task = tokio::spawn(run_pscan_task(
+        crate::engine::pscan::block_source::DaemonBlockSource::new(daemon.clone()),
+        spawn_stake(&[]),
+        MemStore::default(),
+        OnGo {
+            go: go_rx,
+            waiting: waiting_tx,
+        },
+        cfg(4, 1),
+        None,
+        ticks.clone(),
+        cancel.clone(),
+        slot.try_claim().expect("a fresh slot claims"),
+    ));
+    waiting
+        .recv()
+        .await
+        .expect("the task waits for its first sweep");
+
+    go.send(()).expect("the schedule waits");
+    waiting.recv().await.expect("the sweep is done");
+    assert_eq!(ticks.seen(), Vec::new(), "a syncing node: no tick");
+
+    daemon.set_daemon_syncing(false);
+    go.send(()).expect("the schedule waits");
+    waiting.recv().await.expect("the sweep is done");
+    assert_eq!(
+        ticks.seen(),
+        vec![ChainCount::from_raw(3)],
+        "a synchronized node: one tick, at the node's count"
+    );
+
+    cancel.cancel();
+    task.await.expect("the task ends");
 }

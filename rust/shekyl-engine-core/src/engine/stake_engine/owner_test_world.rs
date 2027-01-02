@@ -71,7 +71,8 @@ pub(crate) struct Asked {
 }
 
 /// A world answering from memory: the ledger answers every ask `ledger`,
-/// the scan seals every retirement, and every save is confirmed unless its
+/// or the next answer its test gave ([`TestWorld::ledger_answers`]), the
+/// scan seals every retirement, and every save is confirmed unless its
 /// test says the storage confirms none ([`TestWorld::storage_confirms`]).
 /// Every persona's onion is up unless its test says none is
 /// ([`TestWorld::onions_are_up`]), and the node answers a submit with the
@@ -106,6 +107,9 @@ pub(crate) struct TestWorld {
     /// What became of the funding sends to come, in order. A send with
     /// none left waits for ever.
     funding: Mutex<VecDeque<FundingSent>>,
+    /// The ledger's answers to the asks to come, in order. An ask with
+    /// none left is answered `ledger`.
+    ledger_next: Mutex<VecDeque<bool>>,
     pub(crate) asked: Mutex<Asked>,
 }
 
@@ -123,6 +127,7 @@ impl TestWorld {
             onions_down: std::sync::atomic::AtomicBool::new(false),
             node: Mutex::default(),
             funding: Mutex::default(),
+            ledger_next: Mutex::default(),
             asked: Mutex::default(),
         })
     }
@@ -142,6 +147,7 @@ impl TestWorld {
             onions_down: std::sync::atomic::AtomicBool::new(false),
             node: Mutex::default(),
             funding: Mutex::default(),
+            ledger_next: Mutex::default(),
             asked: Mutex::default(),
         })
     }
@@ -163,6 +169,7 @@ impl TestWorld {
             onions_down: std::sync::atomic::AtomicBool::new(false),
             node: Mutex::default(),
             funding: Mutex::default(),
+            ledger_next: Mutex::default(),
             asked: Mutex::default(),
         });
         (world, answers)
@@ -207,6 +214,15 @@ impl TestWorld {
             .extend(answers);
     }
 
+    /// The ledger's answers to the next asks, in order, after those already
+    /// given; once they are spent it answers as the world was built.
+    pub(crate) fn ledger_answers(&self, answers: impl IntoIterator<Item = bool>) {
+        self.ledger_next
+            .lock()
+            .expect("the test world's ledger")
+            .extend(answers);
+    }
+
     /// A world whose ledger answers `true` once the returned gate is
     /// notified.
     pub(crate) fn gated() -> (Arc<Self>, Arc<Notify>) {
@@ -233,6 +249,7 @@ impl TestWorld {
             onions_down: std::sync::atomic::AtomicBool::new(false),
             node: Mutex::default(),
             funding: Mutex::default(),
+            ledger_next: Mutex::default(),
             asked: Mutex::default(),
         });
         (world, gate)
@@ -407,7 +424,12 @@ impl OwnerWorld for TestWorld {
 
     fn ledger(&self, slot: PSlot, ask: LedgerAsk) -> Boxed<'_, bool> {
         self.asked().ledger.push((slot, ask));
-        let answer = self.ledger;
+        let answer = self
+            .ledger_next
+            .lock()
+            .expect("the test world's ledger")
+            .pop_front()
+            .unwrap_or(self.ledger);
         let gate = self.gate.clone();
         Box::pin(async move {
             if let Some(gate) = gate {

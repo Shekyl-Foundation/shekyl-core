@@ -9,10 +9,13 @@
 //! first still gates every round.
 
 use shekyl_archival_retention::{archival_params, last_passes_recorded_from, SettlementSchedule};
-use shekyl_types::BlockHeight;
+use shekyl_types::{BlockHeight, GlobalOutputIndex};
 
 use super::event::{HeldCause, ProofResult, ReleaseWait, RoundId, WorldEvent};
-use super::tests::{epoch_after, loaded, read_no_claim, release_started, release_tick};
+use super::tests::{
+    answer_save, claim_round, claim_tick, epoch_after, loaded, read_no_claim, release_started,
+    release_tick, SLOT,
+};
 use super::*;
 
 /// The release round a tick started.
@@ -133,6 +136,63 @@ fn a_held_release_waits_for_a_fresh_reading() {
     assert!(!starts_at(&mut lifecycle, next - 1), "held all epoch");
     read_fresh(&mut lifecycle, next);
     assert!(starts_at(&mut lifecycle, next), "a fresh reading lifts it");
+}
+
+/// A sent claim is not a reading of the persona's claims. A stopped
+/// persona whose claim was sealed and has landed, so that the claim holds
+/// no coin, starts no release: the tick after the landing reads its claims
+/// again with a new claim round, and only a `NoneOwed` reading of the epoch
+/// the release would connect in lets the next tick release.
+///
+/// Red edit: count a stopped persona's landed claim as the epoch's reading
+/// (in the `Settled` arm of `records::sealed_record`, for `Kind::Claim` and
+/// `Stage::Stopped`, set the persona's `claims_read` to the epoch of the
+/// block after `state.wallet.tip`), and the tick after the landing starts
+/// the release.
+#[test]
+fn a_landed_claim_leaves_the_release_waiting_for_a_reading_of_its_epoch() {
+    let tip = 40_000;
+    let mut lifecycle = loaded(true);
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(tip, &[7]))));
+    let (round, reserved) = claim_round(&effects).expect("an unread persona reads its claims");
+    let sealed = lifecycle.handle(WorldEvent::Proved {
+        round,
+        result: ProofResult::Signed {
+            tx_bytes: vec![5; 3],
+            reference_height: BlockHeight::from_raw(tip - 10),
+            spent: reserved,
+        },
+        reading: None,
+    });
+    answer_save(&mut lifecycle, &sealed, true);
+
+    // The claim spent coin 7 and the persona now holds coin 8: the claim
+    // has landed. Its record leaves in a save, and the tick's later stages
+    // run once that save is answered.
+    let landed = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(tip + 1, &[8]))));
+    assert!(
+        !lifecycle
+            .state
+            .records
+            .contains_key(&(SLOT, state::Kind::Claim)),
+        "the landed claim holds no coin"
+    );
+    let after = answer_save(&mut lifecycle, &landed, true);
+    assert!(!release_started(&after), "a sent claim is no reading");
+    let (round, reserved) = claim_round(&after).expect("the claims are read again");
+    assert_eq!(reserved, vec![GlobalOutputIndex::from_raw(8)]);
+
+    assert!(lifecycle
+        .handle(WorldEvent::Proved {
+            round,
+            result: ProofResult::NoneOwed {
+                read_in: epoch_after(tip + 1),
+            },
+            reading: None,
+        })
+        .is_empty());
+    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(claim_tick(tip + 2, &[8]))));
+    assert!(release_started(&effects), "a reading of its epoch releases");
 }
 
 /// The claim round the tick at `next`, the first of its epoch, starts reads

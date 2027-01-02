@@ -6,7 +6,8 @@
 //! What the hosted owner sends to the node, and when it holds a send back:
 //! the post's gate at the send (`SINGLE_STAKE_ENTRY.md` SV-Q4). Each test
 //! hosts an owner loaded from saved records in a stake engine, gives it the
-//! persona scan's ticks, and reads what the world was asked.
+//! persona scan's ticks, and reads what the world was asked. The post
+//! itself is assembled only for a persona whose bond record is saved.
 
 #![cfg(test)]
 
@@ -163,4 +164,55 @@ async fn a_post_whose_onion_is_down_at_the_send_is_not_sent() {
     let asked = world.asked.lock().expect("the test world's record");
     assert_eq!(asked.submits, [(persona, POST_BYTES.to_vec())]);
     assert_eq!(asked.onion_asks, [slot, slot, slot]);
+}
+
+/// A post is built only for a persona whose bond record is saved. Asked as
+/// the post's round asks it, the stake engine refuses to assemble the post
+/// of a held persona whose record is not saved, before anything is proved,
+/// and the refusal names the slot.
+///
+/// Red edit: borrow the keys with `held_keys` in place of `bonded_keys` in
+/// `StakeEngine::bond_half` (`stake_engine/bond.rs`), and the post is built
+/// for a persona with no saved record.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_for_a_persona_with_no_saved_bond_record_is_refused() {
+    use shekyl_tx_weight::{InputCount, ProofLayers};
+    use shekyl_units::AtomicUnits;
+
+    use super::tests::assemble_bond;
+    use super::tests::bond_post_weight::{
+        bond_funding, cheapest, BOND_FUNDING_DEPTH, BOND_FUNDING_INPUTS,
+    };
+    use super::{AssembleBond, StakeEngineError};
+    use crate::engine::holdings_fill::FilledHoldings;
+    use crate::engine::p_lane_fee::{PLaneLeg, PLaneShape, PricedShape};
+
+    let slot = PSlot::from_raw(0);
+    // The persona is held, and the ledger holds no bond record for it.
+    let stake = spawn_over(&[0], &[]);
+    let (funding, tree_ctx) = bond_funding(1_000_000);
+    let post = PLaneShape::new(
+        PLaneLeg::bond_post(&cheapest()).expect("the cheapest bond posts"),
+        InputCount::clamped(BOND_FUNDING_INPUTS),
+        ProofLayers::new(BOND_FUNDING_DEPTH).expect("a proof depth"),
+    );
+    let refused = assemble_bond(
+        &stake,
+        AssembleBond {
+            p_slot: slot,
+            holdings: FilledHoldings::__test_only_forge(cheapest()),
+            funding,
+            tree_ctx,
+            post: PricedShape::at_fee(post, AtomicUnits::from_raw(10_000)),
+        },
+    )
+    .await;
+    assert!(
+        matches!(
+            refused.as_ref().err(),
+            Some(StakeEngineError::BondNotRecorded { p_slot }) if *p_slot == slot
+        ),
+        "{:?}",
+        refused.as_ref().err()
+    );
 }

@@ -188,6 +188,29 @@ fn sent_once_at(tip: u64, attempts: u32) -> PendingPostState {
     }
 }
 
+/// A drain's round that failed, its coin still there, is a wait: the
+/// round's reservation is released with nothing saved, and the next tick
+/// drains the same coin again in a new round.
+///
+/// Red edit: keep the record in the `Failed` arm of `records::proved`, and
+/// the answered round holds the coin and no drain starts again. The
+/// retirements in `returning_tests.rs` that follow a failed drain go red
+/// with it: that arm is the one line all three rest on.
+#[test]
+fn a_failed_drain_round_is_started_again_while_its_coin_is_there() {
+    let (mut lifecycle, round, reserved) = proving(Kind::Drain);
+    let effects = lifecycle.handle(WorldEvent::Proved {
+        round,
+        result: ProofResult::Failed,
+        reading: None,
+    });
+    assert_eq!(effects, Vec::new(), "nothing is saved or sent");
+    let effects = lifecycle.handle(tick(live(Kind::Drain, TIP + 1)));
+    let (again, again_reserved) = round_of(&effects, Kind::Drain).expect("the drain starts again");
+    assert_ne!(again, round, "a new round");
+    assert_eq!(again_reserved, reserved, "over the same coin");
+}
+
 /// `K1` at `R1`: a signed claim, drain and release is saved as sent once at
 /// the tip of its seal, with its reservation and no refusal, and it is sent
 /// only on that save's commit. Red edit: seal with `attempts: 0` in

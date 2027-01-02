@@ -176,6 +176,41 @@ async fn the_lane_down_at_open_starts_no_gap_while_a_persona_serves() {
     );
 }
 
+/// The gap a plan waits after the persona before it has stopped lies in the
+/// entry-gap window: drawn once the serving lane is down with no persona
+/// serving, it ends no later than the window past the tip the drop was
+/// seen at.
+///
+/// Red edit: give the owner the draw plus the window in the
+/// `ServingLaneDown` handler (`BlockCount::from_raw(gap +
+/// DEFAULT_ENTRY_GAP.as_blocks() + 1)` in `stake_engine/owner_host.rs`), and
+/// the plan's gap ends past the window.
+#[tokio::test]
+async fn the_gap_drawn_at_the_drop_lies_in_the_entry_gap_window() {
+    let stake = awaiting_the_drop().await;
+    let stopped = stake
+        .ask_owner(|ask| WorldEvent::Unstake {
+            ask,
+            slot: PREDECESSOR,
+        })
+        .await
+        .expect("the owner answers the stop");
+    assert!(
+        matches!(stopped, Reply::Done(_)),
+        "the predecessor is stopped: {stopped:?}"
+    );
+    stake.serving_lane_down();
+    settle().await;
+    let Some(EntryGap::Until(end)) = written_gap(&stake) else {
+        panic!("the drop gives the plan its gap: {:?}", written_gap(&stake));
+    };
+    let window = crate::engine::stake_timing::DEFAULT_ENTRY_GAP.as_blocks();
+    assert!(
+        (DUE..=DUE + window).contains(&end.to_raw()),
+        "the gap ends within the window of {window} blocks past the tip {DUE}: {end:?}"
+    );
+}
+
 /// The serve-persona row's live alarm.
 fn serve_persona_alarm(world: &TestWorld) -> Option<OperatorAlarm> {
     world

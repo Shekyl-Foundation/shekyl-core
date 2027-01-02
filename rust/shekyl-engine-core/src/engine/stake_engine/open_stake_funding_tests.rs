@@ -309,6 +309,41 @@ async fn a_funding_whose_plan_is_not_saved_is_released_and_built_again() {
     stake.shutdown().await;
 }
 
+/// A funding whose bond record the ledger refuses is released, and nothing
+/// is sent for it: no plan is saved, the stake gathers again, and the next
+/// funding, once the ledger records its bond, is saved and sent for the
+/// same persona.
+///
+/// Red edit: in `StakeEngine::ledger_answered` (`owner_carry.rs`), take a
+/// `RecordBond` the world refused as recorded (tag the persona and answer
+/// `ok: true`), and the first funding is saved and sent.
+#[tokio::test(start_paused = true)]
+async fn a_funding_whose_bond_record_is_refused_is_released_and_built_again() {
+    let wallet = Wallet::new();
+    let (stake, world) = hosted(&wallet).await;
+    world.ledger_answers([false]);
+    world.funding_answers([FundingSent::Sent]);
+    let persona = request(&stake).await;
+    reached(HOUR, "a funding is sent", || !sends(&world).is_empty()).await;
+    let steps = wallet.steps();
+    assert!(
+        steps.starts_with(&["gather", "build", "discard", "gather", "build"]),
+        "the refused funding is released before the next is built: {steps:?}"
+    );
+    assert_eq!(bond_records(&world), [SLOT, SLOT]);
+    let saved = written(&stake);
+    let [plan] = saved.plans() else {
+        panic!("one plan is saved: {:?}", saved.plans());
+    };
+    assert_eq!((plan.p_slot, plan.persona), (SLOT, persona));
+    assert_eq!(
+        sends(&world),
+        [plan.funding_tx],
+        "only the recorded funding is sent"
+    );
+    stake.shutdown().await;
+}
+
 /// A funding that was not sent ends its plan as unfunded, whether the send
 /// was refused or the plan could not follow the funding's new id: the
 /// send's answer reaches the owner as "not sent", never as a send that may

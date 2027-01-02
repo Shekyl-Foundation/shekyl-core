@@ -137,3 +137,7 @@ async fn drain_round(
         spent: assembled.funding_gindexes,
     })
 }
+
+#[cfg(test)]
+#[path = "drain_tests.rs"]
+mod tests;
