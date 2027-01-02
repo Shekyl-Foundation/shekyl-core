@@ -898,14 +898,15 @@ mod tests {
     }
 
     /// The floor's hop part is the covered stem out and the two hops of the
-    /// shortest return, per transit. The figures are the ones
-    /// `DAEMON_RELAY_PRIVACY.md` §100 states.
+    /// shortest return, per transit: 13 modal hops of 202 ms on clearnet and
+    /// 1777 ms on Tor, each with the lane wait (`DAEMON_RELAY_PRIVACY.md`
+    /// §100 states the terms).
     /// Red edit: either term dropped from `embargo_floor_hops_ms`.
     #[test]
     fn the_embargo_floor_counts_the_covered_stem_and_the_return_hops() {
         for (transit, hops_ms) in [
-            (crate::verify_cost::ADOPTED_TRANSIT, 2_496_u64),
-            (crate::verify_cost::ANON_ZONE_TRANSIT, 22_971),
+            (crate::verify_cost::ADOPTED_TRANSIT, 2_626_u64),
+            (crate::verify_cost::ANON_ZONE_TRANSIT, 23_101),
         ] {
             let p = DandelionParams::adopted_for_transit_ms(transit);
             assert_eq!(
