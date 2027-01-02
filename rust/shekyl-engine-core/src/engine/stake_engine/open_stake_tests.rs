@@ -377,7 +377,12 @@ async fn an_agreed_stake_no_longer_asks_for_the_agreement() {
     let ready = |p: Option<StakeProgress>| {
         p.is_some_and(|p| matches!(p.phase, OpenStakePhase::Ready { .. }))
     };
+    // The stake costs more than the amount asked for, so its first held
+    // pass asks the owner to agree to the need. A stake whose amount covers
+    // its need is agreed from the start and asks nothing.
+    const NEED: u64 = AMOUNT + 1;
     let wallet = Wallet::new();
+    wallet.needed.store(NEED, Ordering::SeqCst);
     // The build waits, so the stake stays unfunded while the test reads it.
     let (_let_go, held) = tokio::sync::oneshot::channel();
     *wallet.build_held.lock().expect("build held") = Some(held);
@@ -413,12 +418,19 @@ async fn an_agreed_stake_no_longer_asks_for_the_agreement() {
     let asked = until(&stake, "the stake asks for the agreement", ready)
         .await
         .expect("a stake shows its progress");
+    assert_eq!(
+        asked.phase,
+        OpenStakePhase::Ready {
+            amount: AtomicUnits::from_raw(NEED)
+        },
+        "the agreement asked for is the need"
+    );
 
     let agreed = stake
         .ask_owner(move |ask| WorldEvent::Confirm {
             ask,
             opening: OpeningId(asked.opening),
-            amount: AtomicUnits::from_raw(AMOUNT),
+            amount: AtomicUnits::from_raw(NEED),
         })
         .await
         .expect("the owner is hosted");
