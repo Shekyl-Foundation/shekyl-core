@@ -632,6 +632,7 @@ cleared = [
   { through = "d49118068dd2dbf166e7bf2c78d9b642fbc967b3", reason = "d49118068d: the door's floor session on fips204 0.5.1 re-cites the cells' capture in verify_cost.rs's module doc and moves the modal-hop and node-crypto-fraction test pins and comments with the cells. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here builds, so the throughput this row prices does not move." },
   { through = "3cf38ca590481cec00f0200fcfd65267f2183d46", reason = "Documentation only in verify_cost.rs: two comments name the stem notice as the message a cell's size is taken from. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here changes, so the throughput this row prices does not move." },
   { through = "939f78caf4baf13494c7025fc9b4079f64b64742", reason = "939f78caf4: the door's floor session on fips204 0.5.2 re-cites the cells' capture in verify_cost.rs's module and table docs and moves the modal-hop test's tail pin (1324 to 1327 ms) and its comments with the cells; the node-crypto-fraction pin holds. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here builds, so the throughput this row prices does not move." },
+  { through = "916d8083b9f54be38817e2e8f084cf141a51faf3", reason = "916d8083b9 (RV-Q1, the embargo follows the shape): verify_cost.rs gains the lane-wait and carrier terms of a hop (ADOPTED_LANE_WAIT, CARRIER_WINDOW_WAIT, HopCarrier, adopted_hop_ms_for) and their tests. PI4_AES_BYTES_PER_SEC, NODE_CRYPTO_PASSES and node_crypto_ms are untouched, and the rate is the floor device's distribution OpenSSL, which no code here builds, so the throughput this row prices does not move." },
 ]
 
 [[constant]]
@@ -2594,6 +2595,23 @@ capture_rev = "c7d8418538e0c9e4e500a08a66a18e951c2aee4d"
 rev_source = "capture header. Eight rounds alternating #1632 (arm c) and its base (arm b): one proof step 174.34 to 174.46 ms at c, 182.53 to 182.66 ms at b; the worst form check 22.45 to 22.48 ms on both (a spend at the output cap); seven checks per proof at c in every round, rounded down as the registration fixed."
 path_set = "pool-owner"
 disposition = "floor"
+
+# The relayed lane's wait, a term of every relay hop (POOL_OWNER_ROUND.md
+# RV-Q1, A6; Rick, 2027-01-02): the highest per-offer wait over the proof
+# alone, offers at the design rate through the owner's doors on the floor
+# budget, rounded up to whole milliseconds.
+
+[[constant]]
+name = "adopted_lane_wait"
+defined_in = "rust/shekyl-relay-privacy/src/verify_cost.rs"
+needle = "pub const ADOPTED_LANE_WAIT: DerivationMs = DerivationMs::rust_path(10);"
+measured_by = ["BA-T48"]
+status = "current"
+compiler_built = true
+capture = "docs/benchmarks/rv_q1_spaced_pi4_20270102T042247Z.txt"
+capture_rev = "7d220264154043536a48ab7b6822ddda7a5c867f"
+rev_source = "capture header. the_relayed_lane_under_the_budget's spaced arm at rustc 1.97.1: 28 offers one every 4,285 ms, three proof workers, three rounds; each offer's wait its answer time less its own time alone. Nothing beside the lane: median 7.8 ms, highest 9.7 ms; a block forming: median 0, highest 4.4 ms. No offer queued behind another. Rounded up to 10 ms (Rick, 2027-01-02)."
+path_set = "pool-owner"
 
 # How long after a wake the overdue check leaves Tor to start its own
 # upload round (`TOR_SUPERVISOR.md` §4.5, "Overdue"; Rick, 2026-12-05):
