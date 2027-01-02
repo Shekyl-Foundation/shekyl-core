@@ -18941,6 +18941,15 @@ a timer; it would need a round of its own).
 A real node with only two peers still strands an entry after a fire, with
 the cost above and no loss.
 
+Under §103's rule (2027-01-02) the strand is the same. The first
+successor's broadcast goes only to the other peer. That peer, as the
+alternate, holds the re-stem; the broadcast shows it the transaction, and
+it broadcasts to every peer but the first successor: to the origin. The
+origin handed the transaction to that peer, so the arrival resolves nothing,
+and the entry still waits for the second fire. What §103 adds on this mesh
+is that the alternate's broadcast now reaches the origin at all, and the
+origin must not count it.
+
 ### 102.2 The gap: the first successor was forgotten at the re-stem
 
 The watch kept one peer for each transaction. A re-stem replaced the
@@ -18960,11 +18969,15 @@ wording, "the peer I gave it to gave it back" is nothing. The embargo's
 held row keeps the first successor and names it to the watch at each later
 record of that transaction.
 
-It costs an honest peer nothing. An honest first successor never returns
-a transaction to the node that stemmed it: it fluffs to every peer but
-its source, and it does not relay what it already holds. Any arrival from
-it is an echo. The three-node strand is no worse for it, since that
-successor never returned the transaction there.
+It costs an honest peer one return. An honest first successor's own
+broadcast goes to every peer but its source, so it does not come back
+that way. But a node that holds a transaction unshown broadcasts it when
+a broadcast shows it to them, to every peer but that broadcast's source,
+the node that stemmed it included (§103). So an honest first successor does
+return it, and this node does not count that return: it waits for a third
+peer's broadcast, or for its own second fire. On a production node with
+twelve outbound peers a third peer's broadcast comes. The three-node strand
+is unchanged (§102.1).
 
 ### 102.3 Tests
 
@@ -18976,3 +18989,104 @@ and its fluff still come after an echo from either handed peer; a third
 peer's arrival still disarms). Red edit for both: compare against the
 current successor only.
 
+## 103. Showing and broadcasting are one transition — IMPLEMENTED 2027-01-02
+
+**Status: IMPLEMENTED 2027-01-02 (Rick's ruling of that day, part A). The
+timing half (§103.5) is measured, and its equaliser is not in this change.**
+
+### 103.1 The defect
+
+A node never broadcast a transaction it had stemmed, its own included.
+When a broadcast brought it back, the pool answered Held. The relay then
+marked it shown and sent it to nobody (`owner/actor/mod.rs`, `arrived`,
+through `record_arrival` and the embargo's `disarm`). A transaction seen
+for the first time goes to every peer but its source. So a peer learned
+which transactions this node had originated or stemmed: about five nodes a
+transaction, the sender among them. Default nodes were affected: an own
+send over Tor comes back on clearnet.
+
+`BA-T58`'s node logs show it (its record,
+`docs/benchmarks/ba_t58_cover_reading_20261228.md`, the node-log reading
+of 2027-01-02): 2,269 of 3,625 own sends came back
+by broadcast, and none was broadcast by its node afterwards.
+
+### 103.2 The rule
+
+**Showing and broadcasting are one transition.** When a broadcast shows
+this node a transaction it holds unshown, the node broadcasts it as on a
+first receipt: to every peer but the broadcast's source, on the same batch
+timers. The rule covers every held state:
+
+- sent and under its embargo;
+- waiting for a lane;
+- in flight on a session;
+- this node's own transaction not yet sent.
+
+One path, and it reads nothing of whose the transaction is.
+`Relay::record_broadcast` ends each such hold and returns the node's own
+bytes in `Circulating`. That type gives them up only to be broadcast, and
+the actor sends them with the batch's admitted transactions in one
+`fluff_and_record`, which also shows them. Nothing else marks a
+transaction shown from a broadcast arrival.
+
+F-10 stands (§49, §102). An arrival from a peer this node handed the
+stem to resolves nothing and broadcasts nothing. A refill answer still
+shows without relaying (`Relay::record_refill`).
+
+### 103.3 A stem that loops back
+
+Before, a stem arrival was recorded like a broadcast. A stem that came
+back to this node ended its embargo and marked it shown, and a later
+broadcast then found nothing held, so the node never broadcast it. In
+`BA-T58`, 1,028 own sends came back as a stem.
+
+A stem is not circulation: nothing public has the transaction yet. A stem
+arrival now ends nothing. The hold stands, and it ends at the first of a
+broadcast from a peer this node did not hand it to, or the embargo's last
+fire, each of which broadcasts it once. The stem watch's tally counts a
+looped stem whose embargo fires as silent for its successor. That is the
+embargo's own outcome: the transaction was not public in time.
+
+### 103.4 Traffic
+
+Each node that held a transaction now broadcasts it once more, to every
+peer but the source. That is about four extra broadcasts a transaction
+across the network: the stem path's nodes besides the one that
+broadcast it first. At network size `N`, a transaction's broadcast copies
+grow by the factor `N / (N − 4)`. That is under 1 % at 400 nodes or more,
+and larger on a small test mesh. Most of the extra
+copies reach a peer that already shows the transaction, which drops
+them as known.
+
+### 103.5 Timing
+
+A node that has already verified a transaction answers a broadcast of it
+without verifying again, while a node seeing it for the first time
+verifies first. The batch timer does not hide the difference. From one
+departure, with the floor device's verification time
+(`SPEC_VERIFY_COST.f_ms`) against the flush timer's geometric wait, the
+chance that a peer tells a held transaction from a fresh one (AUC) is:
+
+| Verification | Outbound peer (mean 2.5 s) | Inbound peer (mean 5 s) |
+|---|---|---|
+| 142 ms (one input) | 0.524 | 0.512 |
+| 426 ms (eight inputs) | 0.567 | 0.535 |
+| 1,277 ms (22 inputs) | 0.704 | 0.618 |
+| 2,344 ms (20 inputs, depth 7) | 0.798 | 0.686 |
+
+A held transaction must wait as long as a first receipt would have. The
+equaliser is not in this change.
+
+### 103.6 Tests
+
+`shekyl-relay` `tests/owner.rs`, through the running owner:
+
+- `a_stranger_an_own_and_a_relayed_transaction_go_to_the_same_peers`;
+- `a_broadcast_from_the_successor_broadcasts_nothing` (F-10);
+- `an_own_transaction_never_sent_is_broadcast_when_a_broadcast_shows_it`.
+
+The red edit for the first and third is the relay as it was: a held
+transaction shown on a broadcast and not broadcast. The red edit for the
+second is dropping the handed-peer check in `release_held`. The graph's
+tests (`embargo_tests.rs`, `lane_tests.rs`) return the node's bytes from
+each held state: in flight, waiting for a lane, and sent.
