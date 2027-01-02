@@ -35,7 +35,7 @@ the three independent cut gates below:
 
 The alpha.14 cut wipes the testnet (ruled 2026-12-16, `MARKET_STAKE_ENTRY.md` §4). SL-D13’s release rule refuses alpha.13’s releases on replay, and ABS-D1 changes the complete-tree bond, so the alpha.13 chain does not carry over. `dev` no longer talks to alpha.13 nodes (since #1991's session on cells, and #2031 moved every network's genesis and network id), and alphas are not patched, so no market walk runs on the alpha.13 chain: the market is first walked on the local Chain L and then on the alpha.14 testnet after the cut. The 100 SKL rule is active from the new alpha.14 testnet genesis. Its seeds post their trees there.
 
-The ruled design is `MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19, merged in #1832), on top of `SINGLE_STAKE_ENTRY.md` (SV-Q1…SV-Q6), `ARCHIVAL_SHARD_SELECTION_LIST.md` (SL-D1…SL-D8) and `ARCHIVAL_BOND_POST_DELAY.md` (BD-Q1…BD-Q5).
+The ruled design is `MARKET_STAKE_ENTRY.md` (SL-D9…SL-D19, merged in #1832), on top of `SINGLE_STAKE_ENTRY.md` (SV-Q1…SV-Q7), `ARCHIVAL_SHARD_SELECTION_LIST.md` (SL-D1…SL-D8) and `ARCHIVAL_BOND_POST_DELAY.md` (BD-Q1…BD-Q5).
 
 ## Built on `dev`
 
@@ -114,13 +114,14 @@ Every persona transaction pays the standard tier's rate on its own weight (`P_LA
 
 ## Open design rounds
 
-Three rounds still have unruled questions, and staking is not complete until each is ruled. The staking service’s STS-Q3 can change the claim rule.
+Two rounds still have unruled questions, and staking is not complete until each is ruled. The staking service’s STS-Q3 can change the claim rule.
 
 | Question | Where it stands | Why staking needs it | Owner |
 | --- | --- | --- | --- |
-| **SV-Q7: the gap after the old persona's onion drops** | Proposed, not ruled | Every restake passes through it | `SINGLE_STAKE_ENTRY.md` |
 | **The staking service, STS-Q3 and STS-Q11** | STS-Q3 and the service command words remain open. The binary names are ruled | The service is how staking is implemented (STS-Q1). STS-Q3 decides whether a claim stays a spend | `STAKING_SERVICE.md` |
 | **Exit readiness view** | Needs a wire ruling | Nothing on the wire tells a stopped persona when CEN-J16 will admit its release | `SINGLE_STAKE_ENTRY.md` (FOLLOWUPS) |
+
+**The gap after the old persona’s onion drops is ruled** (`SV-Q7`; Rick, 2027-01-01). A stake that comes due while another persona’s onion is up waits until that onion is proven down, then for a fresh draw of 0 to 600 blocks from the drop. If the onion was already down, nothing is added. Every restake passes through it. The ruling’s text in `SINGLE_STAKE_ENTRY.md` lands with #2135.
 
 **Bond sizing comes after alpha.14** (Rick, 2026-12-26). Alpha.14 ships the bonds as they are on `dev`: 0.75 SKL per shard for a market bond, and 100 SKL for a complete tree (ABS-D1). The bond sizing round (`ABS-`, `ARCHIVAL_BOND_SIZING.md`) stays open and its sim lane carries on, but its ruling and any build go to a later release. The wallet's funding cover draws below the same 0.75 SKL floor, so it stays as it is. The serving-cost check after the cut is one of the round's inputs.
 
@@ -151,7 +152,7 @@ Beyond the staking build, the cut waits for the owners gate, the local walk, the
 
 ## Order of work
 
-Every track can start now; the cut waits for the last of them. The owners' packages follow the wallet track, one at a time, in the order of the table (Rick, 2026-12-19). SV-Q7 goes first among the design rounds, because every restake passes through it.
+Every track can start now; the cut waits for the last of them. The owners' packages follow the wallet track, one at a time, in the order of the table (Rick, 2026-12-19).
 
 The longest path runs through wallet packages 14, 2, 4, 5 and 6, then the service slices that use their owners (STS-Q1). The local walk uses Chain L as re-forged for #2097.
 
@@ -159,7 +160,6 @@ The longest path runs through wallet packages 14, 2, 4, 5 and 6, then the servic
 flowchart TB
   subgraph design["Design rounds"]
     direction LR
-    svq7["SV-Q7<br/>gap after A's onion drops"]
     exitview["Exit readiness<br/>wire ruling for CEN-J16"]
     sts["Staking service round<br/>STS-Q3, STS-Q11 words"]
   end
