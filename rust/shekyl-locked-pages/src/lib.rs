@@ -79,6 +79,34 @@ use os::{Mapping, OsFailure};
 /// at compile time, a type whose alignment is more.
 pub const SLOT_ALIGN: usize = 16;
 
+/// A slot's length: a non-zero multiple of [`SLOT_ALIGN`] that
+/// [`std::alloc::Layout`] accepts. Built only by [`Stride::of`], so a
+/// length that does not fit is not a stride and never enters a plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Stride(usize);
+
+impl Stride {
+    /// `len` rounded up to [`SLOT_ALIGN`], or `None` when that multiple is
+    /// zero or does not fit a layout.
+    pub(crate) const fn of(len: usize) -> Option<Self> {
+        let Some(rounded) = os::round_up(len, SLOT_ALIGN) else {
+            return None;
+        };
+        // `Layout` accepts a size that fits `isize`, and a slot of no bytes
+        // holds nothing. A `usize` fits `isize` when its high bit is clear.
+        let fits_layout = rounded >> (usize::BITS - 1) == 0;
+        if rounded == 0 || !fits_layout {
+            return None;
+        }
+        Some(Self(rounded))
+    }
+
+    /// The length in bytes.
+    pub(crate) const fn get(self) -> usize {
+        self.0
+    }
+}
+
 /// The step of setting up the arena that failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -331,18 +359,19 @@ pub enum StartError {
     Refused(Refusal),
 }
 
-/// The slots a process will hold, counted by length, before the arena
-/// exists.
+/// The slots a process will hold, counted before the arena exists.
 ///
-/// Each count is a cap: a slot past it is refused, never mapped later. A
-/// length is rounded up to [`SLOT_ALIGN`], so two lengths that round to the
-/// same slot share one count.
+/// A plan is only a sum of units: [`Plan::need`] counts one [`Need`]
+/// `units` times. A length is rounded in the `Need`, so two types that
+/// round to the same slot share one count, and a length that does not fit
+/// a slot never becomes a count. Each count is a cap: a slot past it is
+/// refused, never mapped later.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
-    /// Slot length (a multiple of [`SLOT_ALIGN`]) to the number of slots.
-    /// A count that would pass `usize` saturates, and a saturated plan's
-    /// length does not fit, so it is refused at [`start`] ([`Step::Map`]).
-    counts: BTreeMap<usize, usize>,
+    /// Slot length to the number of slots. A count that would pass `usize`
+    /// saturates, and a saturated plan's length does not fit, so it is
+    /// refused at [`start`] ([`Step::Map`]).
+    counts: BTreeMap<Stride, usize>,
 }
 
 impl Plan {
@@ -351,29 +380,9 @@ impl Plan {
         Self::default()
     }
 
-    /// Count `count` more slots of `N` bytes, for [`HeapSecret`].
-    #[must_use]
-    pub fn bytes<const N: usize>(self, count: usize) -> Self {
-        const { assert!(N > 0, "a slot of no bytes holds nothing") };
-        self.slots(N, count)
-    }
-
-    /// Count `count` more slots that each hold one `T`, for [`Locked`].
-    #[must_use]
-    pub fn values<T>(self, count: usize) -> Self {
-        const {
-            assert!(size_of::<T>() > 0, "a slot of no bytes holds nothing");
-            assert!(
-                align_of::<T>() <= SLOT_ALIGN,
-                "a slot is aligned to SLOT_ALIGN bytes"
-            );
-        };
-        self.slots(size_of::<T>(), count)
-    }
-
     /// Count `units` of `need`: each of its slots, times `units`. A fixed
     /// unit is counted once; a unit the network drives is counted at its
-    /// cap (`LS-Q12`).
+    /// cap (`LS-Q12`). This is the only way a length enters a plan.
     #[must_use]
     pub fn need(mut self, need: &Need, units: usize) -> Self {
         for entry in need.entries() {
@@ -382,14 +391,7 @@ impl Plan {
         self
     }
 
-    fn slots(self, len: usize, count: usize) -> Self {
-        // A length within `SLOT_ALIGN` of `usize::MAX` saturates to a slot
-        // no plan can map; `start` refuses it.
-        let stride = os::round_up(len, SLOT_ALIGN).unwrap_or(usize::MAX);
-        self.counted(stride, count)
-    }
-
-    fn counted(mut self, stride: usize, count: usize) -> Self {
+    fn counted(mut self, stride: Stride, count: usize) -> Self {
         let held = self.counts.entry(stride).or_insert(0);
         *held = held.saturating_add(count);
         self
@@ -414,7 +416,7 @@ impl Plan {
             // A slot's index is a [`SlotIndex`], so a count that does not
             // fit one is a plan that does not fit.
             let count = SlotCount::from_usize(count)?;
-            let len = stride.checked_mul(count.as_usize())?;
+            let len = stride.get().checked_mul(count.as_usize())?;
             runs.push(Run {
                 stride,
                 offset: at,
@@ -430,6 +432,17 @@ impl Plan {
 /// `usize` at least this wide; a narrower host cannot build the arena.
 fn usize_from_slot(n: u32) -> usize {
     usize::try_from(n).expect("a slot index fits a usize")
+}
+
+/// Which length's run a slot belongs to. Not a [`SlotIndex`]: a class
+/// names a run, and an index names one slot of that run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ClassIndex(usize);
+
+impl ClassIndex {
+    fn as_usize(self) -> usize {
+        self.0
+    }
 }
 
 /// One slot's place in its run. Not a [`SlotCount`]: an index names one
@@ -467,7 +480,7 @@ impl SlotCount {
 /// One length's run of slots inside the body.
 #[derive(Clone, Copy, Debug)]
 struct Run {
-    stride: usize,
+    stride: Stride,
     offset: usize,
     count: SlotCount,
 }
@@ -478,13 +491,66 @@ struct Layout {
     body_len: usize,
 }
 
-/// One length's slots in a live arena.
+/// One length's run in a live arena. The free indices of every run live
+/// together in [`FreeLists`]: an admission takes every length or none, so
+/// the lists are one resource and one lock.
 struct Class {
     run: Run,
-    /// The indices of the free slots: neither held by a handle nor set
-    /// aside by a reservation. It was allocated at start with room for
-    /// every slot, so giving one back never allocates.
-    free: Mutex<Vec<SlotIndex>>,
+}
+
+/// The free slots of every class, parallel to [`Arena`]'s classes. Each
+/// list was allocated at start with room for every slot of its run, so
+/// giving one back never allocates.
+struct FreeLists {
+    by_class: Vec<Vec<SlotIndex>>,
+}
+
+impl FreeLists {
+    /// One list per run, highest index first, so a pop hands out the lowest
+    /// while nothing has been given back.
+    fn from_runs(runs: &[Run]) -> Self {
+        let by_class = runs
+            .iter()
+            .map(|run| {
+                let mut free = Vec::with_capacity(run.count.as_usize());
+                free.extend(run.count.indices_highest_first());
+                free
+            })
+            .collect();
+        Self { by_class }
+    }
+
+    fn count(&self, class: ClassIndex) -> usize {
+        self.by_class[class.as_usize()].len()
+    }
+
+    /// Take `count` slots of `class`. The caller has just seen at least
+    /// `count` free under this same borrow.
+    ///
+    /// The returned list is `count` pops of the free list: drawing from its
+    /// end continues in that order. It is the lowest indices only while
+    /// nothing has been given back.
+    ///
+    /// # Panics
+    ///
+    /// When fewer than `count` are free. A short take would be an admission
+    /// that reported success and held less than the unit's need.
+    fn take(&mut self, class: ClassIndex, count: usize) -> Vec<SlotIndex> {
+        let free = &mut self.by_class[class.as_usize()];
+        let from = free
+            .len()
+            .checked_sub(count)
+            .expect("admission takes only slots it just saw free");
+        free.split_off(from)
+    }
+
+    fn give(&mut self, class: ClassIndex, index: SlotIndex) {
+        self.by_class[class.as_usize()].push(index);
+    }
+
+    fn give_all(&mut self, class: ClassIndex, slots: impl IntoIterator<Item = SlotIndex>) {
+        self.by_class[class.as_usize()].extend(slots);
+    }
 }
 
 /// The process's locked memory. See the crate's documentation.
@@ -494,10 +560,10 @@ pub struct Arena {
     protection: Protection,
     /// The working-set minimum the arena's was added to (Windows).
     margin: Option<usize>,
-    /// Held while a reservation checks and takes its slots, so two
-    /// admissions at once cannot each take part of what both need and
-    /// both be refused.
-    reserving: Mutex<()>,
+    /// The free slots of every class. Held across an admission's check and
+    /// its take, so two admissions at once are each whole or refused, and
+    /// across giving slots back.
+    free: Mutex<FreeLists>,
 }
 
 impl core::fmt::Debug for Arena {
@@ -620,25 +686,14 @@ impl Arena {
         step(mapping.wipe_in_children())?;
         let protection = first.map_or(Protection::Protected, Protection::Unprotected);
 
-        let classes = layout
-            .runs
-            .into_iter()
-            .map(|run| {
-                let mut free = Vec::with_capacity(run.count.as_usize());
-                // Hand out the lowest index first.
-                free.extend(run.count.indices_highest_first());
-                Class {
-                    run,
-                    free: Mutex::new(free),
-                }
-            })
-            .collect();
+        let free = FreeLists::from_runs(&layout.runs);
+        let classes = layout.runs.into_iter().map(|run| Class { run }).collect();
         Ok(Self {
             mapping,
             classes,
             protection,
             margin,
-            reserving: Mutex::new(()),
+            free: Mutex::new(free),
         })
     }
 
@@ -672,7 +727,8 @@ impl Arena {
     /// from other memory; a desk wallet may then reserve it in ordinary
     /// memory with its [`Unprotected`] capability.
     pub fn reserve(&'static self, need: &Need) -> Result<Reservation, Full> {
-        Reservation::from_arena(self, need)
+        let mut lists = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        Reservation::from_lists(self, &mut lists, need)
     }
 
     /// Reserve one unit of `need` in the arena, or, only when the arena
@@ -693,80 +749,67 @@ impl Arena {
             .unwrap_or_else(|_| Reservation::ordinary(need))
     }
 
-    /// The class of slots `stride` bytes long, if the plan counted any.
-    fn class_of(&self, stride: usize) -> Option<usize> {
+    /// The class of slots `stride` long, if the plan counted any.
+    fn class_of(&self, stride: Stride) -> Option<ClassIndex> {
         self.classes
             .iter()
             .position(|class| class.run.stride == stride)
+            .map(ClassIndex)
     }
 
-    /// How many slots of `class` are free.
-    fn free_count(&self, class: usize) -> usize {
-        self.classes[class]
-            .free
+    /// How many slots of `class` are free. The tests read it; an admission
+    /// counts under the lock it already holds.
+    #[cfg(test)]
+    fn free_count(&self, class: ClassIndex) -> usize {
+        self.free
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .len()
+            .count(class)
     }
 
     /// How many slots of `class` the plan counted.
-    fn planned_count(&self, class: usize) -> usize {
-        self.classes[class].run.count.as_usize()
-    }
-
-    /// Take `count` free slots of `class`, lowest first. The caller holds
-    /// `reserving` and saw at least `count` free.
-    fn take_free(&self, class: usize, count: usize) -> Vec<SlotIndex> {
-        let mut free = self.classes[class]
-            .free
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let from = free.len().saturating_sub(count);
-        // The list holds the lowest index last, so the tail is the lowest
-        // `count`; handed out from the end of the returned list, the lowest
-        // goes first.
-        free.split_off(from)
+    fn planned_count(&self, class: ClassIndex) -> usize {
+        self.classes[class.as_usize()].run.count.as_usize()
     }
 
     /// The address of a slot. `class` and `index` came from a reservation,
-    /// which took them from [`Arena::take_free`], so the slot is inside the
+    /// which took them from [`FreeLists::take`], so the slot is inside the
     /// body.
-    fn slot_address(&self, class: usize, index: SlotIndex) -> core::ptr::NonNull<u8> {
-        let run = self.classes[class].run;
+    fn slot_address(&self, class: ClassIndex, index: SlotIndex) -> core::ptr::NonNull<u8> {
+        let run = self.classes[class.as_usize()].run;
+        let stride = run.stride.get();
         let at = index
             .as_usize()
-            .checked_mul(run.stride)
+            .checked_mul(stride)
             .and_then(|by| run.offset.checked_add(by))
-            .and_then(|offset| self.mapping.at(offset, run.stride));
+            .and_then(|offset| self.mapping.at(offset, stride));
         // `layout` placed every slot of every run inside the body, and
-        // `take_free` hands out only indices below the run's count, so `at` is
-        // always `Some`. Anything else is a bug in this crate, not a state
-        // a caller can reach.
+        // `FreeLists::take` hands out only indices below the run's count,
+        // so `at` is always `Some`. Anything else is a bug in this crate,
+        // not a state a caller can reach.
         at.unwrap_or_else(|| unreachable!("a slot the arena handed out lies inside its body"))
     }
 
     /// The length of a slot of `class`.
-    fn slot_len(&self, class: usize) -> usize {
-        self.classes[class].run.stride
+    fn slot_len(&self, class: ClassIndex) -> Stride {
+        self.classes[class.as_usize()].run.stride
     }
 
     /// Give a wiped slot back.
-    fn give_back(&self, class: usize, index: SlotIndex) {
-        self.classes[class]
-            .free
+    fn give_back(&self, class: ClassIndex, index: SlotIndex) {
+        self.free
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(index);
+            .give(class, index);
     }
 
-    /// Give back the slots a reservation did not draw. They were never
-    /// written, so they still hold zeros.
-    fn give_back_all(&self, class: usize, slots: Vec<SlotIndex>) {
-        self.classes[class]
-            .free
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend(slots);
+    /// Give back the slots a reservation did not draw, under one lock. They
+    /// were never written, so they still hold zeros.
+    fn give_back_undrawn(&self, held: impl IntoIterator<Item = (ClassIndex, Vec<SlotIndex>)>) {
+        let mut lists = self.free.lock().unwrap_or_else(PoisonError::into_inner);
+        for (class, slots) in held {
+            lists.give_all(class, slots);
+        }
     }
 
     /// The protections the system reports for the arena, for the tests.

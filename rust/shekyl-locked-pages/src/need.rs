@@ -13,7 +13,7 @@
 //! ([`crate::Arena::reserve`]).
 
 use crate::slot::HeapSecret;
-use crate::SLOT_ALIGN;
+use crate::{Stride, SLOT_ALIGN};
 
 /// The most entries one [`Need`] holds. A unit with more kinds of secret
 /// than this is refused when its constant is built.
@@ -24,7 +24,7 @@ pub const MAX_ENTRIES: usize = 16;
 #[derive(Clone, Copy)]
 pub(crate) struct Entry {
     /// The slot length: the type's size rounded up to [`SLOT_ALIGN`].
-    pub(crate) stride: usize,
+    pub(crate) stride: Stride,
     /// How many slots of it one unit holds.
     pub(crate) count: usize,
     /// The type's name, for the over-draw message and the inventory gate.
@@ -94,12 +94,10 @@ impl Need {
     }
 
     const fn entry(mut self, len: usize, count: usize, type_name: fn() -> &'static str) -> Self {
-        // A length within `SLOT_ALIGN` of `usize::MAX` saturates to a slot
-        // no plan can map; `start` refuses such a plan, and `reserve` finds
-        // no such length.
-        let stride = match len.checked_next_multiple_of(SLOT_ALIGN) {
-            Some(stride) => stride,
-            None => usize::MAX,
+        // A length that does not round into a layout is not a slot. In a
+        // `const` need this is a compile error.
+        let Some(stride) = Stride::of(len) else {
+            panic!("a slot length does not fit");
         };
         assert!(
             self.used < MAX_ENTRIES,
@@ -140,8 +138,8 @@ impl Need {
 
     /// The slots by length: each stride once, its entries' counts summed
     /// (saturating), strides ascending, zero counts left out.
-    pub(crate) fn by_stride(&self) -> Vec<(usize, usize)> {
-        let mut strides: Vec<(usize, usize)> = Vec::with_capacity(self.used);
+    pub(crate) fn by_stride(&self) -> Vec<(Stride, usize)> {
+        let mut strides: Vec<(Stride, usize)> = Vec::with_capacity(self.used);
         for entry in self.entries() {
             if entry.count == 0 {
                 continue;

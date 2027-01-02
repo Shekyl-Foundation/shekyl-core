@@ -802,11 +802,13 @@ it yet; `shekyl-heap-secret` moves onto it next, then each inventory row
 
 **One arena per process, sized at start.** `start(&Plan, OnRefusal)` makes
 the process's arena once; a second call is `AlreadyStarted`. A `Plan`
-counts every slot the process will hold, by length rounded up to 16 bytes.
-A count the network drives is counted at its cap (`LS-Q2`), so the plan is
-the process's whole demand: `Plan::need(&NEED, units)` counts a unit's
-`Need` once for a fixed unit and at its cap for a counted one. After `start`
-the arena maps, locks and grows nothing. `start` returns `Started`, the
+counts every slot the process will hold. The only counter is
+`Plan::need(&NEED, units)`: a length is rounded inside the unit's `Need`
+(up to 16 bytes, and only when that multiple fits a layout), and the plan
+adds that need once for a fixed unit and at its cap for a counted one
+(`LS-Q2`, `LS-Q12`). A length that does not fit a slot is refused when the
+need is built, so it never becomes a count. After `start` the arena maps,
+locks and grows nothing. `start` returns `Started`, the
 only way to the arena: there is no call that finds the arena without it.
 `Plan::locked_len` gives what a plan locks on this system, so the daemon's
 inbound bound (§4) can be computed before the arena exists.
@@ -816,11 +818,13 @@ a constant beside the unit's type: `Need::new("unit").bytes::<N>(count)`
 for `HeapSecret<N>` slots and `.values::<T>(count)` for `Locked<T>` slots,
 each entry keeping its type's name. Where a count enters the process, the
 admitting code calls `Arena::reserve(&NEED)`. It takes every slot the unit
-needs from the free lists, or none: lengths are checked under one lock,
-then taken, so two admissions at once are each whole or refused. A refusal
-is `Full`, naming the unit, the length short, the slots it needs, the
-slots free and the slots the plan counted (0 for a length it never
-counted), for the operator's message (rule 82). Handles are then drawn
+needs from the free lists, or none. The free lists are one lock: the
+lengths are checked and taken under it, so two admissions at once are each
+whole or refused, and a take that came back short is a defect rather than
+an admission that succeeded. A refusal is `Full`, naming the unit, the
+length short, the slots it needs, the slots free and the slots the plan
+counted (0 for a length it never counted), for the operator's message
+(rule 82). Handles are then drawn
 from the reservation (`HeapSecret::zeroed_in`, `HeapSecret::copied_from_in`,
 `Locked::new_in`) and a draw cannot fail. A draw past the reservation, of a
 length it holds none of left, is a defect in the unit's `Need`: it panics
@@ -997,7 +1001,9 @@ or on any minidump found holding a slot's page. If it reopens, `DumpType`
   one by one; a refusal's message names the key and the fix.
 - **Every platform, and under Miri:** a slot starts zero and is wiped when
   given back; an admission past the plan, or of a length it never counted,
-  is `Full` with the counts; a reservation takes every length or none;
+  is `Full` with the counts; a length that does not fit a layout is not a
+  stride, so it never enters a plan; a reservation takes every length or
+  none;
   twelve admissions at once for five units' room grant exactly five, each
   whole; a unit built against its need draws every slot, and a draw past
   it, or of a length it never counted, panics naming the unit and the type;

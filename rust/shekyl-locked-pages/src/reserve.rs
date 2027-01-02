@@ -28,7 +28,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
 use crate::need::Need;
-use crate::{Arena, SlotIndex, SLOT_ALIGN};
+use crate::{Arena, ClassIndex, FreeLists, SlotIndex, Stride, SLOT_ALIGN};
 
 /// The capability to hold a secret in ordinary memory: [`crate::start`]
 /// returns it only to a process started [`crate::OnRefusal::RunUnlocked`],
@@ -94,18 +94,31 @@ impl core::fmt::Display for Full {
 /// not draw; what it drew lives on in its handles.
 pub struct Reservation {
     unit: &'static str,
-    from: From,
+    source: Source,
 }
 
-enum From {
+/// Where a reservation's undrawn slots are.
+enum Source {
     /// Slots taken from the arena's free lists at admission: per class, the
     /// indices not yet drawn.
     Arena {
         arena: &'static Arena,
-        held: Vec<(usize, Vec<SlotIndex>)>,
+        held: Vec<UndrawnClass>,
     },
     /// Ordinary heap memory: per slot length, how many are left to draw.
-    Ordinary { left: Vec<(usize, usize)> },
+    Ordinary { left: Vec<UndrawnStride> },
+}
+
+/// One class's slots a reservation has not drawn.
+struct UndrawnClass {
+    class: ClassIndex,
+    slots: Vec<SlotIndex>,
+}
+
+/// How many slots of one length an ordinary reservation has not drawn.
+struct UndrawnStride {
+    stride: Stride,
+    count: usize,
 }
 
 impl Reservation {
@@ -117,37 +130,41 @@ impl Reservation {
     pub(crate) fn ordinary(need: &Need) -> Self {
         Self {
             unit: need.unit(),
-            from: From::Ordinary {
-                left: need.by_stride(),
+            source: Source::Ordinary {
+                left: need
+                    .by_stride()
+                    .into_iter()
+                    .map(|(stride, count)| UndrawnStride { stride, count })
+                    .collect(),
             },
         }
     }
 
-    /// Take every slot `need` counts from `arena`'s free lists, or none.
-    pub(crate) fn from_arena(arena: &'static Arena, need: &Need) -> Result<Self, Full> {
+    /// Take every slot `need` counts from `lists`, or none. The caller holds
+    /// the arena's free-list lock, so what is free now is free when it is
+    /// taken below: nothing else can take under that lock.
+    pub(crate) fn from_lists(
+        arena: &'static Arena,
+        lists: &mut FreeLists,
+        need: &Need,
+    ) -> Result<Self, Full> {
         let wanted = need.by_stride();
-        let _reserving = arena
-            .reserving
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        // Only a reservation takes from a free list, and `reserving` is
-        // held, so what is free now is free when it is taken below.
         let mut classes = Vec::with_capacity(wanted.len());
         for &(stride, count) in &wanted {
             let Some(class) = arena.class_of(stride) else {
                 return Err(Full {
                     unit: need.unit(),
-                    len: stride,
+                    len: stride.get(),
                     needed: count,
                     free: 0,
                     planned: 0,
                 });
             };
-            let free = arena.free_count(class);
+            let free = lists.count(class);
             if free < count {
                 return Err(Full {
                     unit: need.unit(),
-                    len: stride,
+                    len: stride.get(),
                     needed: count,
                     free,
                     planned: arena.planned_count(class),
@@ -157,11 +174,14 @@ impl Reservation {
         }
         let held = classes
             .into_iter()
-            .map(|(class, count)| (class, arena.take_free(class, count)))
+            .map(|(class, count)| UndrawnClass {
+                class,
+                slots: lists.take(class, count),
+            })
             .collect();
         Ok(Self {
             unit: need.unit(),
-            from: From::Arena { arena, held },
+            source: Source::Arena { arena, held },
         })
     }
 
@@ -178,14 +198,14 @@ impl Reservation {
     /// not slots, so its lengths' counts can sum past `usize`.
     #[must_use]
     pub fn undrawn(&self) -> usize {
-        match &self.from {
-            From::Arena { held, .. } => held
+        match &self.source {
+            Source::Arena { held, .. } => held
                 .iter()
-                .map(|(_, free)| free.len())
+                .map(|class| class.slots.len())
                 .fold(0, usize::saturating_add),
-            From::Ordinary { left } => left
+            Source::Ordinary { left } => left
                 .iter()
-                .map(|(_, count)| *count)
+                .map(|stride| stride.count)
                 .fold(0, usize::saturating_add),
         }
     }
@@ -197,20 +217,22 @@ impl Reservation {
     /// When no slot of that length is left: the unit drew past its need.
     pub(crate) fn draw(&mut self, len: usize, type_name: &'static str) -> (Home, NonNull<u8>) {
         let unit = self.unit;
-        let Some(stride) = crate::os::round_up(len, SLOT_ALIGN) else {
-            over_draw(unit, type_name, len);
+        let Some(stride) = Stride::of(len) else {
+            slot_does_not_fit(unit, type_name, len);
         };
-        match &mut self.from {
-            From::Arena { arena, held } => {
+        match &mut self.source {
+            Source::Arena { arena, held } => {
                 let arena: &'static Arena = arena;
-                let Some(index) = held
+                let Some(class_held) = held
                     .iter_mut()
-                    .find(|(class, _)| arena.slot_len(*class) == stride)
-                    .and_then(|(class, free)| free.pop().map(|index| (*class, index)))
+                    .find(|class_held| arena.slot_len(class_held.class) == stride)
                 else {
-                    over_draw(unit, type_name, stride);
+                    over_draw(unit, type_name, stride.get());
                 };
-                let (class, index) = index;
+                let Some(index) = class_held.slots.pop() else {
+                    over_draw(unit, type_name, stride.get());
+                };
+                let class = class_held.class;
                 (
                     Home::Slot {
                         arena,
@@ -220,14 +242,14 @@ impl Reservation {
                     arena.slot_address(class, index),
                 )
             }
-            From::Ordinary { left } => {
-                let Some((_, count)) = left
+            Source::Ordinary { left } => {
+                let Some(remaining) = left
                     .iter_mut()
-                    .find(|(length, count)| *length == stride && *count > 0)
+                    .find(|remaining| remaining.stride == stride && remaining.count > 0)
                 else {
-                    over_draw(unit, type_name, stride);
+                    over_draw(unit, type_name, stride.get());
                 };
-                *count -= 1;
+                remaining.count -= 1;
                 let at = allocate_ordinary(stride);
                 record(unit, stride, Change::Drawn);
                 (Home::Ordinary { unit, stride }, at)
@@ -238,19 +260,18 @@ impl Reservation {
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        if let From::Arena { arena, held } = &mut self.from {
-            for (class, free) in held.drain(..) {
-                arena.give_back_all(class, free);
-            }
+        if let Source::Arena { arena, held } = &mut self.source {
+            let arena: &'static Arena = arena;
+            arena.give_back_undrawn(held.drain(..).map(|undrawn| (undrawn.class, undrawn.slots)));
         }
     }
 }
 
 impl core::fmt::Debug for Reservation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let place = match self.from {
-            From::Arena { .. } => "arena",
-            From::Ordinary { .. } => "ordinary memory",
+        let place = match self.source {
+            Source::Arena { .. } => "arena",
+            Source::Ordinary { .. } => "ordinary memory",
         };
         f.debug_struct("Reservation")
             .field("unit", &self.unit)
@@ -270,25 +291,31 @@ fn over_draw(unit: &str, type_name: &str, len: usize) -> ! {
     )
 }
 
+/// `len` does not round into a slot. That is a defect in the type, distinct
+/// from drawing past the declared need.
+fn slot_does_not_fit(unit: &str, type_name: &str, len: usize) -> ! {
+    panic!("{unit} drew a {type_name} ({len} bytes) that does not fit a slot")
+}
+
 /// Where a handle's slot is, and what giving it back means.
 pub(crate) enum Home {
     /// A slot of the process's arena.
     Slot {
         arena: &'static Arena,
-        class: usize,
+        class: ClassIndex,
         index: SlotIndex,
     },
     /// An allocation of `stride` bytes of ordinary heap memory, counted in
     /// the record under `unit` until it is freed.
-    Ordinary { unit: &'static str, stride: usize },
+    Ordinary { unit: &'static str, stride: Stride },
 }
 
 impl Home {
     /// The slot's length.
     pub(crate) fn stride(&self) -> usize {
         match self {
-            Self::Slot { arena, class, .. } => arena.slot_len(*class),
-            Self::Ordinary { stride, .. } => *stride,
+            Self::Slot { arena, class, .. } => arena.slot_len(*class).get(),
+            Self::Ordinary { stride, .. } => stride.get(),
         }
     }
 
@@ -302,26 +329,27 @@ impl Home {
                 index,
             } => arena.give_back(class, index),
             Self::Ordinary { unit, stride } => {
-                if let Ok(layout) = Layout::from_size_align(stride, SLOT_ALIGN) {
-                    // SAFETY: `at` came from `allocate_ordinary(stride)`,
-                    // which allocated it with this layout, and its handle
-                    // frees it once, here, at its drop.
-                    unsafe { dealloc(at.as_ptr(), layout) };
-                }
+                // SAFETY: `at` came from `allocate_ordinary(stride)`, which
+                // allocated it with this layout, and its handle frees it
+                // once, here, at its drop.
+                unsafe { dealloc(at.as_ptr(), ordinary_layout(stride)) };
                 record(unit, stride, Change::Freed);
             }
         }
     }
 }
 
+/// The layout of one ordinary slot. A [`Stride`] is a non-zero multiple of
+/// [`SLOT_ALIGN`] that fits `isize`, which is what [`Layout`] requires.
+fn ordinary_layout(stride: Stride) -> Layout {
+    Layout::from_size_align(stride.get(), SLOT_ALIGN)
+        .unwrap_or_else(|_| unreachable!("a Stride fits a layout"))
+}
+
 /// `stride` zero bytes of ordinary heap memory, aligned as an arena slot.
 #[allow(unsafe_code)]
-fn allocate_ordinary(stride: usize) -> NonNull<u8> {
-    // `stride` is a non-zero multiple of `SLOT_ALIGN` no larger than
-    // `usize::MAX` rounded down to it, so this layout is valid; a length
-    // that is not was refused by `round_up` in `draw`.
-    let layout = Layout::from_size_align(stride, SLOT_ALIGN)
-        .unwrap_or_else(|_| unreachable!("a slot length is a valid layout"));
+fn allocate_ordinary(stride: Stride) -> NonNull<u8> {
+    let layout = ordinary_layout(stride);
     // SAFETY: the layout is not empty: a slot holds at least one byte.
     let at = unsafe { alloc_zeroed(layout) };
     NonNull::new(at).unwrap_or_else(|| handle_alloc_error(layout))
@@ -335,21 +363,29 @@ enum Change {
 }
 
 /// The secrets held in ordinary memory now, by unit and slot length.
-static ORDINARY: Mutex<BTreeMap<(&'static str, usize), usize>> = Mutex::new(BTreeMap::new());
+static ORDINARY: Mutex<BTreeMap<(&'static str, Stride), usize>> = Mutex::new(BTreeMap::new());
 
-fn record(unit: &'static str, stride: usize, change: Change) {
+fn record(unit: &'static str, stride: Stride, change: Change) {
     let mut held = ORDINARY.lock().unwrap_or_else(PoisonError::into_inner);
     match change {
         Change::Drawn => {
             let count = held.entry((unit, stride)).or_insert(0);
-            *count = count.saturating_add(1);
+            *count = count
+                .checked_add(1)
+                .expect("ordinary memory record counted past usize");
         }
         Change::Freed => {
-            if let Some(count) = held.get_mut(&(unit, stride)) {
-                *count = count.saturating_sub(1);
-                if *count == 0 {
-                    held.remove(&(unit, stride));
-                }
+            let Some(count) = held.get_mut(&(unit, stride)) else {
+                panic!(
+                    "ordinary memory record freed a {}-byte slot of {unit} that was not drawn",
+                    stride.get()
+                );
+            };
+            *count = count
+                .checked_sub(1)
+                .expect("ordinary memory record freed a slot of a length it does not hold");
+            if *count == 0 {
+                held.remove(&(unit, stride));
             }
         }
     }
@@ -377,6 +413,10 @@ pub fn ordinary_memory_record() -> Vec<Held> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
-        .map(|(&(unit, len), &count)| Held { unit, len, count })
+        .map(|(&(unit, stride), &count)| Held {
+            unit,
+            len: stride.get(),
+            count,
+        })
         .collect()
 }
