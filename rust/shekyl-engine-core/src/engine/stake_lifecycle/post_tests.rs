@@ -182,7 +182,7 @@ const BEFORE: PSlot = PSlot::from_raw(5);
 /// A wallet whose plan at [`SLOT`] holds its funding, with the entry gap
 /// `gap` in the file, beside a bonded persona at [`BEFORE`] that serves:
 /// the scan holds its bond. It loads ten blocks before the plan's due.
-fn behind_a_serving_persona(gap: Option<EntryGap>) -> Lifecycle {
+pub(super) fn behind_a_serving_persona(gap: Option<EntryGap>) -> Lifecycle {
     let mut waiting = plan(SLOT, persona(3), &[FUNDING]);
     waiting.entry_gap = gap;
     let parts = PendingPostParts {

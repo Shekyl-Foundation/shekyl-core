@@ -48,13 +48,19 @@ mod finality_tests;
 #[cfg(test)]
 mod funding_tests;
 #[cfg(test)]
+mod gap_rule_tests;
+#[cfg(test)]
 mod hosted_tests;
 #[cfg(test)]
 mod judgment_gate_tests;
 #[cfg(test)]
 mod load_tests;
 #[cfg(test)]
+mod offer_rule_tests;
+#[cfg(test)]
 mod open_tests;
+#[cfg(test)]
+mod payout_rule_tests;
 #[cfg(test)]
 mod post_tests;
 #[cfg(test)]
@@ -70,7 +76,11 @@ mod returning_tests;
 #[cfg(test)]
 mod save_tests;
 #[cfg(test)]
+mod send_rule_tests;
+#[cfg(test)]
 mod serving_end_tests;
+#[cfg(test)]
+mod stake_ask_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

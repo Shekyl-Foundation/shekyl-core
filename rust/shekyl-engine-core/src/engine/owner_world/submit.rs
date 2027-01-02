@@ -61,3 +61,7 @@ fn node_answer(sent: &Result<SubmitSuccess, BroadcastSubmitError>) -> NodeAnswer
         Err(BroadcastSubmitError::SealNotSaved(_)) => NodeAnswer::NotSent,
     }
 }
+
+#[cfg(test)]
+#[path = "submit_tests.rs"]
+mod tests;

@@ -444,6 +444,75 @@ mod end_to_end {
             );
         }
 
+        // ── What the owner's claim round makes of each refusal ──────
+        //
+        // The same substrate through `run_claim_round`, the call the
+        // engine's world makes for a claim round (`owner_world/claim.rs`).
+        // A round that read nothing to claim answers that, with the epoch
+        // of the chain it read and no fault. A round whose persona's coins
+        // another record holds is a wait blocks lift: it failed, and is no
+        // fault. Every other refusal is a fault, with its own sentence.
+        //
+        // Red edits: answer `NoneOwed` with another epoch than the source's
+        // (`nothing_owed`); count the pair in flight as a fault, or a
+        // syncing node as a wait (`lifted_by_blocks`).
+        {
+            use crate::engine::owner_world::claim::{run_claim_round, ClaimRoundParts, EpochsRead};
+            use crate::engine::stake_lifecycle::ProofResult;
+
+            let nothing_open = source_at_count(chain_height, vec![2], vec![]);
+            let read_in = nothing_open.current_settled_epoch;
+            let synced = |source| ClaimSourceDaemon::synced(Arc::new(source_json(&source)));
+            let open = || source_at_count(chain_height, vec![], vec![snapshot(2)]);
+            let none: &[shekyl_engine_state::pscan_state::PFundingOutputRecord] = &[];
+            let cases = [
+                ("nothing to claim", synced(nothing_open), none),
+                ("no coin of its own", synced(open()), none),
+                (
+                    "a syncing node",
+                    ClaimSourceDaemon::syncing(Arc::clone(&canned)),
+                    &funding_records[..],
+                ),
+                // The round is given none of the persona's coins: every
+                // one is another record's.
+                ("the pair in flight", synced(open()), &funding_records[..]),
+            ];
+            for (what, rpc, records) in cases {
+                let round = run_claim_round(
+                    ClaimRoundParts {
+                        rpc: &rpc,
+                        stake: &stake.actor,
+                        tree: &tree,
+                        funding_records: records,
+                        reorg_depth: shekyl_engine_state::MIN_REORG_DEPTH,
+                        estimates,
+                    },
+                    PSlot::from_raw(0),
+                    p_id,
+                    &[],
+                    handed,
+                )
+                .await;
+                match what {
+                    "nothing to claim" => {
+                        assert_eq!(round.result, ProofResult::NoneOwed { read_in }, "{what}");
+                        assert_eq!(round.fault, None, "{what}");
+                        assert_eq!(round.epochs, Some(EpochsRead::Nothing), "{what}");
+                    }
+                    "the pair in flight" => {
+                        assert_eq!(round.result, ProofResult::Failed, "{what}");
+                        assert_eq!(round.fault, None, "{what}: a wait blocks lift");
+                        assert_eq!(round.epochs, None, "{what}");
+                    }
+                    _ => {
+                        assert_eq!(round.result, ProofResult::Failed, "{what}");
+                        assert!(round.fault.is_some(), "{what}: a fault the operator hears");
+                        assert_eq!(round.epochs, None, "{what}");
+                    }
+                }
+            }
+        }
+
         let rpc = ClaimSourceDaemon::synced(canned);
 
         let reply = claim_at_reference(

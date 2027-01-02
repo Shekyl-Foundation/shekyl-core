@@ -106,6 +106,8 @@ pub(crate) mod serving;
 mod types;
 
 #[cfg(test)]
+mod owner_claim_tests;
+#[cfg(test)]
 mod owner_send_tests;
 #[cfg(test)]
 mod owner_step_time_tests;

@@ -11,9 +11,9 @@
 //! own carry. Nothing here reaches into the stake engine.
 //!
 //! The world answers the ledger, the scan's record and the file's save;
-//! every round and reference waits for ever, and so does a submit whose
-//! test gave the node no answer for it, so a test that reaches one sees
-//! the owner wait, not a made-up answer. A world built
+//! every round and reference waits for ever, and so does a submit, or a
+//! funding's send, whose test gave no answer for it, so a test that reaches
+//! one sees the owner wait, not a made-up answer. A world built
 //! to claim ([`TestWorld::claiming`]) also answers each round's reference,
 //! and each claim round with the next answer its test sends.
 
@@ -62,6 +62,12 @@ pub(crate) struct Asked {
     pub(crate) onion_asks: Vec<PSlot>,
     /// What was submitted to the node: the persona and the bytes.
     pub(crate) submits: Vec<(PCanonicalId, Vec<u8>)>,
+    /// The personas a claim round was asked for, one per round that reached
+    /// its work. A persona has one claim round at a time, so a round asked
+    /// after another says the owner took the other's answer.
+    pub(crate) claim_rounds: Vec<PSlot>,
+    /// The id each funding was sent under, one per send.
+    pub(crate) funding_sends: Vec<TxHash>,
 }
 
 /// A world answering from memory: the ledger answers every ask `ledger`,
@@ -69,7 +75,9 @@ pub(crate) struct Asked {
 /// test says the storage confirms none ([`TestWorld::storage_confirms`]).
 /// Every persona's onion is up unless its test says none is
 /// ([`TestWorld::onions_are_up`]), and the node answers a submit with the
-/// next answer its test gave ([`TestWorld::node_answers`]).
+/// next answer its test gave ([`TestWorld::node_answers`]). A funding's
+/// send is answered with the next its test gave
+/// ([`TestWorld::funding_answers`]).
 pub(crate) struct TestWorld {
     alarms: OperatorAlarms,
     ledger: bool,
@@ -95,6 +103,9 @@ pub(crate) struct TestWorld {
     /// The node's answers to the submits to come, in order. A submit with
     /// none left waits for ever.
     node: Mutex<VecDeque<NodeAnswer>>,
+    /// What became of the funding sends to come, in order. A send with
+    /// none left waits for ever.
+    funding: Mutex<VecDeque<FundingSent>>,
     pub(crate) asked: Mutex<Asked>,
 }
 
@@ -111,6 +122,7 @@ impl TestWorld {
             unconfirmed: std::sync::atomic::AtomicBool::new(false),
             onions_down: std::sync::atomic::AtomicBool::new(false),
             node: Mutex::default(),
+            funding: Mutex::default(),
             asked: Mutex::default(),
         })
     }
@@ -129,6 +141,7 @@ impl TestWorld {
             unconfirmed: std::sync::atomic::AtomicBool::new(false),
             onions_down: std::sync::atomic::AtomicBool::new(false),
             node: Mutex::default(),
+            funding: Mutex::default(),
             asked: Mutex::default(),
         })
     }
@@ -149,6 +162,7 @@ impl TestWorld {
             unconfirmed: std::sync::atomic::AtomicBool::new(false),
             onions_down: std::sync::atomic::AtomicBool::new(false),
             node: Mutex::default(),
+            funding: Mutex::default(),
             asked: Mutex::default(),
         });
         (world, answers)
@@ -184,6 +198,15 @@ impl TestWorld {
             .extend(answers);
     }
 
+    /// What becomes of the next funding sends, in order, after those
+    /// already given.
+    pub(crate) fn funding_answers(&self, answers: impl IntoIterator<Item = FundingSent>) {
+        self.funding
+            .lock()
+            .expect("the test world's funding sends")
+            .extend(answers);
+    }
+
     /// A world whose ledger answers `true` once the returned gate is
     /// notified.
     pub(crate) fn gated() -> (Arc<Self>, Arc<Notify>) {
@@ -209,6 +232,7 @@ impl TestWorld {
             unconfirmed: std::sync::atomic::AtomicBool::new(false),
             onions_down: std::sync::atomic::AtomicBool::new(false),
             node: Mutex::default(),
+            funding: Mutex::default(),
             asked: Mutex::default(),
         });
         (world, gate)
@@ -234,10 +258,19 @@ impl OwnerWorld for TestWorld {
     fn send_funding<'a>(
         &'a self,
         _funding: &'a PendingTx,
-        _funding_tx: TxHash,
+        funding_tx: TxHash,
         _follow: Follow,
     ) -> Boxed<'a, FundingSent> {
-        never()
+        self.asked().funding_sends.push(funding_tx);
+        let answer = self
+            .funding
+            .lock()
+            .expect("the test world's funding sends")
+            .pop_front();
+        match answer {
+            Some(answer) => Box::pin(async move { answer }),
+            None => never(),
+        }
     }
 
     fn alarms(&self) -> &OperatorAlarms {
@@ -287,11 +320,12 @@ impl OwnerWorld for TestWorld {
     fn claim_round(
         &self,
         _stake: ActorRef<StakeEngine>,
-        _slot: PSlot,
+        slot: PSlot,
         _persona: PCanonicalId,
         _reserved: Vec<GlobalOutputIndex>,
         _reference: ReferenceBlock,
     ) -> Boxed<'_, ClaimRound> {
+        self.asked().claim_rounds.push(slot);
         let Some(rounds) = &self.claims else {
             return never();
         };

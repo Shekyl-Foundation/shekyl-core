@@ -36,7 +36,7 @@ fn hash(b: u8) -> BlockHash {
     BlockHash::from_bytes([b; 32])
 }
 
-fn anchor(height: u64, b: u8) -> ChainAnchor {
+pub(super) fn anchor(height: u64, b: u8) -> ChainAnchor {
     ChainAnchor {
         height: BlockHeight::from_raw(height),
         hash: hash(b),
@@ -44,7 +44,7 @@ fn anchor(height: u64, b: u8) -> ChainAnchor {
 }
 
 /// A bond record read at `at` holding `bonded`.
-fn reading(at: ChainAnchor, bonded: u64) -> BondReading {
+pub(super) fn reading(at: ChainAnchor, bonded: u64) -> BondReading {
     BondReading {
         anchor: at,
         bonded_total_atomic: bonded,
@@ -57,7 +57,7 @@ fn reading(at: ChainAnchor, bonded: u64) -> BondReading {
 
 /// The wallet's ledger synced to `synced`, its window from [`READ_AT`] less
 /// ten, every block hashed `b`.
-fn ledger(synced: u64, b: u8) -> LedgerSnapshot {
+pub(super) fn ledger(synced: u64, b: u8) -> LedgerSnapshot {
     LedgerSnapshot {
         synced_height: Some(BlockHeight::from_raw(synced)),
         reorg_blocks: ReorgBlocks {
@@ -69,7 +69,7 @@ fn ledger(synced: u64, b: u8) -> LedgerSnapshot {
 }
 
 /// A tick at [`TIP`] over the persona's two coins, the ledger at `ledger`.
-fn tick(ledger: LedgerSnapshot, stopped: bool) -> Tick {
+pub(super) fn tick(ledger: LedgerSnapshot, stopped: bool) -> Tick {
     let base = if stopped {
         release_tick(TIP)
     } else {
@@ -79,7 +79,7 @@ fn tick(ledger: LedgerSnapshot, stopped: bool) -> Tick {
 }
 
 /// A persona loaded bonded (or stopped), at the wallet's least reorg depth.
-fn loaded(stopped: bool) -> Lifecycle {
+pub(super) fn loaded(stopped: bool) -> Lifecycle {
     let facts = LoadFacts {
         bonded: BTreeMap::from([(SLOT, persona(3))]),
         stopped: if stopped {
@@ -100,7 +100,7 @@ fn loaded(stopped: bool) -> Lifecycle {
 }
 
 /// The first tick's claim round, answered with nothing owed and `read`.
-fn claim_read(lifecycle: &mut Lifecycle, first: Tick, read: BondReading) {
+pub(super) fn claim_read(lifecycle: &mut Lifecycle, first: Tick, read: BondReading) {
     let effects = lifecycle.handle(WorldEvent::Tick(Box::new(first)));
     let (round, _) = claim_round(&effects).expect("a loaded persona reads its claims");
     lifecycle.handle(WorldEvent::Proved {

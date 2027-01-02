@@ -193,3 +193,7 @@ fn not_ready(refused: &ReleaseRequestError) -> Option<ReleaseWait> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "release_tests.rs"]
+mod tests;

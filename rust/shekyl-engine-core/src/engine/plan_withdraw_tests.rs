@@ -4,16 +4,21 @@
 // BSD-3-Clause
 
 //! The withdrawal of a planned stake through `unstake`, behind a latched
-//! refusal at "this computer" (Unix: the stand-in node is a socket).
+//! refusal at "this computer" (Unix: the stand-in node is a socket), and
+//! what a cancel is told where `unstake` is the verb that applies.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc as StdArc;
 
 use crate::engine::test_support::{
-    dummy_daemon, fixed_seed, ledger_verified_through, plan_stake, start_staking,
+    dummy_daemon, fixed_seed, ledger_verified_through, plan_stake, read_pending, staker_engine,
+    start_staking,
 };
 use crate::engine::unstake_facade::{UnstakeError, UnstakeOutcome};
-use crate::engine::{Credentials, DaemonClient, Engine, EngineCreateParams, SoloSigner};
+use crate::engine::{
+    Credentials, DaemonClient, Engine, EngineCreateParams, OpenStakeError, SoloSigner,
+    StageMismatch, StageNow, StageVerb,
+};
 use crate::StakeFacade;
 use shekyl_engine_file::SafetyOverrides;
 use shekyl_engine_state::pending_post_block::{PendingBondPlan, PlannedPosture};
@@ -186,5 +191,56 @@ async fn a_planned_stake_is_withdrawn_behind_a_latched_refusal_without_a_dial() 
     assert!(
         matches!(rpc.refused(), Some(RpcError::PeerCheck(_))),
         "the latch still stands"
+    );
+}
+
+/// A cancel ends a stake that is not funded, and no other. Where it does
+/// not apply it is refused, and the refusal says where the stake stands
+/// and the verb that applies there: with no stake, `stake`; with a stake
+/// that is funded and not signed, `unstake`. Neither changes the wallet's
+/// records.
+///
+/// Red edit: answer `StageMismatch::IDLE` for a `Stage` refusal in
+/// `StakeFacade::ask_open` (in place of `stage_of(..)`), and the owner of
+/// the planned stake is told to stake.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_outside_its_stage_names_where_the_stake_stands() {
+    let wallet = |seed: u8| async move {
+        let (tmp, engine) = staker_engine(4, seed).await;
+        ledger_verified_through(&engine, 1_000);
+        (tmp, StdArc::new(TokioRwLock::new(engine)))
+    };
+
+    let (_idle_dir, idle) = wallet(46).await;
+    let _idle_scan = start_staking(&idle).await;
+    let refused = StakeFacade::cancel_stake(idle.clone())
+        .await
+        .expect_err("there is no stake to cancel");
+    assert!(
+        matches!(refused, OpenStakeError::Stage(stage) if stage == StageMismatch::IDLE),
+        "{refused:?}"
+    );
+    assert_eq!(StageMismatch::IDLE.verb, Some(StageVerb::Stake));
+
+    // The plan is in the file before the wallet's staking starts: the owner
+    // loads it there.
+    let (_planned_dir, planned) = wallet(47).await;
+    seal_plan(&planned, PCanonicalId::from_bytes([0x71; 32])).await;
+    let _planned_scan = start_staking(&planned).await;
+    let refused = StakeFacade::cancel_stake(planned.clone())
+        .await
+        .expect_err("a funded stake is not cancelled");
+    let pending = StageMismatch {
+        stage: StageNow::Pending,
+        verb: Some(StageVerb::Unstake),
+    };
+    assert!(
+        matches!(refused, OpenStakeError::Stage(stage) if stage == pending),
+        "{refused:?}"
+    );
+    assert_eq!(
+        read_pending(&*planned.read().await, |block| block.plans().len()).await,
+        1,
+        "the refused cancel left the plan in place"
     );
 }

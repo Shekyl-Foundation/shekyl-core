@@ -205,7 +205,7 @@ fn submitting_funding() -> (Lifecycle, FundingId) {
 }
 
 /// The funding rounds `effects` end.
-fn fundings_ended(effects: &[Effect]) -> Vec<FundingId> {
+pub(super) fn fundings_ended(effects: &[Effect]) -> Vec<FundingId> {
     effects
         .iter()
         .filter_map(|e| match e {

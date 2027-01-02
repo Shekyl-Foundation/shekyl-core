@@ -78,7 +78,7 @@ fn loads(parts: PendingPostParts, facts: &LoadFacts) -> Result<(), LoadError> {
 }
 
 /// The reservation of the round of `kind` a tick started, if it started one.
-fn round_over(effects: &[Effect], kind: Kind) -> Option<Vec<GlobalOutputIndex>> {
+pub(super) fn round_over(effects: &[Effect], kind: Kind) -> Option<Vec<GlobalOutputIndex>> {
     effects.iter().find_map(|e| match e {
         Effect::StartRound {
             what:

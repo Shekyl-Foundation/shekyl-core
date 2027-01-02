@@ -57,7 +57,7 @@ fn unresolved() -> Lifecycle {
 }
 
 /// The held funds a gather answers with.
-fn held(opening: OpeningId) -> WorldEvent {
+pub(super) fn held(opening: OpeningId) -> WorldEvent {
     WorldEvent::Gathered {
         opening,
         result: GatherResult::Held {
@@ -69,7 +69,7 @@ fn held(opening: OpeningId) -> WorldEvent {
 }
 
 /// The funding a held gather started.
-fn funding_of(effects: &[Effect]) -> FundingId {
+pub(super) fn funding_of(effects: &[Effect]) -> FundingId {
     effects
         .iter()
         .find_map(|e| match e {
@@ -79,7 +79,7 @@ fn funding_of(effects: &[Effect]) -> FundingId {
         .expect("the funding starts")
 }
 
-fn built(funding: FundingId) -> WorldEvent {
+pub(super) fn built(funding: FundingId) -> WorldEvent {
     WorldEvent::FundingBuilt {
         funding,
         result: FundingBuild::Built {

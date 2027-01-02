@@ -1076,3 +1076,6 @@ fn an_unfunded_stake_shows_how_far_it_is() {
         .expect("a reason")
         .contains("onfirm"));
 }
+
+#[path = "staking_outcomes_table_tests.rs"]
+mod table;

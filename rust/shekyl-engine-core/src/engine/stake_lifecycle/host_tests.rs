@@ -16,7 +16,7 @@ use shekyl_types::{BlockCount, ChainCount, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 
 use super::super::state::Stage;
-use super::super::tests::{empty, persona, plan, save_of, stake, SLOT};
+use super::super::tests::{empty, persona, plan, save_of, saved_record, sent, stake, SLOT};
 use super::super::{
     Done, Effect, FundingBuild, GatherResult, Refusal, SaveOutcome, ServingAtLoad, Tick, WorldEvent,
 };
@@ -130,6 +130,41 @@ async fn a_save_that_did_not_hold_answers_with_its_own_cause() {
         answered.await.expect("answered"),
         Reply::NotSaved(SaveCause::Store(_))
     ));
+}
+
+/// A save the owner started on its own that is not written reaches no ask:
+/// here the ending of a sent post at its end date, with the wallet's file
+/// refusing the write. The save's cause is logged as a warning, what the
+/// save held is undone, and the next tick starts the save again.
+///
+/// Red edit: drop the `SaveOutcome::Failed` warning from `Host::saved`.
+#[tokio::test]
+async fn a_failed_save_no_ask_waits_on_is_logged_with_its_cause() {
+    let (mut host, _) = Host::new(sent(), Vec::new());
+    // Past the post's end date, its funding unspent: the post ends.
+    let past_the_end = |tip: u64| {
+        WorldEvent::Tick(Box::new(Tick {
+            tip: ChainCount::from_raw(tip),
+            scan: scanned_through(tip - 1).coins(&[11], SLOT).evidence(),
+            ..Tick::default()
+        }))
+    };
+    let effects = host.event(past_the_end(300));
+    let log = shekyl_test_log::capture(tracing::Level::WARN);
+    write_the_save(&mut host, &Store::doing(Next::FileFails), &effects).await;
+    let text = log.text();
+    assert!(text.contains("a staking save was not written"), "{text}");
+    assert!(
+        text.contains(&PersistenceError::LedgerStopped.to_string()),
+        "the warning carries the save's cause: {text}"
+    );
+
+    let again = host.event(past_the_end(301));
+    assert_eq!(
+        saved_record(&again).posts().len(),
+        0,
+        "the ending is saved again at the next tick"
+    );
 }
 
 /// A save that sends nothing holds on a write that applied unconfirmed:

@@ -538,3 +538,6 @@ async fn a_gathering_stake_waits_for_a_slashed_personas_coins_by_the_owners_reco
     );
     stake.shutdown().await;
 }
+
+#[path = "open_stake_funding_tests.rs"]
+mod funding;

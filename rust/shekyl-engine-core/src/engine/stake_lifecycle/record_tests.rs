@@ -36,7 +36,7 @@ fn tick(tick: Tick) -> WorldEvent {
 /// A tick at `tip` in which the coin a record of `kind` spends is unspent:
 /// the persona's own coin 7 for a claim and a release, an ended plan's
 /// funding, coin 11, for a drain.
-fn live(kind: Kind, tip: u64) -> Tick {
+pub(super) fn live(kind: Kind, tip: u64) -> Tick {
     match kind {
         Kind::Claim => claim_tick(tip, &[7]),
         Kind::Release => release_tick(tip),
@@ -59,7 +59,10 @@ fn spent(tip: u64) -> Tick {
 }
 
 /// The round of `kind` among `effects`, with its reservation.
-fn round_of(effects: &[Effect], kind: Kind) -> Option<(RoundId, Vec<GlobalOutputIndex>)> {
+pub(super) fn round_of(
+    effects: &[Effect],
+    kind: Kind,
+) -> Option<(RoundId, Vec<GlobalOutputIndex>)> {
     effects.iter().find_map(|e| match e {
         Effect::StartRound {
             round,
@@ -77,7 +80,7 @@ fn round_of(effects: &[Effect], kind: Kind) -> Option<(RoundId, Vec<GlobalOutput
 /// A wallet whose round of `kind` was started by a tick at [`TIP`], with
 /// the round and its reservation: a serving persona's claim, a stopped
 /// persona's release after its claims were read, an ended plan's drain.
-fn proving(kind: Kind) -> (Lifecycle, RoundId, Vec<GlobalOutputIndex>) {
+pub(super) fn proving(kind: Kind) -> (Lifecycle, RoundId, Vec<GlobalOutputIndex>) {
     let mut lifecycle = match kind {
         Kind::Claim => loaded(false),
         Kind::Release => {
@@ -114,7 +117,11 @@ fn proving(kind: Kind) -> (Lifecycle, RoundId, Vec<GlobalOutputIndex>) {
 
 /// The round signs over its whole reservation. Returns the effects of the
 /// seal: its save, not yet answered.
-fn seal(lifecycle: &mut Lifecycle, round: RoundId, reserved: &[GlobalOutputIndex]) -> Vec<Effect> {
+pub(super) fn seal(
+    lifecycle: &mut Lifecycle,
+    round: RoundId,
+    reserved: &[GlobalOutputIndex],
+) -> Vec<Effect> {
     lifecycle.handle(WorldEvent::Proved {
         round,
         result: ProofResult::Signed {
@@ -128,7 +135,7 @@ fn seal(lifecycle: &mut Lifecycle, round: RoundId, reserved: &[GlobalOutputIndex
 
 /// A wallet whose record of `kind` is sealed and sent once, and what the
 /// record reserves.
-fn sealed(kind: Kind) -> (Lifecycle, Vec<GlobalOutputIndex>) {
+pub(super) fn sealed(kind: Kind) -> (Lifecycle, Vec<GlobalOutputIndex>) {
     let (mut lifecycle, round, reserved) = proving(kind);
     let effects = seal(&mut lifecycle, round, &reserved);
     let sent = answer_save(&mut lifecycle, &effects, true);

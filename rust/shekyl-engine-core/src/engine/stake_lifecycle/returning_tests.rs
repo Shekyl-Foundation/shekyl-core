@@ -274,7 +274,7 @@ fn an_ended_plan_is_retired_only_once_covered_with_no_drain_and_nothing_awaited(
 /// The slot of the second slashed persona.
 const OTHER: PSlot = PSlot::from_raw(5);
 
-fn slashed_exit(slot: PSlot, id: u8, noted_at: u64) -> SlashedExit {
+pub(super) fn slashed_exit(slot: PSlot, id: u8, noted_at: u64) -> SlashedExit {
     SlashedExit {
         p_slot: slot,
         persona: persona(id),
@@ -282,7 +282,7 @@ fn slashed_exit(slot: PSlot, id: u8, noted_at: u64) -> SlashedExit {
     }
 }
 
-fn load_slashed(exits: Vec<SlashedExit>) -> Lifecycle {
+pub(super) fn load_slashed(exits: Vec<SlashedExit>) -> Lifecycle {
     Lifecycle::load(
         PendingPostBlock::from_parts(PendingPostParts {
             slashed_exits: exits,
