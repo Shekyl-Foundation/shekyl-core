@@ -139,6 +139,10 @@ pub(crate) struct PendingPostGate {
     /// Per persona, the settled epoch at which the epoch-claim leg last
     /// evaluated it and found no claim owed. Session-scoped: a reopened
     /// wallet evaluates again before it exits or drains anything.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     no_claim_owed: Mutex<BTreeMap<PSlot, u64>>,
     /// What the node answered to this session's offers of the sealed
     /// records, written by every seam that sends one and read by the
@@ -167,6 +171,10 @@ pub(crate) struct PendingPostGate {
 /// refuses it (`ReleaseNotReady::ClaimsReadInAnEarlierEpoch`;
 /// `STAKE_LIFECYCLE.md` §4, claims first).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) struct NoClaimOwed {
     p_slot: PSlot,
     read_in: u64,
@@ -174,11 +182,19 @@ pub(crate) struct NoClaimOwed {
 
 impl NoClaimOwed {
     /// The persona the evidence is of.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn p_slot(self) -> PSlot {
         self.p_slot
     }
 
     /// The settlement epoch of the chain state the evaluation read.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn read_in(self) -> u64 {
         self.read_in
     }
@@ -234,6 +250,10 @@ impl PendingPostGate {
     /// Record that the epoch-claim leg evaluated `p_slot` on a chain state in
     /// settlement epoch `read_in` (the claim source's own epoch) and found no
     /// claim owed.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn record_no_claim_owed(&self, p_slot: PSlot, read_in: u64) {
         self.no_claim_owed
             .lock()
@@ -245,6 +265,10 @@ impl PendingPostGate {
     /// later epoch, or `None` while the leg has not found so: not evaluated
     /// since that close, or a claim on its way. The evidence carries the
     /// epoch it was read in, which the exit checks against its own.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn no_claim_owed(&self, p_slot: PSlot, settled: u64) -> Option<NoClaimOwed> {
         self.no_claim_owed
             .lock()

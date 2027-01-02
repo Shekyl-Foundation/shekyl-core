@@ -72,11 +72,17 @@ use tokio_util::sync::CancellationToken;
 
 use super::block_source::DaemonBlockSource;
 use super::cadence::FixedRateSchedule;
-use super::dispatch::{DispatchConfig, DispatchDriver, PendingPostStore};
+use super::dispatch::PendingPostStore;
+#[cfg(all(test, feature = "gf7-hooks"))]
+use super::dispatch::{DispatchConfig, DispatchDriver};
 use super::offer::SealedBroadcast;
+use super::owner_feed::{MakeWorld, OwnerFeed};
 use super::pending_file::WalletFilePendingSealStore;
-use super::pending_store::OpenCover;
 use super::task::{run_pscan_task, PScanConfig, PScanStore};
+use crate::engine::drain_assembly::DrainDestination;
+use crate::engine::ledger_owner::LedgerHandle;
+use crate::engine::owner_world::engine::EngineOwnerWorld;
+use crate::engine::owner_world::OwnerWorld;
 use crate::engine::pending_post_gate::PendingPostGate;
 use crate::engine::sealing_keys::StateWrapKey;
 use crate::engine::signer::EngineSignerKind;
@@ -376,6 +382,10 @@ impl PScanStore for WalletFilePScanStore {
 /// same file-backed store as the pscan task. Fail-closed on corrupt / version
 /// mismatch — assemble must not invent an empty funding set over a bad seal.
 #[allow(clippy::type_complexity)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) async fn load_pscan_state_for_engine<S, D, L, E, R, P>(
     engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
 ) -> Result<Option<PScanState>, WalletFilePScanStoreError>
@@ -400,6 +410,13 @@ pub(crate) async fn load_pscan_state(
 }
 
 /// Dispatch a persisted bond transaction through this wallet's operator-owned daemon.
+#[cfg_attr(
+    not(all(test, feature = "gf7-hooks")),
+    expect(
+        dead_code,
+        reason = "legacy staking: only the gf7 sealing run reaches it"
+    )
+)]
 struct LocalSealedBroadcast<D> {
     daemon: Arc<D>,
 }
@@ -442,10 +459,26 @@ where
     /// The pending-post block behind the wallet's one write gate. Each call
     /// builds its own stateless store over the same file; the shared gate is
     /// what serializes the writers.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn pending_store(&self) -> PendingPostStore<WalletFilePendingSealStore> {
         self.sealed_files().pending_store(self.pending_gate.clone())
     }
+}
 
+// `private_bounds`: as above.
+#[allow(private_bounds)]
+impl<S, D, E, R, P> Engine<S, D, LedgerHandle, E, R, P, WalletFile>
+where
+    S: EngineSignerKind + Send + Sync + 'static,
+    D: DaemonEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine,
+    P: PendingTxEngine,
+    Self: Send + Sync,
+{
     /// Start the firewalled P-scan **iff this wallet is a staker** — the lifecycle
     /// auto-start call (WI-1, closing 2d-1 SP-5).
     ///
@@ -637,107 +670,91 @@ where
             )
         };
 
-        // The WI-3 dispatch driver's broadcast seam shares the daemon (one more
-        // clone before `daemon` moves into the block source).
-        let broadcast = LocalSealedBroadcast {
-            daemon: Arc::new(daemon.clone()),
-        };
-        let block_source = DaemonBlockSource::new(daemon);
+        let block_source = DaemonBlockSource::new(daemon.clone());
         let store = WalletFilePScanStore(files.clone());
 
-        // WI-3: the block-timed bond-post dispatch driver, ticked at the end of
-        // every sweep (`ARCHIVAL_BOND_WI3_DISPATCH.md` §3.1). The dispersal draw
-        // spans the sweep cadence — the tick interval is exactly the phase window
-        // the send-time decorrelation must cover. The pending seal store is bound
-        // separately so its seal can be validated up front (below) before it moves
-        // into the driver.
-        let pending_seal = WalletFilePendingSealStore::new(files.clone());
-
-        // Load both sealed states up front so a corrupt or version-mismatched
-        // seal surfaces **here**, loudly — the outer pscan schema word as
+        // Load the scan's seal up front so a corrupt or version-mismatched
+        // seal surfaces **here**, loudly: the outer pscan schema word as
         // [`PScanStartError::StateFileVersionUnsupported`], everything else as
-        // [`PScanStartError::LoadFailed`] — never as a silent per-sweep retry.
-        // The pscan seal already fails loud this way; the
-        // pending seal's decode runs lazily inside the dispatch tick (mapped to a
-        // transient `Dispatched` error the sweep just logs-and-retries), so without
-        // this probe a WI-2 v1 `.wallet.pending` under this v2 binary would make the
-        // dispatch tick fail every sweep forever while `start_pscan` reported success
-        // — the assembled bond post silently never dispatching. The driver re-loads
-        // under its own write lock each tick (the two-writer discipline).
+        // [`PScanStartError::LoadFailed`], never as a silent per-sweep retry.
         // `slot_guard` drops on any early return here, releasing the slot.
-        //
-        // The pending seal's probe is also the open's one save of it, before any
-        // driver sends (Rick, 2026-11-19): what this process loaded is covered,
-        // and so sendable, only when that save is confirmed. It runs under the
-        // pending gate, like every other write of the seal. A save that fails or
-        // is not confirmed is logged and the scan still starts: the records stay
-        // unsent until a later save of the file confirms.
         let initial = store
             .load()
             .await
             .map_err(|e| pscan_load_failure(e, pscan_path))?;
-        match files
-            .pending_store(pending_gate.clone())
-            .cover_at_open()
-            .await
-            .map_err(|e| PScanStartError::LoadFailed(Box::new(e)))?
-        {
-            OpenCover::Empty | OpenCover::Saved(shekyl_engine_file::Durability::Confirmed) => {}
-            OpenCover::Saved(shekyl_engine_file::Durability::Unconfirmed(why)) => {
-                tracing::warn!(
-                    %why,
-                    "staking: the pending records were saved at open, but the save is not \
-                     confirmed; none is sent until a save of them confirms"
-                );
-            }
-            OpenCover::NotSaved(error) => tracing::warn!(
-                %error,
-                "staking: the pending records could not be saved at open; none is sent \
-                 until a save of them confirms"
-            ),
-        }
-
-        // The driver's anchor depth is the scan's own horizon (BD-Q2: a
-        // funding output is sweepable once the sealed scan covers its block),
-        // so the two read one number.
-        let dispatch_config = DispatchConfig {
-            reorg_depth: config.reorg_depth,
-            ..DispatchConfig::production(cadence)
-        };
-        // Sealing-run injection (§19.8.1): split the overrides into the config
-        // (positive control only) and the recording observer. `None` — every
-        // production start and every graded sealing row — leaves both exactly
-        // as constructed above.
-        #[cfg(all(test, feature = "gf7-hooks"))]
-        let (dispatch_config, sealing_seams) = match sealing {
-            Some(o) => (
-                o.dispatch_config.unwrap_or(dispatch_config),
-                Some((o.observer, o.seeder)),
-            ),
-            None => (dispatch_config, None),
-        };
-
-        let signer = crate::engine::bond_due::LocalBondSigner::new(self_arc.clone(), serving_lane);
-        let dispatch = DispatchDriver::new(
-            pending_seal,
-            broadcast,
-            signer,
-            dispatch_config,
-            pending_gate,
-        );
-        #[cfg(all(test, feature = "gf7-hooks"))]
-        let dispatch = match sealing_seams {
-            Some((observer, seeder)) => {
-                let mut d = dispatch;
-                d.set_observer(observer);
-                d.set_seeder(seeder);
-                d
-            }
-            None => dispatch,
-        };
 
         let schedule = FixedRateSchedule::new(cadence);
         let cancel_token = CancellationToken::new();
+
+        // The GF-7 sealing run measures the dispatch driver it was written
+        // against (`ARCHIVAL_BOND_WI4_MEASUREMENT.md` §19.8.1).
+        #[cfg(all(test, feature = "gf7-hooks"))]
+        if let Some(sealing) = sealing {
+            let dispatch = sealing_driver(
+                &self_arc,
+                daemon,
+                files,
+                pending_gate,
+                serving_lane,
+                config,
+                cadence,
+                sealing,
+            );
+            let join = tokio::spawn(run_pscan_task(
+                block_source,
+                stake,
+                store,
+                schedule,
+                config,
+                initial,
+                dispatch,
+                cancel_token.clone(),
+                slot_guard,
+            ));
+            return Ok(PScanHandle {
+                cancel_token,
+                join: Some(join),
+            });
+        }
+        #[cfg(not(all(test, feature = "gf7-hooks")))]
+        let _ = pending_gate;
+
+        // The stake lifecycle's owner is fed at the end of every sweep, and
+        // loaded at the end of the first (`owner_feed.rs`). Until then the
+        // staking read shows the pending file as this start reads it.
+        let make_world = {
+            let engine = Arc::downgrade(&self_arc);
+            let g = self_arc.read().await;
+            let services = g.stake_services(&stake);
+            let alarms = g.operator_alarms();
+            let scan = g.open_slots.pscan.clone();
+            let dest = DrainDestination::of_address(&g.primary_address()).map_err(|_| {
+                PScanStartError::LoadFailed(
+                    "the principal view key does not map to a valid X25519 point".into(),
+                )
+            })?;
+            let make: MakeWorld = Box::new(move || {
+                Arc::new(EngineOwnerWorld::new(
+                    Arc::clone(&services),
+                    Arc::clone(&alarms),
+                    dest.clone(),
+                    engine.clone(),
+                    scan.clone(),
+                )) as Arc<dyn OwnerWorld>
+            });
+            make
+        };
+        let reorg_depth = self_arc.read().await.file().effective_max_reorg_depth();
+        let feed = OwnerFeed::new(
+            stake.clone(),
+            self_arc.read().await.ledger.clone(),
+            serving_lane,
+            files,
+            make_world,
+            reorg_depth,
+            cadence,
+        );
+        feed.publish_pending().await;
 
         let join = tokio::spawn(run_pscan_task(
             block_source,
@@ -746,7 +763,7 @@ where
             schedule,
             config,
             initial,
-            dispatch,
+            feed,
             cancel_token.clone(),
             slot_guard,
         ));
@@ -756,6 +773,62 @@ where
             join: Some(join),
         })
     }
+}
+
+/// The engine the GF-7 sealing run drives.
+#[cfg(all(test, feature = "gf7-hooks"))]
+type SealingEngine<S, D, E, R, P> = Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>;
+
+/// The GF-7 sealing run's legacy dispatch driver.
+#[cfg(all(test, feature = "gf7-hooks"))]
+type SealingDriver<S, D, E, R, P> = DispatchDriver<
+    WalletFilePendingSealStore,
+    LocalSealedBroadcast<D>,
+    crate::engine::bond_due::LocalBondSigner<S, D, LedgerHandle, E, R, P>,
+>;
+
+/// The GF-7 sealing run's dispatch driver, with its overrides applied
+/// (`ARCHIVAL_BOND_WI4_MEASUREMENT.md` §19.8.1): the config (positive control
+/// only) and the recording observer and seeder.
+#[cfg(all(test, feature = "gf7-hooks"))]
+#[allow(clippy::too_many_arguments, private_bounds)] // the driver's parts, as the start held them
+fn sealing_driver<S, D, E, R, P>(
+    self_arc: &SealingEngine<S, D, E, R, P>,
+    daemon: D,
+    files: SealedFiles,
+    pending_gate: Arc<PendingPostGate>,
+    serving_lane: crate::engine::stake_engine::serving::lane::ServingLane,
+    config: PScanConfig,
+    cadence: Duration,
+    sealing: SealingRunOverrides,
+) -> SealingDriver<S, D, E, R, P>
+where
+    S: EngineSignerKind + Send + Sync + 'static,
+    D: DaemonEngine,
+    E: EconomicsEngine,
+    R: RefreshEngine,
+    P: PendingTxEngine,
+    Engine<S, D, LedgerHandle, E, R, P, WalletFile>: Send + Sync,
+{
+    let broadcast = LocalSealedBroadcast {
+        daemon: Arc::new(daemon),
+    };
+    let dispatch_config = DispatchConfig {
+        reorg_depth: config.reorg_depth,
+        ..DispatchConfig::production(cadence)
+    };
+    let dispatch_config = sealing.dispatch_config.unwrap_or(dispatch_config);
+    let signer = crate::engine::bond_due::LocalBondSigner::new(self_arc.clone(), serving_lane);
+    let mut dispatch = DispatchDriver::new(
+        WalletFilePendingSealStore::new(files),
+        broadcast,
+        signer,
+        dispatch_config,
+        pending_gate,
+    );
+    dispatch.set_observer(sealing.observer);
+    dispatch.set_seeder(sealing.seeder);
+    dispatch
 }
 
 #[cfg(test)]

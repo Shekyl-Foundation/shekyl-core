@@ -31,8 +31,11 @@ use super::claim::AssembleEmissionClaimKeyed;
 #[cfg(test)]
 use super::claim::AssembledEmissionClaim;
 use super::open_stake::{
-    CancelStake, ConfirmStake, OpenStakeError, PauseGather, RequestStake, ResumeStake, ScanSwept,
+    CancelStake, ConfirmStake, OpenStakeError, PauseGather, RequestStake, ResumeStake,
     StakeProgress, StopPersona, WithdrawPlan,
+};
+use super::owner_host::{
+    HostOwner, OwnerAsk, OwnerClose, OwnerEvent, OwnerTick, PendingRead, ServingLaneDown, Written,
 };
 use super::persona::{
     ActivePersona, BeginServing, DrawStopGap, EndServing, PersonaOnionIdentityOf,
@@ -40,14 +43,16 @@ use super::persona::{
 };
 #[cfg(test)]
 use super::persona::{NoteBondRecorded, PersonaPaymentDestination, PlanBondPost};
-use super::retire::{ProjectPersonaCanonicalId, RetireBondedPersona};
+use super::retire::ProjectPersonaCanonicalId;
 use super::types::*;
 use crate::engine::bond_orchestrator::StakeError;
 use crate::engine::error::PersistenceError;
 use crate::engine::pscan::scan_step::{BlockRange, FundingOutputMatch, ScanStep, ScanStepResult};
+use crate::engine::stake_lifecycle::{AskId, Reply, Tick, WorldEvent};
 use crate::engine::stake_services::{StakeServices, WithdrawFailed};
 #[cfg(test)]
 use shekyl_crypto_pq::archival_p::PersonaDestination;
+use shekyl_engine_state::PendingPostBlock;
 use shekyl_engine_state::Withdrawal;
 
 // ---------------------------------------------------------------------------
@@ -68,6 +73,8 @@ pub(crate) struct StakeEngineHandle {
     pub(crate) bodies: BodyStoreHandle,
     /// How far the open stake is, as the actor last published it.
     pub(crate) progress: watch::Receiver<Option<StakeProgress>>,
+    /// What the pending file holds, as the actor last published it.
+    pub(crate) written: watch::Receiver<Written>,
 }
 
 /// A non-owning [`StakeEngineHandle`]: reaches the actor while the engine
@@ -80,6 +87,7 @@ pub(crate) struct WeakStakeEngineHandle {
     actor: WeakActorRef<StakeEngine>,
     bodies: WeakBodyStoreHandle,
     progress: watch::Receiver<Option<StakeProgress>>,
+    written: watch::Receiver<Written>,
 }
 
 impl WeakStakeEngineHandle {
@@ -96,6 +104,7 @@ impl WeakStakeEngineHandle {
             actor,
             bodies,
             progress: self.progress.clone(),
+            written: self.written.clone(),
         })
     }
 }
@@ -147,12 +156,14 @@ impl StakeEngineHandle {
 
         let bodies = BodyStoreHandle::spawn(bodies);
         let (progress, reading) = watch::channel(None);
+        let (written, published) = watch::channel(None);
         let actor = StakeEngine::spawn(StakeEngineArgs {
             bundles,
             bonded,
             active,
             network,
             progress,
+            written,
             prover,
             // GF-7 hooks-spec §6.1: production construction injects the no-op.
             // A recording observer enters only via a direct `StakeEngineArgs`
@@ -164,6 +175,7 @@ impl StakeEngineHandle {
             actor,
             bodies,
             progress: reading,
+            written: published,
         }
     }
 
@@ -220,6 +232,10 @@ impl StakeEngineHandle {
 
     /// Make the persona at `p_slot` the one this wallet serves
     /// ([`BeginServing`]); refuses while another serves.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn begin_serving(
         &self,
         p_slot: PSlot,
@@ -232,6 +248,10 @@ impl StakeEngineHandle {
 
     /// Draw the gap after another persona's stop for the plan at `p_slot`
     /// ([`DrawStopGap`]); refuses while another still serves.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn draw_stop_gap(
         &self,
         p_slot: PSlot,
@@ -310,6 +330,7 @@ impl StakeEngineHandle {
             actor: self.actor.downgrade(),
             bodies: self.bodies.downgrade(),
             progress: self.progress.clone(),
+            written: self.written.clone(),
         }
     }
 
@@ -411,6 +432,10 @@ impl StakeEngineHandle {
 
     /// Save a stake its owner has just approved and start gathering its
     /// shards ([`RequestStake`]). Returns once it is saved.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn request_stake(&self, msg: RequestStake) -> Result<(), StakeError> {
         self.actor
             .ask(msg)
@@ -419,6 +444,10 @@ impl StakeEngineHandle {
     }
 
     /// Gather a stake an earlier session left unfunded ([`ResumeStake`]).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn resume_stake(
         &self,
         services: Arc<dyn StakeServices>,
@@ -430,22 +459,46 @@ impl StakeEngineHandle {
     }
 
     /// Stop gathering while the wallet tries to close ([`PauseGather`]).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn pause_gather(&self) {
         if let Err(not_running) = self.actor.ask(PauseGather).await {
             tracing::debug!(%not_running, "stake actor already stopped; nothing gathers");
         }
     }
 
-    /// The staking scan finished a sweep ([`ScanSwept`]). It never waits: the
-    /// scan's cadence does not depend on what the stake actor is doing, and a
-    /// gather that misses this looks again on its own timer.
+    /// The staking scan finished a sweep: the owner's gather looks again
+    /// (`Poke`). It never waits: the scan's cadence does not depend on what
+    /// the stake actor is doing, and a gather that misses this looks again on
+    /// its own timer.
     pub(crate) fn scan_swept(&self) {
-        if let Err(not_sent) = self.actor.tell(ScanSwept).try_send() {
-            tracing::debug!(%not_sent, "the gather was not woken; it looks again on its timer");
+        self.owner_event(WorldEvent::Poke);
+    }
+
+    /// The serving lane is down, its last host proven gone
+    /// ([`ServingLaneDown`]); the actor draws the gap. It never waits.
+    pub(crate) fn serving_lane_down(&self) {
+        if let Err(not_sent) = self.actor.tell(ServingLaneDown).try_send() {
+            tracing::debug!(%not_sent, "the serving lane's drop was not delivered; the next tick sees it");
+        }
+    }
+
+    /// Deliver an event from the world to the owner ([`OwnerEvent`]),
+    /// without waiting: an owner not hosted takes none, and the next tick's
+    /// load reads the world again.
+    pub(crate) fn owner_event(&self, event: WorldEvent) {
+        if let Err(not_sent) = self.actor.tell(OwnerEvent(event)).try_send() {
+            tracing::debug!(%not_sent, "the stake lifecycle's owner did not take the event");
         }
     }
 
     /// The owner agrees to fund the open stake ([`ConfirmStake`]).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn confirm_stake(&self, msg: ConfirmStake) -> Result<(), OpenStakeError> {
         self.actor
             .ask(msg)
@@ -455,6 +508,10 @@ impl StakeEngineHandle {
 
     /// The owner cancels the open stake before it is funded
     /// ([`CancelStake`]).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn cancel_stake(
         &self,
         services: Arc<dyn StakeServices>,
@@ -467,6 +524,10 @@ impl StakeEngineHandle {
 
     /// The owner withdraws a funded stake before its bond is signed
     /// ([`WithdrawPlan`]).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn withdraw_plan(
         &self,
         msg: WithdrawPlan,
@@ -480,6 +541,10 @@ impl StakeEngineHandle {
     /// The owner stops the persona at `slot` for good ([`StopPersona`]). The
     /// outer error is an actor that is not running; the inner one is the
     /// stop's save.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn stop_persona(
         &self,
         services: Arc<dyn StakeServices>,
@@ -492,31 +557,61 @@ impl StakeEngineHandle {
         }
     }
 
+    /// What the pending file holds, without asking the actor: `None` until
+    /// the persona scan's start has read it (`owner_host.rs`).
+    pub(crate) fn written(&self) -> Written {
+        self.written.borrow().clone()
+    }
+
+    /// Host the owner the persona scan's feed loaded ([`HostOwner`]).
+    /// Whether it is now hosted; a stopped actor hosts nothing.
+    pub(crate) async fn host_owner(&self, msg: HostOwner) -> bool {
+        self.actor.ask(msg).await.unwrap_or(false)
+    }
+
+    /// Give the owner the persona scan's tick ([`OwnerTick`]). Whether an
+    /// open owner took it; a stopped actor takes none.
+    pub(crate) async fn owner_tick(&self, tick: Box<Tick>) -> bool {
+        self.actor.ask(OwnerTick(tick)).await.unwrap_or(false)
+    }
+
+    /// A user's ask of the owner ([`OwnerAsk`]): its answer, once.
+    ///
+    /// # Errors
+    ///
+    /// [`OwnerAskError`]: no open owner is hosted yet, or the wallet closed
+    /// before the owner answered.
+    pub(crate) async fn ask_owner(
+        &self,
+        ask: impl FnOnce(AskId) -> WorldEvent + Send + 'static,
+    ) -> Result<Reply, OwnerAskError> {
+        let answer = self
+            .actor
+            .ask(OwnerAsk(Box::new(ask)))
+            .await
+            .map_err(|_| OwnerAskError::Closed)?
+            .ok_or(OwnerAskError::NotHosted)?;
+        answer.await.map_err(|_| OwnerAskError::Closed)
+    }
+
+    /// The wallet closes: the owner's rounds end (`L2`, [`OwnerClose`]).
+    pub(crate) async fn close_owner(&self) {
+        if let Err(not_running) = self.actor.ask(OwnerClose).await {
+            tracing::debug!(%not_running, "stake actor already stopped; no owner to close");
+        }
+    }
+
+    /// Publish what the pending file held at the persona scan's start
+    /// ([`PendingRead`]).
+    pub(crate) async fn pending_read(&self, block: PendingPostBlock) {
+        if let Err(not_running) = self.actor.ask(PendingRead(block)).await {
+            tracing::debug!(%not_running, "stake actor already stopped; nothing to publish");
+        }
+    }
+
     /// How far the open stake is, without asking the actor.
     pub(crate) fn stake_progress(&self) -> Option<StakeProgress> {
         *self.progress.borrow()
-    }
-
-    /// Retire a now-terminal bonded persona from the scan union (DQ8), wiping its
-    /// key. The `witness` proves eligibility (`Release` + `W`-lapse + finality-deep)
-    /// — the actor cannot re-verify, so the witness is the guard. `funded_slots`
-    /// carries the caller's set of slots still holding unspent funding: the actor
-    /// resolves the witness to a slot and, if funded, defers the wipe
-    /// ([`RetireOutcome::SkippedFunded`], the funded-gate) rather than strand the
-    /// funds. Idempotent: a persona already gone returns [`RetireOutcome::NotHeld`].
-    /// The SP-5 task calls this when it confirms a persona is terminal.
-    pub(crate) async fn retire_bonded_persona(
-        &self,
-        witness: RetirementWitness,
-        funded_slots: std::sync::Arc<FundedSlots>,
-    ) -> Result<RetireOutcome, StakeEngineError> {
-        self.actor
-            .ask(RetireBondedPersona {
-                witness,
-                funded_slots,
-            })
-            .await
-            .map_err(collapse_send_error)
     }
 }
 
@@ -548,6 +643,10 @@ pub(crate) fn collapse_send_error<M>(err: SendError<M, StakeEngineError>) -> Sta
 }
 
 /// A handler's own refusal, or `stopped` when the actor did not answer.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 fn refusal<M, E>(err: SendError<M, E>, stopped: impl FnOnce() -> E) -> E {
     match err {
         SendError::HandlerError(e) => e,
@@ -555,6 +654,22 @@ fn refusal<M, E>(err: SendError<M, E>, stopped: impl FnOnce() -> E) -> E {
     }
 }
 
+/// Why an ask of the owner has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum OwnerAskError {
+    /// The owner is not hosted yet: the persona scan has not finished its
+    /// first sweep since the wallet opened.
+    #[error("staking is not ready yet: the wallet has not caught up with the chain")]
+    NotHosted,
+    /// The wallet closed before the owner answered.
+    #[error("the wallet is closing")]
+    Closed,
+}
+
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 fn stake_actor_stopped() -> StakeError {
     StakeError::Engine(StakeEngineError::StakeActorUnavailable.to_string())
 }

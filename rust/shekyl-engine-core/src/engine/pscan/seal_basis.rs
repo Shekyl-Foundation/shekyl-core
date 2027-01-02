@@ -32,6 +32,10 @@ use crate::engine::{
 /// The ordered snapshot a seal-bound assembly selects against: the pending
 /// block's reservation state **and** the pscan seal's funding records, read in
 /// the one order that keeps the generation guard sound.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) struct SealBasis {
     /// Reservation-release counter, carried to the seal (`seal_*`).
     generation: u64,
@@ -47,16 +51,28 @@ pub(crate) struct SealBasis {
 
 impl SealBasis {
     /// The generation to carry to `seal_*`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
 
     /// The selection exclusion set.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn reserved(&self) -> &BTreeSet<GlobalOutputIndex> {
         &self.reserved
     }
 
     /// The pscan seal this basis was taken with.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn pscan(&self) -> Option<&PScanState> {
         self.pscan.as_ref()
     }
@@ -68,6 +84,10 @@ impl SealBasis {
     /// [`NoExitOwed`](crate::engine::drain_orchestrator::NoExitOwed). A
     /// released persona is not one: its release paid the exit keys and left
     /// it nothing to drain.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn owes_no_exit(&self, persona: &PCanonicalId) -> bool {
         self.no_release_owed.contains(persona)
     }
@@ -75,6 +95,10 @@ impl SealBasis {
 
 /// Which of the two reads failed, so each seam can map it to its own typed
 /// state refusal without inventing a shared error enum.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) enum SealBasisError {
     /// The pending-block read failed.
     Pending(PendingFileError),
@@ -125,6 +149,10 @@ pub(crate) enum SealBasisError {
 /// prove this function is *called*, never that a hand-rolled equivalent is
 /// correctly ordered — so the type refuses the hand-rolled one instead.
 #[allow(clippy::type_complexity)] // same engine-arc shape as load_pscan_state_for_engine
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) async fn load_seal_basis<S, D, L, E, R, P>(
     engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
     store: &PendingPostStore<WalletFilePendingSealStore>,

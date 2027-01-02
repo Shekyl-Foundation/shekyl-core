@@ -22,11 +22,6 @@
 //! - [`submit`]: a saved record's submit, and the node's answer (`N1` to
 //!   `N5`).
 
-#![expect(
-    dead_code,
-    reason = "the stake engine hosts the owner in a later commit of this change"
-)]
-
 pub(crate) mod claim;
 pub(crate) mod drain;
 pub(crate) mod engine;

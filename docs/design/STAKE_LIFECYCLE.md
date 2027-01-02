@@ -569,7 +569,9 @@ recorded). `E1` the serving lane is down (the predecessor stopped
 serving). A serving end `C12` asks for has no answer: the next tick reads
 the ledger's record of it.
 
-`K1`'s result is a closed set: signed, wait, gap, unbondable. `F3`'s
+`K1`'s result is a closed set: signed, wait, unbondable. The entry gap
+after a predecessor's stop comes in `E1`, drawn when the lane is down, not
+from a round. `F3`'s
 result is a closed set: sent, in flight, not sent, not followed. The arms
 in §6 match those variants. Neither id is one event with a prose tag.
 

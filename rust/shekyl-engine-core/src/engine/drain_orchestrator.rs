@@ -103,6 +103,10 @@ pub(crate) enum DrainError {
 /// neither, so no drain spends it (`MARKET_STAKE_ENTRY.md` SL-D13,
 /// condition 3).
 #[derive(Clone)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) struct NoExitOwed {
     p_canonical_id: PCanonicalId,
     owed: OwedCoins,
@@ -110,6 +114,10 @@ pub(crate) struct NoExitOwed {
 
 /// The coins a persona that owes no exit owes back to the principal.
 #[derive(Clone)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 enum OwedCoins {
     /// An exited or fully slashed persona's own coins
     /// ([`MintLineageOutput::is_personas_own`](shekyl_engine_state::pscan_state::MintLineageOutput::is_personas_own)),
@@ -132,6 +140,10 @@ pub(crate) enum DrainCoins {
 }
 
 impl OwedCoins {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     fn drain_coins(&self) -> DrainCoins {
         match self {
             Self::PersonasOwn { .. } => DrainCoins::PersonasOwn,
@@ -147,6 +159,10 @@ impl NoExitOwed {
     /// last reward, its pair, so the drain
     /// spends exactly two inputs (SL-D13, "The exit drain spends exactly two
     /// inputs"). `claims` is the evidence that no claim is owed it.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn for_slashed(
         pending: &PendingPostBlock,
         p_canonical_id: PCanonicalId,
@@ -162,6 +178,13 @@ impl NoExitOwed {
 
     /// Mint the witness iff `p_canonical_id`'s planned stake ended without a
     /// bond and its drain is owed. `None` otherwise.
+    #[cfg_attr(
+        not(all(test, feature = "gf7-hooks")),
+        expect(
+            dead_code,
+            reason = "legacy staking: only the gf7 sealing run reaches it"
+        )
+    )]
     pub(crate) fn for_ended_plan(
         pending: &PendingPostBlock,
         p_canonical_id: PCanonicalId,
@@ -177,6 +200,10 @@ impl NoExitOwed {
     }
 
     /// The coins the drain under this witness spends ([`DrainCoins::coins`]).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     fn coins(
         &self,
         pruning_landed: &SpentRecordsDurablyPruned,
@@ -192,6 +219,10 @@ impl NoExitOwed {
 
     /// Whether the witness is of the persona at `p_slot`, whose id is
     /// `p_canonical_id`: both the exit it saw and the claims it saw settled.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn names(
         &self,
         p_slot: super::stake_engine::PSlot,
@@ -312,6 +343,10 @@ pub(crate) enum DrainOrchestrationError {
     /// helper ([`anchored_reference_block`]) — its detail strings are
     /// amount-free.
     #[error("no submittable reference can be anchored: {detail}")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     ReferenceUnanchorable {
         /// The anchoring helper's own (scalar-free) reason.
         detail: String,
@@ -347,6 +382,10 @@ pub(crate) enum DrainOrchestrationError {
     /// divergence fails closed here (belt to the seam's own refusal) rather
     /// than spending the coins a live persona's claims and exit spend.
     #[error("terminal sweep refused: the persona's exit is not observed confirmed")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     SweepOnLivePersona,
 }
 
@@ -364,6 +403,10 @@ pub(crate) enum DrainOrchestrationError {
 ///
 /// Constructed by the dispatch seam ([`crate::engine::drain_dispatch`]) — the
 /// `claim_dispatch`/`ClaimAssemblyContext` sibling.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) struct DrainCtx<'a> {
     /// The stake actor — assembly and signing stay inside it (rule 36).
     pub stake: &'a StakeEngineHandle,
@@ -411,6 +454,10 @@ pub(crate) struct DrainCtx<'a> {
 }
 
 /// One orchestrated drain: the actor's assembled reply.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) struct OrchestratedDrain {
     /// The actor's assembled, unbroadcast reply.
     pub assembled: AssembledDrain,
@@ -508,6 +555,10 @@ pub(super) fn sweep_payment(
 ///
 /// Called by the dispatch seam ([`crate::engine::drain_dispatch`], the
 /// `claim_dispatch` sibling).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) async fn orchestrate_drain(
     p_slot: PSlot,
     ctx: DrainCtx<'_>,

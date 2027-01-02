@@ -61,6 +61,10 @@ pub(crate) trait SealedBroadcast: Send + Sync + 'static {
 }
 
 /// The attempt number of a record's first send: the seal marks it sent once.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) const FIRST_OFFER: u32 = 1;
 
 /// What this session has heard about one sealed record.
@@ -139,6 +143,10 @@ impl OfferStanding {
 /// persona never completes on a claim that was sent: its exit waits for an
 /// evaluation that finds nothing owed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) enum ClaimStep {
     /// No offer of this session is in flight. Assemble.
     Assemble,
@@ -153,6 +161,10 @@ pub(crate) enum ClaimStep {
 /// `this_close` is whether that claim was sent for the close now evaluated.
 /// One sent for an earlier close does not claim this one's epoch, so it
 /// completes nothing: the persona stays due until the record goes.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) fn claim_step(
     standing: Option<OfferStanding>,
     this_close: bool,
@@ -188,6 +200,10 @@ impl OfferBook {
     }
 
     /// What the book holds for `persona`'s `kind` record.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn standing(
         &self,
         kind: RecordKind,

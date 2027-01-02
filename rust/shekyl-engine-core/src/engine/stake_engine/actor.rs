@@ -31,6 +31,7 @@ use super::helpers::{derive_funding_key_image, draw_entry_gap_guarded};
 use super::open_stake::{OpenStake, StakeProgress};
 use super::stake_funding::FundingInFlight;
 use super::types::*;
+use crate::engine::stake_lifecycle::WorldEvent;
 
 /// The `kameo` actor owning the held archival personas (the derive-forward
 /// set), **not** the master seed.
@@ -118,6 +119,11 @@ pub(crate) struct StakeEngine {
     /// engine would carry it inline (a debug build's test thread overflowed
     /// its stack when it was not).
     pub(super) owner: Option<Box<super::owner::Owner>>,
+    /// What the pending file holds, for the staking read: the file as the
+    /// persona scan's start read it, then each record the owner's saves
+    /// wrote (`owner_host.rs`). Readers hold the receiver
+    /// (`StakeEngineHandle::written`).
+    pub(super) written: tokio::sync::watch::Sender<super::owner_host::Written>,
 }
 
 impl StakeEngine {
@@ -510,50 +516,6 @@ impl StakeEngine {
         Ok((scanners, known_personas))
     }
 
-    /// Retire a now-terminal bonded persona (2d-1 DQ8): wipe its key and drop it
-    /// from the scan union, identified by the witness's `p_canonical_id`.
-    ///
-    /// The witness already proves eligibility; this only *applies* it. **Idempotent
-    /// and conservative:** a persona already gone is a [`RetireOutcome::NotHeld`]
-    /// no-op; the **active** persona is left in place ([`RetireOutcome::
-    /// SkippedActive`]) — a terminal persona should not be active, but we never wipe
-    /// the active slot mid-use; and a slot that still holds unspent funding is left
-    /// in place ([`RetireOutcome::SkippedFunded`], the **funded-gate**) so the
-    /// irreversible wipe never strands spendable `P` funds. Only
-    /// [`HeldPersona::Bonded`] is matched (an ephemeral persona has no bond to be
-    /// terminal).
-    pub(crate) fn retire_bonded(
-        &mut self,
-        witness: &RetirementWitness,
-        funded_slots: &FundedSlots,
-    ) -> RetireOutcome {
-        // Find the bonded persona whose canonical id matches the witness. A key
-        // that fails to encode is skipped (it cannot be the match); the scan that
-        // produced the witness already encoded it.
-        let slot = self.held.iter().find_map(|(slot, held)| match held {
-            HeldPersona::Bonded(_) => {
-                let id = persona_canonical_id(held.keys()).ok()?;
-                (id == witness.p_canonical_id).then_some(*slot)
-            }
-            HeldPersona::Ephemeral(_) => None,
-        });
-        let Some(slot) = slot else {
-            return RetireOutcome::NotHeld;
-        };
-        if self.active == Some(slot) {
-            return RetireOutcome::SkippedActive { slot };
-        }
-        // Funded-gate: never wipe a slot that still holds unspent funding. The
-        // wipe is irreversible and the open path stops deriving a retired slot,
-        // so wiping a funded slot would strand spendable `P` funds. Defer until
-        // the funding is drained; the durable pending trigger re-fires the retire.
-        if funded_slots.contains(slot) {
-            return RetireOutcome::SkippedFunded { slot };
-        }
-        self.wipe_retired(slot);
-        RetireOutcome::Retired { slot }
-    }
-
     /// Remove and wipe the now-terminal bonded persona at `slot`. The match
     /// re-confirms the `Bonded` variant, so `wipe_bonded` (typed contract
     /// #4's DQ8 exception) is reached only here. Its proof rounds end in
@@ -671,6 +633,7 @@ impl Actor for StakeEngine {
             next_opening: 1,
             progress: args.progress,
             owner: None,
+            written: args.written,
         })
     }
 
@@ -703,6 +666,16 @@ impl Actor for StakeEngine {
         self.stop_funding().await;
         self.stop_proofs().await;
         self.forget_open_stake().await;
+        // The owner's tasks end, and its saves are written before the keys
+        // go: a save cut short would leave its last record unwritten.
+        if let Some(mut owner) = self.owner.take() {
+            // `L3`: the lifecycle takes nothing more but the saves' answers.
+            // Its shutdown ends the rounds, the gather and the funding, and
+            // `stop` ends every task the owner holds, so nothing of it is
+            // left to carry.
+            let _ended_by_stop = owner.host.event(WorldEvent::Shutdown);
+            owner.stop().await;
+        }
         // Dropping every held bundle runs each secret field's `ZeroizeOnDrop`.
         self.set_active(None);
         self.held.clear();

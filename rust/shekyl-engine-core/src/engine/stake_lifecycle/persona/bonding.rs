@@ -364,11 +364,6 @@ pub(super) fn proving(
                     set_stage(state, slot, Stage::Planned(plan));
                     Change::new(slot, persona).save()
                 }
-                ProofResult::Gap(gap) => {
-                    plan.entry_gap = Some(EntryGap::Until(tip.saturating_add(gap)));
-                    set_stage(state, slot, Stage::Planned(plan));
-                    Change::new(slot, persona).save()
-                }
                 ProofResult::Unbondable => end_plan(
                     state,
                     slot,
@@ -583,12 +578,6 @@ pub(super) fn resigning(
                 }
                 ProofResult::Unbondable => {
                     end_unsent(state, slot, persona, &post, UnsentEnding::Unbondable, at)
-                }
-                // A post never sent was signed with its onion already up:
-                // only a plan takes the gap.
-                ProofResult::Gap(_) => {
-                    set_stage(state, slot, Stage::Unsent(post));
-                    cannot_arise("a re-sign answered with an entry gap")
                 }
                 ProofResult::NoneOwed { .. } | ProofResult::NotReady(_) => {
                     set_stage(state, slot, Stage::Unsent(post));

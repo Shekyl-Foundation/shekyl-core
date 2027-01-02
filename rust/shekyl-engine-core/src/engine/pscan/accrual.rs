@@ -500,9 +500,10 @@ impl PScanAccrual {
             .or_insert(release_epoch);
     }
 
-    /// The confirmed-but-retire-pending personas — the task iterates these and
-    /// builds a `RetirementWitness` per entry (the witness's claim-window check is
-    /// the eligibility gate; entries that aren't yet expired yield no witness).
+    /// The personas whose confirmed release the scan recorded, with the
+    /// epoch containing it: the owner reads them at open (`L1`), and the
+    /// scan's record of a retirement the owner orders keeps the persona's
+    /// release epoch (`retire_order::record_retirement`).
     pub(crate) fn pending_releases(&self) -> &BTreeMap<PCanonicalId, SettlementEpoch> {
         &self.pending_releases
     }

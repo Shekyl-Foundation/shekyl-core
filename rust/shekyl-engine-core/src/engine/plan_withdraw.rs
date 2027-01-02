@@ -28,6 +28,7 @@ use tokio::sync::RwLock;
 /// post is never withdrawn. The stake engine does it, so it never meets a
 /// funding half made.
 #[allow(private_bounds, clippy::type_complexity)]
+#[expect(dead_code, reason = "legacy staking: nothing reaches it")]
 pub(crate) async fn withdraw_plan<S, D, E, R, P>(
     engine: Arc<RwLock<Engine<S, D, LedgerHandle, E, R, P, WalletFile>>>,
     persona: PCanonicalId,

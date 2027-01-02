@@ -4,14 +4,11 @@
 // BSD-3-Clause
 
 //! WI-3 — the block-timed bond-post dispatch driver
-//! (`ARCHIVAL_BOND_WI3_DISPATCH.md`).
-//!
-//! Makes the sealed pending post actually reach a wire at its planned block:
-//! the due-check rides the pscan sweep's tip read (§3.1), at most one post
-//! dispatches per tick with deterministic ordering (§3.2), the `Dispatched`
-//! transition is sealed **before** any network send (§3.3), and every send —
-//! first or resubmit — re-lifts the *stored* bytes through the
-//! `submit_bound` choke path (pin P-2).
+//! (`ARCHIVAL_BOND_WI3_DISPATCH.md`): the legacy path the stake lifecycle's
+//! owner replaced, driven now only by the GF-7 sealing run and the tests.
+//! It sends at most one post per tick at its planned block (§3.1, §3.2),
+//! seals `Dispatched` before any send (§3.3), and re-lifts the stored bytes
+//! through `submit_bound` for every send (pin P-2).
 //!
 //! ## The locked write path (§3.3 writer discipline, gate 11)
 //!
@@ -217,7 +214,7 @@ pub(crate) fn settle(
 /// The sweep-facing seam for the end-of-sweep dispatch tick: the driving
 /// task (`run_pscan_task`) is generic over it, so the loop tests run with
 /// the `impl DispatchTick for ()` no-op and never build a driver.
-/// [`DispatchDriver`] is the production impl.
+/// [`DispatchDriver`] is the legacy impl.
 pub(crate) trait DispatchTick: Send + 'static {
     /// Run one dispatch tick at the end of a pscan sweep — see the
     /// [`DispatchDriver`] impl for the full per-tick contract.
@@ -338,6 +335,10 @@ impl<S: PendingSealStore, T: SealedBroadcast, G: BondPlanSigner> DispatchDriver<
     /// `gate` is the engine-held, per-wallet pending-post gate (see
     /// [`PendingPostStore`]): the driver's store and the WI-2 assemble path
     /// share its one lock so their two write cadences cannot race.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn new(
         seal: S,
         broadcast: T,

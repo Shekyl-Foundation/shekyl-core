@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 use shekyl_engine_file::{Durability, Unconfirmed};
 use shekyl_engine_state::pending_post_block::PendingPostBlock;
-use shekyl_types::{BlockCount, BlockHeight, ChainCount, PCanonicalId, PSlot};
+use shekyl_types::{BlockCount, ChainCount, PCanonicalId, PSlot};
 use shekyl_units::AtomicUnits;
 
 use super::super::state::Stage;

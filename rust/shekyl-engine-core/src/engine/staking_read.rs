@@ -462,7 +462,15 @@ impl<
             Some(body) => Some(PScanState::from_postcard_bytes(&body)?),
             None => None,
         };
-        let pending = open_pending_records(&self.persistence, wrap_key)?;
+        // The pending records as the stake lifecycle's owner last wrote
+        // them, never the file it writes (`STAKE_LIFECYCLE.md` `SLO-5`). A
+        // wallet whose persona scan has not started has published nothing
+        // yet; the file is read for it, as the scan's start would read it.
+        let written = self.stake_handle().and_then(|stake| stake.written());
+        let pending = match written {
+            Some(block) => Some(PendingPostBlock::clone(&block)),
+            None => open_pending_records(&self.persistence, wrap_key)?,
+        };
 
         let balance = staked_balance_from_records(pscan.as_ref(), pending.as_ref())?;
         let outputs = pscan

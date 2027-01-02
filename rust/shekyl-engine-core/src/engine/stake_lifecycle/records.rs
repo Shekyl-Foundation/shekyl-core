@@ -202,10 +202,7 @@ fn proved(
             }
             Step::none()
         }
-        ProofResult::Wait(_)
-        | ProofResult::Gap(_)
-        | ProofResult::Unbondable
-        | ProofResult::Failed => {
+        ProofResult::Wait(_) | ProofResult::Unbondable | ProofResult::Failed => {
             state.records.remove(&(slot, kind));
             Step::none()
         }

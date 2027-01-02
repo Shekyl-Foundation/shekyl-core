@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_engine_state::{ReorgBlocks, MIN_REORG_DEPTH};
-use shekyl_types::{BlockHash, BlockHeight, ChainCount};
+use shekyl_types::{BlockHash, BlockHeight};
 
 use super::super::daemon::synced_chain_facts::ChainAnchor;
 use super::super::emission_source::{BondReading, ServeAnchor};

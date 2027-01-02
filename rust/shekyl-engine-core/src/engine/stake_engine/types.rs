@@ -8,7 +8,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_archival_bond_builder::BondBuildError;
-use shekyl_archival_retention::epoch_is_claim_expired;
 use shekyl_crypto_pq::archival_p::ArchivalPKeys;
 use shekyl_crypto_pq::fn_dsa_hybrid::{
     FnDsaHybridSecretKey, FnDsaHybridSignature, FnDsaHybridSigner,
@@ -16,7 +15,7 @@ use shekyl_crypto_pq::fn_dsa_hybrid::{
 use shekyl_scanner::GuaranteedScanner;
 #[cfg(feature = "gf7-hooks")]
 use shekyl_standoff::gf7::BroadcastTimelineObserver;
-use shekyl_types::{BlockHeight, PCanonicalId, SettlementEpoch};
+use shekyl_types::{BlockHeight, PCanonicalId};
 
 use crate::engine::bond_assembly::BondAssemblyError;
 use crate::engine::drain_assembly::DrainAssemblyError;
@@ -332,148 +331,13 @@ pub(crate) struct ReceiptKeyUndecodable;
 /// contract #4, and the only mid-session wipe.
 ///
 /// Takes a [`BondedPersona`] by value. It is the *only* path that wipes a bonded
-/// persona, and it is reached only through the witness-gated retire handler
-/// ([`RetireBondedPersona`](crate::engine::stake_engine::retire::RetireBondedPersona)) — so a bonded persona is wiped **only** on
-/// positively-confirmed terminal evidence (`Release` + `W`-lapse + finality-deep),
-/// never on absence. The bundle's per-field `ZeroizeOnDrop` runs at the drop.
+/// persona, and it is reached only through the stake lifecycle's owner: the
+/// stake engine wipes a slot on the ledger's answer to the owner's `Retire`
+/// (`D1`), after the persona scan sealed its record of the retirement the
+/// owner ordered (`STAKE_LIFECYCLE.md` §6.0, "Retirement"). The bundle's
+/// per-field `ZeroizeOnDrop` runs at the drop.
 pub(crate) fn wipe_bonded(persona: BondedPersona) {
     drop(persona);
-}
-
-/// Positive-confirmation evidence that a bonded persona is **terminal** and may
-/// leave the scan union (2d-1 DQ8).
-///
-/// Constructible only when the retirement predicate holds, so a witness *existing*
-/// is proof the persona is retire-eligible — and since the actor has no chain to
-/// re-verify against, the witness **is** the guard. The discipline is the same
-/// positive-confirmation, never-absence rule as SP-6's GC and SP-7's
-/// `AbsentVerified`: a *wrong* retire wipes a still-live persona's `bond_spend`
-/// key → can't release → **stuck funds**, the exact mirror of a wrongful GC, which
-/// the conservative predicate guards against.
-pub(crate) struct RetirementWitness {
-    /// The cleartext canonical id of the persona to retire (from its confirmed
-    /// `Release` bond-post). The actor matches it against the bonded union.
-    pub(crate) p_canonical_id: PCanonicalId,
-}
-
-impl RetirementWitness {
-    /// Build a witness **iff** the persona is retire-eligible: a *confirmed*
-    /// `Release` whose **last creditable epoch has fallen out of the consensus
-    /// claim window**. Returns `None` otherwise — never retire a persona that can
-    /// still claim, which would wipe its `bond_spend` key while live reward
-    /// collateral remains (stuck funds).
-    ///
-    /// The boundary is the consensus claim window itself, not a hand-computed
-    /// `current − U ≥ W`: it calls [`epoch_is_claim_expired`], the **same**
-    /// predicate the claim check uses — so an off-by-one (which would wipe a
-    /// still-claimable persona) is structurally impossible, and the in-progress
-    /// epoch can't be used by accident (`settled_epoch` is a *finalized* epoch).
-    ///
-    /// `e_last` is the persona's last creditable epoch; the scan passes the
-    /// **conservative** `e_last = release_epoch` (a late retire only wastes a little
-    /// scan work, an early one is stuck funds, so round toward later). **Finality**
-    /// is guaranteed upstream — the scan surfaces bond-posts only from behind the
-    /// cursor's reorg horizon, so a witnessed `Release` is already finality-deep.
-    pub(crate) fn from_confirmed_release(
-        p_canonical_id: PCanonicalId,
-        e_last: SettlementEpoch,
-        settled_epoch: SettlementEpoch,
-    ) -> Option<Self> {
-        epoch_is_claim_expired(
-            e_last.to_raw(),
-            settled_epoch.to_raw(),
-            shekyl_archival_retention::archival_params(),
-        )
-        .then_some(Self { p_canonical_id })
-    }
-
-    /// Build a witness for a persona whose planned stake ended without a
-    /// bond (`ARCHIVAL_BOND_POST_DELAY.md` BD-Q3 as ruled 2026-11-26).
-    /// `drained` is produced only by
-    /// [`PendingPostBlock::drained_plans`](shekyl_engine_state::PendingPostBlock::drained_plans),
-    /// so the value is the predicate: the scan covers the funding block, the
-    /// slot holds no live funding, and no drain is in flight. The persona
-    /// never bonded, so it has no claim window and no `Release` to owe. The
-    /// actor's funded-gate still refuses a slot that gained funding after
-    /// that read.
-    pub(crate) fn from_drained(drained: &shekyl_engine_state::DrainedEndedPlan) -> Self {
-        Self {
-            p_canonical_id: drained.persona(),
-        }
-    }
-
-    /// Build a witness for a stopped persona whose whole bond was slashed and
-    /// whose own coins are drained (`MARKET_STAKE_ENTRY.md` SL-D13, "A fully
-    /// slashed persona exits with no release"). `drained` is produced only by
-    /// [`PendingPostBlock::drained_slashed_exits`](shekyl_engine_state::PendingPostBlock::drained_slashed_exits),
-    /// so the value is the predicate: the scan covers the finding, the slot
-    /// holds none of its own coins, and no drain is in flight. No claim can
-    /// follow: a claim spends the persona's two coins, and the drain spent
-    /// them after every claim owed it (build condition 1). The actor's
-    /// funded-gate still refuses a slot that gained a coin of its own after
-    /// that read.
-    pub(crate) fn from_drained_slashed(drained: &shekyl_engine_state::DrainedSlashedExit) -> Self {
-        Self {
-            p_canonical_id: drained.persona(),
-        }
-    }
-}
-
-/// What the witness-gated retire ([`RetireBondedPersona`](crate::engine::stake_engine::retire::RetireBondedPersona)) did. All outcomes are
-/// valid (no error): the retire is **idempotent** — re-handing the same witness
-/// after the persona is gone is a no-op ([`Self::NotHeld`]).
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum RetireOutcome {
-    /// The bonded persona was found and wiped from the union.
-    Retired { slot: PSlot },
-    /// No bonded persona matched the witness — already retired this session, or
-    /// never held (idempotent no-op).
-    NotHeld,
-    /// The matching persona is the **serving** slot; left in place. A terminal
-    /// persona should not be serving, but if it is we do not wipe it mid-use —
-    /// once it stops serving the retire re-fires.
-    SkippedActive { slot: PSlot },
-    /// The matching persona's slot still holds **unspent funding outputs**; left
-    /// in place (the **funded-gate**). Wiping it would strand spendable `P`
-    /// funds: the wipe is irreversible and the open path stops deriving a retired
-    /// slot, so the funds behind the slot's keys become unrecoverable. The retire
-    /// re-fires on a later sweep once the funding is drained (arm #1 prunes the
-    /// last funding output on its spend).
-    SkippedFunded { slot: PSlot },
-}
-
-/// The set of `P` slots that still hold **unspent** funding outputs — the
-/// operand of the retire handler's funded-gate.
-///
-/// A persona whose slot is in this set is **not truly terminal**: spendable
-/// value remains behind its keys, so the witness-gated retire must never wipe
-/// it (the wipe is irreversible and the open path stops deriving a retired
-/// slot). The claim-window witness guards the *reward-collateral* stuck-funds
-/// dimension; this set guards the complementary *funding-output* dimension.
-///
-/// Redacting `Debug` and no `Serialize` (the `funding_outputs` discipline): the
-/// membership — which of `P`'s slots hold live value — is persona-correlating
-/// funding history and must not reach a clear log or a wire.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub(crate) struct FundedSlots(BTreeSet<PSlot>);
-
-impl FundedSlots {
-    /// Build the set from the slots of the accrual's unspent funding outputs.
-    pub(crate) fn from_slots(slots: impl IntoIterator<Item = PSlot>) -> Self {
-        Self(slots.into_iter().collect())
-    }
-
-    /// True if `slot` still holds unspent funding (retire must be deferred).
-    pub(crate) fn contains(&self, slot: PSlot) -> bool {
-        self.0.contains(&slot)
-    }
-}
-
-impl std::fmt::Debug for FundedSlots {
-    /// Redacted — the funded-slot set is `P` funding history (see the type docs).
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("FundedSlots(<redacted funding-history>)")
-    }
 }
 
 /// The public identity of a held persona `P`: the slot it was derived for.
@@ -928,6 +792,9 @@ pub(crate) struct StakeEngineArgs {
     /// Where the actor publishes how far an open stake is. The handle holds
     /// the reading end.
     pub progress: tokio::sync::watch::Sender<Option<super::open_stake::StakeProgress>>,
+    /// Where the actor publishes what the pending file holds. The handle
+    /// holds the reading end.
+    pub written: tokio::sync::watch::Sender<super::owner_host::Written>,
     /// The wallet's prover: the spends the engine assembles are proved on it,
     /// never in a handler (`OWNERSHIP_ROUND.md` `OW-R5`, package 3).
     pub prover: crate::engine::prover_owner::ProverHandle,

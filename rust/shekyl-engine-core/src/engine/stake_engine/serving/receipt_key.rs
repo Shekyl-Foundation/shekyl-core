@@ -362,36 +362,14 @@ mod tests {
     /// held.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_wiped_persona_takes_its_receipt_key_with_it() {
-        use crate::engine::stake_engine::types::{FundedSlots, RetireOutcome, RetirementWitness};
-        use shekyl_archival_retention::{p_canonical_id_from_hybrid_pubkey, MAX_CLAIM_AGE_W};
-        use shekyl_types::SettlementEpoch;
-
         let stake = spawn_over(&[SLOT, OTHER_SLOT], &[SLOT], Some(OTHER_SLOT));
         let key = ResidentReceiptKey::new(&stake, slot(SLOT));
         sign(Arc::clone(&key), transcript())
             .await
             .expect("held → signs");
 
-        let id = p_canonical_id_from_hybrid_pubkey(
-            &shekyl_network::Network::Mainnet.name_id(),
-            &derive_bundle(SLOT)
-                .hybrid_bond_id()
-                .to_canonical_bytes()
-                .expect("derived bond id is canonical"),
-        );
-        let witness = RetirementWitness::from_confirmed_release(
-            id,
-            SettlementEpoch::from_raw(0),
-            SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
-        )
-        .expect("eligible");
-        assert_eq!(
-            stake
-                .retire_bonded_persona(witness, Arc::new(FundedSlots::default()))
-                .await
-                .expect("retire"),
-            RetireOutcome::Retired { slot: slot(SLOT) }
-        );
+        crate::engine::stake_engine::owner_test_world::retire_through_the_owner(&stake, slot(SLOT))
+            .await;
 
         let refused = sign(Arc::clone(&key), transcript())
             .await

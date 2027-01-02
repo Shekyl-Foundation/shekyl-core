@@ -22,11 +22,6 @@
 //! An answer from a funding the owner already ended is dropped, and a built
 //! funding in it released with it.
 
-#![expect(
-    dead_code,
-    reason = "the stake engine carries the owner's effects in a later commit of this change"
-)]
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 

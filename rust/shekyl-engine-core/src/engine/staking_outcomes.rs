@@ -24,6 +24,8 @@
 //! delay (WR-Q5): the report says what kind of work it was and where it
 //! stands, and a wallet acts on the active persona.
 
+use super::owner_asks::cause_sentence;
+use super::stake_lifecycle::{Done, Reply, WorldEvent};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -882,17 +884,30 @@ where
         kind: RecordKind,
         through_height: BlockHeight,
     ) -> Result<usize, AcknowledgeOutcomeError> {
-        let store = engine.read().await.pending_store();
-        store
-            .mutate(|block| {
-                let cleared = block.acknowledge_outcomes(kind, through_height);
-                (cleared > 0, cleared)
+        // A wallet that does not stake holds no outcomes.
+        let Some(stake) = engine.read().await.stake_handle() else {
+            return Ok(0);
+        };
+        let failed = |detail: String| AcknowledgeOutcomeError::State {
+            context: "staking outcomes",
+            detail,
+        };
+        match stake
+            .ask_owner(move |ask| WorldEvent::Acknowledge {
+                ask,
+                kind,
+                through: through_height,
             })
             .await
-            .map_err(|e| AcknowledgeOutcomeError::State {
-                context: "pending seal",
-                detail: e.to_string(),
-            })
+            .map_err(|e| failed(e.to_string()))?
+        {
+            Reply::Done(Done::Acknowledged(cleared)) => Ok(cleared),
+            Reply::Done(other) => Err(failed(format!("the staking owner answered {other:?}"))),
+            Reply::Refused(refusal) => {
+                Err(failed(format!("the staking owner refused: {refusal:?}")))
+            }
+            Reply::NotSaved(cause) => Err(failed(cause_sentence(&cause))),
+        }
     }
 }
 

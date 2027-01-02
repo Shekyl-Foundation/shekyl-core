@@ -210,13 +210,6 @@ impl StakeScan {
 
     /// The persona at `slot`'s own unspent outputs ([`Coin::own`]), in
     /// index order: never a coin anyone else sent to it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the stake lifecycle owner reads it; the stake engine hosts the owner in a later commit of this change"
-        )
-    )]
     pub(crate) fn own_coins_of(&self, slot: PSlot) -> impl Iterator<Item = GlobalOutputIndex> + '_ {
         self.coins
             .iter()

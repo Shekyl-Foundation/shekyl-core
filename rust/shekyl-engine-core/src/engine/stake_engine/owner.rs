@@ -17,11 +17,6 @@
 //! stays full. A task the owner ends (a round's end, the actor's stop)
 //! answers nothing.
 
-#![expect(
-    dead_code,
-    reason = "the stake engine carries the owner's effects in a later commit of this change"
-)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::Arc;
@@ -45,6 +40,7 @@ use super::super::stake_lifecycle::{
     SaveCause, SaveOutcome, SaveReport, WorldEvent,
 };
 use super::owner_funding::{Funding, FundingAnswer, PlanOrder};
+use super::owner_host::Written;
 use super::StakeEngine;
 
 /// A task's answer, for the host.
@@ -137,19 +133,19 @@ pub(crate) struct Owner {
         BTreeMap<super::super::stake_lifecycle::OpeningId, super::owner_open::Gather>,
     /// What the pending file holds: the record each save wrote, published
     /// when its write applied. The staking read takes it from here, never
-    /// from the file. `None` while no record has been written.
-    written: watch::Sender<Option<Arc<shekyl_engine_state::PendingPostBlock>>>,
+    /// from the file.
+    written: watch::Sender<Written>,
     /// The open stake's funding rounds (`owner_funding.rs`).
     pub(super) fundings: BTreeMap<FundingId, Funding>,
 }
 
 impl Owner {
-    /// Host `host` over `world`; `loaded` is what the pending file held at
-    /// the spawn.
+    /// Host `host` over `world`, publishing each record a save writes on
+    /// `written`.
     pub(crate) fn new(
         host: Host,
         world: Arc<dyn OwnerWorld>,
-        loaded: Option<shekyl_engine_state::PendingPostBlock>,
+        written: watch::Sender<Written>,
     ) -> Self {
         Self {
             host,
@@ -160,16 +156,9 @@ impl Owner {
             tasks: Vec::new(),
             claims: ClaimsBehind::default(),
             gathers: BTreeMap::new(),
-            written: watch::Sender::new(loaded.map(Arc::new)),
+            written,
             fundings: BTreeMap::new(),
         }
-    }
-
-    /// What the pending file holds, as each save writes it.
-    pub(crate) fn written(
-        &self,
-    ) -> watch::Receiver<Option<Arc<shekyl_engine_state::PendingPostBlock>>> {
-        self.written.subscribe()
     }
 
     /// The world the owner acts through.

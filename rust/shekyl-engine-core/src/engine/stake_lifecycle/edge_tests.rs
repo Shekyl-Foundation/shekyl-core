@@ -20,7 +20,7 @@ use shekyl_units::AtomicUnits;
 use super::state::{Open, Stage};
 use super::tests::{
     answer_save, claim_tick, empty, funded, persona, plan_tick, planned, proving_post, save_of,
-    sent, stake, written, DUE, SLOT,
+    sent, stake, written, SLOT,
 };
 use super::*;
 use crate::engine::pscan::end_date::test_scan::scanned_through;
@@ -98,7 +98,6 @@ fn a_failed_save_after_a_round_answered_puts_back_the_plan() {
     for result in [
         ProofResult::Failed,
         ProofResult::Wait(shekyl_engine_state::pending_post_block::PlanWait::AssemblyFailed),
-        ProofResult::Gap(shekyl_types::BlockCount::from_raw(3)),
     ] {
         let (mut lifecycle, round) = proving_post();
         let effects = lifecycle.handle(WorldEvent::Proved {

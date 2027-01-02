@@ -94,6 +94,10 @@ use super::Engine;
 /// The production reader is the cadence driver's epoch-claim leg, which
 /// logs the claimed epochs and submit verdict.
 #[derive(Debug)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) struct EmissionClaimReceipt {
     /// The dispatched claim exactly as assembled (bytes, fee reservation,
     /// claimed/deferred epochs, total reward) — the actor's reply embedded
@@ -108,6 +112,10 @@ pub(crate) struct EmissionClaimReceipt {
 /// ([`ClaimOrchestrationError`]), or at the dispatch choke point. Every arm
 /// is caller-actionable per rule 82.
 #[derive(Debug, thiserror::Error)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) enum EmissionClaimRequestError {
     /// This wallet runs no stake engine — it is not a staker, and the claim
     /// path does not exist here.
@@ -197,6 +205,10 @@ pub(crate) enum EmissionClaimRequestError {
 /// new wrap layer that is not named here is [`ClaimTickOutcome::Fault`] —
 /// fail-closed, the alarm streak, never a silent yield.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) enum ClaimTickOutcome {
     /// Policy hold (§4): the set is underwater; carry it. `read_in` is the
     /// settlement epoch of the chain state the claim read.
@@ -223,6 +235,10 @@ pub(crate) enum ClaimTickOutcome {
 
 /// Outcome of the locked seal attempt. Yielding to foreground is a
 /// distinct decision from any [`SealAdmission`] — not `Option::None`.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 enum ClaimSealAttempt {
     YieldToForeground,
     Decided(SealAdmission),
@@ -230,6 +246,10 @@ enum ClaimSealAttempt {
 
 impl EmissionClaimRequestError {
     /// A fail-closed sealed-state read refusal, context named.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     fn state(context: &'static str, detail: impl std::fmt::Display) -> Self {
         Self::State {
             context,
@@ -238,6 +258,10 @@ impl EmissionClaimRequestError {
     }
 
     /// Map this refusal onto the claim tick's branches.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn tick_outcome(&self) -> ClaimTickOutcome {
         use super::backing_set::PersonaPairError;
         use super::claim_orchestrator::ClaimOrchestrationError as O;
@@ -306,6 +330,10 @@ where
     /// The production caller is the cadence driver's epoch-claim leg
     /// (`ENGINE_CADENCE_DRIVER.md` §3 leg 3) — the `claim` RPC method
     /// stays REJECTED per `WALLET_RPC_METHODS.md`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn submit_emission_claim<T: WalletChainReader>(
         self_arc: Arc<RwLock<Self>>,
         claim_rpc: &T,

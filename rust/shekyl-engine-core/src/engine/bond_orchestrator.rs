@@ -418,11 +418,15 @@ pub(crate) fn planned_holdings(
 }
 
 use super::cadence::stopped_drain_owed;
+use super::owner_asks::{stake_not_saved, stake_refused, stake_unasked};
 use super::signer::EngineSignerKind;
-use super::stake_engine::{RequestStake, StakeEngineError, StakeEngineHandle};
+use super::stake_engine::{OpenStakeError, StakeEngineError, StakeEngineHandle};
+use super::stake_lifecycle::{Reply, WorldEvent};
 use super::stake_services::{EngineStakeServices, StakeServices as _};
+use super::stake_stage::StageMismatch;
 use super::traits::{DaemonEngine, EconomicsEngine, LedgerEngine, PendingTxEngine, RefreshEngine};
 use super::Engine;
+use shekyl_engine_state::UnfundedStake;
 
 /// Obtain one [`ReferenceBlock`] via the ordinary send-path anchoring
 /// procedure (WI-2 F-6): reorg-safe ∧ not-too-stale (loud) ∧ ingest-available ∧
@@ -579,6 +583,10 @@ where
     /// BD-Q3). The funding is spent only once it is ready at `horizon`:
     /// in that reference's tree and the session's reorg depth deep.
     #[allow(clippy::too_many_arguments)] // the post's full funding surface
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn bond_funding_at(
         self_arc: Arc<RwLock<Self>>,
         store: &PendingPostStore<WalletFilePendingSealStore>,
@@ -671,22 +679,15 @@ where
         request: StakeRequest,
     ) -> Result<StakeOutcome, StakeError> {
         let slot = PSlot::from_raw(slot);
-        let (stake, services, store) = {
-            let g = self_arc.read().await;
-            let (stake, services) = g.stake_parts().await?;
-            (stake, services, g.pending_store())
-        };
+        let (stake, services) = self_arc.read().await.stake_parts().await?;
         let cursor = services.ledger.staking_facts().await?.cursor;
 
         // An unfunded stake, a plan, a signed post, or an ended or stopped
         // stake whose funds are returning refuses (SV-Q6: a serving stake
-        // does not). The save below asks the first of these again under the
-        // store's lock; this read answers before the node is asked anything.
-        let refusal = store
-            .read(in_flight_refusal)
-            .await
-            .map_err(|e| StakeError::State(format!("pending read: {e}")))?;
-        if let Some(refusal) = refusal {
+        // does not). The owner asks the first of these again when it takes
+        // the stake; this read of what it last wrote answers before the
+        // node is asked anything.
+        if let Some(refusal) = stake.written().as_deref().and_then(in_flight_refusal) {
             return Err(refusal);
         }
         if Self::returning_funds(&services, &stake).await? {
@@ -733,15 +734,41 @@ where
             services.ledger.balance().await?.balance(),
         )?;
 
-        stake
-            .request_stake(RequestStake {
-                services,
-                slot,
-                posture,
-                amount,
-                admissible_from,
+        let persona = stake
+            .persona_canonical_id(slot)
+            .await
+            .map_err(|e| StakeError::Engine(e.to_string()))?;
+        let unfunded = UnfundedStake {
+            p_slot: slot,
+            persona,
+            posture,
+            amount,
+            admissible_from,
+        };
+        match stake
+            .ask_owner(move |ask| WorldEvent::Stake {
+                ask,
+                stake: unfunded,
             })
-            .await?;
+            .await
+            .map_err(stake_unasked)?
+        {
+            Reply::Done(_) => {}
+            Reply::Refused(refusal) => {
+                return Err(
+                    match stake_refused(&refusal, Some(amount), || StageMismatch::IDLE) {
+                        OpenStakeError::Stake(refused) => refused,
+                        other => StakeError::Engine(other.to_string()),
+                    },
+                );
+            }
+            Reply::NotSaved(cause) => {
+                return Err(match stake_not_saved(cause) {
+                    OpenStakeError::Stake(refused) => refused,
+                    other => StakeError::Engine(other.to_string()),
+                });
+            }
+        }
         Ok(StakeOutcome {
             p_slot: slot.to_raw(),
             shard_ids: holdings.shard_ids.as_slice().to_vec(),

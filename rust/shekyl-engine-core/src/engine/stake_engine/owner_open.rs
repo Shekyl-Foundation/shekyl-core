@@ -19,11 +19,6 @@
 //! owner drops it: a gather that no longer runs has nothing to say
 //! ([`Owner::gather_answered`]).
 
-#![expect(
-    dead_code,
-    reason = "the stake engine carries the owner's effects in a later commit of this change"
-)]
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

@@ -309,6 +309,7 @@ pub mod network;
 pub mod output_selector;
 pub(crate) mod owner_home;
 // What the stake lifecycle's owner reaches outside the stake engine.
+mod owner_asks;
 mod owner_world;
 pub(crate) mod ownership;
 pub(crate) mod prover_owner;

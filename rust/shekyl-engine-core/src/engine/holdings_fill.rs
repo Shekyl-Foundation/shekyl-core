@@ -499,6 +499,10 @@ where
 
     /// [`fill_context_at`] over this engine's daemon, stores and scan, at
     /// `claimed`, the tip the caller rides.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn fill_context_at(
         self_arc: Arc<RwLock<Self>>,
         claimed: ChainCount,
@@ -533,6 +537,10 @@ where
     /// # Errors
     ///
     /// [`CompleteTreeFillError`]; nothing is posted on any of them.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn fill_complete_tree(
         self_arc: Arc<RwLock<Self>>,
         holdings: HoldingsDescriptor,
@@ -558,6 +566,10 @@ where
     /// # Errors
     ///
     /// [`MarketFillError`]; nothing is posted on any of them.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn fill_market(
         self_arc: Arc<RwLock<Self>>,
         holdings: HoldingsDescriptor,

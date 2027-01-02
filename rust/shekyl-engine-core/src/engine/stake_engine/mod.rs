@@ -88,6 +88,7 @@ mod open_stake;
 mod owner;
 mod owner_carry;
 mod owner_funding;
+pub(crate) mod owner_host;
 mod owner_open;
 mod persona;
 mod proving;
@@ -103,6 +104,8 @@ mod release;
 pub(crate) mod serving;
 mod types;
 
+#[cfg(test)]
+pub(crate) mod owner_test_world;
 #[cfg(test)]
 pub(crate) mod receipt_test_fixtures;
 #[cfg(test)]
@@ -132,15 +135,13 @@ pub(crate) use bond::{AssembleBond, AssembledBondPost};
 #[cfg(test)]
 pub(crate) use claim::AssembleEmissionClaimKeyed;
 pub(crate) use claim::{AssembleEmissionClaim, AssembledEmissionClaim};
-pub(crate) use handle::{collapse_send_error, StakeEngineHandle};
+pub(crate) use handle::{collapse_send_error, OwnerAskError, StakeEngineHandle};
 pub(crate) use helpers::{
     construct_hedged_vouts, prepare_funding_inputs, split_across_minimum_outputs, ConstructedVouts,
     UniformSpend,
 };
-pub(crate) use open_stake::{
-    ConfirmStake, OpenStakePhase, RequestStake, StakeProgress, WithdrawPlan,
-};
 pub use open_stake::{GatherWait, OpenStakeError};
+pub(crate) use open_stake::{OpenStakePhase, StakeProgress, WithdrawPlan};
 
 // `derive_funding_key_image` crosses the boundary for exactly one consumer,
 // `pscan/arm1_fire.rs`, which carries this same gate — so the re-export states
@@ -175,6 +176,6 @@ pub(crate) use release::{
 #[cfg(test)]
 pub(crate) use types::RoundEnd;
 pub(crate) use types::{
-    FundedSlots, PSlot, ReleaseNotReady, RetireOutcome, RetirementWitness, StakeEngineError,
-    ARCHIVAL_PERSONA_LOOKAHEAD, ARCHIVAL_PERSONA_PROBE_WINDOW,
+    PSlot, ReleaseNotReady, StakeEngineError, ARCHIVAL_PERSONA_LOOKAHEAD,
+    ARCHIVAL_PERSONA_PROBE_WINDOW,
 };

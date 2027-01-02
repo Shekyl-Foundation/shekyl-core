@@ -59,6 +59,10 @@ pub(crate) trait LedgerEngine: Clone + Send + Sync + 'static {
 
     /// The reorg-detection window the producer needs for parent-hash
     /// compares and the fork-point walk.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     fn snapshot(&self) -> impl Future<Output = Result<LedgerSnapshot, LedgerStopped>> + Send;
 
     /// Whether staking is enabled in the wallet's staking record. Read by
@@ -94,6 +98,10 @@ pub(crate) trait LedgerEngine: Clone + Send + Sync + 'static {
     /// ended its serving at. Written once: `Ok(false)` for a slot that is not
     /// stopped or that already carries a tip. The caller read `tip` from a
     /// synchronized node, after the persona's host stopped answering.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     fn record_serving_end(
         &self,
         slot: PSlot,
@@ -103,6 +111,13 @@ pub(crate) trait LedgerEngine: Clone + Send + Sync + 'static {
     /// Durably retire `slot` from the live staking record
     /// ([`crate::engine::stake_persist::retire_bonded_slot_in`]). Called once
     /// the slot's retired record is durable in the persona scan's seal.
+    #[cfg_attr(
+        not(all(test, feature = "gf7-hooks")),
+        expect(
+            dead_code,
+            reason = "legacy staking: only the gf7 sealing run reaches it"
+        )
+    )]
     fn retire_bonded_slot(
         &self,
         slot: u32,
@@ -113,6 +128,13 @@ pub(crate) trait LedgerEngine: Clone + Send + Sync + 'static {
     /// session's send end rule: landed, still able to land, or unfunded. A
     /// send the journal no longer holds is unfunded only when
     /// `judge_missing`; otherwise it is pending.
+    #[cfg_attr(
+        not(all(test, feature = "gf7-hooks")),
+        expect(
+            dead_code,
+            reason = "legacy staking: only the gf7 sealing run reaches it"
+        )
+    )]
     fn funding_fates(
         &self,
         txs: BTreeSet<TxHash>,

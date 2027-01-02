@@ -45,6 +45,13 @@ use shekyl_types::BlockCount;
 ///
 /// The default is the confirmation floor plus a 25 % margin: 900 blocks
 /// (~30 h at 120 s), above both.
+#[cfg_attr(
+    not(all(test, feature = "gf7-hooks")),
+    expect(
+        dead_code,
+        reason = "legacy staking: only the gf7 sealing run reaches it"
+    )
+)]
 pub(crate) const DISPATCH_ALARM_HORIZON_BLOCKS: u64 =
     ARCHIVAL_REORG_DEPTH_BLOCKS + ARCHIVAL_REORG_DEPTH_BLOCKS / 4;
 
@@ -68,6 +75,13 @@ impl DispatchConfig {
     /// The production config: the derived alarm horizon + a dispersal draw
     /// spanning the sweep cadence (the tick interval is exactly the phase
     /// window the draw must cover).
+    #[cfg_attr(
+        not(all(test, feature = "gf7-hooks")),
+        expect(
+            dead_code,
+            reason = "legacy staking: only the gf7 sealing run reaches it"
+        )
+    )]
     pub(crate) fn production(tick_interval: Duration) -> Self {
         Self {
             alarm_horizon_blocks: BlockCount::from_raw(DISPATCH_ALARM_HORIZON_BLOCKS),

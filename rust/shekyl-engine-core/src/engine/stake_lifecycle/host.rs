@@ -243,6 +243,12 @@ impl Host {
         self.route(effects, cause)
     }
 
+    /// Whether the owner has closed (`L2`, `L3`): it takes no more events
+    /// but its saves' reports.
+    pub(crate) fn closed(&self) -> bool {
+        self.lifecycle.state.closed
+    }
+
     /// The persona at `slot`, as the owner holds it.
     pub(crate) fn persona_of(&self, slot: PSlot) -> Option<PCanonicalId> {
         self.lifecycle.state.personas.get(&slot).map(|p| p.id)

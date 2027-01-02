@@ -220,8 +220,6 @@ pub(crate) enum ProofResult {
     },
     /// `K1` wait.
     Wait(PlanWait),
-    /// `K1` gap: an entry gap of this many blocks.
-    Gap(BlockCount),
     /// `K1` unbondable.
     Unbondable,
     /// `K2`.

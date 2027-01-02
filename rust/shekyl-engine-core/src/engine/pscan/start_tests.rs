@@ -485,6 +485,11 @@ fn the_bond_broadcast_seam_stays_on_the_local_choke_point() {
 struct NoSigner;
 
 #[cfg(windows)]
+use crate::engine::pscan::dispatch::DispatchDriver;
+#[cfg(windows)]
+use crate::engine::pscan::dispatch_config::DispatchConfig;
+
+#[cfg(windows)]
 impl crate::engine::pscan::dispatch::BondPlanSigner for NoSigner {
     async fn sign_at_due(
         &self,

@@ -22,12 +22,6 @@
 //! answered. Nothing else can name the state, so no second holder of it can
 //! exist.
 
-#![expect(
-    dead_code,
-    unused_imports,
-    reason = "the stake engine hosts the owner in a later commit of this change"
-)]
-
 mod admit;
 mod deliver;
 mod effect;
@@ -47,6 +41,8 @@ pub(crate) mod zero;
 mod edge_tests;
 #[cfg(test)]
 mod funding_tests;
+#[cfg(test)]
+mod hosted_tests;
 #[cfg(test)]
 mod judgment_gate_tests;
 #[cfg(test)]

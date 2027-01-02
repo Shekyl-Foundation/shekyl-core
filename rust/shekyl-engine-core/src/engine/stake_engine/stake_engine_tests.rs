@@ -25,7 +25,7 @@ use kameo::message::{Context, Message};
 use shekyl_archival_bond_builder::build_join_market_vin;
 use shekyl_archival_retention::{
     emission_vin_verify_auth, emission_vin_verify_backing, p_canonical_id_from_hybrid_pubkey,
-    ArchivalRewardEmissionVin, RewardCommit, ShardSet, MAX_CLAIM_AGE_W,
+    ArchivalRewardEmissionVin, RewardCommit, ShardSet,
 };
 use shekyl_crypto_pq::kem::HybridCiphertext;
 use shekyl_scanner::ScannableBlock;
@@ -33,6 +33,9 @@ use shekyl_standoff::draw::GapRng;
 use shekyl_tx_builder::TreeContext;
 use shekyl_types::{BlockHash, GlobalOutputIndex, PCanonicalId};
 
+use super::owner_test_world::{
+    host, retire_through_the_owner, retired_by_the_scan, until_unheld, TestWorld,
+};
 use super::test_fixtures::{constructed_record, derive_bundle, ephemeral_body_store, spawn_over};
 use super::*;
 
@@ -576,8 +579,8 @@ async fn serve_an_unheld_slot_is_lookahead_exhausted() {
 }
 
 // Serving wipes no persona: a slot that stopped serving stays held, and
-// its keys stay usable, because only a retirement wipes
-// (`retire_bonded_persona`).
+// its keys stay usable, because only a retirement wipes (the owner's `D1`,
+// `retire_through_the_owner`).
 #[tokio::test]
 async fn serving_changes_wipe_no_persona() {
     let handle = spawn_over(&[0, 1], &[], None); // both ephemeral
@@ -601,21 +604,7 @@ async fn serving_changes_wipe_no_persona() {
 #[tokio::test]
 async fn a_retired_slot_is_refused_after_the_wipe() {
     let handle = spawn_over(&[0, 1], &[0, 1], None);
-    let witness = RetirementWitness::from_confirmed_release(
-        canonical_id(0),
-        SettlementEpoch::from_raw(0),
-        SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
-    )
-    .expect("eligible");
-    assert_eq!(
-        handle
-            .retire_bonded_persona(witness, std::sync::Arc::new(FundedSlots::default()))
-            .await
-            .expect("retire"),
-        RetireOutcome::Retired {
-            slot: PSlot::from_raw(0)
-        }
-    );
+    retire_through_the_owner(&handle, PSlot::from_raw(0)).await;
 
     let err = handle
         .persona_payment_destination(PSlot::from_raw(0))
@@ -995,6 +984,7 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
         .into_iter()
         .collect();
     let (progress, reading) = tokio::sync::watch::channel(None);
+    let (written, published) = tokio::sync::watch::channel(None);
     let handle = StakeEngineHandle {
         actor: StakeEngine::spawn(StakeEngineArgs {
             bundles,
@@ -1002,11 +992,13 @@ async fn plan_bond_post_emits_gf7_draw_and_schedule_events() {
             active: None,
             network: shekyl_network::ChainNetwork::HARNESS,
             progress,
+            written,
             prover: crate::engine::prover_owner::ProverHandle::spawn(),
             observer: Box::new(Recorder(Arc::clone(&recorded))),
         }),
         bodies: super::body_store_actor::BodyStoreHandle::spawn(ephemeral_body_store()),
         progress: reading,
+        written: published,
     };
 
     let PlannedDelay { draw, admission } = handle
@@ -1182,164 +1174,6 @@ async fn actor_is_responsive_after_a_scan_step() {
         .expect("scan-step succeeds");
     let active = handle.active_persona().await.expect("still responsive");
     assert!(active.is_none(), "actor processed the follow-up message");
-}
-
-// ---- DQ8: witness-gated retirement of a terminal bonded persona ----
-
-/// A witness exists iff the persona's last creditable epoch `e_last = U` has
-/// fallen *below* the claim window floor `settled − W`. The boundary edge —
-/// `settled = U + W`, where `U` is still the oldest claimable epoch — must
-/// **not** retire (it's the off-by-one that would wipe a still-claimable
-/// persona). Eligibility begins at `settled = U + W + 1`.
-#[test]
-fn retirement_witness_fires_one_epoch_after_the_claim_window_closes() {
-    let id = canonical_id(0);
-    let release = SettlementEpoch::from_raw(10);
-    // settled = U + W: U is exactly the oldest claimable epoch → still claimable
-    // → must NOT retire.
-    assert!(
-        RetirementWitness::from_confirmed_release(
-            id,
-            release,
-            SettlementEpoch::from_raw(10 + MAX_CLAIM_AGE_W),
-        )
-        .is_none(),
-        "U is still claimable at settled = U + W; retiring here is stuck funds"
-    );
-    // settled = U + W + 1: U has dropped below the window floor → retire.
-    assert!(
-        RetirementWitness::from_confirmed_release(
-            id,
-            release,
-            SettlementEpoch::from_raw(10 + MAX_CLAIM_AGE_W + 1),
-        )
-        .is_some(),
-        "retire once U falls out of the claim window"
-    );
-}
-
-/// The witness retires (wipes) a terminal bonded persona, and the retire is
-/// idempotent: re-handing it after the persona is gone is a `NotHeld` no-op.
-#[tokio::test]
-async fn retire_wipes_a_terminal_persona_and_is_idempotent() {
-    let handle = spawn_over(&[0], &[0], None); // persona 0 bonded, not active
-    let witness = RetirementWitness::from_confirmed_release(
-        canonical_id(0),
-        SettlementEpoch::from_raw(0),
-        SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
-    )
-    .expect("eligible");
-
-    assert_eq!(
-        handle
-            .retire_bonded_persona(witness, std::sync::Arc::new(FundedSlots::default()))
-            .await
-            .expect("retire"),
-        RetireOutcome::Retired {
-            slot: PSlot::from_raw(0)
-        }
-    );
-
-    // Gone now → a fresh witness for the same persona is a no-op.
-    let again = RetirementWitness::from_confirmed_release(
-        canonical_id(0),
-        SettlementEpoch::from_raw(0),
-        SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
-    )
-    .expect("eligible");
-    assert_eq!(
-        handle
-            .retire_bonded_persona(again, std::sync::Arc::new(FundedSlots::default()))
-            .await
-            .expect("retire"),
-        RetireOutcome::NotHeld,
-        "retiring an already-gone persona is an idempotent no-op"
-    );
-}
-
-/// The funded-gate: a terminal persona whose slot still holds unspent
-/// funding is left in place ([`RetireOutcome::SkippedFunded`]) — wiping it
-/// would strand the funds. Once drained (the slot leaves the funded set) the
-/// same witness retires it.
-#[tokio::test]
-async fn retire_defers_a_funded_persona_then_wipes_once_drained() {
-    let handle = spawn_over(&[0], &[0], None); // persona 0 bonded, not active
-    let witness = || {
-        RetirementWitness::from_confirmed_release(
-            canonical_id(0),
-            SettlementEpoch::from_raw(0),
-            SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
-        )
-        .expect("eligible")
-    };
-
-    // Slot 0 still holds unspent funding → the wipe is refused.
-    let funded = FundedSlots::from_slots([PSlot::from_raw(0)]);
-    assert_eq!(
-        handle
-            .retire_bonded_persona(witness(), std::sync::Arc::new(funded))
-            .await
-            .expect("retire"),
-        RetireOutcome::SkippedFunded {
-            slot: PSlot::from_raw(0)
-        },
-        "a funded slot is never wiped (stuck-funds guard)"
-    );
-
-    // Drained now (empty funded set) → the same witness retires it.
-    assert_eq!(
-        handle
-            .retire_bonded_persona(witness(), std::sync::Arc::new(FundedSlots::default()))
-            .await
-            .expect("retire"),
-        RetireOutcome::Retired {
-            slot: PSlot::from_raw(0)
-        },
-        "once drained the deferred retire fires"
-    );
-}
-
-/// The serving persona is never wiped mid-use — retire skips it (the persona
-/// stops serving first, then the retire re-fires).
-#[tokio::test]
-async fn retire_skips_the_active_persona() {
-    let handle = spawn_over(&[0], &[0], Some(0)); // persona 0 bonded AND active
-    let witness = RetirementWitness::from_confirmed_release(
-        canonical_id(0),
-        SettlementEpoch::from_raw(0),
-        SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
-    )
-    .expect("eligible");
-    assert_eq!(
-        handle
-            .retire_bonded_persona(witness, std::sync::Arc::new(FundedSlots::default()))
-            .await
-            .expect("retire"),
-        RetireOutcome::SkippedActive {
-            slot: PSlot::from_raw(0)
-        }
-    );
-}
-
-/// A witness for a persona we do not hold (never bonded, or another wallet's)
-/// is a `NotHeld` no-op — the actor matches only its own bonded union.
-#[tokio::test]
-async fn retire_an_unheld_persona_is_notheld() {
-    let handle = spawn_over(&[0], &[0], None); // we hold persona 0
-                                               // A witness for persona 1 (not held).
-    let witness = RetirementWitness::from_confirmed_release(
-        canonical_id(1),
-        SettlementEpoch::from_raw(0),
-        SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
-    )
-    .expect("eligible");
-    assert_eq!(
-        handle
-            .retire_bonded_persona(witness, std::sync::Arc::new(FundedSlots::default()))
-            .await
-            .expect("retire"),
-        RetireOutcome::NotHeld
-    );
 }
 
 /// PR-3 commit 4 — [`AssembleEmissionClaim`]'s end-to-end **daemon-side
@@ -2249,21 +2083,7 @@ mod drain_assembly_shape {
             "the drain waits for its proofs"
         );
 
-        let witness = RetirementWitness::from_confirmed_release(
-            canonical_id(0),
-            SettlementEpoch::from_raw(0),
-            SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
-        )
-        .expect("eligible");
-        assert_eq!(
-            handle
-                .retire_bonded_persona(witness, std::sync::Arc::new(FundedSlots::default()))
-                .await
-                .expect("retire"),
-            RetireOutcome::Retired {
-                slot: PSlot::from_raw(0)
-            }
-        );
+        retire_through_the_owner(&handle, PSlot::from_raw(0)).await;
 
         let refused = tokio::time::timeout(RECEIPT_DEADLINE, drain)
             .await
@@ -2334,16 +2154,7 @@ mod drain_assembly_shape {
         // The drain's request waits behind the proof in progress.
         queued(1).await;
 
-        let witness = RetirementWitness::from_confirmed_release(
-            canonical_id(0),
-            SettlementEpoch::from_raw(0),
-            SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
-        )
-        .expect("eligible");
-        handle
-            .retire_bonded_persona(witness, std::sync::Arc::new(FundedSlots::default()))
-            .await
-            .expect("retire");
+        retire_through_the_owner(&handle, PSlot::from_raw(0)).await;
         assert!(
             matches!(
                 drain.await.expect("joined").err(),
@@ -2435,36 +2246,24 @@ mod drain_assembly_shape {
             handle.actor.ask(ProofRoundsInFlight).await.expect("alive"),
             1
         );
+        // The lifecycle's owner loads at the crash row after the scan
+        // recorded the retirement, and asks the ledger to retire the slot;
+        // the ledger's answer, which wipes, waits on the gate.
+        let (world, gate) = TestWorld::gated();
+        let sources = retired_by_the_scan(&handle, PSlot::from_raw(0)).await;
+        host(&handle, &sources, world).await;
         let size = free_places(&handle);
-        // The owner is held; the wipe queues, then the proof behind it.
+        // The stake engine is held; the wipe queues, then the proof behind
+        // it.
         let (owner, held) = tokio::sync::oneshot::channel();
         handle.actor.tell(HoldOwner(held)).await.expect("alive");
         until_queued(&handle, size, 0).await;
-        let retiring = tokio::spawn({
-            let handle = handle.clone();
-            async move {
-                let witness = RetirementWitness::from_confirmed_release(
-                    canonical_id(0),
-                    SettlementEpoch::from_raw(0),
-                    SettlementEpoch::from_raw(MAX_CLAIM_AGE_W + 1),
-                )
-                .expect("eligible");
-                handle
-                    .retire_bonded_persona(witness, std::sync::Arc::new(FundedSlots::default()))
-                    .await
-            }
-        });
+        gate.notify_one();
         until_queued(&handle, size, 1).await;
         proving.send(()).expect("the prover waits on its hold");
         until_queued(&handle, size, 2).await;
         owner.send(()).expect("the owner waits on its hold");
-
-        assert_eq!(
-            retiring.await.expect("joined").expect("retire"),
-            RetireOutcome::Retired {
-                slot: PSlot::from_raw(0)
-            }
-        );
+        until_unheld(&handle, PSlot::from_raw(0)).await;
         let refused = tokio::time::timeout(RECEIPT_DEADLINE, drain)
             .await
             .expect("the drain is answered");

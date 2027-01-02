@@ -494,6 +494,10 @@ pub(crate) fn funding_send_fee(
 /// What [`Engine::bond_funding_at`](super::Engine::bond_funding_at) hands
 /// back: the plan's own output, the reference it anchored, the seal basis's
 /// generation, and the post priced on its own weight over that one input.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) struct BondFunding {
     /// The output the plan's funding send paid.
     pub(crate) record: PFundingOutputRecord,

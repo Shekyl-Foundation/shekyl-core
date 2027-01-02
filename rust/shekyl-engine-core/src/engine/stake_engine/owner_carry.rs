@@ -27,11 +27,6 @@
 //! alarm for them is the save-durability condition, built with the input
 //! grammar's Part M.
 
-#![expect(
-    dead_code,
-    reason = "the stake engine hosts the owner in the switch-on commit of this change"
-)]
-
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 

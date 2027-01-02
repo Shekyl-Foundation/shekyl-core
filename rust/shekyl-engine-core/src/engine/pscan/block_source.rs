@@ -74,6 +74,10 @@ impl BlockSourceError {
     /// The remedy, when folding this into "the daemon did not answer" would
     /// name the wrong action. Empty for syncing and for a plain transport miss.
     #[must_use]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn own_remedy(&self) -> Option<DaemonFault> {
         self.remedy().filter(|fault| fault.has_own_remedy())
     }

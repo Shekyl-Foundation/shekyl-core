@@ -187,21 +187,41 @@ pub(crate) enum PlanAttempt {
     /// The plan (or a post never sent) was replaced by a post signed at the
     /// canonical reference for this tick's tip. The driver marks and sends
     /// it in the same tick.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     Signed,
     /// The attempt was blocked. A temporary reason retries every tick; a
     /// limited one retries until the plan's maximum wait from its due block.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     Wait(PlanWait),
     /// The shards the bond owes can no longer be bonded. The plan ends at
     /// once and its funding is drained.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     Unbondable,
     /// The plan came due while another persona served, and that one has
     /// now stopped: the gap after its stop was drawn (`SINGLE_STAKE_ENTRY.md`
     /// SV-Q7, built against `DEFAULT_ENTRY_GAP_WINDOW`). The driver seals the
     /// gap's end, this tick's tip plus the draw, and the plan is due no
     /// earlier. Nothing was signed and nothing serves.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     StopGap(BlockCount),
     /// The record changed under the attempt, or it was already sent (BD-Q3
     /// Rule 1): nothing to record, and the next tick reads the new state.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     Raced,
 }
 

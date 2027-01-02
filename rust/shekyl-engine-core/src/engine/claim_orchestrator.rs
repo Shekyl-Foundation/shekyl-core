@@ -237,6 +237,10 @@ fn claim_reference_height(
 ///
 /// [`EmissionClaimError::ValueDeferred`]: super::emission_claim::EmissionClaimError::ValueDeferred
 /// [`EmissionClaimError::WeightMispredicted`]: super::emission_claim::EmissionClaimError::WeightMispredicted
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
     rpc: &R,
     p_slot: PSlot,
@@ -272,10 +276,6 @@ pub(crate) async fn orchestrate_emission_claim<R: WalletChainReader>(
 /// `read` is set to the persona's bond record as the claim read it, when
 /// it read one it may act on, whatever the claim then comes to: the
 /// stake lifecycle's owner judges a zero bond from it (§6.0).
-#[expect(
-    dead_code,
-    reason = "the stake engine's claim round carries it in a later commit of this change"
-)]
 pub(crate) async fn claim_at_reference<R: WalletChainReader>(
     rpc: &R,
     p_slot: PSlot,
@@ -304,6 +304,10 @@ pub(crate) async fn claim_at_reference<R: WalletChainReader>(
 enum Anchor<'f, F> {
     /// Chosen by the two-sided gate over the gather tip and the tree's
     /// ingested tip; its hash from the caller's ledger.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     Derived(&'f F),
     /// Handed to the claim's round (`D4`): its height and hash.
     Given((BlockHeight, BlockHash)),

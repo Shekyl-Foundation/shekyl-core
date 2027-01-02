@@ -52,6 +52,10 @@ pub(crate) const CLAIM_FAULT_ALARM_THRESHOLD: u32 = 3;
 
 /// The bound on each of the claim leg's claim-source reads, on the
 /// wallet's daemon re-bounded for them.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 const CLAIM_RPC_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Leg 3's cross-tick state, shared between fires through an `Arc<Mutex>`
@@ -62,6 +66,10 @@ const CLAIM_RPC_TIMEOUT: Duration = Duration::from_secs(10);
 ///
 /// [`PendingEmissionClaim`]: shekyl_engine_state::pending_post_block::PendingEmissionClaim
 #[derive(Default)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) struct ClaimLegState {
     /// The settled epoch as of the last evaluation **every** claimant
     /// completed (claimed, idle, or value-deferred). `None` until the first
@@ -159,6 +167,10 @@ pub(crate) struct ClaimLegState {
 /// [`EmissionClaimError::ValueDeferred`]: super::super::emission_claim::EmissionClaimError::ValueDeferred
 /// [`ForegroundSession`]: super::super::pending_post_gate::ForegroundSession
 /// [`ForegroundHold`]: super::super::claim_dispatch::EmissionClaimRequestError::ForegroundHold
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) struct EpochClaimLeg<S, D, L, E, R, P>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -184,6 +196,10 @@ where
 /// reward. (Missing but unexpired epochs just fell out of this
 /// evaluation — a re-derivation picks them up next close; nothing to
 /// record.)
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) fn claimant_complete(
     state: &std::sync::Mutex<ClaimLegState>,
     alarms: &OperatorAlarms,
@@ -208,6 +224,10 @@ pub(crate) fn claimant_complete(
 /// final, and its drain is still owed (`MARKET_STAKE_ENTRY.md` SL-D13, build
 /// condition 1), though the scan still holds its bond post. A released one
 /// does not: its release spent its pair.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(super) fn stopped_claimant(
     live: &BTreeSet<PCanonicalId>,
     pscan: &PScanState,
@@ -219,6 +239,10 @@ pub(super) fn stopped_claimant(
     (live.contains(id) && !left) || drain_owed(pscan, pending, slot, id)
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) fn claim_completes(submit: &SubmitSuccess, stopped: bool) -> bool {
     matches!(
         claim_step(Some(OfferStanding::from_success(submit)), true, stopped),
@@ -229,6 +253,10 @@ pub(crate) fn claim_completes(submit: &SubmitSuccess, stopped: bool) -> bool {
 /// A claim was sent and its claimant stays due ([`claim_completes`]): its held
 /// set is swept as a completed evaluation's is, and it stays due until the
 /// node admits the claim or the claim has settled ([`claim_step`]).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) fn claim_on_its_way(
     state: &std::sync::Mutex<ClaimLegState>,
     alarms: &OperatorAlarms,
@@ -244,6 +272,10 @@ pub(crate) fn claim_on_its_way(
 
 /// Replace `p_slot`'s held set, recording what it forfeited
 /// ([`claimant_complete`]'s rule).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 fn sweep_held(
     s: &mut ClaimLegState,
     alarms: &OperatorAlarms,
@@ -272,6 +304,10 @@ fn sweep_held(
 /// coins, so what it still held can never be claimed: each such epoch is
 /// recorded as forfeited when it reaches the window floor, the same reading
 /// a serving persona's underwater epoch gets.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) fn evaluation_complete(
     state: &std::sync::Mutex<ClaimLegState>,
     alarms: &OperatorAlarms,
@@ -316,6 +352,10 @@ pub(crate) fn evaluation_complete(
     );
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 fn claim_expired(epoch: u64, settled: u64) -> bool {
     shekyl_archival_retention::epoch_is_claim_expired(
         epoch,
@@ -324,6 +364,10 @@ fn claim_expired(epoch: u64, settled: u64) -> bool {
     )
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 fn forfeit(s: &mut ClaimLegState, alarms: &OperatorAlarms, epoch: u64, reward: u64) {
     s.forfeited_total += reward;
     shekyl_operator_alarm::cadence::record_forfeit(alarms, epoch, s.forfeited_total);
@@ -343,6 +387,10 @@ fn forfeit(s: &mut ClaimLegState, alarms: &OperatorAlarms, epoch: u64, reward: u
 /// backlog when the leg never completed one (it claims one outstanding
 /// epoch, not the true count it cannot know without the derivation
 /// that is itself faulting) — honest, never overstated.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) fn claim_fault(
     state: &std::sync::Mutex<ClaimLegState>,
     alarms: &OperatorAlarms,
@@ -370,6 +418,10 @@ pub(crate) fn claim_fault(
 /// counts and amounts a refusal names move with the chain, and the leg
 /// retries on every advance, so the same refusal must not read as new at
 /// each block.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 fn refusal_key(rendering: &str) -> String {
     let mut key = String::with_capacity(rendering.len());
     let mut in_digits = false;
@@ -389,6 +441,10 @@ fn refusal_key(rendering: &str) -> String {
 
 /// Log a claim refusal: at warn the first time its wording appears for this
 /// claimant, at debug while it repeats. Returns whether it warned.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) fn log_claim_fault(
     state: &std::sync::Mutex<ClaimLegState>,
     p_slot: Option<PSlot>,

@@ -91,10 +91,18 @@ use super::{CadenceLeg, WeakEngine};
 
 /// The bound on the exit's record fetch, on the wallet's daemon re-bounded
 /// for it: one round trip, the claim leg's shape.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 const RELEASE_RPC_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What one candidate's attempt says about when to look again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 enum NextLook {
     /// The cooldown has not elapsed. It counts settled epochs, so nothing
     /// changes before the next settlement close.
@@ -120,9 +128,17 @@ enum NextLook {
 /// its record's (`REGISTERED_EXIT_OUTPUTS.md` REO-D3). The census names it;
 /// the wallet does not link the rules crate, so the name is held equal to
 /// `shekyl_chain_rules::CenRow::J38` by `release_tests`.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(super) const RELEASE_OUTPUTS_ROW: &str = "CEN-J38";
 
 /// When a refusal lifts, read off the seam's own arms.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 fn next_look(err: &ReleaseRequestError) -> NextLook {
     match err {
         ReleaseRequestError::Stake(StakeEngineError::ReleaseNotReady(
@@ -174,6 +190,10 @@ fn next_look(err: &ReleaseRequestError) -> NextLook {
 /// than the drain's fee wait for the fee to fall, which the leg reads once per
 /// close: the drain spends all the persona has, so nothing else matures into
 /// it.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 fn drain_next_look(err: &DrainRequestError) -> NextLook {
     use super::super::drain_orchestrator::{DrainError, DrainOrchestrationError as O};
     match err {
@@ -196,6 +216,10 @@ fn drain_next_look(err: &DrainRequestError) -> NextLook {
 
 /// Whether the node had no room to queue what was just sealed. The record
 /// waits for the dispatch tick, which offers it again.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 fn not_taken(sent: &BroadcastSubmitError) -> bool {
     matches!(
         sent,
@@ -310,6 +334,10 @@ pub(crate) fn stopped_drain_owed(
 /// a host that is down signs no further pass. A host still up, or one whose
 /// shutdown could not be proven, is not an ended serving: its tip is read on
 /// a later fire, or at the next open, where a stopped persona never serves.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 async fn serving_ended_unrecorded(
     lane: &ServingLane,
     ends: &BTreeMap<u32, Option<BlockHeight>>,
@@ -335,6 +363,10 @@ async fn serving_ended_unrecorded(
 /// ([`daemon_claimed_tip`], `R-B`): a node still catching up gives no reading,
 /// and the next fire asks again. A reading taken later than it could have
 /// been only lengthens the wait.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 async fn record_serving_ends<L: LedgerEngine, D: DaemonEngine>(
     ledger: &L,
     lane: &ServingLane,
@@ -373,6 +405,10 @@ async fn record_serving_ends<L: LedgerEngine, D: DaemonEngine>(
 /// ledger and the exit in the sealed pending block, so a reopened wallet
 /// re-derives everything from them.
 #[derive(Default)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(super) struct ReleaseLegState {
     /// Quiet through this settled epoch while the stops are this set: set
     /// when nothing is sealed and every remaining wait (an exit's cooldown, a
@@ -431,6 +467,10 @@ pub(super) struct ReleaseLegState {
 ///    [`Engine::submit_drain`] under a [`NoExitOwed::for_slashed`] witness.
 ///    The seam's seal refuses a second live drain and raced inputs. A
 ///    released persona's coins left with its release, to the exit keys.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(super) struct StoppedReleaseLeg<S, D, L, E, R, P>
 where
     S: EngineSignerKind + Send + Sync + 'static,
@@ -694,6 +734,10 @@ where
 /// Judge a fully slashed persona's zero reading against the wallet's chain,
 /// and save the finding once the slash is final. A save that fails is logged,
 /// and the reading is judged again on the next advance.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 async fn note_if_final<S, D, L, E, R, P>(
     engine: &tokio::sync::RwLock<Engine<S, D, L, E, R, P, WalletFile>>,
     state: &std::sync::Mutex<ReleaseLegState>,
@@ -771,6 +815,10 @@ async fn note_if_final<S, D, L, E, R, P>(
 /// no block lifts ends the release for the session: the slot joins
 /// [`ReleaseLegState::ended`], which the leg skips, and the refusal is logged
 /// at warn once.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 fn judge_exit_refusal(
     state: &std::sync::Mutex<ReleaseLegState>,
     slot: PSlot,
@@ -792,6 +840,10 @@ fn judge_exit_refusal(
     look
 }
 
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 fn log_fault(
     state: &std::sync::Mutex<ReleaseLegState>,
     slot: PSlot,

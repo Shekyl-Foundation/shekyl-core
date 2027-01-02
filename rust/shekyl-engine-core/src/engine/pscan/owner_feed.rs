@@ -1,0 +1,339 @@
+// Copyright (c) 2027, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The persona scan feeds the stake lifecycle's owner (`STAKE_LIFECYCLE.md`
+//! §5.4 `T1`, §6.0 "Spawn").
+//!
+//! At the end of each sweep the scan hands this feed its tip and the saved
+//! scan's evidence. The feed adds what the other owners hold (the ledger's
+//! verified height and reorg window, its serving ends, the serving lane's
+//! reading of each persona's onion and host) and the tick's dispersal
+//! draw, and gives the owner the tick.
+//!
+//! The first sweep after the scan starts loads the owner: it is the first
+//! point where the daemon's tip and the saved scan agree, so the load's
+//! one tick is a real sweep's and not a tip read against a scan the wallet
+//! has not caught up. The feed reads every load source here, in its own
+//! task, and the stake engine hosts the loaded owner in one message
+//! (`stake_engine/owner_host.rs`). An owner that is closed, or not hosted,
+//! is loaded again at the next sweep.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use shekyl_engine_state::PendingPostBlock;
+use shekyl_standoff::draw::bounded_uniform;
+use shekyl_types::{BlockCount, ChainCount, PCanonicalId, PSlot};
+use tokio_util::sync::CancellationToken;
+
+use super::super::ledger_owner::LedgerHandle;
+use super::super::owner_world::OwnerWorld;
+use super::super::stake_engine::owner_host::HostOwner;
+use super::super::stake_engine::serving::lane::ServingLane;
+use super::super::stake_engine::StakeEngineHandle;
+use super::super::stake_lifecycle::{spawn, LoadSources, SpawnError, Tick};
+use super::super::stake_timing::OsRngGapAdapter;
+use super::dispatch::{DispatchError, DispatchTick, TickEvidence, TickOutcome};
+use super::pending_file::WalletFilePendingSealStore;
+use super::pending_store::PendingSealStore;
+use super::start::{load_pscan_state, SealedFiles};
+
+/// Builds the owner's world once the feed has loaded its host: the world
+/// holds the engine weakly, so only the engine's own start can make it.
+pub(crate) type MakeWorld = Box<dyn Fn() -> Arc<dyn OwnerWorld> + Send + Sync>;
+
+/// The persona scan's feed of the owner: the production [`DispatchTick`].
+pub(crate) struct OwnerFeed {
+    stake: StakeEngineHandle,
+    ledger: LedgerHandle,
+    serving: ServingLane,
+    files: SealedFiles,
+    world: MakeWorld,
+    /// The session's reorg depth (`max(17, depth)`), the one the owner's
+    /// rounds read.
+    reorg_depth: BlockCount,
+    /// The tick interval: a tick's one send is dispersed below it.
+    dispersal_bound: Duration,
+    /// Why the last load failed, logged once until it changes.
+    failed: Option<String>,
+}
+
+impl OwnerFeed {
+    /// The feed over the wallet's stake engine, ledger, serving lane and
+    /// staking files.
+    pub(crate) fn new(
+        stake: StakeEngineHandle,
+        ledger: LedgerHandle,
+        serving: ServingLane,
+        files: SealedFiles,
+        world: MakeWorld,
+        reorg_depth: BlockCount,
+        dispersal_bound: Duration,
+    ) -> Self {
+        Self {
+            stake,
+            ledger,
+            serving,
+            files,
+            world,
+            reorg_depth,
+            dispersal_bound,
+            failed: None,
+        }
+    }
+
+    /// Publish what the pending file holds for the staking read, before the
+    /// owner is loaded (`owner_host.rs`). A file that does not load is the
+    /// load's to report; the read shows nothing loaded meanwhile.
+    pub(crate) async fn publish_pending(&self) {
+        match WalletFilePendingSealStore::new(self.files.clone())
+            .load()
+            .await
+        {
+            Ok(block) => {
+                self.stake
+                    .pending_read(block.unwrap_or_else(PendingPostBlock::empty))
+                    .await;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "staking: the pending records did not load at the scan's start");
+            }
+        }
+    }
+
+    /// The tick at `tip`: the scan's evidence and the other owners'
+    /// readings, one reading of each.
+    async fn tick(
+        &self,
+        tip: ChainCount,
+        evidence: &TickEvidence<'_>,
+    ) -> Result<Tick, DispatchError> {
+        let ledger = self.ledger.snapshot().await?;
+        let serving_ends: BTreeMap<PSlot, _> = self
+            .ledger
+            .serving_ends()
+            .await?
+            .into_iter()
+            .filter_map(|(slot, end)| end.map(|end| (PSlot::from_raw(slot), end)))
+            .collect();
+        let mut serving_down = BTreeSet::new();
+        for slot in self.ledger.stopped_slots().await? {
+            let slot = PSlot::from_raw(slot);
+            if self.serving.wait_down(slot, Duration::ZERO).await {
+                serving_down.insert(slot);
+            }
+        }
+        // The lane holds one persona's host at most; only its onion can be
+        // confirmed.
+        let onion_up = self
+            .serving
+            .held_slot()
+            .filter(|slot| self.serving.onion_confirmed(*slot))
+            .into_iter()
+            .collect();
+        Ok(Tick {
+            tip,
+            scan: evidence.scan.clone(),
+            retired: evidence.retired.clone(),
+            ledger,
+            onion_up,
+            serving_down,
+            serving_ends,
+            dispersal: self.dispersal(),
+        })
+    }
+
+    /// `ARCHIVAL_BOND_WI3_DISPATCH.md` §3.2: a uniform delay below the tick
+    /// interval, fresh from the OS for each tick.
+    fn dispersal(&self) -> Duration {
+        let bound_ms = u64::try_from(self.dispersal_bound.as_millis()).unwrap_or(u64::MAX);
+        if bound_ms == 0 {
+            return Duration::ZERO;
+        }
+        Duration::from_millis(bounded_uniform(&mut OsRngGapAdapter, bound_ms - 1))
+    }
+
+    /// Load the owner with `snapshot` as its one tick, and host it.
+    async fn load(&mut self, snapshot: Tick) -> Result<(), DispatchError> {
+        let sources = match Sources::read(self, snapshot).await {
+            Ok(sources) => sources,
+            Err(error) => {
+                self.load_failed(&error);
+                return Ok(());
+            }
+        };
+        let (host, effects) = match spawn(&sources).await {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                self.load_failed(&error);
+                return Ok(());
+            }
+        };
+        self.failed = None;
+        let world = (self.world)();
+        if self
+            .stake
+            .host_owner(HostOwner {
+                host,
+                effects,
+                world,
+            })
+            .await
+        {
+            tracing::info!("staking: the stake lifecycle's owner is loaded");
+        }
+        Ok(())
+    }
+
+    /// Log a failed load once until its cause changes; the next sweep loads
+    /// again.
+    fn load_failed(&mut self, error: &SpawnError) {
+        let cause = error.to_string();
+        if self.failed.as_ref() != Some(&cause) {
+            tracing::error!(
+                %error,
+                "staking: the stake lifecycle's owner did not load; staking asks are refused \
+                 until it does, and the next sweep loads it again"
+            );
+            self.failed = Some(cause);
+        }
+    }
+}
+
+impl DispatchTick for OwnerFeed {
+    async fn on_tick(
+        &mut self,
+        tip: ChainCount,
+        evidence: TickEvidence<'_>,
+        _cancel: &CancellationToken,
+    ) -> Result<TickOutcome, DispatchError> {
+        let tick = self.tick(tip, &evidence).await?;
+        if !self.stake.owner_tick(Box::new(tick.clone())).await {
+            self.load(tick).await?;
+        }
+        // `E1`: while the lane is down, each tick says so; only a plan that
+        // waited for the drop takes the gap drawn for it, once.
+        if self.serving.is_down() {
+            self.stake.serving_lane_down();
+        }
+        Ok(TickOutcome::default())
+    }
+}
+
+/// Every load source, read before the owner's first event (§6.0).
+struct Sources {
+    pending: Option<PendingPostBlock>,
+    bonded: Vec<PSlot>,
+    stopped: BTreeSet<PSlot>,
+    ids: BTreeMap<PSlot, PCanonicalId>,
+    released: BTreeSet<PCanonicalId>,
+    retired: BTreeSet<PCanonicalId>,
+    active: Option<PSlot>,
+    snapshot: Tick,
+    reorg_depth: BlockCount,
+}
+
+impl Sources {
+    /// Read each source once: the pending file, the ledger's bonded and
+    /// stopped slots, the personas the stake engine holds at them, the
+    /// saved scan's matched releases and retired records, and the serving
+    /// persona.
+    async fn read(feed: &OwnerFeed, snapshot: Tick) -> Result<Self, SpawnError> {
+        let pending = WalletFilePendingSealStore::new(feed.files.clone())
+            .load()
+            .await
+            .map_err(|e| SpawnError::Pending(e.to_string()))?;
+        let bonded: Vec<PSlot> = feed
+            .ledger
+            .bonded_slots()
+            .await
+            .map_err(|_| SpawnError::LedgerStopped)?
+            .into_iter()
+            .map(PSlot::from_raw)
+            .collect();
+        let stopped = feed
+            .ledger
+            .stopped_slots()
+            .await
+            .map_err(|_| SpawnError::LedgerStopped)?
+            .into_iter()
+            .map(PSlot::from_raw)
+            .collect();
+        let slots = bonded.iter().map(|slot| slot.index()).collect();
+        let read = feed.stake.read_canonical_ids(&slots).await;
+        if let Some((slot, error)) = read.unread.first() {
+            tracing::warn!(%error, p_slot = slot.index(), "staking: a bonded persona's id could not be read");
+        }
+        let scanned = load_pscan_state(feed.files.clone())
+            .await
+            .map_err(|e| SpawnError::Scan(e.to_string()))?;
+        let (released, retired) = scanned.as_ref().map_or_else(Default::default, |state| {
+            (
+                state.pending_releases().keys().copied().collect(),
+                state
+                    .retired_records()
+                    .iter()
+                    .map(|record| record.p_canonical_id)
+                    .collect(),
+            )
+        });
+        let active = feed
+            .stake
+            .active_persona()
+            .await
+            .map_err(|e| SpawnError::Scan(e.to_string()))?
+            .map(|persona| persona.p_slot);
+        Ok(Self {
+            pending,
+            bonded,
+            stopped,
+            ids: read.ids,
+            released,
+            retired,
+            active,
+            snapshot,
+            reorg_depth: feed.reorg_depth,
+        })
+    }
+}
+
+impl LoadSources for Sources {
+    async fn pending(&self) -> Result<Option<PendingPostBlock>, SpawnError> {
+        Ok(self.pending.clone())
+    }
+
+    async fn bonded_slots(&self) -> Result<Vec<PSlot>, SpawnError> {
+        Ok(self.bonded.clone())
+    }
+
+    async fn stopped_slots(&self) -> Result<BTreeSet<PSlot>, SpawnError> {
+        Ok(self.stopped.clone())
+    }
+
+    fn persona_of(&self, slot: PSlot) -> Option<PCanonicalId> {
+        self.ids.get(&slot).copied()
+    }
+
+    async fn pending_releases(&self) -> Result<BTreeSet<PCanonicalId>, SpawnError> {
+        Ok(self.released.clone())
+    }
+
+    async fn retired_personas(&self) -> Result<BTreeSet<PCanonicalId>, SpawnError> {
+        Ok(self.retired.clone())
+    }
+
+    fn active(&self) -> Option<PSlot> {
+        self.active
+    }
+
+    async fn snapshot(&self) -> Result<Tick, SpawnError> {
+        Ok(self.snapshot.clone())
+    }
+
+    fn reorg_depth(&self) -> BlockCount {
+        self.reorg_depth
+    }
+}

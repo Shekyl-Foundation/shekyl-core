@@ -127,7 +127,6 @@ or again.
 | `U4` | End the round, end the plan `Withdrawn`, save. The save's commit is `P12`. The prover skips the proof if it has not started; a late answer is dropped (`SLO-C1`, `SLO-C4`). |
 | `K1` signed | The tip moved since the round started: drop the post, `P2`, and the next tick signs again (today `Raced`, `bond_due.rs:443-449`). Otherwise the post takes the plan's place and keeps its reservation. That file save's label is `P4`; its commit is `P5` and its undo is `P2` (§6.0). |
 | `K1` wait | Set the wait (and `AwaitingDrop` for `PredecessorServing`). A limited wait past the maximum ends `WaitedOut`. Save. `P2` or `P12`. |
-| `K1` gap | Set the entry gap `Until(tip + gap)`; save; `P2`. |
 | `K1` unbondable | End `Unbondable`, save, `P12`. |
 | `K2` | Set the wait `AssemblyFailed`, save, `P2`. |
 | `D4` | Hand the reference to the round. |

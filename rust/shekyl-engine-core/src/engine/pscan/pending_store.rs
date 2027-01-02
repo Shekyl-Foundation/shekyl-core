@@ -86,6 +86,13 @@ pub(crate) enum SealError<E: std::error::Error + 'static> {
 
 /// What the open's one save of the seal did ([`PendingPostStore::cover_at_open`]).
 #[derive(Debug)]
+#[cfg_attr(
+    not(all(test, windows)),
+    expect(
+        dead_code,
+        reason = "legacy staking: only the Windows FAT test reaches it"
+    )
+)]
 pub(crate) enum OpenCover<E> {
     /// No live record: there is nothing to cover or send until a seal's own
     /// save, and no seal is left on disk.
@@ -211,6 +218,13 @@ impl<S: PendingSealStore> PendingPostStore<S> {
     ///
     /// With no live record the save leaves no seal on disk: one an earlier
     /// process could not remove, or that a power cut brought back, goes here.
+    #[cfg_attr(
+        not(all(test, windows)),
+        expect(
+            dead_code,
+            reason = "legacy staking: only the Windows FAT test reaches it"
+        )
+    )]
     pub(crate) async fn cover_at_open(&self) -> Result<OpenCover<S::Error>, S::Error> {
         let mut state = self.gate.lock().await;
         let block = self.load(&state).await?;

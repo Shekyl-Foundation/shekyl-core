@@ -1,0 +1,215 @@
+// Copyright (c) 2027, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The stake engine hosts the stake lifecycle's owner (`STAKE_LIFECYCLE.md`
+//! §3, §6.0 "Spawn").
+//!
+//! The persona scan's feed (`pscan/owner_feed.rs`) builds the owner's
+//! first event from the end of the scan's first sweep and hands the loaded
+//! host here ([`HostOwner`]); every later sweep is a tick ([`OwnerTick`]).
+//! A user's ask reaches the owner through [`OwnerAsk`] and is answered by
+//! it once. The close is `L2` ([`OwnerClose`]); a closed owner takes no
+//! more events, so the next scan start after a close that did not finish
+//! hosts a new one, loaded from the file again.
+//!
+//! What the pending file holds is published on the engine's watch
+//! ([`StakeEngine::written`]): the file's block as the scan's start read
+//! it, then each record the owner's saves wrote. The staking read takes it
+//! from there, never from the file.
+
+use std::sync::Arc;
+
+use kameo::message::{Context, Message};
+use shekyl_engine_state::PendingPostBlock;
+use shekyl_types::BlockCount;
+use tokio::sync::oneshot;
+
+use super::super::owner_world::OwnerWorld;
+use super::super::stake_lifecycle::{AskId, Effect, Host, Reply, Tick, WorldEvent};
+use super::owner::Owner;
+use super::StakeEngine;
+
+/// What the pending file holds, as the staking read sees it: `None` until
+/// the persona scan's start has read the file.
+pub(crate) type Written = Option<Arc<PendingPostBlock>>;
+
+/// Host the owner the feed loaded. `effects` are those its load returned.
+pub(crate) struct HostOwner {
+    pub(crate) host: Host,
+    pub(crate) effects: Vec<Effect>,
+    pub(crate) world: Arc<dyn OwnerWorld>,
+}
+
+impl Message<HostOwner> for StakeEngine {
+    /// Whether this owner is now hosted: `false` when an open owner already
+    /// is, which the feed then ticks.
+    type Reply = bool;
+
+    async fn handle(&mut self, msg: HostOwner, ctx: &mut Context<Self, Self::Reply>) -> bool {
+        if let Some(mut closed) = self.owner.take() {
+            if !closed.host.closed() {
+                self.owner = Some(closed);
+                return false;
+            }
+            // A close that did not finish left its owner closed; the one
+            // loaded from the file since replaces it, once its saves are
+            // written.
+            closed.stop().await;
+        }
+        let HostOwner {
+            host,
+            effects,
+            world,
+        } = msg;
+        let mut owner = Box::new(Owner::new(host, world, self.written.clone()));
+        self.carry(&mut owner, ctx.actor_ref(), effects);
+        self.owner = Some(owner);
+        true
+    }
+}
+
+/// `T1`: the persona scan's tick.
+pub(crate) struct OwnerTick(pub(crate) Box<Tick>);
+
+impl Message<OwnerTick> for StakeEngine {
+    /// Whether an open owner took the tick: `false` asks the feed to load
+    /// one.
+    type Reply = bool;
+
+    async fn handle(&mut self, msg: OwnerTick, ctx: &mut Context<Self, Self::Reply>) -> bool {
+        let Some(mut owner) = self.owner.take() else {
+            return false;
+        };
+        if owner.host.closed() {
+            // A close that did not finish left its owner closed. Its saves
+            // are written before the feed reads the file to load the next.
+            owner.stop().await;
+            return false;
+        }
+        owner.note_tip(msg.0.tip);
+        let effects = owner.host.event(WorldEvent::Tick(msg.0));
+        self.carry(&mut owner, ctx.actor_ref(), effects);
+        self.owner = Some(owner);
+        true
+    }
+}
+
+/// A user's ask: the event made from the id the host gives it.
+pub(crate) struct OwnerAsk(pub(crate) Box<dyn FnOnce(AskId) -> WorldEvent + Send>);
+
+impl Message<OwnerAsk> for StakeEngine {
+    /// The answer to wait for, or `None` when no open owner is hosted.
+    type Reply = Option<oneshot::Receiver<Reply>>;
+
+    async fn handle(
+        &mut self,
+        msg: OwnerAsk,
+        ctx: &mut Context<Self, Self::Reply>,
+    ) -> Option<oneshot::Receiver<Reply>> {
+        let mut owner = self.owner.take()?;
+        if owner.host.closed() {
+            self.owner = Some(owner);
+            return None;
+        }
+        let (answer, effects) = owner.host.ask(msg.0);
+        self.carry(&mut owner, ctx.actor_ref(), effects);
+        self.owner = Some(owner);
+        Some(answer)
+    }
+}
+
+/// An event from the world that is neither a tick nor an ask: the scan
+/// swept (`Poke`), or the serving lane is down (`E1`). An owner not hosted,
+/// or closed, takes none: the next tick's load reads the world again.
+pub(crate) struct OwnerEvent(pub(crate) WorldEvent);
+
+impl Message<OwnerEvent> for StakeEngine {
+    type Reply = ();
+
+    async fn handle(&mut self, msg: OwnerEvent, ctx: &mut Context<Self, Self::Reply>) {
+        let Some(mut owner) = self.owner.take() else {
+            return;
+        };
+        let effects = owner.host.event(msg.0);
+        self.carry(&mut owner, ctx.actor_ref(), effects);
+        self.owner = Some(owner);
+    }
+}
+
+/// `E1`: the serving lane is down, its last host proven gone. The gap a
+/// plan that waited for the drop begins after is drawn here, from the OS
+/// (`SINGLE_STAKE_ENTRY.md` SV-Q7); the owner gives it only to a plan whose
+/// entry gap awaits the drop. A failed draw delivers nothing, and the next
+/// tick that sees the lane down draws again.
+///
+/// The lane is down at open too, before the persona serving at open has
+/// begun its host, so a lane down is a drop only while no persona serves:
+/// the check and the draw are one turn of this actor, as
+/// `DrawStopGap`'s were. A persona still serving takes nothing, and its
+/// stop (`EndServing`) clears the serving slot before the next tick.
+pub(crate) struct ServingLaneDown;
+
+impl Message<ServingLaneDown> for StakeEngine {
+    type Reply = ();
+
+    async fn handle(&mut self, _msg: ServingLaneDown, ctx: &mut Context<Self, Self::Reply>) {
+        if let Some(serving) = self.active {
+            tracing::debug!(
+                ?serving,
+                "staking: the serving lane is down while a persona serves; no gap is drawn"
+            );
+            return;
+        }
+        let Some(mut owner) = self.owner.take() else {
+            return;
+        };
+        match super::actor::draw_gap_from_os() {
+            Ok(gap) => {
+                let gap = BlockCount::from_raw(gap);
+                let effects = owner.host.event(WorldEvent::ServingDown { gap });
+                self.carry(&mut owner, ctx.actor_ref(), effects);
+            }
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    "staking: the entry gap after the serving lane went down was not drawn; \
+                     the next tick draws again"
+                );
+            }
+        }
+        self.owner = Some(owner);
+    }
+}
+
+/// `L2`: the wallet closes; the owner's rounds end.
+pub(crate) struct OwnerClose;
+
+impl Message<OwnerClose> for StakeEngine {
+    type Reply = ();
+
+    async fn handle(&mut self, _msg: OwnerClose, ctx: &mut Context<Self, Self::Reply>) {
+        let Some(mut owner) = self.owner.take() else {
+            return;
+        };
+        let effects = owner.host.event(WorldEvent::Close);
+        self.carry(&mut owner, ctx.actor_ref(), effects);
+        self.owner = Some(owner);
+    }
+}
+
+/// What the pending file held when the persona scan started: published for
+/// the staking read until the owner's saves publish what they write.
+pub(crate) struct PendingRead(pub(crate) PendingPostBlock);
+
+impl Message<PendingRead> for StakeEngine {
+    type Reply = ();
+
+    async fn handle(&mut self, msg: PendingRead, _ctx: &mut Context<Self, Self::Reply>) {
+        // An owner already hosted publishes its own writes.
+        if self.owner.is_none() {
+            self.written.send_replace(Some(Arc::new(msg.0)));
+        }
+    }
+}

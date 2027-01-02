@@ -74,6 +74,10 @@ impl DueBlock {
         Self::Wait(PlanWait::AssemblyFailed)
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn into_attempt(self) -> PlanAttempt {
         match self {
             Self::Wait(wait) => PlanAttempt::Wait(wait),
@@ -191,6 +195,10 @@ impl DueBlock {
     /// (beginning to serve, or drawing the gap after the other's stop):
     /// another persona still serves, so this one waits for it without limit
     /// (SV-Q4, SV-Q7).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) fn from_serving_turn(step: &'static str, e: StakeEngineError) -> Self {
         match e {
             StakeEngineError::AnotherPersonaServing { .. } => {
@@ -202,6 +210,10 @@ impl DueBlock {
 }
 
 /// The funding a due-block read takes off the row it is about to sign.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 struct HeldFunding {
     p_slot: PSlot,
     posture: PlannedPosture,
@@ -212,6 +224,10 @@ struct HeldFunding {
 /// What the due-block read took off the row, owned so the pending lock can
 /// drop before the fill. A sent post, an ended plan, and a missing row are
 /// [`DueRow::NotSignable`]: Rule 1 is decided here, before any fill or proof.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 enum DueRow {
     /// Nothing to sign. The signed bytes are not built.
     NotSignable,
@@ -256,6 +272,10 @@ where
     /// Assembly runs outside the pending lock; the seal is checked
     /// ([`shekyl_engine_state::PendingPostBlock::sign_plan`]): a plan withdrawn while the post was
     /// proved wins, and the signed bytes are dropped unsent.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn sign_bond_at_due(
         self_arc: Arc<RwLock<Self>>,
         persona: PCanonicalId,
@@ -267,6 +287,10 @@ where
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     async fn try_sign_bond_at_due(
         self_arc: Arc<RwLock<Self>>,
         persona: PCanonicalId,
@@ -519,6 +543,13 @@ where
     /// refusal — a fee above the funding, a drain already in flight, a node
     /// that cannot be read — waits for the next tick: there is no maximum,
     /// because nothing else can return these funds.
+    #[cfg_attr(
+        not(all(test, feature = "gf7-hooks")),
+        expect(
+            dead_code,
+            reason = "legacy staking: only the gf7 sealing run reaches it"
+        )
+    )]
     pub(crate) async fn drain_ended_persona(
         self_arc: Arc<RwLock<Self>>,
         p_slot: PSlot,
@@ -649,6 +680,13 @@ pub(crate) async fn assemble_signed_bond(
 /// the engine signs, drains, and retires, and the dispatch driver decides
 /// when. It lives with the methods it calls, not in the scan's start path.
 #[allow(clippy::type_complexity)] // the same engine-arc shape as the scan's store
+#[cfg_attr(
+    not(all(test, feature = "gf7-hooks")),
+    expect(
+        dead_code,
+        reason = "legacy staking: only the gf7 sealing run reaches it"
+    )
+)]
 pub(crate) struct LocalBondSigner<S, D, L, E, R, P>
 where
     S: EngineSignerKind,
@@ -677,6 +715,13 @@ where
     // CLIPPY: the parameter is the engine arc the scan already threads; a
     // type alias would only rename that one shape.
     #[allow(clippy::type_complexity)]
+    #[cfg_attr(
+        not(all(test, feature = "gf7-hooks")),
+        expect(
+            dead_code,
+            reason = "legacy staking: only the gf7 sealing run reaches it"
+        )
+    )]
     pub(crate) fn new(
         engine: Arc<RwLock<Engine<S, D, L, E, R, P, WalletFile>>>,
         serving: ServingLane,

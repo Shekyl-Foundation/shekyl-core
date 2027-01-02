@@ -88,6 +88,10 @@ use super::Engine;
 
 /// What one dispatched drain did: the network's verdict.
 #[derive(Debug)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) struct DrainReceipt {
     /// The daemon's submit verdict (network-exposed / queued / already mined).
     pub submit: SubmitSuccess,
@@ -99,6 +103,10 @@ pub(crate) struct DrainReceipt {
 /// caller-actionable per rule 82, and scalar-free (no amount or gindex in any
 /// rendering — the firewall's value-out leg leaks nothing through its errors).
 #[derive(Debug, thiserror::Error)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) enum DrainRequestError {
     /// This wallet runs no stake engine — it is not a staker, and the drain
     /// path does not exist here.
@@ -189,6 +197,10 @@ pub(crate) enum DrainRequestError {
 
 impl DrainRequestError {
     /// A fail-closed **local** sealed-state read refusal, context named.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     fn state(context: &'static str, detail: impl std::fmt::Display) -> Self {
         Self::State {
             context,
@@ -197,6 +209,10 @@ impl DrainRequestError {
     }
 
     /// A transient **daemon** query failure (pre-seal), context named.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     fn daemon_unreachable(context: &'static str, detail: impl std::fmt::Display) -> Self {
         Self::DaemonUnreachable {
             context,
@@ -205,6 +221,10 @@ impl DrainRequestError {
     }
 
     /// A tip read. A fault that names its own remedy stays that fault.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     fn from_tip(error: crate::engine::pscan::block_source::BlockSourceError) -> Self {
         match error.own_remedy() {
             Some(fault) => Self::Target(fault),
@@ -243,6 +263,10 @@ where
     /// until durable pruning of spent funding outputs lands, so a confirmed-but-
     /// unpruned output can never be re-swept into a double-spend; tests pass
     /// `SpentRecordsDurablyPruned::for_test`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn submit_drain(
         self_arc: Arc<RwLock<Self>>,
         p_slot: PSlot,

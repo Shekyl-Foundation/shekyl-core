@@ -1,0 +1,372 @@
+// Copyright (c) 2027, The Shekyl Foundation
+//
+// All rights reserved.
+// BSD-3-Clause
+
+//! The owner hosted in a test's stake engine, over a world that answers
+//! from memory. The owner reaches the stake engine only through what the
+//! world answers, so a test drives the stake engine the way the wallet
+//! does: it loads an owner from sources and hosts it through
+//! [`HostOwner`], and the owner's effects are carried by the stake engine's
+//! own carry. Nothing here reaches into the stake engine.
+//!
+//! The world answers the ledger, the scan's record and the file's save;
+//! every round, reference and submit waits for ever, so a test that
+//! reaches one sees the owner wait, not a made-up answer.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::sync::Notify;
+
+use kameo::actor::ActorRef;
+use shekyl_engine_file::Durability;
+use shekyl_engine_state::pending_post_block::PlannedPosture;
+use shekyl_engine_state::PendingPostBlock;
+use shekyl_operator_alarm::OperatorAlarms;
+use shekyl_types::{
+    BlockCount, BlockHeight, ChainCount, GlobalOutputIndex, PCanonicalId, PSlot, TxHash,
+};
+
+use super::owner_host::HostOwner;
+use super::{StakeEngine, StakeEngineError, StakeEngineHandle};
+use crate::engine::drain_orchestrator::DrainCoins;
+use crate::engine::ledger_owner::LedgerStopped;
+use crate::engine::owner_world::claim::ClaimRound;
+use crate::engine::owner_world::reference::{NoReference, ReferenceRule};
+use crate::engine::owner_world::release::ReleaseRound;
+use crate::engine::owner_world::{Follow, OwnerWorld};
+use crate::engine::pending::PendingTx;
+use crate::engine::pscan::end_date::test_scan::scanned_through;
+use crate::engine::pscan::retire_order::order_retirement;
+use crate::engine::pscan::task::PScanSlot;
+use crate::engine::stake_lifecycle::{
+    spawn, FundingFateSeen, LedgerAsk, LoadSources, NodeAnswer, ProofResult, ReferenceBlock,
+    SaveOutcome, SaveReport, SaveSeq, SpawnError, Tick,
+};
+use crate::engine::stake_services::{Boxed, FundingSent, StakeServices};
+
+/// What the world was asked, in order.
+#[derive(Default)]
+pub(crate) struct Asked {
+    pub(crate) ledger: Vec<(PSlot, LedgerAsk)>,
+    pub(crate) saves: Vec<SaveSeq>,
+    pub(crate) retirements: Vec<(PSlot, PCanonicalId)>,
+}
+
+/// A world answering from memory: the ledger answers every ask `ledger`,
+/// the scan seals every retirement, and every save is confirmed.
+pub(crate) struct TestWorld {
+    alarms: OperatorAlarms,
+    ledger: bool,
+    /// When set, the ledger answers only once this is notified: a test
+    /// orders the answer among the stake engine's other messages.
+    gate: Option<Arc<Notify>>,
+    /// When set, a retirement is ordered from the persona scan task that
+    /// holds this slot, as the engine's world orders it; otherwise the
+    /// scan's record is sealed at once.
+    scan: Option<PScanSlot>,
+    pub(crate) asked: Mutex<Asked>,
+}
+
+impl TestWorld {
+    pub(crate) fn new(ledger: bool) -> Arc<Self> {
+        Arc::new(Self {
+            alarms: OperatorAlarms::new(),
+            ledger,
+            gate: None,
+            scan: None,
+            asked: Mutex::default(),
+        })
+    }
+
+    /// A world whose ledger answers `true` once the returned gate is
+    /// notified.
+    pub(crate) fn gated() -> (Arc<Self>, Arc<Notify>) {
+        Self::gated_over(None)
+    }
+
+    /// A gated world ([`Self::gated`]) whose retirements the persona scan
+    /// task holding `scan` records.
+    pub(crate) fn over_scan(scan: PScanSlot) -> (Arc<Self>, Arc<Notify>) {
+        Self::gated_over(Some(scan))
+    }
+
+    fn gated_over(scan: Option<PScanSlot>) -> (Arc<Self>, Arc<Notify>) {
+        let gate = Arc::new(Notify::new());
+        let world = Arc::new(Self {
+            alarms: OperatorAlarms::new(),
+            ledger: true,
+            gate: Some(Arc::clone(&gate)),
+            scan,
+            asked: Mutex::default(),
+        });
+        (world, gate)
+    }
+
+    fn asked(&self) -> std::sync::MutexGuard<'_, Asked> {
+        self.asked.lock().expect("the test world's record")
+    }
+}
+
+fn never<'a, T: 'a>() -> Boxed<'a, T> {
+    Box::pin(std::future::pending())
+}
+
+impl OwnerWorld for TestWorld {
+    fn services(&self) -> Arc<dyn StakeServices> {
+        unreachable!("the test world gathers and funds no stake")
+    }
+
+    fn send_funding<'a>(
+        &'a self,
+        _funding: &'a PendingTx,
+        _funding_tx: TxHash,
+        _follow: Follow,
+    ) -> Boxed<'a, FundingSent> {
+        never()
+    }
+
+    fn alarms(&self) -> &OperatorAlarms {
+        &self.alarms
+    }
+
+    fn save(&self, seq: SaveSeq, _record: Box<PendingPostBlock>) -> Boxed<'_, SaveReport> {
+        self.asked().saves.push(seq);
+        Box::pin(async move {
+            SaveReport {
+                seq,
+                outcome: SaveOutcome::Confirmed,
+                cause: None,
+            }
+        })
+    }
+
+    fn reference(&self, _rule: ReferenceRule) -> Boxed<'_, Result<ReferenceBlock, NoReference>> {
+        never()
+    }
+
+    fn claim_round(
+        &self,
+        _stake: ActorRef<StakeEngine>,
+        _slot: PSlot,
+        _persona: PCanonicalId,
+        _reserved: Vec<GlobalOutputIndex>,
+        _reference: ReferenceBlock,
+    ) -> Boxed<'_, ClaimRound> {
+        never()
+    }
+
+    fn drain_round(
+        &self,
+        _stake: ActorRef<StakeEngine>,
+        _slot: PSlot,
+        _persona: PCanonicalId,
+        _coins: DrainCoins,
+        _reserved: Vec<GlobalOutputIndex>,
+        _reference: ReferenceBlock,
+    ) -> Boxed<'_, ProofResult> {
+        never()
+    }
+
+    fn release_round(
+        &self,
+        _stake: ActorRef<StakeEngine>,
+        _slot: PSlot,
+        _persona: PCanonicalId,
+        _claims_read_in: u64,
+        _reserved: Vec<GlobalOutputIndex>,
+        _reference: ReferenceBlock,
+    ) -> Boxed<'_, ReleaseRound> {
+        never()
+    }
+
+    fn post_round(
+        &self,
+        _stake: ActorRef<StakeEngine>,
+        _slot: PSlot,
+        _persona: PCanonicalId,
+        _posture: PlannedPosture,
+        _own: Vec<GlobalOutputIndex>,
+        _reference: ReferenceBlock,
+    ) -> Boxed<'_, ProofResult> {
+        never()
+    }
+
+    fn submit(
+        &self,
+        _persona: PCanonicalId,
+        _tx_bytes: Vec<u8>,
+        _durability: Durability,
+    ) -> Boxed<'_, NodeAnswer> {
+        never()
+    }
+
+    fn fates(
+        &self,
+        _sends: Vec<(PSlot, TxHash)>,
+    ) -> Boxed<'_, Result<BTreeMap<PSlot, FundingFateSeen>, LedgerStopped>> {
+        never()
+    }
+
+    fn resend_funding(&self, _tx: TxHash) -> Boxed<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn ledger(&self, slot: PSlot, ask: LedgerAsk) -> Boxed<'_, bool> {
+        self.asked().ledger.push((slot, ask));
+        let answer = self.ledger;
+        let gate = self.gate.clone();
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                gate.notified().await;
+            }
+            answer
+        })
+    }
+
+    fn record_serving_end(&self, _slot: PSlot, _tip: BlockHeight) -> Boxed<'_, ()> {
+        Box::pin(async {})
+    }
+
+    fn record_retirement(&self, slot: PSlot, persona: PCanonicalId) -> Boxed<'_, bool> {
+        self.asked().retirements.push((slot, persona));
+        match &self.scan {
+            Some(scan) => Box::pin(order_retirement(scan.orders(), slot, persona)),
+            None => Box::pin(async { true }),
+        }
+    }
+}
+
+/// The owner's sources, answered from memory.
+#[derive(Default)]
+pub(crate) struct TestSources {
+    pub(crate) pending: Option<PendingPostBlock>,
+    pub(crate) bonded: Vec<PSlot>,
+    pub(crate) stopped: BTreeSet<PSlot>,
+    pub(crate) held: BTreeMap<PSlot, PCanonicalId>,
+    pub(crate) released: BTreeSet<PCanonicalId>,
+    pub(crate) retired: BTreeSet<PCanonicalId>,
+    pub(crate) active: Option<PSlot>,
+    pub(crate) snapshot: Tick,
+}
+
+impl LoadSources for TestSources {
+    async fn pending(&self) -> Result<Option<PendingPostBlock>, SpawnError> {
+        Ok(self.pending.clone())
+    }
+
+    async fn bonded_slots(&self) -> Result<Vec<PSlot>, SpawnError> {
+        Ok(self.bonded.clone())
+    }
+
+    async fn stopped_slots(&self) -> Result<BTreeSet<PSlot>, SpawnError> {
+        Ok(self.stopped.clone())
+    }
+
+    fn persona_of(&self, slot: PSlot) -> Option<PCanonicalId> {
+        self.held.get(&slot).copied()
+    }
+
+    async fn pending_releases(&self) -> Result<BTreeSet<PCanonicalId>, SpawnError> {
+        Ok(self.released.clone())
+    }
+
+    async fn retired_personas(&self) -> Result<BTreeSet<PCanonicalId>, SpawnError> {
+        Ok(self.retired.clone())
+    }
+
+    fn active(&self) -> Option<PSlot> {
+        self.active
+    }
+
+    async fn snapshot(&self) -> Result<Tick, SpawnError> {
+        Ok(self.snapshot.clone())
+    }
+
+    fn reorg_depth(&self) -> BlockCount {
+        BlockCount::from_raw(17)
+    }
+}
+
+/// Load an owner from `sources` and host it in `stake`'s actor, over
+/// `world`, as the persona scan's feed does.
+pub(crate) async fn host(stake: &StakeEngineHandle, sources: &TestSources, world: Arc<TestWorld>) {
+    let (host, effects) = spawn(sources).await.expect("the owner loads");
+    assert!(
+        stake
+            .host_owner(HostOwner {
+                host,
+                effects,
+                world,
+            })
+            .await,
+        "no owner was hosted before"
+    );
+}
+
+/// Retire the persona at `slot` of `stake` the one way a persona's keys
+/// are wiped: through the owner. The owner loads at the crash row after the
+/// scan recorded the retirement it ordered (`STAKE_LIFECYCLE.md` §6.0,
+/// "Retirement"): the persona is bonded, stopped, its release matched, it
+/// holds no coin, and the scan holds its retired record. The load asks the
+/// ledger to retire the slot, the world's ledger saves it, and the stake
+/// engine's carry wipes the keys on that answer (`D1`). Returns once the
+/// slot is no longer held.
+pub(crate) async fn retire_through_the_owner(
+    stake: &StakeEngineHandle,
+    slot: PSlot,
+) -> Arc<TestWorld> {
+    let world = TestWorld::new(true);
+    host(
+        stake,
+        &retired_by_the_scan(stake, slot).await,
+        Arc::clone(&world),
+    )
+    .await;
+    until_unheld(stake, slot).await;
+    world
+}
+
+/// The sources of the crash row after the scan recorded the retirement of
+/// the persona at `slot` of `stake` and before the ledger retired it: the
+/// load asks the ledger to retire the slot.
+pub(crate) async fn retired_by_the_scan(stake: &StakeEngineHandle, slot: PSlot) -> TestSources {
+    let persona = stake
+        .persona_canonical_id(slot)
+        .await
+        .expect("the persona is held");
+    let tip = 200;
+    let snapshot = Tick {
+        tip: ChainCount::from_raw(tip),
+        scan: scanned_through(tip - 1).evidence(),
+        retired: BTreeSet::from([persona]),
+        ..Tick::default()
+    };
+    TestSources {
+        bonded: vec![slot],
+        stopped: BTreeSet::from([slot]),
+        held: BTreeMap::from([(slot, persona)]),
+        released: BTreeSet::from([persona]),
+        retired: BTreeSet::from([persona]),
+        snapshot,
+        ..TestSources::default()
+    }
+}
+
+/// Wait (a minute at most) until `stake` no longer holds `slot`.
+pub(crate) async fn until_unheld(stake: &StakeEngineHandle, slot: PSlot) {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            match stake.persona_payment_destination(slot).await {
+                Err(StakeEngineError::LookaheadExhausted { requested }) if requested == slot => {
+                    return
+                }
+                _ => tokio::time::sleep(Duration::from_millis(5)).await,
+            }
+        }
+    })
+    .await
+    .expect("the owner's retirement wiped the slot within a minute");
+}

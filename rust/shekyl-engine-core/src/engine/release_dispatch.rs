@@ -139,6 +139,10 @@ use super::Engine;
 /// ([`unstake_facade`](super::unstake_facade)) projects [`Self::submit`] into
 /// the public [`UnstakeOutcome`](super::unstake_facade::UnstakeOutcome).
 #[derive(Debug)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 pub(crate) struct ReleaseReceipt {
     /// The dispatched exit exactly as assembled (bytes + funding
     /// reservation) — the actor's reply embedded whole, not field-restated.
@@ -173,6 +177,10 @@ pub(crate) enum ReleaseRequestError {
     /// This wallet runs no stake engine — it is not a staker, and the exit
     /// path does not exist here.
     #[error("this wallet is not a staker: no stake engine is running")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     NotStaker,
     /// A stake-actor call refused — an unheld slot, or the assembly itself,
     /// whose arms carry the record-state causes (`ReleaseNotReady`), the
@@ -194,6 +202,10 @@ pub(crate) enum ReleaseRequestError {
     /// [`DaemonUnreachable`](ReleaseRequestError::DaemonUnreachable), which the
     /// caller can retry.
     #[error("engine state read ({context}): {detail}")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     State {
         /// Which read refused.
         context: &'static str,
@@ -263,6 +275,10 @@ pub(crate) enum ReleaseRequestError {
     /// per persona: the exit debits the whole bonded total, so a second is
     /// doomed by construction — wait for the pending exit to settle.
     #[error("a pending release exit already exists for this persona; one live exit per persona")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     ReleasePending,
     /// A live pending **bond post** exists for this persona. Its connect
     /// will change the bonded total this exit must debit exactly, so an exit
@@ -272,6 +288,10 @@ pub(crate) enum ReleaseRequestError {
     #[error(
         "a pending bond post is in flight for this persona; its connect changes the \
          bonded total the exit debits — wait for it to confirm, then release"
+    )]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
     )]
     BondPostPending,
     /// The persona's two coins are not there to spend: none, not two, in an
@@ -288,6 +308,10 @@ pub(crate) enum ReleaseRequestError {
         "this exit's funding inputs are no longer current — another live record \
          holds one, or a reservation was released mid-assembly; retry"
     )]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     InputRaced,
     /// A user-initiated staking operation was in flight at the seal: the
     /// background exit yields, and nothing was sealed or sent. Re-evaluated
@@ -295,6 +319,10 @@ pub(crate) enum ReleaseRequestError {
     #[error(
         "a user-initiated staking operation is in flight; the background \
          exit yields and re-evaluates next tick"
+    )]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
     )]
     ForegroundHold,
     /// The assembled bytes' dispatch failed at (or behind) the submit choke
@@ -318,6 +346,10 @@ pub(crate) enum ReleaseRequestError {
 
 /// Outcome of the locked seal attempt. Yielding to foreground is a
 /// distinct decision from any [`SealAdmission`] — not `Option::None`.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 enum ReleaseSealAttempt {
     YieldToForeground,
     Decided(SealAdmission),
@@ -333,6 +365,10 @@ impl From<BondAssemblyError> for ReleaseRequestError {
 
 impl ReleaseRequestError {
     /// A fail-closed **local** sealed-state read refusal, context named.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     fn state(context: &'static str, detail: impl std::fmt::Display) -> Self {
         Self::State {
             context,
@@ -351,6 +387,10 @@ impl ReleaseRequestError {
     /// A tip read. A fault that names its own remedy stays that fault.
     /// Syncing and a plain miss stay the unreachable arm: the façade's
     /// retry code is that arm's.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     fn from_tip(error: crate::engine::pscan::block_source::BlockSourceError) -> Self {
         match error.own_remedy() {
             Some(fault) => Self::Target(fault),
@@ -375,6 +415,10 @@ impl ReleaseRequestError {
 /// A pure function so the disposition is testable outcome-by-outcome
 /// without driving the engine to the dispatch stage; the seam's tripwire
 /// pins that the release call sits behind exactly this predicate.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "legacy staking: the owner replaced it")
+)]
 fn released_on_first_send_failure(e: &BroadcastSubmitError) -> bool {
     // Nothing left the wallet: a persona mismatch, or a seal whose
     // durability was not confirmed, which `seal_reporting` has already
@@ -438,6 +482,10 @@ where
     /// `SpentRecordsDurablyPruned::for_test`.
     ///
     /// [`ClaimSourceFor`]: super::emission_source::ClaimSourceFor
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     pub(crate) async fn submit_release<T: WalletChainReader>(
         self_arc: Arc<RwLock<Self>>,
         release_rpc: &T,
@@ -679,6 +727,10 @@ where
 /// Where a release's reference block comes from.
 pub(crate) enum ReleaseAnchor<F> {
     /// Chosen at the wallet's synced tip, the hash from the caller's ledger.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     Chosen(F),
     /// Handed by the stake lifecycle's owner (`D4`): the height and hash.
     Given(BlockHeight, shekyl_curve_tree::BlockHash),

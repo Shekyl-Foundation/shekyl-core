@@ -252,6 +252,10 @@ pub(crate) enum WithdrawFailed {
     Store(String),
     /// The stake engine is not running.
     #[error("the staking actor has stopped")]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy staking: the owner replaced it")
+    )]
     Stopped,
 }
 
