@@ -480,7 +480,6 @@ impl Owner {
                     .await;
                 if let Some(fault) = &fault {
                     tracing::warn!(
-                        p_slot = slot.index(),
                         %fault,
                         "emission claim: the round failed; the next tick that owes it starts again"
                     );

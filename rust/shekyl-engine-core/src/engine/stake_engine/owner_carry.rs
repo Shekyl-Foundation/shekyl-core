@@ -170,7 +170,6 @@ impl StakeEngine {
                     self.set_active(Some(slot));
                 } else {
                     tracing::error!(
-                        p_slot = slot.index(),
                         "staking: a persona the engine does not hold was to serve; it does not"
                     );
                 }
@@ -189,7 +188,6 @@ impl StakeEngine {
             } => match owner.host.persona_of(slot) {
                 Some(persona) => owner.submit(answers, slot, persona, kind, tx_bytes, delay),
                 None => tracing::error!(
-                    p_slot = slot.index(),
                     "staking: a submit named a persona the owner does not hold; nothing was sent"
                 ),
             },
@@ -232,11 +230,7 @@ fn start_owner_round(
     what: RoundKind,
 ) -> Vec<Effect> {
     let failed = |owner: &mut Owner, what: &'static str| {
-        tracing::error!(
-            p_slot = slot.index(),
-            what,
-            "staking: a round could not start; it fails"
-        );
+        tracing::error!(what, "staking: a round could not start; it fails");
         owner.host.event(WorldEvent::Proved {
             round,
             result: ProofResult::Failed,
