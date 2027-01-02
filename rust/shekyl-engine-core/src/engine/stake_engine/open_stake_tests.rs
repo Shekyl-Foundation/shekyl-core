@@ -26,7 +26,6 @@ use super::*;
 use crate::engine::bond_due::DueBlock;
 use crate::engine::ledger_owner::LedgerStopped;
 use crate::engine::pending::{PendingTx, ReservationId, SnapshotId};
-use crate::engine::pending_post_gate::{ForegroundSession, PendingPostGate, UserPendingPost};
 use crate::engine::pscan::block_source::{BlockSource, BlockSourceError};
 use crate::engine::pscan::cadence::ScanSchedule;
 use crate::engine::pscan::start::DEFAULT_PSCAN_CADENCE;
@@ -54,7 +53,6 @@ struct Wallet {
     /// When set, the build waits for this before it returns.
     build_held: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     stopped: Mutex<Option<(u32, PScanState, PendingPostBlock)>>,
-    gate: Arc<PendingPostGate>,
 }
 
 impl Wallet {
@@ -66,7 +64,6 @@ impl Wallet {
             balance_short: AtomicBool::new(false),
             build_held: Mutex::default(),
             stopped: Mutex::default(),
-            gate: PendingPostGate::new(),
         })
     }
 
@@ -92,10 +89,6 @@ impl Wallet {
 impl StakeServices for Wallet {
     fn synced_height(&self) -> Boxed<'_, Result<Option<BlockHeight>, LedgerStopped>> {
         Box::pin(async move { Ok(Some(BlockHeight::from_raw(TIP))) })
-    }
-
-    fn foreground(&self) -> ForegroundSession {
-        ForegroundSession::enter(UserPendingPost::Stake, &self.gate)
     }
 
     fn gather<'a>(
@@ -160,10 +153,6 @@ impl StakeServices for Wallet {
                 held.await.expect("the test lets the build go");
             }
             std::mem::forget(unfinished);
-            assert!(
-                self.gate.foreground_in_flight(),
-                "a funding is user work from its build on"
-            );
             if self.balance_short.load(Ordering::SeqCst) {
                 return Err(StakeError::FundingBuild(SendError::InsufficientFunds {
                     needed: amount.to_raw(),

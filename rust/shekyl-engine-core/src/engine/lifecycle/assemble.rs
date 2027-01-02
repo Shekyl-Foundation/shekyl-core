@@ -546,7 +546,6 @@ impl Engine<SoloSigner> {
             scanner: crate::engine::sync::Scanner::new(),
             open_slots: crate::engine::refresh_slot::OpenTaskSlots::new(),
             operator_alarms,
-            pending_gate: crate::engine::pending_post_gate::PendingPostGate::new(),
             refresh,
             economics,
             stake,

@@ -241,25 +241,19 @@ serving liveness, the pending-outcomes read, the exit-key sweep, the
 body store. The sync leg is first so the runner has the new tip before
 any other leg fires.
 
-**User work always wins; the exit-key sweep yields.** A user's staking
-operation (stake, unstake, collect-unstaked) registers on the wallet's
-foreground gauge for its whole span (`pending_post_gate.rs`), and the
-sweep skips its fire while one is in flight, so a background sweep never
-takes a coin the user's operation is selecting. The stake lifecycle's
-owner does not read the gauge: it is the one writer of the pending file
-and takes one ask at a time, so a user's request and the owner's own
-sends are already in one order
-([`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md)). *(Ordinary transfers are
-outside this: `build_pending_tx` funds from the wallet ledger under
-`output_locks`, a pool disjoint from the persona funding outputs.)*
-
-The mechanism: a user's operation registers through
-`ForegroundSession::enter(UserPendingPost, …)` (RAII; the closed set
-`UserPendingPost` is the yield rule's user-intent surface), and the
-sweep reads the gauge before it selects (`cadence/exit_drain.rs`). A
-background action never fails a foreground one. A bond post's send is
-deliberately **not** moved by the gauge: its schedule is
-decorrelation-pinned, and letting wallet activity move a send would let
+**The exit-key sweep and a user's collection are one send.** The sweep
+and `collect_unstaked` both drain a slot's exit keys through
+`Engine::drain_exit_slot`, an ordinary sweep on the send path
+(`cadence/exit_drain.rs`). The build that selects an exit output first
+holds it under the send path's `output_locks` until it is sent or
+discarded, and the other's build finds that output held and takes
+nothing, so one drain is sent. The sweep fires at each chain advance
+whatever the user has asked for. The stake lifecycle's owner is the one
+writer of the pending file and takes one ask at a time, so a user's
+request and the owner's own sends are already in one order
+([`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md), `SLO-C5`). A bond post's
+send is moved by no wallet activity: its schedule is
+decorrelation-pinned, and a send that dodged a user's operation would let
 foreground behavior modulate the decorrelation offset (privacy over
 convenience, rule 00 priority 2).
 
@@ -830,15 +824,6 @@ are out of scope here; a FOLLOWUPS row already tracks promoting them.
 - Generation backstop: a test that retires a reservation between a
   claim leg's snapshot and seal and asserts `SealAdmission::Stale` —
   the gate must be able to fail (rule 47).
-- Its mirror (§3 "user work always wins"): a foreground registration
-  held across a claim-leg tick — assert the leg **skipped** and
-  recorded neither an evaluation nor a fault
-  (`claim_leg_yields_while_user_work_is_in_flight`), plus the
-  in-seal ordering pin (the dispatch seam's tripwire: the
-  foreground-gauge check precedes `seal_claim` inside the locked
-  mutation) and `ForegroundHold` → yield via
-  `EmissionClaimRequestError::tick_outcome`. A
-  background claim must never fail a foreground staking operation.
 - Wrap-point test: `into_shared` spawns the driver; dropping the
   handle cancels the task; engine close is not blocked by the driver
   (`Weak` upgrade failure exits the loop).

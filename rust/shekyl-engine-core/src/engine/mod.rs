@@ -304,9 +304,6 @@ pub(crate) mod prover_owner;
 pub(crate) mod p_lane_fee;
 pub mod payment_requests;
 pub mod pending;
-// The foreground gauge the exit-drain leg yields to
-// (`ENGINE_CADENCE_DRIVER.md` §3).
-pub(crate) mod pending_post_gate;
 // WI-RPC-3 proof-generation bridge: the crypto bodies behind the
 // [`key_actor::KeyActor`]'s inbound-tx-proof and reserve-proof messages.
 pub(crate) mod proof_bridge;
@@ -723,14 +720,6 @@ pub struct Engine<
     /// raised it. Read through [`Engine::operator_alarms`].
     operator_alarms: std::sync::Arc<shekyl_operator_alarm::OperatorAlarms>,
 
-    /// The wallet's foreground-operation gauge
-    /// ([`pending_post_gate::PendingPostGate`]), which the cadence driver's
-    /// exit-drain leg yields to (`ENGINE_CADENCE_DRIVER.md` §3, "user work
-    /// always wins"). Every facade takes a clone of this one `Arc`. No
-    /// back-reference to the engine, so — unlike the running task's
-    /// engine-arc — it introduces no ownership cycle.
-    pending_gate: std::sync::Arc<pending_post_gate::PendingPostGate>,
-
     /// Producer-side [`RefreshEngine`] implementor.
     ///
     /// Per [`docs/design/STAGE_1_PR_4_REFRESH_ENGINE.md`] §7.X C5,
@@ -1087,7 +1076,6 @@ impl<
             scanner,
             open_slots,
             operator_alarms,
-            pending_gate,
             refresh: _old,
             economics,
             stake,
@@ -1107,7 +1095,6 @@ impl<
             scanner,
             open_slots,
             operator_alarms,
-            pending_gate,
             refresh: std::sync::Arc::new(refresh),
             economics,
             stake,
@@ -1142,7 +1129,6 @@ impl<
             scanner,
             open_slots,
             operator_alarms,
-            pending_gate,
             refresh,
             economics,
             stake,
@@ -1162,7 +1148,6 @@ impl<
             scanner,
             open_slots,
             operator_alarms,
-            pending_gate,
             refresh,
             economics,
             stake,

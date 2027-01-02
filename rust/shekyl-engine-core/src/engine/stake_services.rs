@@ -42,7 +42,6 @@ use super::holdings_fill::{fill_context, CompleteTreeFillError};
 use super::ledger_owner::LedgerStopped;
 use super::market_stake::{counted_shards, StakePricer};
 use super::pending::{PendingTx, ReservationId, TxDestination, TxRecipient, TxRequest};
-use super::pending_post_gate::{ForegroundSession, PendingPostGate, UserPendingPost};
 use super::pscan::block_source::daemon_claimed_tip;
 use super::pscan::pending_file::WalletFilePendingSealStore;
 use super::pscan::pending_store::PendingPostStore;
@@ -107,11 +106,6 @@ pub(crate) trait StakeServices: Send + Sync + 'static {
     /// The wallet ledger's synced height, `None` before its first block.
     fn synced_height(&self) -> Boxed<'_, Result<Option<BlockHeight>, LedgerStopped>>;
 
-    /// Register a user's stake on the pending-post gauge for the span of its
-    /// funding (`ENGINE_CADENCE_DRIVER.md` §3): the exit-drain leg yields
-    /// while it is in flight.
-    fn foreground(&self) -> ForegroundSession;
-
     /// Bring every shard `posture` owes into the body store, reporting each
     /// step. Held shards are not fetched again.
     fn gather<'a>(
@@ -165,7 +159,6 @@ pub(crate) struct EngineStakeServices<D, P> {
     pub(crate) ledger: LedgerHandle,
     pub(crate) pending: Arc<P>,
     pub(crate) files: SealedFiles,
-    pub(crate) gate: Arc<PendingPostGate>,
     pub(crate) bodies: BodyStoreHandle,
 }
 
@@ -249,7 +242,6 @@ where
             ledger: self.ledger.clone(),
             pending: Arc::clone(&self.pending),
             files: self.sealed_files(),
-            gate: Arc::clone(&self.pending_gate),
             bodies: stake.bodies.clone(),
         })
     }
@@ -306,10 +298,6 @@ pub(super) fn stake_funding_request(
 impl<D: DaemonEngine, P: PendingTxEngine> StakeServices for EngineStakeServices<D, P> {
     fn synced_height(&self) -> Boxed<'_, Result<Option<BlockHeight>, LedgerStopped>> {
         Box::pin(self.ledger.synced_height())
-    }
-
-    fn foreground(&self) -> ForegroundSession {
-        ForegroundSession::enter(UserPendingPost::Stake, &self.gate)
     }
 
     fn gather<'a>(

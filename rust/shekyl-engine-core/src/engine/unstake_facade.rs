@@ -97,7 +97,6 @@ use tokio::sync::RwLock;
 use super::error::{PersistenceError, SendError, SubmitError};
 use super::owner_asks::{stage_of, unstake_not_saved, unstake_refused, unstake_unasked};
 use super::pending::TxHash;
-use super::pending_post_gate::{ForegroundSession, UserPendingPost};
 use super::signer::EngineSignerKind;
 use super::stake_engine::serving::lane::ServingLane;
 use super::stake_engine::StakeEngineHandle;
@@ -489,17 +488,13 @@ where
         // arm is façade-unreachable and one state gets two names. The drain
         // façade rejects a non-staker before reading evidence for the same
         // reason.
-        let (gate, stake, lane) = {
+        let (stake, lane) = {
             let g = engine.read().await;
             let Some(stake) = g.stake_handle() else {
                 return Err(UnstakeError::NotStaker);
             };
-            (g.pending_gate.clone(), stake, g.open_slots.serving.clone())
+            (stake, g.open_slots.serving.clone())
         };
-        // User work always wins (`ENGINE_CADENCE_DRIVER.md` §3): register
-        // this user-initiated stop or withdrawal on the foreground gauge, so
-        // the cadence driver's legs yield rather than racing it.
-        let _foreground = ForegroundSession::enter(UserPendingPost::Unstake, &gate);
         let evidence = read_exit_evidence(&engine, &stake).await?;
         let slot =
             match resolve_unstake_target(&evidence).map_err(|detail| UnstakeError::Engine {

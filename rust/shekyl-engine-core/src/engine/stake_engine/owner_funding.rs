@@ -15,9 +15,8 @@
 //! (`F4`) and waits for that save (`RebindSaved`), and the submit's end is
 //! `F3`.
 //!
-//! The funding holds the pending-post gauge's foreground from its start to
-//! its end, so background claims yield to it, as today's does. A built
-//! funding the owner drops unsent releases its inputs ([`BuiltFunding`]).
+//! A built funding the owner drops unsent releases its inputs
+//! ([`BuiltFunding`]).
 //! An answer from a funding the owner already ended is dropped, and a built
 //! funding in it released with it.
 
@@ -35,7 +34,6 @@ use super::super::bond_funding_send::FundingNotFollowed;
 use super::super::bond_orchestrator::StakeError;
 use super::super::error::SendError;
 use super::super::owner_world::{Follow, OwnerWorld};
-use super::super::pending_post_gate::ForegroundSession;
 use super::super::stake_lifecycle::{
     FundingBuild, FundingId, FundingSent, FundingWait, WorldEvent,
 };
@@ -57,8 +55,6 @@ pub(super) struct Funding {
     built: Option<BuiltFunding>,
     /// The submit's wait for the plan's move to a re-anchored id.
     rebind: Option<oneshot::Sender<bool>>,
-    /// Background claims yield while the funding runs.
-    _foreground: ForegroundSession,
     /// When it started, how long its build took, and when it was built, for
     /// the funding step's log line.
     started: Instant,
@@ -171,7 +167,6 @@ impl Owner {
         destination: PersonaDestination,
     ) {
         let services = self.world().services();
-        let foreground = services.foreground();
         // A build that panicked is a failed build: the stake is priced
         // again, with nothing reserved.
         let failed = built_event(
@@ -191,7 +186,6 @@ impl Owner {
             claimed,
             built: None,
             rebind: None,
-            _foreground: foreground,
             started: Instant::now(),
             build: Duration::ZERO,
             built_at: None,
@@ -235,8 +229,7 @@ impl Owner {
             }
             // Each ends the round: a build that made no funding (`F2`,
             // `F5`), or the submit's end (`F3`). The lifecycle asks no
-            // `EndFunding` of a short balance, so the round is let go here,
-            // and with it the foreground.
+            // `EndFunding` of a short balance, so the round is let go here.
             FundingAnswer::Event(event) => {
                 self.fundings.remove(&funding);
                 Taken::Effects(self.host.event(event))

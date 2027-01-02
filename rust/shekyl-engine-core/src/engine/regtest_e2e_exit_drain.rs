@@ -42,7 +42,7 @@ use tokio::sync::RwLock;
 use super::super::emission_source::fetch_claim_source_for;
 use super::super::test_support::sealed_scan;
 use super::super::traits::DaemonEngine;
-use super::super::unstake_facade::UnstakeOutcome;
+use super::super::unstake_facade::{CollectUnstakedError, UnstakeOutcome};
 use super::super::{DaemonClient, Engine, SoloSigner};
 use super::{
     exit_sent_by_the_owner, mine_until_pool_drains, refresh, regtest_expectation,
@@ -372,7 +372,15 @@ async fn a_release_paying_the_exit_keys_is_found_and_drained_to_the_principal() 
         "the drain pays everything but its fee"
     );
     // A second look sends no second drain: the first holds the outputs.
+    // A collection the user asks for now is told so, and sends none
+    // either: the leg's drain and the verb's are one send, and nothing
+    // else orders them.
     leg.fire(daemon.chain_count().await).await;
+    let asked = StakeFacade::collect_unstaked(arc.clone()).await;
+    assert!(
+        matches!(asked, Err(CollectUnstakedError::PassInFlight)),
+        "a collection asked while the wallet's own drain is in flight: {asked:?}"
+    );
     assert_eq!(
         arc.read()
             .await
