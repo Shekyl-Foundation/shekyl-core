@@ -777,9 +777,10 @@ struct ProbeTrace {
 /// ([`Admit::Admitted`]), as the node's pool answers a held one too (F41).
 ///
 /// The first is sent on as one stem to one outbound peer and shows
-/// nothing; the hold's embargo stands. The second closes the loop: it is
-/// broadcast to every peer but the prober, without the pool seeing it
-/// again (Rick, 2027-01-02, item 2).
+/// nothing; the hold's embargo stands. That peer's broadcast of it back
+/// ends nothing: this node handed it the transaction (F-10). The prober's
+/// second stem closes the loop: it is broadcast to every peer but the
+/// prober, without the pool seeing it again (Rick, 2027-01-02, item 2).
 fn a_stem_probe(whose: Whose, held: bool) -> ProbeTrace {
     let rig = Rig::build(Build {
         draws: Draws::Fixed(FIXED_WORD),
@@ -854,6 +855,32 @@ fn a_stem_probe(whose: Whose, held: bool) -> ProbeTrace {
     ] {
         assert!(rig.quiet(wire), "{whose:?}: {name} reads nothing");
     }
+    // The peer the probe went on to was handed it by this node: its
+    // broadcast of it ends nothing (F-10).
+    {
+        let target = if sent_on_to == 0 { &mut one } else { &mut two };
+        target.inject_blocking(new_transactions(vec![blob(6)], true));
+    }
+    support::wait_until("the echo reached the pool", || {
+        rig.pool.admits().len() == offers + 2
+    });
+    thread::sleep(SETTLE);
+    assert!(
+        rig.pool.shown().is_empty(),
+        "{whose:?}: the echo shows nothing"
+    );
+    for (name, wire) in [
+        ("outbound 1", &mut one),
+        ("outbound 2", &mut two),
+        ("stem source", &mut source),
+        ("prober", &mut prober),
+        ("witness", &mut witness),
+    ] {
+        assert!(
+            rig.quiet(wire),
+            "{whose:?}: {name} reads nothing of the echo"
+        );
+    }
 
     prober.inject_blocking(new_transactions(vec![blob(6)], false));
     let mut broadcast_to = Vec::new();
@@ -879,7 +906,7 @@ fn a_stem_probe(whose: Whose, held: bool) -> ProbeTrace {
     );
     assert_eq!(
         rig.pool.admits().len(),
-        offers + 1,
+        offers + 2,
         "{whose:?}: the second stem is not verified again"
     );
     assert_eq!(
@@ -926,10 +953,13 @@ fn an_own_and_a_relayed_stem_that_loop_back_are_sent_on_and_broadcast_on_a_secon
 /// the node holds.
 ///
 /// What edit reds this: the same as for
-/// [`an_own_and_a_relayed_stem_that_loop_back_are_sent_on_and_broadcast_on_a_second_return`],
-/// and routing a looped stem to a broadcast at once (`route_loop` calling
+/// [`an_own_and_a_relayed_stem_that_loop_back_are_sent_on_and_broadcast_on_a_second_return`];
+/// routing a looped stem to a broadcast at once (`route_loop` calling
 /// `close_loops` on every plan): the holder's first stem back is then
-/// broadcast, where the non-holder's goes on as a stem.
+/// broadcast, where the non-holder's goes on as a stem; and leaving a
+/// forward's target out of F-10 (no `forwarded_to` in `Relay::handed`):
+/// the holder broadcasts the target's echo, where the non-holder ignores
+/// its successor's.
 #[test]
 fn a_stem_probe_reads_the_same_from_a_holder_and_a_non_holder() {
     for whose in [Whose::Own, Whose::Relayed] {
