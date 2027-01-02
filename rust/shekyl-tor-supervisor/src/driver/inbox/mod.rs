@@ -48,7 +48,7 @@ use shekyl_timing_engine::{Clock, OwnerHandle, Tick};
 #[cfg(unix)]
 use shekyl_tor_control_client::control::PortLinePath;
 use shekyl_tor_control_client::control::{
-    BootstrapState, ControlReply, EventSink, Fed, ServingListener, EVENT_QUEUE_EVENTS,
+    BootstrapState, ControlReply, EventSink, Fed, ServiceId, ServingListener, EVENT_QUEUE_EVENTS,
 };
 use shekyl_tor_control_client::supervisor::{Input, SayAsk};
 use shekyl_tor_status::ManagedTor;
@@ -85,6 +85,22 @@ pub(super) enum Arrival {
     /// shape at the moment it is taken. The loop answers in the pass that
     /// takes this.
     View(oneshot::Sender<ManagedTor>),
+    /// The host asks this Tor to fetch `onion`'s descriptor
+    /// (`TOR_SUPERVISOR.md` §4.13); `done` hears how it ended.
+    Fetch {
+        onion: ServiceId,
+        done: oneshot::Sender<DescriptorFetched>,
+    },
+    /// The `HSFETCH` for fetch `id` and the fence behind it were answered.
+    /// `window` is where each reply fell in the stream
+    /// ([`ControlReply::events_before`]), or `None` when Tor refused the
+    /// `HSFETCH` or the connection ended first.
+    ///
+    /// [`ControlReply::events_before`]: shekyl_tor_control_client::control::ControlReply::events_before
+    Fenced {
+        id: u64,
+        window: Option<super::fetch::Window>,
+    },
     /// A line a task said (`TOR_SUPERVISOR_LIFT_ROUND.md` §0.3 item 8),
     /// said when the loop takes it.
     Said(Said),
@@ -293,10 +309,35 @@ impl Poster {
         self.post(Arrival::View(reply));
     }
 
+    /// Ask this Tor to fetch `onion`'s descriptor (`TOR_SUPERVISOR.md`
+    /// §4.13): `onion` is the 56-character id, without `.onion`. `done`
+    /// hears how the fetch ended. It closes unanswered when the loop has
+    /// gone. The caller keeps its own bound on the wait: the driver keeps
+    /// none.
+    pub fn fetch_descriptor(&self, onion: ServiceId, done: oneshot::Sender<DescriptorFetched>) {
+        self.post(Arrival::Fetch { onion, done });
+    }
+
     /// A probe's nonce came back through the instance's own onion (§3.4).
     pub fn probe_arrived(&self, arrival: ProbeArrival) {
         self.post(Arrival::Probe(arrival));
     }
+}
+
+/// How a host's descriptor fetch ended (`TOR_SUPERVISOR.md` §4.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DescriptorFetched {
+    /// Tor received the onion's descriptor (`HS_DESC RECEIVED`).
+    Received,
+    /// Tor launched no fetch: every directory it would ask was asked for
+    /// this onion in the last 15 minutes, or it holds no consensus. Tor says
+    /// nothing then; the fence after the `HSFETCH` reply tells it apart.
+    NotLaunched,
+    /// The one fetch Tor launched failed (`HS_DESC FAILED`).
+    Failed,
+    /// Nothing was asked of Tor, or its answer will not come: no Tor is
+    /// running, Tor refused the `HSFETCH`, or the incarnation ended first.
+    NotAsked,
 }
 
 /// What a host may ask of the instance (`TOR_SUPERVISOR_LIFT_ROUND.md`

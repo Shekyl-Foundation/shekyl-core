@@ -33,7 +33,9 @@ tracing = "0.1"
 [dev-dependencies]
 # A test's log capture, whichever thread reaches a line first.
 shekyl-test-log = { path = "../shekyl-test-log" }
-tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "time", "net"] }
+# `test-util`: the descriptor fetch that never ends is waited out on a
+# paused clock, to its limit.
+tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "time", "net", "io-util", "test-util"] }
 # One real serving endpoint behind the loopback SOCKS shim, so a need runs
 # through the production client against the production serve loop.
 # Dev-only — SF-D4 forbids the serve edge on the shipped graph.

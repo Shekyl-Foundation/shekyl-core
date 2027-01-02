@@ -382,7 +382,9 @@ fn a_started_read_ends_inside_the_filing_margin() {
     );
     assert_eq!(
         READ_CEILING,
-        crate::READ_START_SPREAD + per_fetch * CHALLENGE_BUDGET.fetches_per_holder()
+        crate::READ_START_SPREAD
+            + per_fetch * CHALLENGE_BUDGET.fetches_per_holder()
+            + shekyl_archival_fetch_sched::DESCRIPTOR_FETCH_LIMIT * CHALLENGE_BUDGET.stall_redials
     );
     let seconds = READ_CEILING.as_secs();
     assert_eq!(

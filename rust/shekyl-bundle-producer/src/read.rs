@@ -22,9 +22,11 @@
 //! slot. It
 //! first waits its start delay, below [`READ_START_SPREAD`] (one block
 //! interval), and is then at most [`NeedBudget::fetches_per_holder`]
-//! fetches of the drawn persona, each at most [`Timeouts::fetch_ceiling`]:
-//! [`READ_CEILING`], 2,280 s at the production bounds, or
-//! [`READ_CEILING_BLOCKS`] (19) blocks at the target interval. A read
+//! fetches of the drawn persona, each at most [`Timeouts::fetch_ceiling`],
+//! with a descriptor fetch of at most [`DESCRIPTOR_FETCH_LIMIT`] before
+//! each stall redial (`SF-D14`): [`READ_CEILING`], 2,340 s at the
+//! production bounds, or [`READ_CEILING_BLOCKS`] (20) blocks at the target
+//! interval. A read
 //! planned at the filing deadline `h + W₂ − M` therefore ends before
 //! `h + W₂ − 1`, the last tip that still files it, whenever blocks arrive
 //! at the target interval; the build fails if a bound changes so that it
@@ -37,7 +39,8 @@ use std::time::Duration;
 
 use shekyl_archival_fetch_sched::{
     DiscardTxs, FetchError, FetchScheduler, FetchTarget, Holder, HolderSource, NeedBudget,
-    ReadFailure, ServingEndpoint, ShardFacts, SuppliedNonce, Timeouts, MAX_INFLIGHT,
+    ReadFailure, ServingEndpoint, ShardFacts, SuppliedNonce, Timeouts, DESCRIPTOR_FETCH_LIMIT,
+    MAX_INFLIGHT,
 };
 use shekyl_archival_retention::BundleRecord;
 use shekyl_types::BlockCount;
@@ -63,11 +66,13 @@ pub const READS_AT_ONCE: NonZeroUsize =
 
 /// The longest one challenge read can take once started, its start delay
 /// included (module docs).
-pub const READ_CEILING: Duration = READ_START_SPREAD.saturating_add(
-    CHALLENGE_TIMEOUTS
-        .fetch_ceiling()
-        .saturating_mul(CHALLENGE_BUDGET.fetches_per_holder()),
-);
+pub const READ_CEILING: Duration = READ_START_SPREAD
+    .saturating_add(
+        CHALLENGE_TIMEOUTS
+            .fetch_ceiling()
+            .saturating_mul(CHALLENGE_BUDGET.fetches_per_holder()),
+    )
+    .saturating_add(DESCRIPTOR_FETCH_LIMIT.saturating_mul(CHALLENGE_BUDGET.stall_redials));
 
 /// [`READ_CEILING`] in blocks at the target interval
 /// (`daa_target_seconds`), rounded up.

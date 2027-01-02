@@ -258,6 +258,7 @@ fn mine_on_mines_a_real_block_with_no_rpc_call() {
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        descriptor_fetch: None,
         progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&config),
