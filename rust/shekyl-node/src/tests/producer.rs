@@ -128,6 +128,7 @@ fn a_node_with_a_tor_answers_a_shard_fetch_through_its_desk() {
         protocol_version: 1,
         release_build: false,
         supervisor: None,
+        descriptor_fetch: None,
         progress: std::sync::Arc::new(|| {}),
         request_stop: Arc::new(|| {}),
         plan: test_plan(&config),
@@ -145,4 +146,77 @@ fn a_node_with_a_tor_answers_a_shard_fetch_through_its_desk() {
         (error.class, error.diagnostic.code.as_str()),
         (ErrorClass::RefusedByMethod, codes::OPEN)
     );
+}
+
+/// `SF-D14`'s wiring line: the node builds the descriptor fetch the daemon
+/// gives it into its fetch client when Tor is managed, and never when it
+/// is the operator's own. The client asks the fetch it holds. `None` is a
+/// client with no fetch; a fetch the limit cuts before any ask ends is
+/// `Unanswered`, which this wiring does not reach.
+///
+/// Red edits: drop `with_descriptor_fetch` from the managed arm of
+/// `producer::scheduler` (the managed client asks nothing); build it into
+/// the operator arm as well (the operator's client asks).
+#[test]
+fn only_a_managed_tors_client_asks_for_the_holders_descriptor() {
+    use shekyl_archival_fetch_sched::{
+        DescriptorAsk, DescriptorFetch, DescriptorFetched, ServingEndpoint,
+    };
+
+    let dir = tempfile::tempdir().expect("temp");
+    let epoch = shekyl_types::archival::SettlementEpochBlocks::new(10_000).expect("an epoch");
+    let store = Arc::new(
+        shekyl_chain_store::store::ChainStore::create(dir.path().join("chain.db"), epoch)
+            .expect("a store"),
+    );
+    let holder = ServingEndpoint::from_record_bytes([7; 32]);
+    let managed = Tor::Managed {
+        binary: None,
+        onion_key: None,
+    };
+    for (tor, asked) in [(managed, true), (operator_tor(), false)] {
+        let config = with_tor(&dev_config(dir.path(), &[]), tor);
+        let asks = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let stub: DescriptorFetch = {
+            let asks = Arc::clone(&asks);
+            Arc::new(move |onion: String| {
+                asks.lock().expect("the asks").push(onion);
+                Box::pin(async { DescriptorAsk::Received })
+            })
+        };
+        let rules = shekyl_chain_ingest::ChainRules::new(
+            Network::Regtest,
+            None,
+            shekyl_chain_rules::CappedEpoch::PRODUCTION,
+        )
+        .expect("rules");
+        let scheduler = crate::producer::scheduler(
+            &config,
+            &store,
+            rules,
+            Arc::new(std::sync::OnceLock::new()),
+            Some(stub),
+        )
+        .expect("a Tor builds the scheduler");
+        let fetched = a_runtime().block_on(scheduler.client().fetch_descriptor(&holder));
+        let asks = asks.lock().expect("the asks").clone();
+        if asked {
+            assert_eq!(
+                fetched,
+                Some(DescriptorFetched::Received),
+                "the managed client"
+            );
+            assert_eq!(
+                asks,
+                [holder.onion_address()],
+                "the managed client asks once"
+            );
+        } else {
+            assert_eq!(fetched, None, "the operator's client holds no fetch");
+            assert!(
+                asks.is_empty(),
+                "the operator's Tor is never asked: {asks:?}"
+            );
+        }
+    }
 }

@@ -21,13 +21,13 @@ use shekyl_daemon_config::sections::Tor;
 use shekyl_daemon_config::RunMode;
 use shekyl_daemon_rpc::chain_facts::FactsFault;
 use shekyl_daemon_rpc::tor_facts::{TorFacts, TorFuture, TorHandle};
-use shekyl_node::Network;
+use shekyl_node::{DescriptorAsk, DescriptorFetch, Network};
 use shekyl_p2p::{ProbeSink, SupervisorFeeds, TOR_SOCKS_TIMEOUT};
 use shekyl_timing_engine::EngineError;
 use shekyl_tor_control_client::binary::{
     discover_and_verify, discover_and_verify_at, TorBinaryError,
 };
-use shekyl_tor_control_client::control::SocksTimeout;
+use shekyl_tor_control_client::control::{ServiceId, SocksTimeout};
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
 use shekyl_tor_control_client::supervisor::{wire_cause, Policy, READING_WAIT};
 use shekyl_tor_status::{held_at_start_sentence, install_sentence, TorStatus};
@@ -38,6 +38,8 @@ use shekyl_tor_supervisor::{
 };
 use tokio::task::JoinHandle;
 
+#[cfg(all(test, unix))]
+mod fetch_live_tests;
 mod host;
 #[cfg(all(test, unix))]
 mod loop_tests;
@@ -91,6 +93,49 @@ impl Prepared {
     #[must_use]
     pub fn asks(&self) -> TorHandle {
         Arc::new(TorAsks(self.node_owner.asker()))
+    }
+
+    /// The managed Tor's fetch of a holder's descriptor, which a shard
+    /// read asks before it redials after a stall (`SF-D14`). Given to the
+    /// node under every `tor` setting; the node asks it only when Tor is
+    /// managed. An ask is answered [`DescriptorAsk::NotAsked`] when no
+    /// managed Tor runs, when the address is not a v3 onion, and when the
+    /// supervisor stops before it answers. The fetch client bounds the
+    /// whole series of asks (`DESCRIPTOR_FETCH_LIMIT`); nothing here waits
+    /// longer.
+    #[must_use]
+    pub fn descriptor_fetch(&self) -> DescriptorFetch {
+        let poster = self.inbox.poster();
+        Arc::new(move |onion: String| {
+            let poster = poster.clone();
+            Box::pin(async move { descriptor_fetched(&poster, &onion).await })
+        })
+    }
+}
+
+/// The supervisor's service id for a holder's `<id>.onion` hostname, as the
+/// fetch client names it. `None` for anything that is not a v3 onion
+/// hostname, a bare id among them.
+fn holder_service_id(onion: &str) -> Option<ServiceId> {
+    onion.strip_suffix(".onion").and_then(ServiceId::parse)
+}
+
+/// One descriptor fetch through the managed Tor's supervisor, as the fetch
+/// client reads it. `onion` is the holder's `<id>.onion` hostname; the
+/// supervisor takes the bare id.
+async fn descriptor_fetched(poster: &InstancePoster, onion: &str) -> DescriptorAsk {
+    use shekyl_tor_supervisor::DescriptorFetched as Tor;
+    let Some(id) = holder_service_id(onion) else {
+        return DescriptorAsk::NotAsked;
+    };
+    let (done, answer) = tokio::sync::oneshot::channel();
+    poster.fetch_descriptor(id, done);
+    match answer.await {
+        Ok(Tor::Received) => DescriptorAsk::Received,
+        Ok(Tor::NotLaunched) => DescriptorAsk::NotLaunched,
+        Ok(Tor::Failed) => DescriptorAsk::Failed,
+        // The supervisor dropped the ask unanswered: its loop has stopped.
+        Ok(Tor::NotAsked) | Err(_) => DescriptorAsk::NotAsked,
     }
 }
 
@@ -639,6 +684,34 @@ mod tests {
 
     use super::*;
     use shekyl_tor_status::TorCause;
+
+    /// A holder's hostname, as the fetch client builds it from the bond's
+    /// endpoint (`ServingEndpoint::onion_address`, which is
+    /// `v3_onion_hostname`), reaches the supervisor as its bare service
+    /// id; anything else is not asked (`SF-D14`).
+    ///
+    /// Red edit: pass the hostname to `ServiceId::parse` unstripped (the
+    /// holder's hostname reads `None`).
+    #[test]
+    fn a_holders_hostname_is_asked_by_its_bare_service_id() {
+        let hostname = shekyl_onion_v3::v3_onion_hostname(&[7; 32]);
+        let bare = hostname.strip_suffix(".onion").expect("a v3 hostname");
+        assert_eq!(bare.len(), 56);
+        let id = holder_service_id(&hostname).expect("the holder's hostname");
+        assert_eq!(id.as_str(), bare);
+        for refused in [
+            bare.to_owned(),
+            format!("{bare}.onion."),
+            ".onion".to_owned(),
+        ] {
+            assert!(holder_service_id(&refused).is_none(), "{refused:?}");
+        }
+        let upper = format!("{}.onion", bare.to_uppercase());
+        assert!(
+            holder_service_id(&upper).is_none(),
+            "an upper-case hostname"
+        );
+    }
 
     /// The managed Tor answers inside the Tor dial deadline: a blocked link
     /// is Tor's `0x06`, never a race with the deadline (case A, 2026-10-25:
