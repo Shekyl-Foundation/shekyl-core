@@ -1719,6 +1719,13 @@ redials with the read's username and a new password. No circuit is closed.
   (`NeedBudget::ceiling`) and in the challenge read's: `READ_CEILING` is
   2,340 s, `READ_CEILING_BLOCKS` 20, against the filing margin's 30, and
   the build still fails if it no longer fits.
+- **Not built: taking any `RECEIVED` as the answer** (Rick, 2027-01-02).
+  A fetch whose `REQUESTED` or end the full event queue dropped stays
+  open until the host's limit passes (`TOR_SUPERVISOR.md` §4.13). Ending
+  such a fetch on any `HS_DESC RECEIVED` for the onion after the ask, from
+  whichever directory, would cut that wait short. It is not needed for a
+  correct answer, and it is not built. *Reopen* if dropped events are seen
+  on the alpha.14 testnet.
 - **The cost to a slow holder is accepted.** A redial after a stall in the
   body builds a new circuit and a new introduction, and under a flood
   solves one more proof of work. A redial re-serves the whole response
@@ -1733,6 +1740,28 @@ redials with the read's username and a new password. No circuit is closed.
   It is after a crash only, not a clean stop; about a minute in one crash,
   at least 8 minutes in another, upper bound not known. The managed Tor
   does not have this limit.
+
+**A view read after a failed dial** (Rick, 2027-01-01). A `shard_fetch`
+or `shard_show` read runs on the view budget, two holders and no stall
+redial, so the rule above never fires for it. When such a read leaves a
+holder on a failed dial (`Stall::DialTimeout`, `Stall::Dial`), the node
+asks its managed Tor for that holder's descriptor and does not wait for
+the ask: the next read of that holder dials a current descriptor. The view
+budget, its ceiling and its timing do not change.
+
+- **Only a failed dial asks.** A stall after the dial (the holder was
+  reached through the descriptor), a 400 or a 404, and this node's own Tor
+  being down ask nothing; nor does any read that is not a view.
+- **The ask runs on a task of its own** when the need leaves the holder
+  (`FetchScheduler::read_view`), outside the attempt's retry, the same
+  series of asks as the fetch before a redial, to the same limit. A view
+  that ends, or is dropped, leaves it running, and it holds no fetch
+  slot. Its end is logged.
+- **The asks are bounded.** At most one is out for a holder
+  (`ServingEndpoint`; the `.onion` is that record's display form), and no
+  more are out than the fetch client has slots. An ask past either is
+  dropped, never queued.
+- **On an operator's own Tor** there is no ask, as above.
 
 **Where the fetch is asked.** The scheduler's attempt loop
 (`shekyl-archival-fetch-sched`) asks it on a stall redial, through the
@@ -1855,7 +1884,17 @@ own in `shekyl-p-fetch`):
   any ask ends is `Unanswered`; asks that failed until the limit are
   `Failed` (red edit: return `None` for the cut fetch);
 - a 400 redials with a new password and fetches nothing;
-- each dial of one read shares the username and not the password.
+- each dial of one read shares the username and not the password;
+- a view left on a dial that timed out, and one Tor refused, asks for the
+  holder's descriptor, and ends at the dial's bound with an ask that never
+  ends (red edits: drop the ask; await it in the read);
+- one ask is out for a holder's endpoint until it ends (red edits: skip
+  the check; keep the endpoint out after its ask ends); no more are out
+  than the client has slots (red edit: skip the slot check);
+- a read that is not a view, a stall after the dial, a 404, and this
+  node's own Tor down ask nothing (red edits: ask on every read; ask
+  after any stall, or whenever a holder is left, which the head stall
+  fails first).
 
 **The live test** (ruled 2027-01-01): the daemon's own managed Tor and
 its descriptor fetch, a scheduler on the challenge budget reading
@@ -1888,10 +1927,10 @@ Tor) is a step in the stake rehearsal's regtest leg: the persona's Tor
 is killed while challenge reads run, and later draws on that persona
 are read (Rick, 2027-01-01; the release lane runs it).
 
-**Next, before alpha.14** (Rick, 2027-01-01): a `shard_fetch` or
-`shard_show` read that ends on a failed dial asks the managed Tor for
-that holder's descriptor and does not wait for it. The view budget and
-its timing do not change.
+**The view ask, before alpha.14** (Rick, 2027-01-01; built in #2200): the
+section above, "A view read after a failed dial". The need asks when it
+leaves the holder, outside the attempt's retry. The view budget and its
+timing do not change.
 
 ## 7. Threat-model frame (rule 126 A3)
 

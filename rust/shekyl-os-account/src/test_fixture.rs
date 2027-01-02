@@ -14,8 +14,10 @@
 //!
 //! Each directory carries its test process's pid and is removed when the
 //! test ends. One a killed test left behind is removed by the next run,
-//! once its pid is no longer running. On Windows the check does not apply
-//! and a fixture stays in the temporary directory.
+//! once its pid is no longer running. A directory marked kept ([`keep`]) is
+//! evidence or a product, a failed test's daemon logs or a captured chain,
+//! and the sweep leaves it: it is removed by hand. On Windows the check does
+//! not apply and a fixture stays in the temporary directory.
 //!
 //! Test-only: the feature is enabled on dev-dependency edges alone
 //! (`scripts/ci/check_test_only_features.py`).
@@ -27,6 +29,25 @@ use std::time::Duration;
 
 /// The directory in the account's home that holds every fixture.
 pub const FIXTURE_ROOT_NAME: &str = ".shekyl-test";
+
+/// The file that marks a fixture kept. The sweep leaves a directory that
+/// holds it, whether or not its process is still running.
+pub const KEPT_MARKER: &str = ".shekyl-test-kept";
+
+/// Marks the fixture `dir` kept: the next run's sweep leaves it, and it is
+/// removed by hand.
+///
+/// A harness that keeps a directory past its process does so because the
+/// directory is the evidence (a failing test's daemon logs) or the product
+/// (a chain a capture reads). Without the mark the first fixture call of
+/// the next test process removes it as a dead process's leftovers, and the
+/// evidence is gone within minutes of the failure that left it.
+///
+/// # Errors
+/// The mark could not be written, the directory being gone among the causes.
+pub fn keep(dir: &Path) -> io::Result<()> {
+    std::fs::write(dir.join(KEPT_MARKER), b"")
+}
 
 /// How long a test waits for a daemon it spawned, or another binary of
 /// this tree, to come up before it calls the start a hang. Every test that
@@ -139,8 +160,9 @@ fn root() -> io::Result<PathBuf> {
 }
 
 /// Removes the fixtures in `root` whose process is gone. A name that is not
-/// `<pid>-<name>` is not a fixture and is left alone. A recycled pid only
-/// delays a removal to a later run.
+/// `<pid>-<name>` is not a fixture and is left alone, and so is a fixture
+/// marked kept ([`keep`]). A recycled pid only delays a removal to a later
+/// run.
 #[cfg(unix)]
 fn sweep(root: &Path) {
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -151,7 +173,7 @@ fn sweep(root: &Path) {
         let Some(pid) = name.to_str().and_then(fixture_pid) else {
             continue;
         };
-        if !crate::process_is_running(pid) {
+        if !crate::process_is_running(pid) && !entry.path().join(KEPT_MARKER).exists() {
             // Another run's sweep may have got there first.
             drop(std::fs::remove_dir_all(entry.path()));
         }
@@ -181,9 +203,10 @@ mod tests {
         }
     }
 
-    /// A dead process's directory goes; this process's, and a directory that
-    /// is not a fixture, stay. Red edit: drop the liveness test, and this
-    /// process's own directory is removed.
+    /// A dead process's directory goes; one it marked kept, this process's,
+    /// and a directory that is not a fixture, stay. Red edits: drop the
+    /// liveness test, and this process's own directory is removed; drop the
+    /// mark's test, and the kept one is.
     #[test]
     fn the_sweep_removes_only_what_a_dead_process_left() {
         let scratch = tempfile::tempdir().expect("a scratch directory");
@@ -194,13 +217,16 @@ mod tests {
         let dead = child.id();
         child.wait().expect("it ended");
         let left = scratch.path().join(format!("{dead}-left"));
+        let kept = scratch.path().join(format!("{dead}-kept"));
         let mine = scratch.path().join(format!("{}-mine", std::process::id()));
         let other = scratch.path().join("not-a-fixture");
-        for dir in [&left, &mine, &other] {
+        for dir in [&left, &kept, &mine, &other] {
             std::fs::create_dir(dir).expect("made");
         }
+        keep(&kept).expect("marked kept");
         sweep(scratch.path());
         assert!(!left.exists(), "a dead process's fixture");
+        assert!(kept.exists(), "a dead process's fixture marked kept");
         assert!(mine.exists(), "this process's fixture");
         assert!(other.exists(), "not a fixture");
     }
