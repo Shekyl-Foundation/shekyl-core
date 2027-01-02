@@ -659,6 +659,56 @@ fn the_data_directory_is_named_only_when_given() {
     assert!(!names_data_dir(&managed()));
 }
 
+/// **Clearnet-only names both settings and what the open network costs**
+/// (Rick, 2027-01-02). The words belong to the fix, so every cause that
+/// offers it says them. Red edit: drop "with clearnet on", or the line
+/// about someone watching the network.
+#[test]
+fn clearnet_only_names_both_settings_and_what_the_open_network_costs() {
+    assert_eq!(
+        fix_sentence(&Fix::ClearnetOnly),
+        Some(
+            "Or turn Tor off, with clearnet on, and send over the open network. \
+             The link is encrypted, but the peers this node connects to will see \
+             your address, and someone watching your network line may tell when you send."
+        )
+    );
+}
+
+/// **A cause's fix list is the sentence family the renderer speaks.** The
+/// node offers from the same list (`TorCause::fix_list`). A network cause
+/// says the node cannot reach Tor; an install cause has its install
+/// sentence; every other cause has neither. Red edit: classify
+/// `OutboundBlocked` as install, or speak the reach sentence for a clock skew.
+#[test]
+fn a_cause_s_fix_list_is_the_sentence_family_the_renderer_speaks() {
+    const REACH: &str = "This node cannot reach the Tor network.";
+    for cause in causes() {
+        let status = with_tor(|tor| {
+            tor.state = TorState::Impaired;
+            tor.cause = Some(cause.clone());
+            tor.progress = None;
+            tor.fix = vec![].into();
+        });
+        let line = render(&status, None);
+        match cause.fix_list() {
+            Some(FixList::Network) => {
+                assert!(line.contains(REACH), "{cause:?}: {line}");
+                assert!(install_sentence(&cause).is_none(), "{cause:?}");
+            }
+            Some(FixList::Install) => {
+                let sentence = install_sentence(&cause).expect("an install cause has its words");
+                assert!(line.contains(sentence), "{cause:?}: {line}");
+                assert!(!line.contains(REACH), "{cause:?}: {line}");
+            }
+            None => {
+                assert!(install_sentence(&cause).is_none(), "{cause:?}");
+                assert!(!line.contains(REACH), "{cause:?}: {line}");
+            }
+        }
+    }
+}
+
 /// **Each fix has its own words, and the status line is those words
 /// joined** (Rick, 2026-11-17). A client that offers the fixes one by one
 /// (the GUI's Settings) says each as the line does. Every fix this build
