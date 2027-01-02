@@ -3636,6 +3636,7 @@ dependencies = [
  "shekyl-bulletproofs",
  "shekyl-chain-ingest",
  "shekyl-chain-rules",
+ "shekyl-chain-store",
  "shekyl-ciphersuite",
  "shekyl-corpus",
  "shekyl-crypto-hash",

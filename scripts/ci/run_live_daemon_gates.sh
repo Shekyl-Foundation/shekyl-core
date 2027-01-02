@@ -699,10 +699,20 @@ DECIDED_DARK=(
 #     already drives the same drain against a daemon, and the end date's
 #     half is a driver test in every PR. Green in 574 s, local debug build
 #     (2026-12-20).
+#   two_stake::a_stopped_stake_misses_and_a_serving_stake_is_served — two
+#     market stakes on shard 0 in the same epochs (Rick, 2026-12-31 and
+#     2027-01-02): A publishes its onion, then its serving host and wallet
+#     stop; B serves throughout. The mining daemon's producer reads both
+#     over its managed Tor. Three epochs settle, and the stopped daemon's
+#     store says Missed, with its draws issued, for A and Served for B
+#     each epoch. Over the public Tor network: hours.
+#     Red with a pair with no pass settled Served
+#     (shekyl-types SettlementOutcome::of): A's rows read Served.
 ACCEPTANCE=(
   engine::regtest_e2e::e2e_emission_claim_accepted_and_applied
   engine::regtest_e2e::sv_walk::a_stake_serves_and_a_second_waits_its_turn
   engine::regtest_e2e::never_landed::a_sent_post_that_never_lands_returns_its_coin_to_the_principal
+  engine::regtest_e2e::two_stake::a_stopped_stake_misses_and_a_serving_stake_is_served
 )
 
 for a in "${ARMED[@]}" "${ARMED_SLOW[@]}" "${ARMED_EMBARGO[@]}" "${ARMED_TOR[@]}" "${ACCEPTANCE[@]}" "${DECIDED_DARK[@]}"; do
