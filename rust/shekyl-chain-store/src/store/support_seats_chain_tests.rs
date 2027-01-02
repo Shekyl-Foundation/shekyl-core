@@ -105,7 +105,7 @@ fn carried_at(chain: &SlashedChain, h: u64) -> Carried {
 }
 
 fn seated(label: &str, through: u64) -> Seated {
-    seated_under(label, through, Under::BENCH)
+    seated_under(label, through, Under::DEFAULT)
 }
 
 /// [`seated`] on a chain built and connected under `under`.

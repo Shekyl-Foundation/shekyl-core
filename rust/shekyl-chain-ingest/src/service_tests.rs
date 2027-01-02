@@ -1375,7 +1375,7 @@ async fn tip_changed_is_published_once_per_commit_and_never_before_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_follower_posts_while_synced_and_withdraws_while_behind() {
     use crate::follower::{NoJob, Posting};
-    use shekyl_chain_sync::SyncState;
+    use shekyl_chain_sync::{AtCheckpoint, SyncState};
     use shekyl_miner::JobBoard;
     let mut y = Scenario::open("service-follow-y");
     let blocks = y.mine(3).await;
@@ -1443,6 +1443,7 @@ async fn the_follower_posts_while_synced_and_withdraws_while_behind() {
     }
     let behind = SyncState::Following {
         verified_to: BlockHeight::from_raw(0),
+        at_checkpoint: AtCheckpoint::Synced,
     };
     sync_tx.send_replace(behind);
     let started = std::time::Instant::now();

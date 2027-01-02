@@ -125,7 +125,7 @@ async fn a_fresh_node_syncs_a_corpus_from_two_honest_peers_hashing_headers_only(
             SyncState::NoView => "NoView",
             SyncState::Behind { .. } => "Behind",
             SyncState::Following { .. } => "Following",
-            SyncState::Synced => "Synced",
+            SyncState::Arriving | SyncState::Synced => "Synced",
         })
         .collect();
     let behind = kinds.iter().position(|kind| *kind == "Behind");

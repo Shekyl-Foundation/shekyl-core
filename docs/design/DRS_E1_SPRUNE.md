@@ -164,7 +164,7 @@ bound both clear and is not a third horizon: every discarded body is
 `≥ SEB + 1` blocks old and `SEB > D_max` (const-asserted at `D_max`'s home,
 `shekyl_chain_rules::reorg` — **built 2026-09-25**; on a regtest pair the
 same inequality is the rule at the lever's parse,
-`settlement_epoch_override_floor(cap) = max(cap + 1, 2)`, the site Q2 item 5
+`settlement_epoch_floor(cap) = max(cap + 1, 2)`, the site Q2 item 5
 ruled, and the belt beneath it at store open —
 `StoreCannot::RetentionNotInsideEpoch` above, `RetentionBelowReorgCap`
 below, the cap being the in-force rule set's).

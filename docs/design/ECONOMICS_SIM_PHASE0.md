@@ -422,7 +422,7 @@ sweep can see it. "EP" marks a field `EconomicParams` already has.
 | --- | --- | --- | --- | --- | --- |
 | `ARCHIVAL_BOND_FLOOR_ATOMIC` | `archival-retention` build (and a second generated copy in `engine-core`) | 0.75 SKL / shard | P | imports (seven files) | owed to EUP-5 I. **Two `const` asserts pin it to 750 000 000** (`archival-retention bond_floor.rs:40`, `engine-core consensus_constants.rs:16`), and a third holds the cover mirror `COVER_RUNG_ATOMIC` equal to it (`engine-core engine/principal_stake.rs:48`), so a JSON-only change fails the build |
 | `ARCHIVAL_REWARD_AGE_WEIGHT_MILLI` | `archival-retention` build | 2 000 | P | imports (`population.rs`) | calibration band [1 500, 2 500] |
-| `SETTLEMENT_EPOCH_BLOCKS` | `rust/shekyl-archival-retention/src/constants.rs:248`, a hand literal | 10 000 | P | imports (six files) | the JSON key `settlement_epoch_blocks` is digested but read by no generator: two sources, never compared |
+| `SETTLEMENT_EPOCH_BLOCKS` | `rust/shekyl-archival-retention/src/constants.rs`, a hand literal | 10 000 | P | imports (six files) | the JSON key `settlement_epoch_blocks` is digested but read by no generator: two sources, never compared |
 | `MAX_CLAIM_AGE_W` | `archival-retention` build | 26 epochs | P | imports | pinned (ARCHIVAL_TIMING_CONSTANTS) |
 | `FAILURE_WINDOW_M` / `_N` | `archival-retention failure_window.rs:450`, `:453` | 11 / 13 | P | imports | provisional; owed to EUP-5 H |
 | `CHALLENGES_PER_PAIR_PER_EPOCH` | `archival-retention constants.rs:28` | 3 | P | imports | jointly pinned with `COUNTED_DRAWS`; owed to H |

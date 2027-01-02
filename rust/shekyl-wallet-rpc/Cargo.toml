@@ -39,6 +39,10 @@ rand = "0.8"
 hex = "0.4"
 zeroize = { workspace = true }
 shekyl-logging = { path = "../shekyl-logging" }
+# The settlement schedule's check and process latch, `ScheduleLevers`: the
+# regtest `dev-` rows this server shares with the daemon are judged and armed
+# there, as the daemon's are (`MARKET_STAKE_ENTRY.md` SL-D15, §3.15).
+shekyl-archival-retention = { path = "../shekyl-archival-retention" }
 # The option table and its one load (`INPUT_GRAMMAR.md` IG-15, §12.4).
 shekyl-options = { path = "../shekyl-options" }
 shekyl-daemon-config = { path = "../shekyl-daemon-config" }
@@ -66,9 +70,6 @@ shekyl-process = { path = "../shekyl-process" }
 # The account's effective user id: the start-up sweep removes only this
 # account's stale socket directories.
 shekyl-os-account = { path = "../shekyl-os-account" }
-# `OnionCause`: an onion alarm's cause is the object `daemon_status` carries
-# for a node's onion. Types only.
-shekyl-tor-status = { path = "../shekyl-tor-status" }
 
 # The socket only this account can reach (`bind_owner_only_socket`).
 [target.'cfg(unix)'.dependencies]
@@ -121,12 +122,11 @@ shekyl-os-account = { path = "../shekyl-os-account", features = ["test-fixture"]
 # feature is on for `cargo test`/`cargo clippy --all-targets` but never for the
 # production dependency edge above (mirrors the shekyl-scanner precedent).
 shekyl-engine-core = { path = "../shekyl-engine-core", features = ["test-helpers"] }
-# The `wallet_alarm` tests raise each condition through its real producer
-# (the alarm crate's raise and clear are crate-private by design), and those
-# producers take their inputs in these crates' vocabulary. The production
-# edge reaches all three through shekyl-engine-core already.
+# The `wallet_alarm` HTTP test (tests/http_wallet_alarm.rs) raises conditions
+# through their real producers (the alarm crate's raise and clear are
+# crate-private by design). The production edge reaches it through
+# shekyl-engine-core already.
 shekyl-operator-alarm = { path = "../shekyl-operator-alarm" }
-shekyl-p-host = { path = "../shekyl-p-host" }
 
 [target.'cfg(unix)'.dev-dependencies]
 # `tests/stops.rs` names the signal a child died by.

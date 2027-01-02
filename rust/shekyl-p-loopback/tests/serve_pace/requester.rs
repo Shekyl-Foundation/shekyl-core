@@ -21,9 +21,9 @@
 //! [`PACE_STEPS_PER_SECOND`](crate::relay::PACE_STEPS_PER_SECOND) steps,
 //! or `none` for the unthrottled control.
 //!
-//! The client is production's: `PFetchClient` with [`Timeouts::DEFAULT`]
-//! (with `SERVE_PACE_CLIENT_STALL=off`, the body's gap bound raised to the
-//! whole body's, for the pause measurement, `BA-T65`),
+//! The client is production's: `PFetchClient` with [`Timeouts::DEFAULT`],
+//! whose gap bound is the holder's pause limit (`SH-15`; `BA-T65` ran with
+//! a switch that raised it, which went with the 30 s rule),
 //! dialling the holder's onion through a real Tor's SOCKS port, verifying
 //! every segment against the expectation and the countersignature against
 //! the holder's receipt key. The pace is outside it. Each fetch dials a
@@ -43,10 +43,23 @@
 //!
 //! ```text
 //! ROW label index rate start_utc_ms outcome dial_ms head_ms body_ms total_ms \
-//!     relay_bytes first_byte_ms last_byte_ms end_ms longest_gap_ms relay_end
+//!     relay_bytes first_byte_ms last_byte_ms end_ms longest_gap_ms relay_end \
+//!     stop_ms drained
 //! ```
 //!
 //! The relay's times count from the client's connect to it.
+//!
+//! With `SERVE_PACE_STOP_AFTER=<response bytes>` each fetch is a stopped
+//! reader (`SH-15`'s acceptance, Rick, 2027-01-01; the arm stops after
+//! 262,144, unshaped): the relay reads that many response bytes, then
+//! reads nothing and keeps the connection to Tor open for
+//! [`STOPPED_HOLD`](crate::relay::STOPPED_HOLD), at least 300 s, then
+//! drains what is left ([`crate::relay`]). The client's own gap limit
+//! ends the fetch inside the hold; the relay keeps the stream open past
+//! it, and the requester waits for the relay's end before the row.
+//! `stop_ms` is when the relay stopped and `drained` the bytes its drain
+//! read, `-` for a reader that did not stop. The holder's pause cut is
+//! read on the holder: its counters, and the socket holder's write log.
 //!
 //! With `SERVE_PACE_TIMELINE=<a directory>`, each fetch's relay also
 //! writes `timeline-<label>-<index>.tsv` there: the response's arrival,
@@ -64,7 +77,7 @@ use shekyl_p_loopback::{
 };
 use shekyl_types::{BlockHash, BlockHeight};
 
-use crate::relay::{self, Pace};
+use crate::relay::{self, Pace, StopAfter};
 use crate::shard::full_shard_expectation;
 
 /// The anchor hash the request binds. The holder reads no chain, so any
@@ -129,26 +142,6 @@ fn serve_pace_requester() {
     runtime.block_on(request());
 }
 
-/// `SERVE_PACE_CLIENT_STALL`: `ruled`, the client's own bounds
-/// ([`Timeouts::DEFAULT`]), or `off`, the body's gap bound raised to the
-/// whole body's, for the pause measurement (`BA-T65`): a pause the
-/// holder's rule no longer cuts is then not cut by the client either.
-/// Without it, `ruled`.
-fn timeouts_from_env() -> Timeouts {
-    match std::env::var("SERVE_PACE_CLIENT_STALL") {
-        Err(std::env::VarError::NotPresent) => Timeouts::DEFAULT,
-        Ok(text) => match text.as_str() {
-            "ruled" => Timeouts::DEFAULT,
-            "off" => Timeouts {
-                body_stall: Timeouts::DEFAULT.body_total,
-                ..Timeouts::DEFAULT
-            },
-            other => panic!("SERVE_PACE_CLIENT_STALL is ruled or off, not {other:?}"),
-        },
-        Err(err) => panic!("SERVE_PACE_CLIENT_STALL: {err}"),
-    }
-}
-
 async fn request() {
     let info = holder_info(&env("SERVE_PACE_INFO"));
     let socks: SocketAddr = env("SERVE_PACE_SOCKS").parse().expect("a SOCKS address");
@@ -159,8 +152,11 @@ async fn request() {
         .expect("a parallel count");
     let label = env("SERVE_PACE_LABEL");
     let out_path = env("SERVE_PACE_OUT");
-    let timeouts = timeouts_from_env();
+    let timeouts = Timeouts::DEFAULT;
     let timeline = std::env::var_os("SERVE_PACE_TIMELINE").map(std::path::PathBuf::from);
+    let stop = std::env::var("SERVE_PACE_STOP_AFTER")
+        .ok()
+        .map(|text| StopAfter::from_text(&text));
     assert!(count > 0 && parallel > 0, "count and parallel are positive");
 
     let target = Arc::new(FetchTarget {
@@ -201,7 +197,7 @@ async fn request() {
                     let path = timeline
                         .as_ref()
                         .map(|dir| dir.join(format!("timeline-{label}-{index}.tsv")));
-                    let run = relay::open_relay(socks, pace, path).await;
+                    let run = relay::open_relay(socks, pace, stop, path).await;
                     let client = PFetchClient::with_timeouts(run.addr(), timeouts);
                     let header = RequestHeader::fresh(anchor, BlockHash::from_bytes(ANCHOR_HASH))
                         .expect("the OS random source");
@@ -216,7 +212,7 @@ async fn request() {
                     };
                     let relayed = relay::finish(run).await;
                     let row = format!(
-                        "ROW\t{label}\t{index}\t{}\t{start}\t{outcome}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                        "ROW\t{label}\t{index}\t{}\t{start}\t{outcome}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                         pace.rate_cell(),
                         ms(fetched.times.dial),
                         ms(fetched.times.head),
@@ -228,6 +224,10 @@ async fn request() {
                         ms(relayed.end()),
                         relayed.longest_gap().as_millis(),
                         relayed.end_kind().row(),
+                        ms(relayed.stopped()),
+                        relayed
+                            .drained()
+                            .map_or_else(|| "-".to_owned(), |bytes| bytes.to_string()),
                     );
                     print!("{row}");
                     out.lock()

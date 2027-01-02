@@ -272,7 +272,24 @@ pub const CORE_RPC_VERSION_MAJOR: u32 = 4;
 ///
 /// 4.29: `archival_claim_show` returns the member's unclaimed epoch views
 /// with bounded lists, the stored budget and each Served shard's market count and close.
-pub const CORE_RPC_VERSION_MINOR: u32 = 29;
+///
+/// 4.30: `archival_claim_show`'s `failure_count` is `interval_count` (Rick,
+/// 2026-12-31): the bond record's interval-log length, a clean release's
+/// zero-length entry included, which the release check reads. It is not
+/// slash progress. A 4.29 reader refuses the reply, which lacks its key.
+///
+/// 4.31: two keywords that gave a word a second meaning are renamed (Rick,
+/// 2027-01-01): a session's sync `mode` `reachable` is `in-cap`, inside the
+/// reorg cap, beside `past-cap`; `reachable` keeps the onion's meaning. The
+/// bootstrap's `pace` `held` is `unread`, the percent still and the pace not
+/// yet callable from the window; `held` keeps its meaning of holding. A 4.30
+/// reader refuses a `sync_status` or `peer_connections` reply that carries
+/// `in-cap`, after the version read reports the daemon newer: the sync mode
+/// is a closed set. Outside tests, the only reader of either method is
+/// `shekyl-cli`'s peer and sync tables, released with `shekyld`; the wallet
+/// engine calls neither, and the GUI reads neither. A 4.30 reader keeps
+/// `unread` as a Tor keyword it does not know.
+pub const CORE_RPC_VERSION_MINOR: u32 = 31;
 /// `MAKE_CORE_RPC_VERSION(major, minor)` = `(major << 16) | minor`.
 pub const CORE_RPC_VERSION: u32 = (CORE_RPC_VERSION_MAJOR << 16) | CORE_RPC_VERSION_MINOR;
 
@@ -286,15 +303,15 @@ pub fn core_rpc_version_string(packed: u32) -> String {
 mod tests {
     use super::*;
 
-    /// `MAKE_CORE_RPC_VERSION(4, 29)` is `(4 << 16) | 29` = 262173. Each bump
+    /// `MAKE_CORE_RPC_VERSION(4, 31)` is `(4 << 16) | 31` = 262175. Each bump
     /// moves this pin; the packing does not change (RK-D25).
     #[test]
     fn core_rpc_version_packs_major_over_minor() {
-        assert_eq!(CORE_RPC_VERSION, 262_173);
-        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 29);
+        assert_eq!(CORE_RPC_VERSION, 262_175);
+        assert_eq!(CORE_RPC_VERSION, (4 << 16) | 31);
         assert_eq!(CORE_RPC_VERSION_MAJOR, 4);
-        assert_eq!(CORE_RPC_VERSION_MINOR, 29);
-        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.29");
+        assert_eq!(CORE_RPC_VERSION_MINOR, 31);
+        assert_eq!(core_rpc_version_string(CORE_RPC_VERSION), "4.31");
         assert_eq!(core_rpc_version_string((3 << 16) | 70), "3.70");
     }
 }

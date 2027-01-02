@@ -473,6 +473,23 @@ fn an_announce_is_offered_before_anything_is_asked() {
     assert!(world.sync.fills.is_empty(), "the fill ends at the connect");
 }
 
+/// **A block whose missing transactions are being fetched is not a
+/// stall.** The entry found the announced block short and its 2009 is
+/// out: the node is `Arriving` (the block is its tip's next), and the
+/// fetch moves toward it, so `stalled()` is false. On a measuring node
+/// the CS-5 F5 warning fired this way about two seconds a block, while
+/// the 2009's reply was on the wire (the Cover lane, BA-T58, 2026-12-31).
+///
+/// Red edit: leave the fills' 2009s out of `stalled`.
+#[test]
+fn a_block_whose_missing_transactions_are_asked_is_not_a_stall() {
+    let mut world = World::new();
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    assert_eq!(world.sync.state(), crate::SyncState::Arriving);
+    assert!(!world.sync.stalled(), "a 2009 in flight read as a stall");
+}
+
 /// The entry found one listed transaction missing, and exactly that index
 /// is asked. The reply is merged and the block offered again with it.
 ///
@@ -962,13 +979,8 @@ fn a_skeleton_from_a_holder_leaves_the_fill_to_its_announcer() {
 /// seconds apart, and the third place stays empty for an outbound
 /// session. One that announces later is asked at once.
 ///
-/// Full places do not widen the fill to the block's holders while an
-/// announcer is still to be asked: that is for when every announcer has
-/// been asked (#2140's follow-up).
-///
-/// Red edits: set `ASKED_INBOUND_MOST` to `ASKED_MOST`: the third inbound
-/// announcer is asked at twenty seconds. In `ask_for`, widen whenever
-/// nobody can be asked now: the fill's reach widens with session 3 unasked.
+/// Red edit: set `ASKED_INBOUND_MOST` to `ASKED_MOST`: the third inbound
+/// announcer is asked at twenty seconds.
 #[test]
 fn two_silent_inbound_announcers_do_not_take_the_outbound_place() {
     let mut world = World::with_first(crate::Direction::Inbound);
@@ -981,20 +993,80 @@ fn two_silent_inbound_announcers_do_not_take_the_outbound_place() {
     }
     let sessions: Vec<u8> = sent.iter().map(|(session, _, _)| *session).collect();
     assert_eq!(sessions, vec![1, 2], "two inbound places only");
-    assert!(
-        world
-            .sync
-            .fills
-            .get(&world.hash)
-            .is_some_and(crate::runs::fill::Fill::reserves),
-        "session 3 is an announcer not yet asked: the block stays the announcers'"
-    );
     let body = world.body(0);
     let out = world.announce_as(4, body);
     let next = asked_any(&out);
     assert_eq!(next.len(), 1, "{out:?}");
     assert_eq!(next[0].0, 4, "the outbound place is its");
     assert_eq!(ASKED_MOST, 3);
+}
+
+/// Rick's case a (2026-12-31): three silent inbound announcers, and an
+/// outbound session that holds the block and did not announce it. Two
+/// inbound announcers are asked, ten seconds apart; the third waits for a
+/// place that never frees. Twenty seconds in no 2009 can be sent, so the
+/// reach widens, the block is fetched from the outbound session in a
+/// 2013, and its whole copy is offered. No 2009 goes to the third
+/// announcer or to the holder, and nobody is closed.
+///
+/// Red edit: in `ask_for`, set the reach to holders only once every
+/// announcer left has a 2009 out. Full places then never widen: no
+/// 2013 goes out and nothing is offered.
+#[test]
+fn full_places_widen_the_reach_to_a_holder_that_did_not_announce() {
+    let mut world = World::with_first(crate::Direction::Inbound);
+    let hash = world.hash;
+    world.open_as(2, crate::Direction::Inbound);
+    world.open_as(3, crate::Direction::Inbound);
+    world.open_as(4, crate::Direction::Outbound);
+    let tip = world.records.last().expect("eight records").clone();
+    world.claim_as(
+        4,
+        9,
+        tip.cumulative_difficulty.to_raw().saturating_add(64),
+        hash,
+    );
+    let mut sent = asked_any(&world.announced_by_all_and_short(&[2, 3], vec![1]));
+    let mut out = world.advance(ASK_ANOTHER_AFTER);
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    sent.extend(asked_any(&out));
+    assert!(!fetched(&out, hash), "the second 2009 is young: {out:?}");
+    let mut out = world.advance(ASK_ANOTHER_AFTER);
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    sent.extend(asked_any(&out));
+    let sessions: Vec<u8> = sent.iter().map(|(session, _, _)| *session).collect();
+    assert_eq!(
+        sessions,
+        vec![1, 2],
+        "two inbound places, none to the holder"
+    );
+    let request = out
+        .iter()
+        .find_map(|command| match command {
+            Command::RequestBodies {
+                session: 4,
+                id,
+                request,
+                ..
+            } if request.hashes.as_slice() == [*hash.as_bytes()] => Some(*id),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("a 2013 to the holder at twenty seconds: {out:?}"));
+    let out = world.answer_bodies(4, request, world.body(world.txs.len()));
+    assert!(closes(&out).is_empty(), "{out:?}");
+    let offered_now = world.offered_under(&out);
+    let offered_later = if offered_now.is_some() {
+        None
+    } else {
+        let room = world.drive(Event::Room { seats: 4 });
+        world.offered_under(&room)
+    };
+    assert_eq!(
+        offered_now.or(offered_later).map(|(_, session)| session),
+        Some(4),
+        "the holder's copy is offered: {out:?}"
+    );
+    assert!(world.sync.fills.is_empty(), "the kept copy ends the fill");
 }
 
 /// The first announcer answers after the second was asked: its reply
@@ -1232,36 +1304,448 @@ fn an_announce_while_a_2013_is_out_to_a_silent_session_is_filled() {
     assert!(world.sync.fills.contains_key(&world.hash));
 }
 
-/// The silent session's 2013 answer arrives while the block is being
-/// filled, its 2009 out to another session: nobody is closed, nothing is
-/// offered, and the fill stays asked. The 2009's reply then fills the
-/// block, offered once.
+/// Rick's case b (2026-12-31): the silent session's 2013 answer, a whole
+/// copy, arrives while the block is being filled from another announcer,
+/// the reach still its announcers. A whole body that binds wins whatever
+/// the reach: the copy is kept and offered once, the fill ends, nobody is
+/// closed, and nothing is fetched again. The 2009's late reply then
+/// closes nobody and offers nothing.
 ///
-/// Red edit: in `on_bodies`, leave out the check for a fill or a body on
-/// the entry's side. The 2013's copy is held and offered beside the fill.
+/// Red edit: in `on_bodies`, drop a copy whose fill still reserves the
+/// block to its announcers (dev before this rule). The copy is dropped,
+/// nothing is offered, and the fill stays asked.
 #[test]
-fn a_late_2013_answer_while_the_block_is_filled_closes_nobody_and_offers_nothing() {
+fn a_whole_2013_copy_while_the_block_is_filled_is_kept_and_ends_the_fill() {
     let mut world = World::new();
+    let hash = world.hash;
     let request = world.fetched_from_a_silent_session();
     world.announced_while_the_2013_is_out();
-    let out = world.answer_the_2013(request);
+    assert!(
+        world
+            .sync
+            .fills
+            .get(&hash)
+            .is_some_and(crate::runs::fill::Fill::reserves),
+        "the reach is the announcers'"
+    );
+    let mut out = world.answer_the_2013(request);
     assert!(closes(&out).is_empty(), "{out:?}");
-    assert!(offered(&out).is_empty(), "{out:?}");
-    assert!(!world.sync.held.contains(world.hash));
-    assert!(matches!(
-        world.sync.fills.get(&world.hash).map(|fill| &fill.stage),
-        Some(crate::runs::fill::Stage::Asked { .. })
-    ));
-    let out = world.drive(Event::MissingTxs {
-        session: 2,
-        block: world.hash,
-        txs: vec![world.txs[1].clone()],
-    });
+    if world.offered_under(&out).is_none() {
+        out.extend(world.drive(Event::Room { seats: 4 }));
+    }
     assert_eq!(
         world.offered_under(&out).map(|(_, session)| session),
-        Some(2)
+        Some(1),
+        "the 2013's copy is offered: {out:?}"
     );
     assert_eq!(offered(&out).len(), 1, "{out:?}");
+    assert!(world.sync.fills.is_empty(), "the kept copy ends the fill");
+    let mut out = world.drive(Event::MissingTxs {
+        session: 2,
+        block: hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    out.extend(world.advance(ASK_ANOTHER_AFTER));
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert!(closes(&out).is_empty(), "{out:?}");
+    assert!(offered(&out).is_empty(), "{out:?}");
+    assert!(!fetched(&out, hash), "fetched again: {out:?}");
+}
+
+impl World {
+    /// The block's child, listing the same transactions and carrying
+    /// none, and its hash.
+    fn child(&self) -> (BlockBody, BlockHash) {
+        child_of(&self.block, self.hash)
+    }
+}
+
+/// The child of the block `parent` (bytes) with hash `parent_hash`,
+/// listing the same transactions and carrying none, and its hash.
+fn child_of(parent: &[u8], parent_hash: BlockHash) -> (BlockBody, BlockHash) {
+    let mut block = shekyl_wire::Block::from_bytes(parent).expect("the block parses");
+    block.header.previous = parent_hash;
+    block.header.timestamp = block.header.timestamp.saturating_add(120);
+    let hash = PowBlob::read(&block.pow_blob())
+        .expect("preimage")
+        .identity();
+    let body = BlockBody {
+        block: serialized(&block),
+        txs: Vec::new(),
+        bundle_references: Vec::new(),
+        bundle_bodies: Vec::new(),
+    };
+    (body, hash)
+}
+
+/// The session `out` asks for a span naming `hash`, and the span's hashes.
+fn fetch_of(out: &[Command<u8>], hash: BlockHash) -> Option<(u8, Vec<[u8; 32]>)> {
+    out.iter().find_map(|command| match command {
+        Command::RequestBodies {
+            session, request, ..
+        } if request.hashes.contains(hash.as_bytes()) => Some((*session, request.hashes.clone())),
+        _ => None,
+    })
+}
+
+/// The block is put in `T` with no fill and no session covering it:
+/// session 3's announce does not bind and closes it. Session 4 then
+/// announces the block's child and closes, so the child's body is
+/// withheld: no session holds it. The child's body and hash.
+fn under_a_withheld_child(world: &mut World) -> (BlockBody, BlockHash) {
+    world.open(3);
+    world.open(4);
+    let mut unbound = world.body(0);
+    unbound.txs = vec![world.txs[1].clone()];
+    let out = world.announce_as(3, unbound);
+    assert!(
+        matches!(closes(&out).as_slice(), [(3, CloseCause::Bind(_))]),
+        "{out:?}"
+    );
+    assert!(world.sync.tree.contains(world.hash), "the block is in T");
+    let (child, child_hash) = world.child();
+    world.announce_as(4, child.clone());
+    assert!(world.sync.tree.contains(child_hash), "the child is in T");
+    world.drive(Event::SessionClosed { session: 4 });
+    (child, child_hash)
+}
+
+/// Rick's rule 3 (2026-12-31): a short announce starts a fill only when
+/// the block's parent is connected or its body is on the entry's side.
+/// The block is being filled from session 1, its 2009 out; session 2
+/// announces the block's child empty. The child is not filled, offered or
+/// asked about: the body planner fetches it whole, from session 2, which
+/// counts as a source for it.
+///
+/// Red edit: in `finish_announced`, start a fill for a short announce
+/// whatever its parent (leave out the `parent_is_usable` check). The
+/// child's fill starts and its announce is offered.
+#[test]
+fn a_short_announce_above_a_block_the_node_lacks_is_fetched_whole() {
+    let mut world = World::new();
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    world.open(2);
+    let (child, child_hash) = world.child();
+    let mut out = world.announce_as(2, child);
+    assert!(
+        world.sync.tree.contains(child_hash),
+        "the child is in T: {out:?}"
+    );
+    assert!(
+        !world.sync.fills.contains_key(&child_hash),
+        "the child is not filled: {out:?}"
+    );
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert!(
+        !offered(&out).contains(&child_hash),
+        "the short child is not offered: {out:?}"
+    );
+    assert!(
+        asked_any(&out).iter().all(|(session, _, _)| *session != 2),
+        "no 2009 for the child: {out:?}"
+    );
+    let fetched_from = out.iter().find_map(|command| match command {
+        Command::RequestBodies {
+            session, request, ..
+        } if request.hashes.contains(child_hash.as_bytes()) => Some(*session),
+        _ => None,
+    });
+    assert_eq!(
+        fetched_from,
+        Some(2),
+        "the child is fetched from its announcer: {out:?}"
+    );
+}
+
+/// Rick's case c (2026-12-31): a block already in `T`, announced short
+/// again by another session, while its parent is still being filled. The
+/// child's first announcer has closed, so no session is a source for it.
+/// The later announce starts no fill and offers nothing, and it makes its
+/// announcer a source: the body planner fetches the child from it.
+///
+/// Red edit: in `finish_announced`, leave out `announced_source` for a
+/// short announce below a block the node has. No session is a source for
+/// the child, and it is not fetched.
+#[test]
+fn a_short_announce_again_below_a_block_the_node_lacks_makes_a_source() {
+    let mut world = World::new();
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    world.open(2);
+    world.open(3);
+    let (child, child_hash) = world.child();
+    world.announce_as(3, child.clone());
+    assert!(world.sync.tree.contains(child_hash), "the child is in T");
+    world.drive(Event::SessionClosed { session: 3 });
+    let out = world.drive(Event::Room { seats: 4 });
+    assert!(
+        !fetched(&out, child_hash),
+        "no session is a source for the child yet: {out:?}"
+    );
+    let mut out = world.announce_as(2, child);
+    assert!(
+        !world.sync.fills.contains_key(&child_hash),
+        "the child is not filled: {out:?}"
+    );
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert!(
+        !offered(&out).contains(&child_hash),
+        "the short child is not offered: {out:?}"
+    );
+    let fetched_from = out.iter().find_map(|command| match command {
+        Command::RequestBodies {
+            session, request, ..
+        } if request.hashes.contains(child_hash.as_bytes()) => Some(*session),
+        _ => None,
+    });
+    assert_eq!(
+        fetched_from,
+        Some(2),
+        "the child is fetched from its later announcer: {out:?}"
+    );
+}
+
+/// Rick's rule 3, second condition (2026-12-31): a short announce of a
+/// block whose parent the node has, but on which a valid header in `T`
+/// already stands, belongs to a catch-up. Session 3's announce does not
+/// bind, so the block is in `T` with no fill; session 4 announces its
+/// child and closes. Session 2 then announces the block short. No fill
+/// starts and nothing is offered or asked, and session 2's frontier rises
+/// to the block: it counts as a source for it. The body planner fetches
+/// the block from session 2, though no session holds the child: the span
+/// ends at the highest block a session can serve.
+///
+/// Red edits: in `short_announce_may_fill`, leave out the `is_tip` check;
+/// the block's fill starts from session 2's announce. In
+/// `Sync::batch_source`, source the batch by its last block only; the
+/// child has no source, and the block is asked of nobody.
+#[test]
+fn a_short_announce_of_a_block_with_a_proven_child_makes_a_source() {
+    let mut world = World::new();
+    world.open(2);
+    world.open(3);
+    world.open(4);
+    let mut unbound = world.body(0);
+    unbound.txs = vec![world.txs[1].clone()];
+    let out = world.announce_as(3, unbound);
+    assert!(
+        matches!(closes(&out).as_slice(), [(3, CloseCause::Bind(_))]),
+        "{out:?}"
+    );
+    assert!(world.sync.tree.contains(world.hash), "the block is in T");
+    let (child, child_hash) = world.child();
+    world.announce_as(4, child);
+    assert!(world.sync.tree.contains(child_hash), "the child is in T");
+    world.drive(Event::SessionClosed { session: 4 });
+    let height = world
+        .sync
+        .tree
+        .connecting(world.hash)
+        .expect("the block is in T");
+    let frontier = |world: &World| world.sync.peers.get(&2).and_then(|peer| peer.frontier);
+    assert_ne!(
+        frontier(&world),
+        Some((height, world.hash)),
+        "session 2 is not yet a source for the block"
+    );
+    let mut out = world.announce_as(2, world.body(0));
+    assert!(
+        world.sync.fills.is_empty(),
+        "the block is not filled: {out:?}"
+    );
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert!(offered(&out).is_empty(), "nothing is offered: {out:?}");
+    assert!(asked(&out).is_empty(), "no 2009 goes out: {out:?}");
+    assert_eq!(
+        frontier(&world),
+        Some((height, world.hash)),
+        "the block's announcer is a source for it: {out:?}"
+    );
+    let fetched_from = out.iter().find_map(|command| match command {
+        Command::RequestBodies {
+            session, request, ..
+        } if request.hashes.contains(world.hash.as_bytes()) => Some(*session),
+        _ => None,
+    });
+    assert_eq!(
+        fetched_from,
+        Some(2),
+        "the block is fetched from its announcer: {out:?}"
+    );
+}
+
+/// A session known only by its claim holds the block; the block's child
+/// is proven and its body withheld. The body planner asks that session
+/// for the block: the span ends at the highest block a session can serve,
+/// and a claim that names the block covers it.
+///
+/// Red edit: in `Sync::batch_source`, source the batch by its last block
+/// only. The child has no source, and the block is asked of nobody.
+#[test]
+fn a_claimed_holder_below_a_withheld_child_is_asked_for_the_block() {
+    let mut world = World::new();
+    let (_, child_hash) = under_a_withheld_child(&mut world);
+    let out = world.drive(Event::Room { seats: 4 });
+    assert!(
+        !fetched(&out, world.hash),
+        "no session is a source for the block yet: {out:?}"
+    );
+    world.open(2);
+    let tip = world.records.last().expect("eight records").clone();
+    // The claim's own step plans: the entry has reported its room.
+    let mut out = world.claim_as(
+        2,
+        9,
+        tip.cumulative_difficulty.to_raw().saturating_add(64),
+        world.hash,
+    );
+    assert_eq!(
+        world.sync.peers.get(&2).and_then(|peer| peer.frontier),
+        None,
+        "session 2 has no frontier: only its claim names the block"
+    );
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert_eq!(
+        fetch_of(&out, world.hash),
+        Some((2, vec![*world.hash.as_bytes()])),
+        "the block alone is asked of its claimed holder: {out:?}"
+    );
+    assert!(!fetched(&out, child_hash), "{out:?}");
+}
+
+/// Three blocks above main are in `T`, their bodies held by nobody. A
+/// session's claim names the middle one: the span is cut there, and the
+/// two blocks it covers are asked of it. Once a session's claim names the
+/// top block, that block is asked for too.
+///
+/// Red edit: in `Sync::batch_source`, source the batch by its last block
+/// only. The top block has no source, and nothing is asked until one
+/// appears.
+#[test]
+fn a_batch_is_cut_at_the_highest_block_a_session_holds() {
+    let mut world = World::new();
+    let (child, child_hash) = under_a_withheld_child(&mut world);
+    let (grandchild, grandchild_hash) = child_of(&child.block, child_hash);
+    world.open(6);
+    world.announce_as(6, grandchild);
+    assert!(
+        world.sync.tree.contains(grandchild_hash),
+        "the grandchild is in T"
+    );
+    world.drive(Event::SessionClosed { session: 6 });
+    let tip = world.records.last().expect("eight records").clone();
+    let work = tip.cumulative_difficulty.to_raw();
+    world.open(2);
+    let mut out = world.claim_as(2, 10, work.saturating_add(128), child_hash);
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert_eq!(
+        fetch_of(&out, world.hash),
+        Some((2, vec![*world.hash.as_bytes(), *child_hash.as_bytes()])),
+        "the span is cut at the child, the highest block session 2 holds: {out:?}"
+    );
+    assert!(!fetched(&out, grandchild_hash), "{out:?}");
+    world.open(5);
+    // The claim's own step plans: the entry has reported its room.
+    let mut out = world.claim_as(5, 11, work.saturating_add(192), grandchild_hash);
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    assert_eq!(
+        fetch_of(&out, grandchild_hash),
+        Some((5, vec![*grandchild_hash.as_bytes()])),
+        "the block above the cut is asked for once a source appears: {out:?}"
+    );
+}
+
+/// A fill started while the block was the tip ends in the same step a
+/// valid header comes to stand on it. The 2009 already out expires, the
+/// late reply closes nobody, and the planner fetches the block.
+///
+/// Red edit: in `plan_fills`, leave out the `is_tip` check. The fill
+/// stays asked after the child is proved, and nothing fetches the block.
+#[test]
+fn a_fill_ends_once_a_header_stands_on_its_block() {
+    let mut world = World::new();
+    let hash = world.hash;
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    assert!(
+        world.sync.fills.contains_key(&hash),
+        "the tip's short announce starts a fill"
+    );
+    world.open(2);
+    let (child, child_hash) = world.child();
+    let out = world.announce_as(2, child);
+    assert!(world.sync.tree.contains(child_hash), "the child is in T");
+    assert!(
+        world.sync.tree.is_tip(child_hash) && !world.sync.tree.is_tip(hash),
+        "the child stands on the block"
+    );
+    assert!(
+        world.sync.fills.is_empty(),
+        "the fill ended when the child was proved: {out:?}"
+    );
+    let mut out = out;
+    if !fetched(&out, hash) {
+        out.extend(world.drive(Event::Room { seats: 4 }));
+    }
+    assert!(
+        fetched(&out, hash),
+        "the planner fetches the block: {out:?}"
+    );
+    let late = world.drive(Event::MissingTxs {
+        session: 1,
+        block: hash,
+        txs: vec![world.txs[1].clone()],
+    });
+    assert!(
+        closes(&late).is_empty() && offered(&late).is_empty(),
+        "the 2009's late reply changes nothing: {late:?}"
+    );
+}
+
+/// A fill's later announcer stays a source for the block once the fill
+/// ends under a proven header. Session 1 announces the block short and
+/// its fill starts; session 2 announces it again while the fill runs;
+/// session 3 proves its child, and the fill ends. Sessions 1 and 3 then
+/// close. Session 2 still holds the block, and the body planner asks it.
+///
+/// Red edit: in `plan_fills`, leave out the announcers' frontiers when a
+/// fill ends under a proven header. Session 2 was known to the fill
+/// alone, and the block is asked of nobody.
+#[test]
+fn a_fills_later_announcer_is_a_source_once_the_fill_ends() {
+    let mut world = World::new();
+    let hash = world.hash;
+    let out = world.found_short(vec![1]);
+    assert_eq!(asked(&out), vec![vec![1]], "{out:?}");
+    world.open(2);
+    world.announce_as(2, world.body(0));
+    assert!(
+        world
+            .sync
+            .fills
+            .get(&hash)
+            .is_some_and(|fill| fill.announcers.contains(&2)),
+        "session 2 is one more announcer of the fill"
+    );
+    world.open(3);
+    let (child, child_hash) = world.child();
+    let mut out = world.announce_as(3, child);
+    assert!(world.sync.tree.contains(child_hash), "the child is in T");
+    assert!(world.sync.fills.is_empty(), "the fill ended: {out:?}");
+    out.extend(world.drive(Event::SessionClosed { session: 1 }));
+    out.extend(world.drive(Event::SessionClosed { session: 3 }));
+    out.extend(world.drive(Event::Room { seats: 4 }));
+    // A span to a session that then closed puts the block back with the
+    // planner, so the ask that counts is any one to session 2.
+    let asked_of_2 = out.iter().any(|command| {
+        matches!(command, Command::RequestBodies { session: 2, request, .. }
+            if request.hashes.contains(hash.as_bytes()))
+    });
+    assert!(
+        asked_of_2,
+        "the block is asked of its later announcer: {out:?}"
+    );
 }
 
 /// The silent session's 2013 answer arrives after the filled block has

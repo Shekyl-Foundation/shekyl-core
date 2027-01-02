@@ -62,7 +62,7 @@ fn a_new_zone_owns_nothing_and_routes_nothing() {
     // Through the production path: a local-origin tx always attempts a stem
     // (RD-4), and with no peers connected there is nothing to route to.
     assert_eq!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::NoRoute,
         "no route before peers"
     );
@@ -575,7 +575,7 @@ fn a_local_tx_stems_during_a_fluff_epoch_rd4() {
 
     assert!(
         matches!(
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+            z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
             RelayPlan::Stem(_)
         ),
         "RD-4: the origin stems even during a fluff epoch — if this fails, \
@@ -593,7 +593,7 @@ fn a_relayed_tx_fluffs_during_a_fluff_epoch() {
     establish_outbound(&mut z, &[1, 2, 3], &mut rng);
 
     assert_eq!(
-        z.plan_relay(Some(id(7)), false, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(Some(id(7)), false, SyncPosition::Synced, &mut rng),
         RelayPlan::FluffEpoch,
         "a relayed tx must fluff during a fluff epoch"
     );
@@ -606,11 +606,11 @@ fn everything_stems_during_a_stem_epoch() {
     establish_outbound(&mut z, &[1, 2, 3], &mut rng);
 
     assert!(matches!(
-        z.plan_relay(Some(id(7)), false, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(Some(id(7)), false, SyncPosition::Synced, &mut rng),
         RelayPlan::Stem(_)
     ));
     assert!(matches!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::Stem(_)
     ));
 }
@@ -627,7 +627,7 @@ fn an_unsynchronised_origin_is_withheld_without_touching_the_map() {
     assert_eq!(z.pinned_sources(), 0);
 
     assert_eq!(
-        z.plan_relay(None, true, NodeSync::Unsynchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Behind, &mut rng),
         RelayPlan::AwaitSync,
         "a local origin while unsynchronised is withheld"
     );
@@ -636,7 +636,7 @@ fn an_unsynchronised_origin_is_withheld_without_touching_the_map() {
     assert_eq!(z.pinned_sources(), 0, "the hold must not pin a stem");
     assert!(
         matches!(
-            z.plan_relay(Some(id(7)), false, NodeSync::Unsynchronised, &mut rng),
+            z.plan_relay(Some(id(7)), false, SyncPosition::Behind, &mut rng),
             RelayPlan::Stem(_)
         ),
         "a forwarded transaction still stems while this node synchronises"
@@ -645,19 +645,19 @@ fn an_unsynchronised_origin_is_withheld_without_touching_the_map() {
     let mut fluff = zone_with_role(true, &mut rng);
     establish_outbound(&mut fluff, &[1, 2], &mut rng);
     assert_eq!(
-        fluff.plan_relay(None, true, NodeSync::Unsynchronised, &mut rng),
+        fluff.plan_relay(None, true, SyncPosition::Behind, &mut rng),
         RelayPlan::AwaitSync,
         "a fluff epoch does not publish an unsynchronised origin"
     );
     assert_eq!(
-        fluff.plan_relay(Some(id(7)), false, NodeSync::Unsynchronised, &mut rng),
+        fluff.plan_relay(Some(id(7)), false, SyncPosition::Behind, &mut rng),
         RelayPlan::FluffEpoch,
         "a forwarded transaction still fluffs in a fluff epoch"
     );
 
     let mut empty = zone(&mut rng);
     assert_eq!(
-        empty.plan_relay_with_refresh(None, true, NodeSync::Unsynchronised, &mut rng),
+        empty.plan_relay_with_refresh(None, true, SyncPosition::Behind, &mut rng),
         RelayPlan::AwaitSync,
     );
     assert_eq!(
@@ -679,7 +679,7 @@ fn no_routable_slot_reports_no_route_not_a_fluff_epoch() {
     let mut rng = SplitMix64::new(33);
     let mut z = zone_with_role(false, &mut rng);
     assert_eq!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::NoRoute,
         "a stem epoch with no slots is unroutable, not a fluff epoch"
     );
@@ -690,7 +690,7 @@ fn no_routable_slot_reports_no_route_not_a_fluff_epoch() {
     let mut z = zone_with_role(true, &mut rng);
     establish_outbound(&mut z, &[1, 2, 3], &mut rng);
     assert_eq!(
-        z.plan_relay(Some(id(7)), false, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(Some(id(7)), false, SyncPosition::Synced, &mut rng),
         RelayPlan::FluffEpoch,
         "a routable fluff epoch is settled, not merely unroutable"
     );
@@ -705,7 +705,7 @@ fn an_outbound_handshake_fills_the_map_and_an_empty_registry_does_not() {
     let mut z = zone_with_role(false, &mut rng);
     assert_eq!(z.live_stems(), 0, "fixture: nothing populated yet");
     assert_eq!(
-        z.plan_relay_with_refresh(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay_with_refresh(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::NoRoute,
     );
     assert_eq!(z.live_stems(), 0, "an empty registry stays empty");
@@ -713,7 +713,7 @@ fn an_outbound_handshake_fills_the_map_and_an_empty_registry_does_not() {
     establish_outbound(&mut z, &[1, 2, 3], &mut rng);
     assert_eq!(z.live_stems(), 2, "the handshake already filled the map");
     assert!(matches!(
-        z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+        z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
         RelayPlan::Stem(_)
     ));
 }
@@ -722,7 +722,7 @@ fn an_outbound_handshake_fills_the_map_and_an_empty_registry_does_not() {
 fn plan_relay_with_refresh_does_not_touch_a_settled_fluff_epoch() {
     let mut rng = SplitMix64::new(35);
     let mut z = zone_with_role(true, &mut rng);
-    let plan = z.plan_relay_with_refresh(Some(id(7)), false, NodeSync::Synchronised, &mut rng);
+    let plan = z.plan_relay_with_refresh(Some(id(7)), false, SyncPosition::Synced, &mut rng);
     assert_eq!(plan, RelayPlan::FluffEpoch);
     assert_eq!(z.live_stems(), 0, "outbound was not merged");
 }
@@ -898,7 +898,7 @@ fn noise_carries_the_stem_and_only_the_stem() {
     establish_outbound(&mut stem_zone, &[1, 2, 3, 4], &mut rng);
     assert!(!stem_zone.is_fluffing(), "fixture must be in a stem epoch");
 
-    let d = stem_zone.plan_dispatch(Some(id(9)), false, NodeSync::Synchronised, &mut rng);
+    let d = stem_zone.plan_dispatch(Some(id(9)), false, SyncPosition::Synced, &mut rng);
     match (d.plan, d.carrier) {
         (RelayPlan::Stem(_), RelayCarrier::Noise { channel }) => {
             assert!(
@@ -916,7 +916,7 @@ fn noise_carries_the_stem_and_only_the_stem() {
     let mut fluff_zone = zone_with_role_cover(true, true, &mut rng);
     establish_outbound(&mut fluff_zone, &[1, 2, 3, 4], &mut rng);
     assert!(fluff_zone.is_fluffing(), "fixture must be in a fluff epoch");
-    let fluff = fluff_zone.plan_dispatch(Some(id(9)), false, NodeSync::Synchronised, &mut rng);
+    let fluff = fluff_zone.plan_dispatch(Some(id(9)), false, SyncPosition::Synced, &mut rng);
     assert_eq!(fluff.plan, RelayPlan::FluffEpoch);
     assert_eq!(
         fluff.carrier,
@@ -935,7 +935,7 @@ fn noise_disabled_never_selects_a_noise_carrier() {
         let mut z = zone_with_role_cover(fluffing, false, &mut rng);
         establish_outbound(&mut z, &[1, 2, 3, 4], &mut rng);
         for local_origin in [true, false] {
-            let d = z.plan_dispatch(Some(id(9)), local_origin, NodeSync::Synchronised, &mut rng);
+            let d = z.plan_dispatch(Some(id(9)), local_origin, SyncPosition::Synced, &mut rng);
             assert_eq!(
                 d.carrier,
                 RelayCarrier::Ordinary,
@@ -998,10 +998,9 @@ fn dispatch_does_not_re_decide_the_phase() {
             let (mut za, mut ra) = make();
             let (mut zb, mut rb) = make();
             let via_dispatch = za
-                .plan_dispatch(Some(id(9)), local_origin, NodeSync::Synchronised, &mut ra)
+                .plan_dispatch(Some(id(9)), local_origin, SyncPosition::Synced, &mut ra)
                 .plan;
-            let via_plan =
-                zb.plan_relay(Some(id(9)), local_origin, NodeSync::Synchronised, &mut rb);
+            let via_plan = zb.plan_relay(Some(id(9)), local_origin, SyncPosition::Synced, &mut rb);
             assert_eq!(
                 via_dispatch, via_plan,
                 "fluffing={fluffing} local_origin={local_origin}"
@@ -1046,7 +1045,7 @@ fn a_noise_carrier_does_not_change_the_phase() {
         establish_outbound_on(&mut z, &[1, 2, 3], ConnectorId::Tor, &mut rng);
         assert_eq!(z.noise_enabled(), noise, "fixture did not take");
         matches!(
-            z.plan_relay(None, true, NodeSync::Synchronised, &mut rng),
+            z.plan_relay(None, true, SyncPosition::Synced, &mut rng),
             RelayPlan::OwnEdge(_)
         )
     };

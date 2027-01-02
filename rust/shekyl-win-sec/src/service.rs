@@ -20,12 +20,11 @@ use std::io;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION,
+    ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION,
     ERROR_INVALID_PARAMETER, ERROR_INVALID_SERVICE_CONTROL, ERROR_PROCESS_ABORTED,
     ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_CANNOT_ACCEPT_CTRL, ERROR_SERVICE_DOES_NOT_EXIST,
     ERROR_SERVICE_EXISTS, ERROR_SERVICE_MARKED_FOR_DELETE, ERROR_SERVICE_NOT_ACTIVE,
-    ERROR_SERVICE_SPECIFIC_ERROR, ERROR_SHUTDOWN_IN_PROGRESS, HANDLE, NO_ERROR, WAIT_OBJECT_0,
-    WAIT_TIMEOUT,
+    ERROR_SERVICE_SPECIFIC_ERROR, ERROR_SHUTDOWN_IN_PROGRESS, NO_ERROR,
 };
 use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
 use windows_sys::Win32::System::Services::{
@@ -45,10 +44,10 @@ use windows_sys::Win32::System::Services::{
     SERVICE_STOP, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_WIN32_OWN_PROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, TerminateProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
-    PROCESS_TERMINATE,
+    OpenProcess, TerminateProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
 };
 
+use crate::process::{os_error, ProcessHandle};
 use crate::sddl::{sddl_of, OwnerOnlyDescriptor};
 use crate::sid::last_error;
 
@@ -1060,34 +1059,6 @@ fn query_sized(call: impl Fn(*mut u8, u32, *mut u32) -> i32) -> io::Result<Vec<u
     Err(os_error(ERROR_INSUFFICIENT_BUFFER))
 }
 
-/// A process handle, closed on drop.
-struct ProcessHandle(HANDLE);
-
-impl ProcessHandle {
-    /// Whether the process exited within `within`.
-    #[allow(unsafe_code)]
-    fn wait(&self, within: Duration) -> io::Result<bool> {
-        // `INFINITE` is a wait without end; any longer bound is cut to the
-        // longest finite one.
-        let millis =
-            u32::try_from(within.as_millis()).map_or(INFINITE - 1, |m| m.min(INFINITE - 1));
-        // SAFETY: the handle is open with `SYNCHRONIZE`.
-        match unsafe { WaitForSingleObject(self.0, millis) } {
-            WAIT_OBJECT_0 => Ok(true),
-            WAIT_TIMEOUT => Ok(false),
-            _ => Err(os_error(last_error())),
-        }
-    }
-}
-
-impl Drop for ProcessHandle {
-    #[allow(unsafe_code)]
-    fn drop(&mut self) {
-        // SAFETY: a handle `OpenProcess` returned, closed once.
-        unsafe { CloseHandle(self.0) };
-    }
-}
-
 /// A service-manager handle, closed on drop.
 struct Handle(SC_HANDLE);
 
@@ -1158,10 +1129,6 @@ unsafe fn optional_wide(p: *const u16) -> String {
         // SAFETY: the caller's contract.
         unsafe { crate::sid::wide_to_string(p) }
     }
-}
-
-fn os_error(code: u32) -> io::Error {
-    io::Error::from_raw_os_error(i32::try_from(code).unwrap_or(i32::MAX))
 }
 
 fn too_long() -> io::Error {

@@ -454,6 +454,10 @@ fn fold_epoch<F>(
                 check: SettlementCheck::ServedPastHoldings { persona, served },
             })
         }
+        SettleError::SigmaWorkOverflow => ViewRead::Corrupt(Corrupt::SettlementIntegrity {
+            epoch,
+            check: SettlementCheck::SigmaWorkOverflow,
+        }),
     })?;
     let mut prices = settled.prices;
     for shard in service.observed {

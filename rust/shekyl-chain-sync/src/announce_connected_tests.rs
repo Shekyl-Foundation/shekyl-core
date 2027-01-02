@@ -24,7 +24,7 @@ use shekyl_wire::{BlockBody, PowBlob};
 use crate::model::{Event, HashClass, Outcome, Proved, Sync};
 use crate::proof::{fixed, serialized};
 use crate::scenarios::Prefix;
-use crate::{CloseCause, Command, PeerClaim};
+use crate::{CloseCause, Command, PeerClaim, SyncState};
 
 struct NoDraw;
 
@@ -488,4 +488,166 @@ fn a_body_listing_more_than_a_block_holds_closes_without_a_request() {
     let over = announce_listing(MAX_BLOCK_TXS + 1);
     assert!(!asked(&over), "{over:?}");
     assert!(closed(&over), "{over:?}");
+}
+
+/// **An announced block makes a synced node `Arriving`, never `Behind`**
+/// (#2141; Rick 2026-12-31). A synced node's peer announces `X`, the next
+/// block, and then `Y` on it, as a mining network does. Each announce is
+/// proven into `T` with its parent the local tip: the node reads
+/// `Arriving` until the block connects and main's tip moves, then
+/// `Synced`. It reads `Behind` at no step, which is what flipped the
+/// wire's `synchronized` once a block.
+///
+/// Red edit: return `Behind` for every heavier best header in `state_at`.
+#[test]
+fn an_announced_next_block_is_arriving_and_never_behind() {
+    let rules = fixed(1, 64);
+    let fixture = chain_of(8);
+    let mut block = candidate_on(&fixture, Vec::new()).block;
+    let mut sync = Sync::new(Trust::UNPINNED, move |_| rules);
+    let wall = Timestamp::from_raw(u64::MAX / 4);
+    sync.set_wall(wall);
+    let substrate = MockSubstrate {
+        clock: wall,
+        ..MockSubstrate::default()
+    };
+    let mut records: Vec<HeaderRecord> = fixture.with_view(|view| {
+        (0..8)
+            .map(
+                |height| match view.header_at(BlockHeight::from_raw(height)) {
+                    Ok(AtHeight::Recorded(record)) => record,
+                    _ => panic!("main has height {height}"),
+                },
+            )
+            .collect()
+    });
+    let tip_record = records.last().expect("eight records").clone();
+    let mut when = tip_record.header.timestamp;
+    let mut previous = tip_record.hash;
+    let mut blocks = Vec::new();
+    let mut hashes: Vec<BlockHash> = Vec::new();
+    for _ in 0..2 {
+        block.header.previous = previous;
+        when = when.saturating_add(120);
+        block.header.timestamp = when;
+        previous = PowBlob::read(&block.pow_blob())
+            .expect("preimage")
+            .identity();
+        hashes.push(previous);
+        blocks.push(block.clone());
+    }
+    let body_of = |index: usize| BlockBody {
+        block: serialized(&blocks[index]),
+        txs: Vec::new(),
+        bundle_references: Vec::new(),
+        bundle_bodies: Vec::new(),
+    };
+    let drive = |sync: &mut Sync<u8, _>, view: &Prefix<'_>, event: Event<u8>| {
+        let mut out = Vec::new();
+        sync.step(event, view, Instant::now(), &mut NoDraw, &mut out)
+            .expect("the view answers");
+        out
+    };
+    let prove =
+        |sync: &mut Sync<u8, _>, view: &Prefix<'_>, (job, item): (crate::Job, crate::ProveItem)| {
+            let pow = PowBlob::read(&item.pow).expect("preimage");
+            let formed = form_header(
+                &pow,
+                &item.rule_set,
+                &substrate,
+                item.seed,
+                item.target,
+                item.attempt,
+            )
+            .expect("the mock answers")
+            .expect("the header forms");
+            drive(
+                sync,
+                view,
+                Event::Proven {
+                    job,
+                    results: vec![Proved::Formed(Box::new(formed))],
+                },
+            )
+        };
+    {
+        let view = Prefix(&records);
+        let tip = view.tip().expect("answers").expect("a tip");
+        drive(&mut sync, &view, Event::Tip { tip });
+        let mut out = drive(
+            &mut sync,
+            &view,
+            Event::SessionOpened {
+                session: 1,
+                transit: Duration::from_secs(1),
+                direction: crate::Direction::Outbound,
+            },
+        );
+        sync.step_claim(
+            1,
+            PeerClaim {
+                count: ChainCount::from_raw(8),
+                work: tip_record.cumulative_difficulty,
+                top: tip.hash,
+            },
+            &view,
+            Instant::now(),
+            &mut NoDraw,
+            &mut out,
+        )
+        .expect("the claim is a chain");
+        drive(&mut sync, &view, Event::Room { seats: 4 });
+    }
+    assert_eq!(sync.state(), SyncState::Synced, "the opening resolved");
+    for (index, height) in [(0usize, 8u64), (1, 9)] {
+        let view = Prefix(&records);
+        let out = drive(
+            &mut sync,
+            &view,
+            Event::Announce {
+                session: 1,
+                body: body_of(index),
+            },
+        );
+        let job = unsolicited_job(&out).expect("the announce is proven");
+        assert_eq!(sync.state(), SyncState::Synced, "nothing proven yet");
+        let out = prove(&mut sync, &view, job);
+        assert_eq!(
+            sync.state(),
+            SyncState::Arriving,
+            "block {index} proven above the tip: {out:?}"
+        );
+        let offers = offered(&out);
+        assert_eq!(offers.len(), 1, "its body is offered: {out:?}");
+        drive(
+            &mut sync,
+            &view,
+            Event::Entry {
+                tag: offers[0].0,
+                outcome: Outcome::Connected {
+                    height: BlockHeight::from_raw(height),
+                },
+            },
+        );
+        assert!(
+            !matches!(sync.state(), SyncState::Behind { .. }),
+            "block {index} connected: {:?}",
+            sync.state()
+        );
+        let work = records
+            .last()
+            .expect("a tip")
+            .cumulative_difficulty
+            .to_raw()
+            + 1;
+        records.push(HeaderRecord {
+            hash: hashes[index],
+            header: blocks[index].header.clone(),
+            cumulative_difficulty: CumulativeDifficulty::from_raw(work),
+        });
+        let view = Prefix(&records);
+        let tip = view.tip().expect("answers").expect("a tip");
+        drive(&mut sync, &view, Event::Tip { tip });
+        assert_eq!(sync.state(), SyncState::Synced, "block {index} is the tip");
+    }
 }

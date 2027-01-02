@@ -209,6 +209,65 @@ depth = 20
     forge.abandon().await;
 }
 
+/// A held fork is for crossing a seed point (CF-E37): one whose blocks all
+/// hash on seeds the main chain shares is refused at its offer, before a
+/// record of it is written. Twenty-block epochs and a cap of 10: three
+/// blocks forked at 10, offered at tip 15, far below the first seed point.
+/// Red edit: drop the own-seed refusal in `offer_fork` (the forging runs
+/// to its end).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fork_that_hashes_on_no_seed_of_its_own_is_refused_at_its_offer() {
+    let plan = Plan::parse(
+        r#"
+chain = "fork-no-own-seed"
+seed = "0000000000000000000000000000000000000000000000000000000000000001"
+network = "regtest"
+fixed_difficulty = 1
+block_seconds = 1
+schedule = { settlement_epoch_blocks = 20, reorg_cap_blocks = 10 }
+
+[[step]]
+do = "mine"
+blocks = 10
+
+[[step]]
+do = "fork-at-tip"
+blocks = 3
+
+[[step]]
+do = "mine"
+blocks = 5
+
+[[step]]
+event = "held"
+do = "offer-fork"
+"#,
+    )
+    .expect("parses");
+    let out = tempfile::tempdir().expect("a directory");
+    let mut forge = Forge::open(
+        &plan,
+        out.path(),
+        Options {
+            swapped: BTreeSet::new(),
+            stop_at_difference: None,
+            hashers: NonZeroUsize::MIN,
+            producer: executor::ProducerOptions::default(),
+            admission: Default::default(),
+        },
+    )
+    .await
+    .expect("the forging opens");
+    match forge.run(&plan).await {
+        Err(executor::ForgeFault::Plan(why)) => {
+            assert!(why.contains("no seed of its own"), "{why}");
+        }
+        Err(other) => panic!("the forging stopped on something else: {other}"),
+        Ok(stopped) => panic!("the fork was offered: {stopped:?}"),
+    }
+    forge.abandon().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "minutes of proofs; a re-forge check (CHAIN_FORGE.md §9)"]
 async fn the_small_plan_is_regtests_alone_and_refuses_a_tampered_receipt() {

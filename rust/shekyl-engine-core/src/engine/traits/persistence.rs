@@ -21,9 +21,8 @@
 //! Do not copy the wallet directory while the advisory lock on the keys file
 //! (`<base>.keys`, where `base` is the `.wallet` path) is held. Use
 //! [`Engine::close`](super::super::Engine::close)
-//! (or process shutdown that runs the close flush) and copy from the filesystem,
-//! or [`WalletFile::save_as`](shekyl_engine_file::WalletFile::save_as) to a
-//! quiescent destination path.
+//! (or process shutdown that runs the close flush) and copy from the filesystem
+//! every name in [`COMPANIONS`](shekyl_engine_file::paths::COMPANIONS).
 //!
 //! Release binaries should be verified per [`docs/SIGNING.md`](../../../../../docs/SIGNING.md)
 //! (L4 — compromised wallet binaries defeat session-key blast-radius discipline).

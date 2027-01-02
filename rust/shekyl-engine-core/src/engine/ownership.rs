@@ -123,7 +123,7 @@ pub(crate) struct OwnedSet {
 // `ARCHIVAL_REORG_DEPTH_BLOCKS` (720) on every network, and the margin
 // (`SEGMENT_FREEZE_REORG_MARGIN_BLOCKS`) is defined as that same constant, so
 // the two are equal. A regtest process armed with
-// `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS` scans at a smaller depth (the lever
+// `dev-archival-reorg-depth` scans at a smaller depth (the lever
 // takes 1..=720); there a persona output's captures can go before the
 // margin, and a reorg deeper than the lever costs that output a rebuild when
 // it is offered again, nothing more.

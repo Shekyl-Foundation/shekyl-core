@@ -14,8 +14,11 @@ use std::path::PathBuf;
 use shekyl_crypto_pq::wallet_envelope::KdfParams;
 use std::io::IsTerminal as _;
 
+use shekyl_archival_retention::ScheduleLevers;
 use shekyl_daemon_config::announce::effective_configuration;
+use shekyl_daemon_config::resolve::owner_refusal;
 use shekyl_daemon_config::secret_text::{PasswordSource, PASSWORD_STDIN};
+use shekyl_daemon_config::table::{DEV_ARCHIVAL_REORG_DEPTH_ROW, DEV_SETTLEMENT_EPOCH_BLOCKS_ROW};
 use shekyl_daemon_config::{load_table, logging_to_named_file, paths, Platform, Resolved, RunMode};
 use shekyl_engine_core::{Network, ServeSocketPlace, ServingOptions, TorFile};
 use shekyl_options::{read_cli, Code, Diagnostic, Source, Value};
@@ -40,6 +43,10 @@ pub enum Action {
 
 /// A configuration the table accepted, built.
 pub struct Loaded {
+    /// The settlement schedule the rows name, checked as the daemon checks
+    /// its own (SL-D15). A start arms it before any wallet opens; the
+    /// configuration check arms nothing.
+    pub schedule: ScheduleLevers,
     /// What the server takes.
     pub server: ServerConfig,
     /// The logging owner's section.
@@ -121,6 +128,32 @@ fn secret_of<'a>(resolved: &'a Resolved, name: &str) -> Option<&'a str> {
     }
 }
 
+/// The rows' integer, where the table took one.
+fn integer_of(resolved: &Resolved, name: &str) -> Option<u64> {
+    match resolved.get(name) {
+        Some(Value::Integer(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+/// The settlement schedule the two `dev-` rows name: unset rows are the
+/// genesis pair, and only regtest admits a row at all (the table's gate).
+/// A value out of range is that row's refusal, in the daemon's words.
+fn schedule_of(resolved: &Resolved, faults: &mut Vec<Diagnostic>) -> Option<ScheduleLevers> {
+    ScheduleLevers::new(
+        integer_of(resolved, DEV_SETTLEMENT_EPOCH_BLOCKS_ROW.name),
+        integer_of(resolved, DEV_ARCHIVAL_REORG_DEPTH_ROW.name),
+    )
+    .map_err(|refused| {
+        faults.push(owner_refusal(
+            resolved,
+            Some(refused.lever().name()),
+            &refused.to_string(),
+        ));
+    })
+    .ok()
+}
+
 fn build(
     resolved: &Resolved,
     network: Network,
@@ -129,6 +162,7 @@ fn build(
     stdin_is_terminal: bool,
 ) -> Result<Loaded, Vec<Diagnostic>> {
     let mut faults = Vec::new();
+    let schedule = schedule_of(resolved, &mut faults);
     let listen = listen_of(resolved, platform, network, &mut faults);
     let auth = auth_of(resolved, &mut faults);
     if let Some(listen) = &listen {
@@ -177,8 +211,11 @@ fn build(
             None
         }
     };
-    match (listen, auth, daemon, wallet_dir, tor_file, logging) {
+    match (
+        schedule, listen, auth, daemon, wallet_dir, tor_file, logging,
+    ) {
         (
+            Some(schedule),
             Some(listen),
             Some(auth),
             Some(daemon),
@@ -186,6 +223,7 @@ fn build(
             Some(tor_file),
             Some(logging),
         ) if faults.is_empty() => Ok(Loaded {
+            schedule,
             server: ServerConfig {
                 serving: ServingOptions::new(tor_file, serve_socket_place(&listen)),
                 listen,
@@ -574,6 +612,107 @@ mod tests {
         match load_args(list) {
             Err(faults) => faults.into_iter().map(|d| d.code).collect(),
             Ok(_) => panic!("{list:?} was accepted"),
+        }
+    }
+
+    /// The schedule rows are regtest's alone: on every other network each is
+    /// refused by name before anything is checked or armed. Red edit: gate
+    /// `DEV_SETTLEMENT_EPOCH_BLOCKS_ROW` on `DevGate::Staging(RelayCover)`,
+    /// a flag the test networks accept, and testnet and stagenet accept the
+    /// epoch row.
+    #[test]
+    fn the_schedule_rows_are_refused_off_regtest() {
+        for network in ["mainnet", "testnet", "stagenet"] {
+            for (row, value) in [
+                ("dev-settlement-epoch-blocks", "300"),
+                ("dev-archival-reorg-depth", "10"),
+            ] {
+                let flag = format!("--{row}");
+                let faults = load_args(&["--network", network, &flag, value])
+                    .err()
+                    .expect("refused");
+                assert!(
+                    faults
+                        .iter()
+                        .any(|d| d.code == Code::DevNetwork && d.option.as_deref() == Some(row)),
+                    "{network}: {faults:?}"
+                );
+            }
+        }
+    }
+
+    /// A regtest start carries the pair its rows name, and unset rows are
+    /// genesis. Checking a configuration arms nothing: two checks of
+    /// different pairs both pass, and the process still reads genesis.
+    /// Red edit: arm the schedule in `build`, and the latch holds the first
+    /// pair, not genesis.
+    #[test]
+    fn a_regtest_start_carries_its_rows_and_a_check_arms_nothing() {
+        let short = |epoch| {
+            vec![
+                "--network",
+                "regtest",
+                "--dev-settlement-epoch-blocks",
+                epoch,
+                "--dev-archival-reorg-depth",
+                "10",
+            ]
+        };
+        assert_eq!(
+            served(&short("300")).schedule,
+            ScheduleLevers::new(Some(300), Some(10)).expect("a regtest pair")
+        );
+        assert_eq!(
+            served(&["--network", "regtest"]).schedule,
+            ScheduleLevers::GENESIS
+        );
+        for epoch in ["300", "301"] {
+            let mut check = short(epoch);
+            check.push("--config-verify");
+            let Ok(Action::Verify(loaded)) = load_args(&check) else {
+                panic!("{check:?} was not a configuration check");
+            };
+            assert_eq!(
+                loaded.schedule.settlement_epoch_blocks().get(),
+                epoch.parse::<u64>().expect("an integer")
+            );
+        }
+        assert_eq!(ScheduleLevers::latched(), ScheduleLevers::GENESIS);
+    }
+
+    /// A pair out of range is refused by the row to change, with its rule,
+    /// at a start and at a configuration check alike. Red edit: pass `None`
+    /// for the row in `schedule_of`, and no refusal names a row.
+    #[test]
+    fn an_out_of_range_pair_is_refused_by_its_row() {
+        for verify in [false, true] {
+            for (epoch, depth, row) in [
+                ("9", "10", "dev-settlement-epoch-blocks"),
+                ("10", "10", "dev-settlement-epoch-blocks"),
+                ("300", "721", "dev-archival-reorg-depth"),
+            ] {
+                let mut args = vec![
+                    "--network",
+                    "regtest",
+                    "--dev-settlement-epoch-blocks",
+                    epoch,
+                    "--dev-archival-reorg-depth",
+                    depth,
+                ];
+                if verify {
+                    args.push("--config-verify");
+                }
+                let faults = load_args(&args).err().expect("an out-of-range pair");
+                let refusal = faults
+                    .iter()
+                    .find(|d| d.code == Code::ValueRange && d.option.as_deref() == Some(row))
+                    .unwrap_or_else(|| panic!("{args:?}: {faults:?}"));
+                assert!(
+                    refusal.render().contains("an integer from "),
+                    "{}",
+                    refusal.render()
+                );
+            }
         }
     }
 

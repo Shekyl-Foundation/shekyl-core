@@ -398,6 +398,9 @@ pub fn invariant_of(corrupt: Corrupt) -> StoreInvariant {
                 SettlementCheck::ServedPastHoldings { persona, served } => {
                     settlement(SettlementFault::ServedPastHoldings { persona, served })
                 }
+                SettlementCheck::SigmaWorkOverflow => {
+                    settlement(SettlementFault::SigmaWorkOverflow)
+                }
                 SettlementCheck::BeaconNotRecorded => {
                     settlement(SettlementFault::BeaconNotRecorded)
                 }

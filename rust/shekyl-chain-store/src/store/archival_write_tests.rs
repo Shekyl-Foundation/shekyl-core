@@ -22,7 +22,7 @@
 //! (`SLASH_GRACE_EPOCHS · SEB`), so its witness is a chain, not a block.
 //! `slash_scan_bench_tests.rs` builds it — 1 300 connects at `SEB = 100` —
 //! and `slash_writes_land_at_the_m_epoch_deadline` there is the 9b witness
-//! in the unit lane; the `#[ignore]`d B9 bench shares the chain.
+//! in the unit lane.
 //!
 //! The per-block draw count (`SO-D12` increment 3) is
 //! [`block_draws_write_tests`]: the zero row a windowless schedule writes,

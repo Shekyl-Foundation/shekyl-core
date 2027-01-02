@@ -542,23 +542,29 @@ pub fn shard_body(
 /// The first height at or after `from` such that it and the `following`
 /// heights after it sit in one levered epoch and none of them is an epoch
 /// close (the block at `last_block(E)`). A scenario whose join block and
-/// the blocks after it must read posts, not a close, starts there.
-pub fn inside_one_epoch(from: BlockHeight, following: u64) -> BlockHeight {
+/// the blocks after it must read posts, not a close, starts there. `None`
+/// when `following + 1` heights cannot fit between two closes.
+pub fn inside_one_epoch(from: BlockHeight, following: u64) -> Option<BlockHeight> {
     inside_one_epoch_of(levered_schedule(), from, following)
 }
 
-/// [`inside_one_epoch`] under `schedule`.
+/// [`inside_one_epoch`] under `schedule`. An epoch of `b` blocks has
+/// `b − 1` heights between its closes, so the window fits only when
+/// `following + 2 <= b`; then the search ends inside one epoch.
 pub fn inside_one_epoch_of(
     schedule: SettlementSchedule,
     from: BlockHeight,
     following: u64,
-) -> BlockHeight {
+) -> Option<BlockHeight> {
     let blocks = schedule.blocks().get();
+    if following.checked_add(2)? > blocks {
+        return None;
+    }
     let mut height = from.to_raw();
     while (0..=following).any(|k| (height + k + 1).is_multiple_of(blocks)) {
         height += 1;
     }
-    BlockHeight::from_raw(height)
+    Some(BlockHeight::from_raw(height))
 }
 
 /// The first settlement epoch whose emission gather prices `close`'s shard
@@ -592,6 +598,26 @@ pub fn first_admissible_compact_join(rules: &ChainRules, close: ClosedShard) -> 
 #[cfg(test)]
 mod settled_tests {
     use super::*;
+
+    /// The window fits when `following + 1` heights sit between two closes
+    /// and not otherwise: the search never runs without an end. Red edit:
+    /// drop the fit check (the last assertion never returns).
+    #[test]
+    fn a_window_that_cannot_fit_in_an_epoch_is_refused_not_searched() {
+        let schedule = settled_schedule();
+        let blocks = schedule.blocks().get();
+        let start = inside_one_epoch_of(schedule, BlockHeight::from_raw(1), blocks - 2)
+            .expect("b - 1 heights fit between two closes");
+        assert_eq!(
+            start,
+            BlockHeight::from_raw(blocks),
+            "the first after a close"
+        );
+        assert_eq!(
+            inside_one_epoch_of(schedule, BlockHeight::from_raw(1), blocks - 1),
+            None
+        );
+    }
 
     /// The settled epoch is the shortest that issues every pair its counted
     /// draws, and the levered one does not. The derivation and this check

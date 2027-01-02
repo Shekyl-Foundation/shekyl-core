@@ -298,7 +298,7 @@ impl EmissionClaimSource {
                     },
                     claimed_settlement_epochs,
                     bonded_total_atomic: amount(&reply.bond_total),
-                    bad_interval_count: to_usize(reply.failure_count.0, "failure_count")?,
+                    bad_interval_count: to_usize(reply.interval_count.0, "interval_count")?,
                     // `null` is the daemon's word for "no pass inside the
                     // cooldown's window" — a fact
                     // only the daemon holds. An absent member never reaches

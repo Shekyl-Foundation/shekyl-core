@@ -31,7 +31,7 @@ use shekyl_tor_control_client::awake;
 use shekyl_tor_control_client::binary::TorBinary;
 use shekyl_tor_control_client::control::{
     AddOnionReplyError, BootstrapState, Command, ControlError, ControlReply, EventSink, OnionPow,
-    ServiceId, SocksTimeout, TorControlClient, TorExit,
+    ServiceId, ServingListener, SocksTimeout, TorControlClient, TorExit,
 };
 use shekyl_tor_control_client::directory_cache;
 use shekyl_tor_control_client::onion_identity::OnionIdentity;
@@ -106,6 +106,9 @@ pub struct DaemonTorConfig {
     /// fresh directory at launch and written back after a clean stop. `None`
     /// for a per-boot onion, which keeps no guards.
     pub guard_state: Option<directory_cache::GuardState>,
+    /// The listener the onion forwards to, when it serves only this Tor
+    /// (`SH-14`): each incarnation is held in its record at its spawn.
+    pub listener: ServingListener,
 }
 
 /// Why [`DaemonTorControl::launch`] failed. Terminal for the boot: the caller
@@ -744,6 +747,7 @@ pub(crate) mod tests {
             reply_deadline: Duration::from_secs(30),
             socks_timeout: SocksTimeout::TorDefault,
             guard_state: None,
+            listener: shekyl_tor_control_client::control::ServingListener::none(),
         }
     }
 

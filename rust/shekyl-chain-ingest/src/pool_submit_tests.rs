@@ -13,6 +13,7 @@ use shekyl_daemon_rpc::submit::{NoVerdict, OfferDoor, SubmitCaller, SubmitEngine
 use shekyl_mempool::owner::Outside;
 use shekyl_mempool::Pool;
 use shekyl_rpc_types::wire::tx::{Publication, Rejection, Verdict};
+use shekyl_types::SyncPosition;
 use shekyl_types::UnixSeconds;
 
 use crate::pool_door_tests::{matured, paying_the_floor, AT};
@@ -145,7 +146,7 @@ async fn a_queued_offer_ends_when_its_reference_ages_out() {
         }
     };
 
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let queued = told(&aging).await;
     let at_bound = told(&standing).await;
     scenario.mine(1).await;
@@ -156,9 +157,9 @@ async fn a_queued_offer_ends_when_its_reference_ages_out() {
     .await;
     // The bound holds one offer: caught up, the second is judged and its
     // bytes are back before the aged one is offered again.
-    node.set_behind(false);
+    node.set_position(SyncPosition::Synced);
     let admitted = until(&standing, |answer| *answer != Ok(Verdict::Queued)).await;
-    node.set_behind(true);
+    node.set_position(SyncPosition::Behind);
     let runs = probe.runs();
     let aged = told(&aging).await;
     let ran = probe.runs() - runs;
@@ -245,7 +246,8 @@ async fn closed_shards_lane(
             .max()
             .expect("two shards closed"),
         2,
-    );
+    )
+    .expect("the join window fits in an epoch");
     mine_to(&mut scenario, &mut mined, connecting).await;
     let floor = scenario.connecting_relay_floor().await;
     (scenario, mined, shards, connecting, floor, rules)

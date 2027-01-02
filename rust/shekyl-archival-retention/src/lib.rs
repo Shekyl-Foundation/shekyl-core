@@ -72,6 +72,7 @@ pub mod pass_anchor;
 pub mod persona_shape;
 pub mod release_cooldown;
 pub mod reward_arithmetic;
+pub mod schedule_latch;
 pub mod secret_draw;
 pub mod section_bytes;
 pub mod segment_freeze;
@@ -138,12 +139,7 @@ pub use consensus_state::{
 };
 pub use conservation::{verify_conservation_snapshot, ConservationError, ConservationSnapshot};
 pub use constants::{
-    arm_settlement_epoch_override, arm_settlement_epoch_override_for_regtest,
-    check_settlement_epoch_override, effective_archival_reorg_depth_blocks,
-    effective_settlement_epoch_blocks, parse_reorg_cap_override, parse_settlement_epoch_override,
-    settlement_epoch_override_floor, settlement_epoch_override_ignored,
-    settlement_epoch_override_present, SettlementEpochOverrideError, CHALLENGE_RESPONSE_BLOCKS,
-    MATURE_NETWORK_PAIRS, SETTLEMENT_EPOCH_BLOCKS, SLASH_GRACE_EPOCHS,
+    CHALLENGE_RESPONSE_BLOCKS, MATURE_NETWORK_PAIRS, SETTLEMENT_EPOCH_BLOCKS, SLASH_GRACE_EPOCHS,
 };
 pub use debit_auth::{
     cold_authority_pin, debit_auth_pin, requires_cold_authority, ColdAuthorityError, DebitAuthError,
@@ -166,6 +162,10 @@ pub use pass_anchor::{
     ReceiptRefused, PASS_ANCHOR_DEPTH_BLOCKS, PASS_ANCHOR_HASH_LEN, PASS_ANCHOR_HEIGHT_LEN,
     PASS_ANCHOR_LAG_BLOCKS, PASS_COUNTERSIGNATURE_MESSAGE_LEN, PASS_DELIVERY_DIGEST_CUSTOMIZATION,
     PASS_DELIVERY_DIGEST_LEN, PASS_NONCE_LEN, PASS_REQUEST_HEADER_LEN,
+};
+pub use schedule_latch::{
+    effective_archival_reorg_depth_blocks, effective_settlement_epoch_blocks,
+    settlement_epoch_floor, ScheduleAlreadyLatched, ScheduleLeverRefused, ScheduleLevers,
 };
 pub use shekyl_types::archival::{ReceiptSignPk, RECEIPT_SIGN_PK_LEN};
 // The emission and bond-post errors are re-exported under disambiguated names,

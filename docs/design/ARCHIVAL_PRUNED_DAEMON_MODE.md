@@ -263,11 +263,11 @@ satisfies the same invariant). The cap is **rule-set data** —
 its own through `RuleSet::with_levers(fixed, schedule)` (SPR-8; since DRS-E4
 `ARW-15` the schedule is a `CappedEpoch` pair, the epoch travelling
 with the cap) — and the regtest
-conforms through **a parse that refuses**: `SHEKYL_SETTLEMENT_EPOCH_BLOCKS`
+conforms through **a parse that refuses**: `dev-settlement-epoch-blocks`
 is parsed against the cap in force and admits only
-`max(cap + 1, 2)..=SEB` (`settlement_epoch_override_floor`,
-`shekyl-archival-retention/src/constants.rs`, SPR-9), so a shortened
-epoch lowers the cap with it — `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS`, the
+`max(cap + 1, 2)..=SEB` (`settlement_epoch_floor`,
+`shekyl-archival-retention/src/schedule_latch.rs`, SPR-9), so a shortened
+epoch lowers the cap with it — `dev-archival-reorg-depth`, the
 epoch lever's shape, is that knob, and the store refuses beneath the parse
 as a belt (`StoreCannot::RetentionBelowReorgCap` / `RetentionNotInsideEpoch`
 at open, the cap re-checked by `connect` at every height). Rule at the

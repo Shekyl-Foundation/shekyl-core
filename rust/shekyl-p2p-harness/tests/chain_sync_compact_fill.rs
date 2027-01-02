@@ -9,7 +9,7 @@
 //! filled from the bodies the node's pool shows, and only the indices still
 //! missing are asked of a peer that announced it (2009).
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use shekyl_chain_store::store::ChainStore;
@@ -20,7 +20,7 @@ use shekyl_transport_layer::SocketId;
 #[path = "chain_sync/support.rs"]
 mod support;
 
-use support::{claim, logs, rng, session_rng, source, LIMIT};
+use support::{claim, claim_of, logs, rng, session_rng, source, LIMIT};
 
 /// The corpus a full block comes from: a chain whose template filled to
 /// its median.
@@ -271,4 +271,251 @@ async fn a_compact_block_is_filled_from_the_pool_and_its_announcers() {
     }
     node.stop().await;
     held.stop().await;
+}
+
+/// The fewest blocks listing a transaction the catch-up must cross, so
+/// that the silent announcers' short announces are what it measures:
+/// `median-full` lists its transactions in three.
+const LISTING_FLOOR: usize = 3;
+
+/// How many blocks below the first that lists a transaction the
+/// catch-up starts. The block above the node's tip may be filled from
+/// its announcers by rule (its parent is connected), so the first short
+/// block is not that one.
+const LEAD: usize = 4;
+
+/// The order in which the silent sessions announce the blocks of a
+/// catch-up.
+#[derive(Clone, Copy, Debug)]
+enum Order {
+    /// The top first: every block's announce reaches the node before its
+    /// parent is had.
+    TopDown,
+    /// The lowest first: a block's announce can reach the node once its
+    /// parent is had and before a 2013 is out for it.
+    BottomUp,
+}
+
+/// Release every body answer `frames` holds to session `id`.
+async fn release(node: &Node, id: SocketId, frames: &Mutex<Vec<Vec<u8>>>) {
+    let held: Vec<Vec<u8>> = frames.lock().expect("held").drain(..).collect();
+    for frame in held {
+        assert!(node.inject(id, frame).await, "the session took no answer");
+    }
+}
+
+/// Tick the node's hand clock at the wall's pace until `count` blocks are
+/// connected. The body answers `honest` was asked for are held until the
+/// node has verified every header to `count`. Then each of `silent`
+/// announces every block, compact, once, in `order`, and only then are
+/// the held answers released, and every later one as it comes. A silent
+/// session's announce of a block therefore reaches the node before the
+/// honest copy of it, as an announce from a peer ahead of a catch-up
+/// does. `false` when [`LIMIT`] passed first.
+async fn catch_up(
+    node: &Node,
+    held: &ChainStore,
+    honest: (SocketId, &Mutex<Vec<Vec<u8>>>),
+    silent: &[SocketId],
+    count: u64,
+    order: Order,
+) -> bool {
+    const TICK: std::time::Duration = std::time::Duration::from_millis(50);
+    let started = Instant::now();
+    let mut told = Instant::now();
+    let mut announced = false;
+    while node.count() < count {
+        if started.elapsed() > LIMIT {
+            return false;
+        }
+        if told.elapsed() >= std::time::Duration::from_secs(10) {
+            told = Instant::now();
+            eprintln!(
+                "catch-up: {:?} in, {} of {count} blocks, {:?}",
+                started.elapsed(),
+                node.count(),
+                node.state()
+            );
+        }
+        if !announced && node.view().target.to_raw() >= count {
+            // Every block above the tip is in `T`: an announce of it is
+            // not proved again.
+            let heights = node.count()..count;
+            let heights: Vec<u64> = match order {
+                Order::TopDown => heights.rev().collect(),
+                Order::BottomUp => heights.collect(),
+            };
+            for height in heights {
+                for &id in silent {
+                    assert!(node.inject(id, compact_announcement(held, height)).await);
+                }
+            }
+            announced = true;
+        }
+        tokio::time::sleep(TICK).await;
+        if announced {
+            release(node, honest.0, honest.1).await;
+        }
+        node.advance(TICK);
+    }
+    true
+}
+
+/// The catch-up of [`silent_announcers_do_not_slow_a_catch_up`] beside
+/// three silent inbound sessions announcing in `order`: how long it took,
+/// and how many 2009s and 2013s the silent sessions were sent.
+async fn beside_silent_announcers(
+    corpus: &shekyl_p2p_harness::sync::Corpus,
+    steps: &[shekyl_p2p_harness::sync::Step],
+    start: usize,
+    held: &shekyl_p2p_harness::sync::Chain,
+    count: u64,
+    order: Order,
+) -> (std::time::Duration, usize, usize) {
+    let mut loud = Node::start_pooled(
+        "fill-catch",
+        corpus.rules(),
+        &steps[..start],
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let mut silent = Vec::new();
+    let mut quiets = Vec::new();
+    for _ in 0..3 {
+        let (peer, seen) = ServingPeer::new(Arc::clone(&held.store), Bodies::Honest);
+        silent.push(loud.accept(Box::new(peer.silent_on_missing()), None).await);
+        quiets.push(seen);
+    }
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let (peer, _) = ServingPeer::new(Arc::clone(&held.store), Bodies::Hold(Arc::clone(&frames)));
+    let started = Instant::now();
+    let honest = loud.connect(Box::new(peer), Some(claim_of(held))).await;
+    assert!(
+        catch_up(&loud, &held.store, (honest, &frames), &silent, count, order).await,
+        "{order:?}: count {} of {count}",
+        loud.count()
+    );
+    let flooded = started.elapsed();
+    for &id in &silent {
+        assert_eq!(
+            loud.closed(id),
+            None,
+            "{order:?}: a silent announcer is not closed"
+        );
+    }
+    loud.stop().await;
+    let asked = quiets.iter().map(|seen| seen.missing()).sum();
+    let served = quiets.iter().map(|seen| seen.bodies()).sum();
+    (flooded, asked, served)
+}
+
+/// Rick's catch-up case (2026-12-31): a node catching up beside one
+/// honest peer, from [`LEAD`] blocks below the corpus's first block that
+/// lists a transaction to its tip, while three silent inbound sessions
+/// announce every block empty and answer no 2009, finishes close to the
+/// speed of the same catch-up without them. A short announce starts a
+/// fill only when the block's parent is had and no valid header in `T`
+/// stands on the block (rule 3). In a catch-up every header is proven
+/// before its body comes, so only the newest block may be filled: the
+/// body planner fetches the rest, a silent announcer cannot hold a block
+/// for [`ASK_ANOTHER_AFTER`]s, and no 2009 reaches a silent session.
+///
+/// The silent sessions announce in both orders ([`catch_up`]): top down,
+/// each announce reaches the node before its block's parent is had;
+/// bottom up, once the parent is had and before a 2013 is out for the
+/// block. The honest answers are held the same way in every run. The
+/// silent sessions answer 2013s, as the session that holds a block in
+/// Rick's case a does; the line prints how many they were sent. The hand
+/// clock is ticked at the wall's pace, so a fill's wait costs its ten
+/// seconds. "Close" is within one [`ASK_ANOTHER_AFTER`]: a short block
+/// held by its silent announcers costs two of them before its reach
+/// widens.
+///
+/// Red edit: in `short_announce_may_fill`, leave out the `is_tip`
+/// check. Bottom up, the short blocks are filled from their silent
+/// announcers, and 2009s go to them.
+///
+/// [`ASK_ANOTHER_AFTER`]: shekyl_chain_sync::ASK_ANOTHER_AFTER
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn silent_announcers_do_not_slow_a_catch_up() {
+    logs();
+    let (corpus, steps) = full();
+    // Only a block that lists a transaction is announced short: the
+    // catch-up starts below the first of them.
+    let listing: Vec<usize> = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, step)| !step.bodies.is_empty())
+        .map(|(index, _)| index)
+        .collect();
+    eprintln!(
+        "catch-up: {} of {} blocks list a transaction, the first at {:?}",
+        listing.len(),
+        steps.len(),
+        listing.first()
+    );
+    assert!(
+        listing.len() >= LISTING_FLOOR,
+        "the corpus lists too few blocks with a transaction: {}",
+        listing.len()
+    );
+    let start = listing[0].saturating_sub(LEAD);
+    let held = source("fill-catch-src", &corpus, &steps).await;
+    let (count, _, _) = held.tip().expect("a chain");
+
+    let mut quiet = Node::start_pooled(
+        "fill-catch-quiet",
+        corpus.rules(),
+        &steps[..start],
+        2,
+        rng(),
+        session_rng(),
+        support::pace,
+    )
+    .await;
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let (peer, _) = ServingPeer::new(Arc::clone(&held.store), Bodies::Hold(Arc::clone(&frames)));
+    let started = Instant::now();
+    let honest = quiet.connect(Box::new(peer), Some(claim_of(&held))).await;
+    assert!(
+        catch_up(
+            &quiet,
+            &held.store,
+            (honest, &frames),
+            &[],
+            count,
+            Order::TopDown
+        )
+        .await,
+        "the quiet catch-up"
+    );
+    let unflooded = started.elapsed();
+    quiet.stop().await;
+
+    let blocks = count - u64::try_from(start).expect("a height fits");
+    let mut failed = Vec::new();
+    for order in [Order::TopDown, Order::BottomUp] {
+        let (flooded, asked, served) =
+            beside_silent_announcers(&corpus, &steps, start, &held, count, order).await;
+        eprintln!(
+            "catch-up of {blocks} blocks, {order:?}: alone {unflooded:?}, beside three \
+             silent announcers {flooded:?}; 2009s to them {asked}, 2013s to them {served}"
+        );
+        if asked != 0 {
+            failed.push(format!("{order:?}: {asked} 2009s to the silent announcers"));
+        }
+        if flooded > unflooded + shekyl_chain_sync::ASK_ANOTHER_AFTER {
+            failed.push(format!(
+                "{order:?}: beside silent announcers {flooded:?}, alone {unflooded:?}"
+            ));
+        }
+    }
+    held.stop().await;
+    assert!(
+        failed.is_empty(),
+        "a short block in a catch-up is filled from its silent announcers: {failed:?}"
+    );
 }

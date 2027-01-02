@@ -457,6 +457,7 @@ ARMED_SLOW=(
   #   the chain and finds the payment of the next block. It shares the
   #   market walk's snapshot (CHAIN_L_WALKS) and mines one block.
   engine::regtest_e2e::genesis::a_wallet_created_on_a_long_chain_finds_its_first_payment
+  engine::regtest_e2e::chain_l::a_wallet_server_quotes_the_chain_l_epoch
   # RT-W12 acceptance 3: a wallet server holding another real node's
   # bundle, two daemons and two wallet servers. Every PR already runs the
   # wallet server's side against stand-in responders
@@ -502,6 +503,18 @@ ARMED_SLOW=(
   # not a store: the open answers -29013 where the walk expects -29016
   # ("the half-made store is not a store").
   engine::regtest_e2e::store_rebuild::a_curve_tree_file_that_is_not_a_store_is_refused_and_rebuilt_once_deleted
+  # A stake signed at its due that the wallet cannot serve (the seed-post
+  # walk, 2027-01-01): the post waits for its persona's onion
+  # (SINGLE_STAKE_ENTRY.md SV-Q4), staking_info reads it pending with its
+  # sentence, and the wallet's alarms say why. One walk under a daemon with
+  # no peer (the start row reads held), one under a daemon with a peer on a
+  # machine where discovery finds no Tor (it first asserts that it finds
+  # none). No onion is published, so neither needs the public Tor network.
+  # Each mines to its plan's real draw, then the chain stands still while
+  # the driver signs. Red with the Unserved arm dropped from
+  # staking_outcomes::in_flight: the held post reads pending with no reason.
+  engine::regtest_e2e::onion_hold::e2e_a_post_held_for_its_onion_under_a_peerless_daemon_says_why
+  engine::regtest_e2e::onion_hold::e2e_a_post_held_for_its_onion_with_no_tor_found_says_why
 )
 
 # The relay embargo's two live walks (RX-1, Rick 2026-10-29), in a lane of
@@ -775,10 +788,12 @@ CHAIN_L_WALKS=(
   engine::regtest_e2e::body_fill::e2e_complete_tree_bond_fills_serves_pulls_and_reconciles
   engine::regtest_e2e::body_fill::e2e_market_bond_refuses_a_shard_that_is_not_final_then_fills_posts_and_serves
   engine::regtest_e2e::genesis::a_wallet_created_on_a_long_chain_finds_its_first_payment
+  engine::regtest_e2e::chain_l::a_wallet_server_quotes_the_chain_l_epoch
 )
 CHAIN_L_SNAPSHOTS=(
   chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
   chain_l::the_body_fill_complete_tree_snapshot_builds_and_opens
+  chain_l::the_body_fill_market_snapshot_builds_and_opens
   chain_l::the_body_fill_market_snapshot_builds_and_opens
   chain_l::the_body_fill_market_snapshot_builds_and_opens
 )

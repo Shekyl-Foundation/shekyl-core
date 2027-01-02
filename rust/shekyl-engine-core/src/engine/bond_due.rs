@@ -52,6 +52,19 @@ pub(crate) enum DueBlock {
     Unbondable,
 }
 
+/// The staking scan has not reached the block a fill judges its shards at.
+///
+/// Heights only. A shard id from the selected set is not a parameter: a log
+/// that named one would tie this wallet to its staking persona (SL-D12).
+fn log_scan_behind(scanned: BlockHeight, needed: BlockHeight) {
+    tracing::info!(
+        scanned = scanned.to_raw(),
+        needed = needed.to_raw(),
+        "staking: a stake waits for the staking scan to reach the block its shards \
+         are judged at"
+    );
+}
+
 impl DueBlock {
     /// A failure the wallet cannot name a better reason for: the post could
     /// not be assembled. Logged with its cause, and limited, so a plan that
@@ -74,7 +87,10 @@ impl DueBlock {
     pub(crate) fn from_fill(e: CompleteTreeFillError) -> Self {
         use super::holdings_fill::FillFailure;
         match e {
-            CompleteTreeFillError::ScanBehind { .. } => Self::Wait(PlanWait::WalletBehind),
+            CompleteTreeFillError::ScanBehind { scanned, needed } => {
+                log_scan_behind(scanned, needed);
+                Self::Wait(PlanWait::WalletBehind)
+            }
             CompleteTreeFillError::Fill(f) => match f {
                 FillFailure::Handoff { refusal, .. } => Self::from_handoff(&refusal),
                 FillFailure::DaemonSyncing => Self::Wait(PlanWait::NodeSyncing),
@@ -126,7 +142,14 @@ impl DueBlock {
     /// on (`MARKET_STAKE_ENTRY.md` §3.10, SL-D11).
     pub(crate) fn from_market_fill(e: MarketFillError) -> Self {
         match e {
-            MarketFillError::ScanBehind { .. } => Self::Wait(PlanWait::WalletBehind),
+            MarketFillError::ScanBehind {
+                shard: _,
+                scanned,
+                needed,
+            } => {
+                log_scan_behind(scanned, needed);
+                Self::Wait(PlanWait::WalletBehind)
+            }
             MarketFillError::NotFinal { .. } => Self::Wait(PlanWait::NodeMismatch),
             MarketFillError::Fill(f) => Self::from_fill(CompleteTreeFillError::Fill(f)),
         }
@@ -354,9 +377,11 @@ where
 
         // Every shard the bond owes at this block, in the body store before
         // anything is signed (WSS-Q4): shards closed while the plan waited
-        // are owed too. First, because it can take blocks: everything read
-        // about the chain is read after it.
-        // The refusal would name a shard of the set, and no log does (SL-D12).
+        // are owed too. The fill's horizon is this tick's `tip`, captured
+        // before the wait, and is not read again while the fill runs: a
+        // block mined during it must not move the horizon past the sealed
+        // scan. The refusal would name a shard of the set, and no log does
+        // (SL-D12).
         let holdings = planned_holdings(&posture).map_err(|_| {
             DueBlock::assembly(
                 "planned holdings",
@@ -365,13 +390,15 @@ where
         })?;
         let filled = match &posture {
             PlannedPosture::SupportCompleteTree => {
-                Self::fill_complete_tree(self_arc.clone(), holdings.clone())
+                Self::fill_complete_tree(self_arc.clone(), holdings.clone(), tip)
                     .await
                     .map_err(DueBlock::from_fill)?
             }
-            PlannedPosture::Market { .. } => Self::fill_market(self_arc.clone(), holdings.clone())
-                .await
-                .map_err(DueBlock::from_market_fill)?,
+            PlannedPosture::Market { .. } => {
+                Self::fill_market(self_arc.clone(), holdings.clone(), tip)
+                    .await
+                    .map_err(DueBlock::from_market_fill)?
+            }
         };
 
         // The chain as it stands after the fill.
