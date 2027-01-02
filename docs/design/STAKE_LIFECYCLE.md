@@ -413,7 +413,8 @@ never carried as a token:
 - **Disjoint reservations.** No output is reserved by two records (today
   `SealAdmission::InputRaced`). A record's reservation is taken in the step
   that starts its round, so a second round cannot select the same output,
-  and released in the step that ends it.
+  and released in the step that ends it. The load checks it of the file:
+  one in which two reservations hold one output is refused.
 - **One serving persona** (today `StakeEngine::active`).
 
 A world event is admitted once (§6.0), into deliveries. `step` then runs

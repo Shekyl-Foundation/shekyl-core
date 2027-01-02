@@ -329,6 +329,99 @@ fn a_refusal_is_recorded_once_and_holds_the_record() {
     );
 }
 
+/// A refusal that arrives after the node admitted the record keeps its
+/// cause (Rick, 2027-01-02). An older offer's answer does not undo the
+/// admission, so the record is not offered again; the cause is saved on
+/// it, the first one stands, and a claim that then passes its end date
+/// with its coin unspent ends rejected with that cause. The same holds
+/// for a sent post. Red edits: drop the admitted-and-refused arm from
+/// `records::sealed_record`; drop it from `bonding::sent_post`.
+#[test]
+fn a_refusal_after_the_admission_keeps_its_cause() {
+    let answer = |lifecycle: &mut Lifecycle, kind: RecordKind, answer: NodeAnswer| {
+        lifecycle.handle(WorldEvent::Answered {
+            slot: SLOT,
+            kind,
+            answer,
+        })
+    };
+    let refused = NodeAnswer::Refused(TerminalCause::DoubleSpend);
+
+    for kind in KINDS {
+        let record = kind.record_kind();
+        let (mut lifecycle, reserved) = sealed(kind);
+        assert_eq!(
+            answer(&mut lifecycle, record, NodeAnswer::Admitted),
+            Vec::new(),
+            "{kind:?}: the admission saves nothing"
+        );
+        let effects = answer(&mut lifecycle, record, refused);
+        assert_eq!(
+            saved_row(&effects, record),
+            Some(Some(Row {
+                state: sent_once_at(TIP, 1),
+                terminal: Some(TerminalCause::DoubleSpend),
+                reserved,
+            })),
+            "{kind:?}: the cause is saved on the admitted record"
+        );
+        let commit = answer_save(&mut lifecycle, &effects, true);
+        assert_eq!(acts(&commit), 0, "{kind:?}: a refusal sends nothing");
+        let again = answer(
+            &mut lifecycle,
+            record,
+            NodeAnswer::Refused(TerminalCause::FeeTooLow),
+        );
+        assert_eq!(again, Vec::new(), "{kind:?}: the first cause stands");
+        assert_eq!(
+            offered(&mut lifecycle, live(kind, TIP + 1), record),
+            None,
+            "{kind:?}: the record is not offered again"
+        );
+        if kind == Kind::Claim {
+            let (parts, _) = end_claim(&mut lifecycle, TIP + 200, &[7]);
+            let endings: Vec<_> = parts
+                .outcomes
+                .iter()
+                .map(|o| (o.kind, o.outcome, o.sent))
+                .collect();
+            assert_eq!(
+                endings,
+                vec![(
+                    RecordKind::Claim,
+                    OutcomeKind::Rejected(TerminalCause::DoubleSpend),
+                    true
+                )],
+                "the claim ends with the cause the node gave"
+            );
+        }
+    }
+
+    let mut lifecycle = sent();
+    assert_eq!(
+        answer(&mut lifecycle, RecordKind::Post, NodeAnswer::Admitted),
+        Vec::new()
+    );
+    let effects = answer(&mut lifecycle, RecordKind::Post, refused);
+    let row = saved_row(&effects, RecordKind::Post)
+        .flatten()
+        .expect("the post stays in the save");
+    assert_eq!(row.terminal, Some(TerminalCause::DoubleSpend));
+    assert_eq!(row.state, sent_once_at(160, 1));
+    answer_save(&mut lifecycle, &effects, true);
+    let again = answer(
+        &mut lifecycle,
+        RecordKind::Post,
+        NodeAnswer::Refused(TerminalCause::FeeTooLow),
+    );
+    assert_eq!(again, Vec::new(), "the post's first cause stands");
+    assert_eq!(
+        offered(&mut lifecycle, plan_tick(161), RecordKind::Post),
+        None,
+        "the post is not offered again"
+    );
+}
+
 /// `C2`: a record whose every reserved coin is gone has landed. It leaves
 /// the file in a save that writes no outcome, and until then it stays.
 /// Red edit: keep the record in the `Settled` arm of

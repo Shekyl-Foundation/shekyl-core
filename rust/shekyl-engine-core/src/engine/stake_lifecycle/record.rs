@@ -57,6 +57,10 @@ pub(crate) enum LoadError {
     /// Two records of one kind name one persona.
     #[error("the pending file holds two records of one kind for one persona")]
     RecordTwice,
+    /// Two reservations in the file hold one output (`Disjoint
+    /// reservations`): two records, or a record and a stake's funding.
+    #[error("the pending file reserves one output twice")]
+    ReservedTwice,
 }
 
 /// The persona a signed post in the file has serving, when the chain names
@@ -271,6 +275,13 @@ pub(super) fn decode(
         {
             return Err(LoadError::RecordTwice);
         }
+    }
+
+    // The owner reserves an output once, and every round's start rests on
+    // that: a file that reserves one twice is not one it wrote.
+    let mut held = BTreeSet::new();
+    if !super::rules::reservations(&records, &personas).all(|gindex| held.insert(gindex)) {
+        return Err(LoadError::ReservedTwice);
     }
 
     let state = State {

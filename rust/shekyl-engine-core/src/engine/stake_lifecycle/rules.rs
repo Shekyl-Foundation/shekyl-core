@@ -8,7 +8,7 @@
 //! asks it before it makes the delivery the rule gates; the machine does not
 //! test the rule again (`SLO-Q3`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use shekyl_engine_state::PendingBondPost;
 use shekyl_types::{BlockHeight, ChainCount, GlobalOutputIndex, PSlot};
@@ -17,7 +17,7 @@ use super::super::bond_plan::{canonical_reference, is_due};
 
 use super::effect::Refusal;
 use super::event::{HeldCause, ReleaseWait};
-use super::state::{Kind, Record, Stage, State};
+use super::state::{Kind, Persona, Record, Stage, State};
 
 /// **Claims first.** A release, or a drain of a `P12` or `P13` persona, does
 /// not start while an epoch is settled and unclaimed or a claim record is
@@ -65,32 +65,36 @@ pub(super) fn record_live(state: &State, slot: PSlot, kind: Kind) -> bool {
 /// **Disjoint reservations.** Every output a record, a plan with funding, or
 /// a post reserves.
 pub(super) fn reserved(state: &State) -> BTreeSet<GlobalOutputIndex> {
-    let mut out = BTreeSet::new();
-    for record in state.records.values() {
-        match record {
-            Record::Proving { reserved, .. } => out.extend(reserved.iter().copied()),
-            Record::Sealed(sealed) => out.extend(sealed.gindexes.iter().copied()),
-        }
-    }
-    for persona in state.personas.values() {
-        match &persona.stage {
-            Stage::Planned(plan) | Stage::Proving { plan, .. } => {
-                out.extend(plan.funding_gindexes.iter().copied());
-            }
-            Stage::Unsent(post) | Stage::Resigning { post, .. } => {
-                out.extend(post.funding_gindexes.iter().copied());
-            }
-            Stage::Sent(sent) => out.extend(sent.post.funding_gindexes.iter().copied()),
+    reservations(&state.records, &state.personas).collect()
+}
+
+/// Each reservation, one item for each output it holds: an output two of
+/// them hold comes twice, which the load refuses
+/// ([`super::record::LoadError::ReservedTwice`]).
+pub(super) fn reservations<'a>(
+    records: &'a BTreeMap<(PSlot, Kind), Record>,
+    personas: &'a BTreeMap<PSlot, Persona>,
+) -> impl Iterator<Item = GlobalOutputIndex> + 'a {
+    let of_records = records.values().flat_map(|record| match record {
+        Record::Proving { reserved, .. } => reserved.iter().copied(),
+        Record::Sealed(sealed) => sealed.gindexes.iter().copied(),
+    });
+    let of_stakes = personas.values().flat_map(|persona| {
+        let held: &[GlobalOutputIndex] = match &persona.stage {
+            Stage::Planned(plan) | Stage::Proving { plan, .. } => &plan.funding_gindexes,
+            Stage::Unsent(post) | Stage::Resigning { post, .. } => &post.funding_gindexes,
+            Stage::Sent(sent) => &sent.post.funding_gindexes,
             Stage::Unresolved { .. }
             | Stage::Bonded
             | Stage::Stopped
             | Stage::Exited
             | Stage::Ended(_)
             | Stage::Slashed(_)
-            | Stage::Drained(_) => {}
-        }
-    }
-    out
+            | Stage::Drained(_) => &[],
+        };
+        held.iter().copied()
+    });
+    of_records.chain(of_stakes)
 }
 
 /// Whether a round may take `inputs`: none is reserved already.

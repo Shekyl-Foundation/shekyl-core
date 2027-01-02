@@ -727,7 +727,15 @@ pub(super) fn sent_post(
         PersonaEvent::StopSaved => cannot_arise("only a bonded persona's saved stop is read"),
         PersonaEvent::Unstake { ask, .. } => refuse(*ask, Refusal::BondConfirming),
         // Admitted this session: a later answer is an older offer's, and
-        // does not undo the admission (as a record's, `sealed_record`).
+        // does not undo the admission (as a record's, `sealed_record`). A
+        // refusal's cause is kept for the ending, should the post not land.
+        PersonaEvent::Answered {
+            answer: NodeAnswer::Refused(cause),
+        } if sent.heard == Heard::Admitted && sent.post.terminal.is_none() => {
+            sent.post.terminal = Some(*cause);
+            set_stage(state, slot, Stage::Sent(sent));
+            Change::new(slot, persona).save()
+        }
         PersonaEvent::Answered { .. } if sent.heard == Heard::Admitted => {
             set_stage(state, slot, Stage::Sent(sent));
             Step::none()

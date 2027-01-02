@@ -160,6 +160,42 @@ fn a_file_with_two_records_of_one_kind_for_a_persona_does_not_load() {
     assert_eq!(loads(two, &bonded(false)), Err(LoadError::RecordTwice));
 }
 
+/// `L1`: an output is reserved once (`Disjoint reservations`). A file in
+/// which a persona's claim and its release hold one coin makes no state,
+/// and neither does one in which a record holds the funding a plan holds.
+/// The legacy block did not check this at its load; the owner's rounds
+/// rest on it (Rick, 2027-01-02). Red edit: drop the `ReservedTwice` check
+/// from `record::decode`.
+#[test]
+fn a_file_that_reserves_one_output_twice_does_not_load() {
+    let apart = PendingPostParts {
+        claims: vec![claim(3, 7)],
+        releases: vec![release(3, 8)],
+        ..PendingPostParts::default()
+    };
+    assert_eq!(loads(apart, &bonded(true)), Ok(()));
+
+    let two_records = PendingPostParts {
+        claims: vec![claim(3, 7)],
+        releases: vec![release(3, 7)],
+        ..PendingPostParts::default()
+    };
+    assert_eq!(
+        loads(two_records, &bonded(true)),
+        Err(LoadError::ReservedTwice)
+    );
+
+    let a_record_and_a_plan = PendingPostParts {
+        plans: vec![plan(SLOT, persona(3), &[11])],
+        claims: vec![claim(3, 11)],
+        ..PendingPostParts::default()
+    };
+    assert_eq!(
+        loads(a_record_and_a_plan, &LoadFacts::default()),
+        Err(LoadError::ReservedTwice)
+    );
+}
+
 /// Disjoint reservations at a claim's start: the round takes the coins no
 /// other record holds. The stopped persona's release in the file holds coin
 /// 7, so the claim over its coins 7 and 8 reserves 8 alone. Red edit: drop
@@ -184,8 +220,8 @@ fn a_claim_reserves_no_coin_a_loaded_record_holds() {
 /// Disjoint reservations at a drain's start: no round starts over a coin
 /// another record holds. An ended plan's funding, coin 11, starts its
 /// drain. With a release in the file holding that coin, no drain starts.
-/// The owner writes no such file, and the load does not compare one
-/// record's reservation with another's, so the round's start is the check.
+/// An ended plan's funding is reserved only once its drain takes it, so
+/// the load's check passes this file, and the round's start is the check.
 /// Red edit: drop `inputs_free` from `admit`'s `Drains` stage.
 #[test]
 fn a_drain_starts_over_no_coin_a_loaded_record_holds() {

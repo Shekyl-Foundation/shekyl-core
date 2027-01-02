@@ -53,18 +53,16 @@ fn a_settled_funding_send_is_asked_its_fate_on_the_next_tick() {
     }
 }
 
-/// `N1` at `P7`: once the node admitted the post, a later answer is an
-/// older offer's, and neither un-admits it nor records a cause, so no tick
-/// offers it again. Red edit: drop the admitted guard in
-/// `persona::bonding::sent_post`, and the late unjudged answer makes the
-/// post offerable again.
+/// `N1` at `P7`: once the node admitted the post, a later answer that
+/// judges nothing is an older offer's, and neither un-admits it nor saves,
+/// so no tick offers it again. A refusal after the admission is the one
+/// later answer that is kept
+/// (`record_tests::a_refusal_after_the_admission_keeps_its_cause`). Red
+/// edit: drop the admitted guard in `persona::bonding::sent_post`, and the
+/// late unjudged answer makes the post offerable again.
 #[test]
 fn an_admitted_post_stays_admitted_after_a_late_answer() {
-    for late in [
-        NodeAnswer::Unjudged,
-        NodeAnswer::NotSent,
-        NodeAnswer::Refused(shekyl_engine_state::pending_post_block::TerminalCause::DoubleSpend),
-    ] {
+    for late in [NodeAnswer::Unjudged, NodeAnswer::NotSent] {
         let mut lifecycle = sent();
         let answered = |answer| WorldEvent::Answered {
             slot: SLOT,

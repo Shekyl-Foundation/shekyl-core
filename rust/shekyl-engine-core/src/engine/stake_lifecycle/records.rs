@@ -267,6 +267,16 @@ fn sealed_record(
                 save(slot, kind, prior, None, Vec::new())
             }
         },
+        // Admitted, and now refused: an older offer's answer does not undo
+        // the admission, and the record is not offered again. Its cause is
+        // kept for the ending, should the record not land.
+        RecordEvent::Answered {
+            answer: NodeAnswer::Refused(cause),
+        } if admitted && !refused => {
+            sealed.terminal = Some(*cause);
+            state.records.insert((slot, kind), Record::Sealed(sealed));
+            save(slot, kind, prior, None, Vec::new())
+        }
         // The record is no longer offered.
         RecordEvent::Answered { .. } => Step::none(),
         RecordEvent::Settled => {

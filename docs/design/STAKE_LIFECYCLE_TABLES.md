@@ -163,7 +163,7 @@ is admitted while the slot holds this save. The next tick reads `P5` or
 | Event | Decision |
 | --- | --- |
 | `U4` | Refuse `BondConfirming`. |
-| `N1` | Note it admitted (session): no resend. Every later answer this session is an older offer's, and changes nothing. |
+| `N1` | Note it admitted (session): no resend. A later answer this session is an older offer's and does not undo the admission. A later `N3` records its terminal cause and saves, once: the post stays admitted, and the cause is its ending's should it not land. Any other later answer changes nothing. |
 | `N2` | Unjudged: the next `select` may offer it again. |
 | `N3` | Record the terminal cause, save. The post is held to its end date. |
 | `N4` | The node refused the post as another persona's. Nothing was admitted. The post is held to its end date, and `C3` ends it. This is the post's own cell. `SLO-C6` is the claim, the drain and the release. |
@@ -289,7 +289,8 @@ user request on the same persona's inputs: that cell cannot arise
 | --- | --- |
 | `C2` | Remove, save, `R0`. |
 | `C3` | Remove with its outcome (`R5`: rejected), save, `R0`. |
-| `N*` | Drop: the record is no longer offered. |
+| `N3` at `R4` | Record the terminal cause, save, once. An older offer's refusal does not undo the admission: the record is not offered again, and its ending, should it not land, is rejected with that cause. |
+| any other `N*` | Drop: the record is no longer offered. |
 
 Sealing and re-offering are the file-save slot (§6.0). Their labels are
 not stages.
@@ -319,7 +320,7 @@ reads (`SLO-Q3`), and each has a test.
 | --- | --- | --- |
 | Claims first | the persona's `P`, its claim `R`, the settled epoch, the epoch the claims were read in | A release, or a `P12` or `P13` drain, does not start while an epoch is settled and unclaimed or a claim record is live. No epoch served and not yet settled exists when either can start (`STAKE_LIFECYCLE.md` §4). A release does not start on claims read in an earlier epoch than the one it connects in. `U5` is not this rule: it reserves no persona output. |
 | One live record per kind per persona | the persona's `R` of that kind, including a file save whose subject is that record | A second round of the kind does not start. |
-| Disjoint reservations | every `R`, `P2` to `P5`, and the plan save | A round takes its inputs in the step that starts it, from outputs no record holds, and releases them in the step that ends it. |
+| Disjoint reservations | every `R`, `P2` to `P5`, and the plan save | A round takes its inputs in the step that starts it, from outputs no record holds, and releases them in the step that ends it. A file in which two reservations hold one output does not load (`LoadError::ReservedTwice`). |
 | A background claim's inputs against a user request on the same persona | the persona's `P` and `R`, the user ask | Cannot arise (`SLO-C3`). A claim is owed only from `P8` on. `U1`, `U2`, `U3` act on the open stake. `U4` at `P8` is the stop and spends no input (`SLO-C2`); at `P9` to `P13` it refuses `ExitInProgress`. `U5` is not delivered to a persona, so it reserves nothing here. `U6` acts on the outcomes. In PR B a delivery that would reserve a persona input for that ask raises an internal-fault alarm, a refusal and not a panic, and implements no yield. |
 | The prover's order | every round waiting on the prover | A user's proof is queued ahead of background claim proofs not yet started; a running proof is not interrupted (`SLO-C3`). |
 | The exit-key sweep | the send journal | `U5` starts no record in this owner (`SLO-C5`). |
