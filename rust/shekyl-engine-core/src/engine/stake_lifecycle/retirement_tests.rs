@@ -21,25 +21,34 @@ use super::*;
 use crate::engine::pscan::end_date::test_scan::scanned_through;
 
 /// A released persona at [`SLOT`], loaded from the ledger and the scan: it
-/// is bonded, stopped, and its release is matched.
+/// is bonded, stopped, its release is matched, and the scan at open still
+/// holds a coin of its own, so it loads exited, not drained.
 fn released() -> Lifecycle {
-    load(PendingPostBlock::empty(), |facts| {
-        facts.stopped = BTreeSet::from([SLOT]);
-        facts.released = BTreeSet::from([persona(3)]);
-    })
+    load(
+        PendingPostBlock::empty(),
+        |facts| {
+            facts.stopped = BTreeSet::from([SLOT]);
+            facts.released = BTreeSet::from([persona(3)]);
+        },
+        tick(199, true, false),
+    )
+    .0
 }
 
-/// Load `block` with the persona at [`SLOT`] bonded, and the facts `more`
-/// sets.
-fn load(block: PendingPostBlock, more: impl FnOnce(&mut LoadFacts)) -> Lifecycle {
+/// Load `block` with the persona at [`SLOT`] bonded, the facts `more` sets,
+/// and the scan's reading at open `snapshot`, which the load applies as one
+/// tick. The effects are the load's.
+fn load(
+    block: PendingPostBlock,
+    more: impl FnOnce(&mut LoadFacts),
+    snapshot: Tick,
+) -> (Lifecycle, Vec<Effect>) {
     let mut facts = LoadFacts {
         bonded: BTreeMap::from([(SLOT, persona(3))]),
         ..LoadFacts::default()
     };
     more(&mut facts);
-    Lifecycle::load(block, &facts, Tick::default())
-        .expect("load")
-        .0
+    Lifecycle::load(block, &facts, snapshot).expect("load")
 }
 
 /// A tick at `tip`: the persona holds a coin of its own when `own`, and the
@@ -165,19 +174,22 @@ fn a_retirement_the_scan_did_not_record_is_ordered_again() {
 /// Crash table, the rows after the scan's seal: the open reads the scan's
 /// retired record before the ledger's stop and the scan's matched release,
 /// which its prune removed. A bonded, stopped persona the scan retired
-/// loads at `P14`, starts no claim or release round, and the first tick
-/// asks the ledger to retire it without ordering the scan again.
+/// loads at `P14`, starts no claim or release round, and the load's own
+/// tick asks the ledger to retire it without ordering the scan again.
 ///
 /// Red edit: drop the `facts.retired` check from `record::decode`'s bonded
 /// loop, and the persona loads stopped and starts a claim round.
 #[test]
 fn a_released_persona_whose_retirement_a_crash_interrupted_is_finished() {
-    let mut lifecycle = load(PendingPostBlock::empty(), |facts| {
-        facts.stopped = BTreeSet::from([SLOT]);
-        facts.retired = BTreeSet::from([persona(3)]);
-    });
+    let (lifecycle, effects) = load(
+        PendingPostBlock::empty(),
+        |facts| {
+            facts.stopped = BTreeSet::from([SLOT]);
+            facts.retired = BTreeSet::from([persona(3)]);
+        },
+        tick(200, false, true),
+    );
     assert_eq!(at(&lifecycle), Some(&Stage::Drained(Drained::Released)));
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(tick(200, false, true))));
     assert!(asks_ledger_retire(&effects), "{effects:?}");
     assert!(!orders_retirement(&effects), "{effects:?}");
     assert!(
@@ -189,11 +201,11 @@ fn a_released_persona_whose_retirement_a_crash_interrupted_is_finished() {
 }
 
 /// Crash table, the rows after the scan's seal, for an ended plan: the file
-/// still holds the ended plan, which loads at `P14`, and the first tick
+/// still holds the ended plan, which loads at `P14`, and the load's own tick
 /// asks the ledger; its answer drops the plan in the file save.
 ///
 /// Red edit: drop the retired loop that moves an ended plan to `P14` in
-/// `record::decode`, and the plan loads ended and the tick asks nothing.
+/// `record::decode`, and the plan loads ended and the load asks nothing.
 #[test]
 fn an_ended_plan_whose_retirement_a_crash_interrupted_is_finished() {
     let mut lifecycle = planned();
@@ -203,23 +215,22 @@ fn an_ended_plan_whose_retirement_a_crash_interrupted_is_finished() {
     });
     let block = saved_record(&effects);
     answer_save(&mut lifecycle, &effects, true);
-    let mut lifecycle = Lifecycle::load(
+    let (mut lifecycle, effects) = Lifecycle::load(
         block,
         &LoadFacts {
             retired: BTreeSet::from([persona(3)]),
             ..LoadFacts::default()
         },
-        Tick::default(),
+        tick(200, false, true),
     )
-    .expect("load")
-    .0;
+    .expect("load");
     assert!(
         matches!(at(&lifecycle), Some(Stage::Drained(Drained::Plan(_)))),
         "{:?}",
         at(&lifecycle)
     );
-    let effects = lifecycle.handle(WorldEvent::Tick(Box::new(tick(200, false, true))));
     assert!(asks_ledger_retire(&effects), "{effects:?}");
+    assert!(!orders_retirement(&effects), "{effects:?}");
     let effects = lifecycle.handle(WorldEvent::Ledger {
         slot: SLOT,
         ok: true,
