@@ -1,10 +1,12 @@
 # `BA-T58` cover reading: what a watcher of a default node's line learns, with today's pace and with none. Registration, 2026-12-28
 
 **State of this record: REGISTERED 2026-12-28; RUN 2026-12-30 to
-2027-01-01; RESULTS 2027-01-01, not yet accepted by Rick; RULED
-2027-01-01: the send pace is removed on every connector (the ruling is
-at the end). The carrier, the record's acceptance and the raw data are
-not yet ruled.**
+2027-01-01; RESULTS 2027-01-01; RULED 2027-01-01: the send pace is
+removed on every connector. RULED 2027-01-02: the stem carrier, off in
+both builds and so not judged here, is not deleted; `LINK_FLOOR_RATE`
+is confirmed at 8 KiB/s; this record is ACCEPTED; its raw data is
+deleted on the measuring hosts once this record has merged (the rulings
+are at the end).**
 Everything under "Registered before the run" is fixed from the moment this
 record is pushed. A change after that is a dated amendment that says what
 had been read by then. Results are added below, in this record.
@@ -2688,5 +2690,27 @@ day):
 **Ruled 2027-01-01 (Rick), on this reading:** the send pace is removed
 on every connector. Same-size cells and turns stay. No faster pace is
 run, so the open question under the clearnet answer (2) is closed
-without a run. The carrier, the acceptance of this record and the raw
-data are not yet ruled; no raw data is deleted on any host.
+without a run.
+
+**Ruled 2027-01-02 (Rick), on this reading:**
+
+- **The stem carrier is not deleted.** It was off in both builds, so
+  this run did not judge it. When Tor is unavailable for any reason
+  (off, blocked, or the network down), clearnet is the fallback, and it
+  must have real protection. This replaces `CBS-E5`'s "if it passes
+  without the carrier, the carrier goes". The carrier's test is a run on
+  nodes with Tor off, registered on its own; if the carrier fails it, a
+  replacement is owed before mainnet. It gates mainnet, not alpha.14.
+- **Every node runs the carrier**, not only nodes with Tor off: if only
+  those nodes ran it, their stem peers could tell, and would know that a
+  stem from such an address may be its own. Once it passes its test, it
+  is on by default on every node with clearnet connections, mainnet
+  included, with no switch to turn it off; it is best effort under the
+  operator's upload limit (`CBS-R6`). It stays off in alpha.14.
+- **`LINK_FLOOR_RATE` is confirmed at 8 KiB/s** on this run's reading:
+  the lowest run read 14,191 B/s, on healthy links between two hosts
+  (above). `BA-T52` still tests slow links.
+- **`SEND_CELL_LEN`** is left to `BA-T59`.
+- **This record is accepted** with these edits. Its raw captures, logs,
+  redaction keys and peers files are deleted on the four measuring hosts
+  once this record has merged, and not before.
