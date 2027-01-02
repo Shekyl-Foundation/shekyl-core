@@ -4,9 +4,8 @@
 leg 4 retired 2026-12-21 (§3); leg 5, pending outcomes, live in #1109;
 one alarm board per open wallet and its reader, 2026-11-28; legs 3 (the
 per-epoch claim) and 6 (a stopped persona's exit) retired 2027-01-02: the
-stake lifecycle's owner makes every claim, release and drain
-([`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md)), and their sections below are
-the record of the policy the owner keeps; leg 7, sync, ruled 2026-12-15
+stake lifecycle's owner makes every claim, release and drain, and
+[`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md) governs them; leg 7, sync, ruled 2026-12-15
 and 2026-12-16; last verified 2027-01-02.**
 
 Ruling of record: `.cursor/plans/wallet_rewrite_audit_cbf7c720.plan.md`
@@ -47,7 +46,7 @@ embedding runtime's, not the Engine's" policy; see §1 for why that
 premise is refuted rather than superseded.
 
 `claim` / `claim_rewards` stay REJECTED in the wallet-RPC contract
-(rule 23): the cadence driver's claim leg **is** the production
+(rule 23): the stake lifecycle owner's claim round **is** the production
 caller. `USER_GUIDE.md` "Rewards arrive automatically" becomes true
 when the implementation PR lands.
 
@@ -224,10 +223,10 @@ against a stale view.
 **Tip source.** The driver reads the daemon the engine holds
 (`self.daemon`). The tick base is principal-side liveness, and every
 query it makes (tip height) is one the principal wallet already makes
-on refresh. A leg that reads for a persona (the claim-source fetch
-inside the claim leg) uses that same daemon, re-bounded for the read
-(`DaemonEngine::bounded`, `EMISSION_CLAIM_BUILDER.md` §7.4). The
-persona-isolated transport that leg used to take is refuted (RT-W12).
+on refresh. A read for a persona (the claim round's claim-source
+fetch) uses that same daemon, re-bounded for the read
+(`DaemonEngine::bounded`, `EMISSION_CLAIM_BUILDER.md` §7.4). A
+persona-isolated transport for it is refuted (RT-W12).
 
 **Merge write-lock constraint (kept).** The tick issues daemon
 round-trips; it must not run under a merge write-lock
@@ -236,53 +235,33 @@ read locks per leg, and never holds an engine lock across a leg await.
 
 ## 3. The legs
 
-Registered at driver construction. **Order within a tick is fixed:
-retire before assemble** — leg 1 (which releases reservations and
-bumps the pending-block `generation`) runs before leg 3 (which
-snapshots `reserved_gindexes` for assembly), so a tick's claim
-assembly sees the freshest funding set. PR #572's
-reservation-release generation stays as the backstop for concurrent
-assemblies; **ordering is the discipline, the generation check is the
-gate that can fail** (rule 47) — the implementation keeps the
-`SealAdmission::Stale` path testable, not vestigial.
+Registered at driver construction. **Order within a tick is fixed**
+(`cadence/mod.rs` `production_legs`): sync, the submit lifecycle,
+serving liveness, the pending-outcomes read, the exit-key sweep, the
+body store. The sync leg is first so the runner has the new tip before
+any other leg fires.
 
-**User work always wins; the claim leg yields.** The generation gate
-answers only one direction of the race — the leg's assembly going
-stale. The other direction is worse: leg 3's snapshot-await-seal span
-racing a user-initiated pending-post operation (drain, unstake,
-collect-unstaked, first-stake — the operations that share the persona
-funding pool),
-where a background claim that seals first fails the foreground
-operation with an `InputRaced` the user did nothing to cause — a
-user-visible failure mode that does not exist today and must not be
-introduced by a maintenance driver. *(Ordinary transfers are
-structurally outside this race: `build_pending_tx` funds from the
-wallet ledger under `output_locks`, a pool disjoint from the persona
-funding gindexes claims reserve — there is nothing for a claim to
-take from a send.)*
+**User work always wins; the exit-key sweep yields.** A user's staking
+operation (stake, unstake, collect-unstaked) registers on the wallet's
+foreground gauge for its whole span (`pending_post_gate.rs`), and the
+sweep skips its fire while one is in flight, so a background sweep never
+takes a coin the user's operation is selecting. The stake lifecycle's
+owner does not read the gauge: it is the one writer of the pending file
+and takes one ask at a time, so a user's request and the owner's own
+sends are already in one order
+([`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md)). *(Ordinary transfers are
+outside this: `build_pending_tx` funds from the wallet ledger under
+`output_locks`, a pool disjoint from the persona funding outputs.)*
 
-The delivered mechanism (amended in-PR from the try-lock probe first
-drafted here, which could only observe another writer's brief seal
-window, never an assembly): user-initiated pending-post operations
-register on the engine gate's **foreground gauge**
-(`ForegroundSession::enter(UserPendingPost, …)`, RAII; the closed
-set `UserPendingPost` is the yield-rule's user-intent surface) for
-their whole assemble→seal span. The leg reads the gauge twice — a cheap
-pre-assembly skip, and the authoritative check **inside** its seal's
-critical section (`EmissionClaimRequestError::ForegroundHold`,
-classified as a yield). Because every snapshot read and every seal
-serializes on the same pending write lock, the in-seal check totally
-orders against foreground registrations: a user operation begun
-before the leg seals forces the leg to yield; one begun after reads
-the post-seal reservation set and selects around it. Either way the
-user never sees `InputRaced` from a background claim, and
-`SealAdmission::Stale` stays a normal outcome only on the leg's
-side. A background action never fails a foreground one. The WI-3
-bond dispatch driver is deliberately **not** on this gauge: its send
-schedule is decorrelation-pinned, and letting wallet activity move a
-send would let foreground behavior modulate the decorrelation offset
-(privacy over convenience, rule 00 priority 2). Tested in §7 as the
-mirror of the generation test.
+The mechanism: a user's operation registers through
+`ForegroundSession::enter(UserPendingPost, …)` (RAII; the closed set
+`UserPendingPost` is the yield rule's user-intent surface), and the
+sweep reads the gauge before it selects (`cadence/exit_drain.rs`). A
+background action never fails a foreground one. A bond post's send is
+deliberately **not** moved by the gauge: its schedule is
+decorrelation-pinned, and letting wallet activity move a send would let
+foreground behavior modulate the decorrelation offset (privacy over
+convenience, rule 00 priority 2).
 
 **Leg isolation: shared tick, not shared failure state.** A leg in
 backoff, or one that returns an error, or one that panics
@@ -381,50 +360,11 @@ The reader is the wallet RPC's `wallet_alarm` (and the CLI's
 
 ### Leg 3 — per-epoch claim — RETIRED 2027-01-02
 
-The number is not reused. The claim is the stake lifecycle owner's claim
-round ([`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md) `C8`), fed by the
-persona scan's tick; the cadence has no claim leg. What follows, and §4,
-is the claim policy as this document ruled it, which the owner's round
-keeps.
-
-Fires on settlement close, uniform across all wallets, **no jitter** —
-see §4. Reads epoch geometry as **data** (rule 171): the leg computes
-"newly settled epoch" from the tip height and
-`effective_settlement_epoch_blocks()`; there is no nettype control
-flow and no driver-local "regtest ticks fast" skip. The test
-affordance is the existing **armed** override
-`SHEKYL_SETTLEMENT_EPOCH_BLOCKS` (PR-C's composed-arc walk uses
-`= 2`, with `SHEKYL_ARCHIVAL_REORG_DEPTH_BLOCKS = 1` beside it — the
-epoch must be strictly above the reorg cap, S-PRUNE SPR-9), which the
-driver inherits by calling the same helper.
-
-**The settled epochs are asked first.** A claimant whose record shows no
-settled epoch it can claim is idle: the evaluation completes and the
-board reads current. Only with such an epoch does the leg look for an
-output to back the claim and pay its fee, and only then is the lack of
-one a fault (`claim_orchestrator.rs`, `anchor_claim`). A bond that has
-just posted is the case that decides the order. Its persona has no
-output until the bond's change is spendable, and no epoch either.
-
-**Amendment (in-PR): emission claims currently require a loopback
-daemon.** The leg's claim-source fetch is persona-attributable, so it
-rides a `PersonaIsolatedTransport`; the only production
-implementation is `LocalNodeRpc` (the ① `Local` posture), which
-refuses non-loopback addresses by construction. Consequence: a wallet
-configured against a remote daemon **does not auto-claim** — the leg
-warns with the named requirement and the fault streak raises the
-`EpochUnclaimed` alarm; rewards hold (they are not forfeited unless
-the claim window expires unclaimed, per §4). This is a posture gap,
-not a threat ruling: a remote daemon inside the operator's own
-network perimeter is an acceptable posture — what the transport
-discipline defends against is a daemon *controlled by someone else* —
-but the per-`P` remote posture (`OwnRemote` → `PTorClient`) is STAGED
-behind the 2d-2 remote/untrusted-daemon reopen, and this leg must not
-grow its own second transport ahead of that reopen. The claim leg is
-recorded as a named consumer on the `P` transport row in
-`IMPLEMENTATION_INDEX.md`: whoever lands remote-daemon support moves
-this leg with it. `USER_GUIDE.md` carries the operator-facing
-qualifier.
+The number is not reused. The cadence has no claim leg: a claim is the
+stake lifecycle owner's claim round, fed by the persona scan's tick, and
+[`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md) (`C8`) governs when one is
+made. §4 is the value gate, the forfeit and the two claim alarms the
+round's code cites.
 
 ### Leg 4 — RETIRED 2026-12-21
 
@@ -452,49 +392,12 @@ leg 3.
 
 ### Leg 6 — a stopped persona's exit — RETIRED 2027-01-02
 
-The number is not reused. A stopped persona's `Release`, and the drain of
-one with no release, are the stake lifecycle owner's
-([`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md) `C9`, `C10`); the cadence has
-no release leg. What follows is the exit's policy as this document ruled
-it.
-
-`unstake` on a live bond saves a stop and takes the persona's onion down
-(`SINGLE_STAKE_ENTRY.md` SV-Q5); nothing more is asked of the user. Leg 6
-(`engine/cadence/release.rs`, `stopped-release`) posts each stopped
-persona's `Release` through `Engine::submit_release` once consensus admits
-it. When it looks again is read off the seam's own refusal:
-
-- the CEN-J16 cooldown not elapsed: the next settlement close, since the
-  cooldown counts settled epochs. When every owed exit waits on its
-  cooldown the leg stays quiet through the settled epoch, and only while
-  the set of stops is unchanged, so a new stop is read on the next tick;
-- a slash through the last-served epoch still settling, a confirming bond
-  post, a syncing daemon, or a raced record: the next advance;
-- the stop's last passes not yet recorded (`LastPassesInFlight`), or no tip
-  saved for where its serving ended (`ServingEndNotRecorded`): the next
-  advance. Before it reads readiness the leg saves that tip for each stop
-  whose host is down, from a synchronized node, once
-  (`SINGLE_STAKE_ENTRY.md` §4.3);
-- a user pending-post operation in flight: the leg yields, checked inside
-  the seal's critical section (`ReleaseRequestError::ForegroundHold`), as
-  leg 3 does;
-- any other refusal is a fault: logged at warn the first time per persona
-  and rendering, at debug after, and tried again on the next advance. No
-  alarm is raised for a repeating fault.
-
-A persona that can still be owed a claim waits for it: the claim, the
-release and the exit drain spend the same two coins, so the order is the
-remaining claims, then the release, then the drain
-([`MARKET_STAKE_ENTRY.md`](MARKET_STAKE_ENTRY.md) SL-D13, condition 1). The
-claim leg records that a persona is owed no claim
-(`PendingPostGate::record_no_claim_owed`), and both the exit and the drain
-ask for that evidence. A claim that keeps faulting holds the exit back, and
-the claim leg's own alarm names it.
-
-A persona whose exit is already sealed or confirmed is not a candidate. The
-leg is registered after leg 5 and before leg 3: it seals a pending record,
-as leg 3 does, so it runs before the claim's assembly reads the
-reservations.
+The number is not reused. The cadence has no release leg: a stopped
+persona's `Release`, and the drain of one with no release, are the stake
+lifecycle owner's, and [`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md) (`C9`,
+`C10`) governs when each is sent and looked at again. `unstake` saves the
+stop and takes the persona's onion down (`SINGLE_STAKE_ENTRY.md` SV-Q5);
+nothing more is asked of the user.
 
 ### Leg 7 — sync: the wallet's only scanner (every tick) — ruled 2026-12-15, 2026-12-16
 
@@ -702,7 +605,12 @@ stated as one in a thousand. The calculation is pinned in a test; at a
 60 s poll and a 120 s target it is 4 (more than 4 blocks in half a
 target: about 1.7 in 10,000).
 
-## 4. Claim leg policy
+## 4. Claim policy
+
+The claim is the stake lifecycle owner's claim round (§3, leg 3). This
+section is the claim's value gate, forfeit and alarms; where it and
+[`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md) differ on when a claim is
+made, that document governs.
 
 ### Un-GF-4
 
