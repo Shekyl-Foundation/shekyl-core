@@ -294,8 +294,8 @@ Sealing and re-offering are the file-save slot (§6.0). Their labels are
 not stages.
 
 **At `L1`** every loaded `R3` or `R4` is held to its end date and never
-offered again (today `pscan/offer.rs:22-26`): the session's answers are
-gone, and the open's one save (§3, `SLO-5`) comes before any offer.
+offered again: the session's answers are gone, and the open's one save
+(§3, `SLO-5`) comes before any offer.
 
 ### 6.4 The staking service has no rows in this match
 

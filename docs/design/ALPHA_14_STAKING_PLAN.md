@@ -56,7 +56,7 @@ These rows of the plan are merged, with their schema and contract bumps:
 - **Foundation seed funding (NI-R5, ABS-D1), #2161.** Each of the six Foundation seeds receives 120 SKL on testnet, stagenet and provisional mainnet, enough for one 100 SKL complete-tree bond, its funding send, post, release, collect and maximum cover. The wallet quote at the block-one Standard rate is 108.533242999 to 108.889747999 SKL over proof depths 1–3. Regtest has five test wallets and keeps its genesis.
 - **The wallet server's settlement schedule (SL-D15, `MARKET_STAKE_ENTRY.md` §3.15), #2165.** On regtest, `shekyl-wallet-rpc` takes the daemon's `dev-settlement-epoch-blocks` and `dev-archival-reorg-depth` rows, checks them as the daemon does, and arms them before any wallet opens. On Chain L, a wallet server's `stake_quote` reads the snapshot's 300-block epoch.
 
-The last numbers taken on `dev` are pending-post v26 and wallet RPC contract 0.67.0; each change below takes the next free number when it lands (rule 142, SL-D16).
+The last numbers taken on `dev` are pending-post v27 and wallet RPC contract 0.71.0; each change below takes the next free number when it lands (rule 142, SL-D16).
 
 ## Ruled and waiting to be built
 

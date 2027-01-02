@@ -91,15 +91,16 @@ when `P` is `Exited` post-cooldown; `drain()` reads `P`'s non-escrowed outputs;
 
 **Make-bad-states-unrepresentable target (rule 05 / rule 118).** A principal action must be
 **constructible only from a `P`-FSM-state token that permits it**, so "release a still-`Bonded`
-`P`" is *unrepresentable*, not runtime-checked. This is **already the built actor's
-discipline**, not a new invention: `RetireBondedPersona` is constructible only with a
-`RetirementWitness` ([`stake_engine/`](../../rust/shekyl-engine-core/src/engine/stake_engine/) —
-types + actor handlers). A fact the stake engine owns is not a token: it reads its
+`P`" is *unrepresentable*, not runtime-checked. This is **already the built
+discipline**, not a new invention: a persona's retirement is reachable only from the
+stake lifecycle owner's `Drained` stage ([`STAKE_LIFECYCLE.md`](STAKE_LIFECYCLE.md) `P14`),
+and its keys are wiped only in the carry of the ledger's answer to that retirement
+([`stake_engine/`](../../rust/shekyl-engine-core/src/engine/stake_engine/) `wipe_retired`;
+a source gate holds that no other handler calls it). A fact the stake engine owns is not a token: it reads its
 own state in the handler the message arrives at, and no message carries a token
 minted by an earlier one to prove that state (`OWNERSHIP_ROUND.md` OW-R2).
 Round 1 extends the same pattern to the principal surface — e.g. `release()` takes an
-`ExitedConfirmed` witness minted from the scan-observed FSM, the sibling of
-`RetirementWitness`. This principle sharpens **DQ2** (orchestrator = read-model + gate;
+`ExitedConfirmed` witness minted from the scan-observed FSM. This principle sharpens **DQ2** (orchestrator = read-model + gate;
 actor = secrets + bond path) and **DQ5** (the queries *are* that read-model).
 
 ## 1. The four principal↔`P` legs (all transfers except the bond post)
@@ -532,7 +533,7 @@ Forward-actions (A5), all discharged: DQ3 and DQ4 closed at gate-6 §12.9
 | DQ6 delete dead staking stack; migrate live tier consumers | **rule 15** + **rule 16** | delete Tier-A dead code now; migrate Tier-B claim-era inheritance, don't build on either |
 | §2 frozen signatures / NOP bodies | **rule 126** A1 | freeze the contract; body-replacement in place, no signature churn |
 | §4a bundling by validation surface | **rule 119** | ordinary-transfer / bond-wire / reward-output are distinct validation surfaces |
-| §0.2 projection-and-gate over `P`'s FSM; witness-typed actions | **rule 05** + **rule 118** | orchestrator is a read-model + validity gate, never a driver; bad states unrepresentable via `P`-FSM-state tokens (the built `RetirementWitness`/`PersistedBondTicket` pattern) |
+| §0.2 projection-and-gate over `P`'s FSM; witness-typed actions | **rule 05** + **rule 118** | orchestrator is a read-model + validity gate, never a driver; bad states unrepresentable via `P`-FSM-state tokens |
 
 ## 5. Gates — as they resolved
 
@@ -663,8 +664,7 @@ What Round 1 inherited, with each item's disposition:
    output-count seam.
 3. **Witness-typed signatures (§0.2 made concrete).** Round 1 pins the `P`-FSM-state witness
    set the frozen §2 signatures consume — e.g. `release(ExitedConfirmed)`,
-   `drain(DrainableConfirmed)` (valid from `Bonded`/`Slashed`) — the sibling of the built
-   `RetirementWitness`.
+   `drain(DrainableConfirmed)` (valid from `Bonded`/`Slashed`).
 4. **G1a grace-window surfacing in the query read-model (DQ5).** The read-model should surface
    the slash-grace / challenge-failure-pending **cure window** (FSM-retool R4 **G1a**,
    priority-1 UX) — a principal-facing read of `P`'s observed `good_standing`, not yet in the

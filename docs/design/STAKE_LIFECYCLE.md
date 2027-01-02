@@ -923,9 +923,10 @@ surprising. All ruled by Rick on 2026-12-27.
   RULED.** A user pause would add a state for nothing the close does not
   do. New verbs are the input grammar round's.
 - **SLO-C9. "Wipe" is a persona's retirement. RULED, with its test.** The
-  only key wipe is `RetireBondedPersona`, which runs at `P14`, after the
-  drain, so "wipe while a drain proves" cannot arise; the test shows it. A
-  wallet wipe does not exist.
+  only key wipe is the stake engine's `wipe_retired`, in the carry of the
+  ledger's answer to the retirement the owner ordered at `P14` (`D1`), after
+  the drain, so "wipe while a drain proves" cannot arise; the test shows it.
+  A wallet wipe does not exist.
 - **SLO-C10. A bond record the ledger saved survives a plan save that
   failed. RULED.** As today. The persona is held, not funded; the next stake
   uses a new persona. The open's phantom sweep drops the record
