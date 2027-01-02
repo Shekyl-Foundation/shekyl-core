@@ -407,6 +407,7 @@ pub(crate) fn sequence(
         request_stop: Arc::new(stop::request_stop),
         plan: network::plan(&config, network_id),
         supervisor: Some(tor_feeds),
+        descriptor_fetch: Some(tor_inbox.descriptor_fetch()),
         // The open of a store the last stop did not close is a repair
         // as long as the file; under the service manager its work is the
         // start's checkpoints.

@@ -951,13 +951,29 @@ async fn garbage_with_a_valid_signature_appended_is_refused() {
 
 /// What one fetch under `header` presented to the proxy.
 async fn credentials_of(header: &RequestHeader, keys: &Keys) -> (Vec<u8>, Vec<u8>) {
+    credentials_of_dial(header, crate::Dial::FIRST, keys).await
+}
+
+/// What `dial` of the read under `header` presented to the proxy.
+async fn credentials_of_dial(
+    header: &RequestHeader,
+    dial: crate::Dial,
+    keys: &Keys,
+) -> (Vec<u8>, Vec<u8>) {
     let stub = Stub::start(Script::CloseBeforeHead).await;
     let client = PFetchClient::with_timeouts(stub.proxy, fast());
     // The stub closes after the handshake, so the fetch ends as a stall:
     // the dial itself went through, credentials and all.
     let out = client
-        .fetch(&target(keys), header, &expected(), Arc::new(DiscardTxs))
-        .await;
+        .redial_timed(
+            &target(keys),
+            header,
+            dial,
+            &expected(),
+            Arc::new(DiscardTxs),
+        )
+        .await
+        .outcome;
     assert!(matches!(stall(out), Stall::ClosedBeforeHead));
     tokio::time::sleep(Duration::from_millis(20)).await;
     let [seen] = <[Seen; 1]>::try_from(stub.seen()).expect("one dial");
@@ -981,14 +997,18 @@ async fn two_reads_of_one_shard_present_different_credentials() {
     }
 }
 
+/// Each dial of one read presents the read's username and a password of
+/// its own (`SF-D14`, amending `SF-D3`): the first dial, a stall redial of
+/// the same header, and the retry after a 400, which keeps the nonce.
 #[tokio::test]
-async fn the_retries_inside_one_read_present_the_same_credentials() {
+async fn the_dials_inside_one_read_share_a_username_and_not_a_password() {
     let keys = keys();
     let read = header();
-    // A stall retry repeats the header (`SF-D6`).
     let first = credentials_of(&read, &keys).await;
-    let stall_retry = credentials_of(&read, &keys).await;
-    assert_eq!(first, stall_retry);
+    // The same dial of the same read presents the same pair.
+    assert_eq!(credentials_of(&read, &keys).await, first);
+    // A stall redial repeats the header (`SF-D6`) as the next dial.
+    let redial = credentials_of_dial(&read, crate::Dial::FIRST.next(), &keys).await;
     // The retry after a 400 takes a fresh anchor and keeps the nonce.
     let reanchored = RequestHeader::with_nonce(
         *read.nonce(),
@@ -996,7 +1016,13 @@ async fn the_retries_inside_one_read_present_the_same_credentials() {
         shekyl_types::BlockHash::from_bytes([0x77; 32]),
     );
     assert_ne!(reanchored, read);
-    assert_eq!(credentials_of(&reanchored, &keys).await, first);
+    let retry = credentials_of_dial(&reanchored, crate::Dial::FIRST.next().next(), &keys).await;
+    for (username, _) in [&redial, &retry] {
+        assert_eq!(username, &first.0, "one username a read");
+    }
+    assert_eq!(first.1, b"shekyl-fetch");
+    assert_eq!(redial.1, b"shekyl-fetch-1");
+    assert_eq!(retry.1, b"shekyl-fetch-2");
 }
 
 // ----------------------------------------------------------------- SF-D6: stall
