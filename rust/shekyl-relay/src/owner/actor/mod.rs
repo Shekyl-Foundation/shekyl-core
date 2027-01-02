@@ -809,28 +809,35 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
         self.tell_verdict();
     }
 
-    /// A received batch the pool has answered: what parsed is recorded as
-    /// an arrival, and the admitted ones are relayed by the command they
-    /// came as.
+    /// A received batch the pool has answered. The admitted ones are relayed
+    /// by the command they came as. A broadcast that shows this node a
+    /// transaction it holds unshown is a first receipt for it: the node's
+    /// held bytes join the admitted ones and go out in the same broadcast,
+    /// to every peer but `source` (Rick, 2027-01-02). A stem shows nothing:
+    /// what it brings back stays held.
     fn arrived(
         &mut self,
         source: ConnectionId,
+        arrival: Arrival,
         parsed: &[TxId],
         stem: &[(TxId, TxBlob)],
         fluff: &[(TxId, TxBlob)],
     ) {
         let now = self.now();
-        // Seen circulating: the stem watch resolves what it was waiting
-        // on, and the pool shows those (Q9).
-        let propagated = self.driver.zone_mut().record_arrival(parsed, Some(source));
-        for tx in &propagated {
-            self.pool.shown(tx);
+        let mut broadcast = fluff.to_vec();
+        if arrival == Arrival::Fluff {
+            broadcast.extend(
+                self.driver
+                    .zone_mut()
+                    .record_broadcast(parsed, source)
+                    .into_broadcast(),
+            );
         }
         if !stem.is_empty() {
             self.dispatch(stem, Some(source), false, now);
         }
-        if !fluff.is_empty() {
-            self.fluff_and_record(fluff, Some(source), now);
+        if !broadcast.is_empty() {
+            self.fluff_and_record(&broadcast, Some(source), now);
         }
     }
 

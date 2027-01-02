@@ -46,8 +46,8 @@ mod lane;
 mod origin;
 
 pub use embargo::{
-    embargo_fire_wait_secs, embargo_quiet_wait_secs, origin_publication_budget_ms, EmbargoWork,
-    OriginPublication, StemWork, FIRE_WAIT_MISS_ONE_IN, NEVER_SENT_RETRY_MS,
+    embargo_fire_wait_secs, embargo_quiet_wait_secs, origin_publication_budget_ms, Circulating,
+    EmbargoWork, OriginPublication, StemWork, FIRE_WAIT_MISS_ONE_IN, NEVER_SENT_RETRY_MS,
 };
 pub use origin::OriginVerdict;
 
@@ -766,40 +766,45 @@ impl Relay {
         self.stem_watch.next_deadline()
     }
 
-    /// Record that `txs` arrived `from` a peer (`None` when the arrival has
-    /// no peer). Any zone, any path — but **not** any peer: an arrival from
-    /// the successor an observation is charged to resolves nothing (F-10,
-    /// §49).
+    /// A broadcast of `txs` arrived from the peer `from`. The only input the
+    /// outcome needs from outside, and it is **data, not a decision**
+    /// (§38.1).
     ///
-    /// This is the *only* input the outcome needs from outside, and it is
-    /// **data, not a decision** (§38.1).
-    /// Returns the subset of `txs` whose observation this arrival RESOLVED as
-    /// propagated — the transactions for which *"it came back from somewhere
-    /// other than where I sent it"* just became true — and, from a peer, any
-    /// of `txs` this node held unsent: each now circulates, its embargo is
-    /// disarmed, and the FFI marks it shown.
+    /// **Showing and broadcasting are one transition** (Rick, 2027-01-02).
+    /// Each of `txs` this node holds unshown ends its hold, in whatever state
+    /// the hold is, and comes back in [`Circulating`] with the node's own
+    /// bytes. The caller broadcasts them as on a first receipt, to every
+    /// peer but `from`, on the batch timers, and that step is what shows
+    /// them: [`Circulating`] gives its transactions up only to be fluffed,
+    /// so nothing marks a transaction shown from a broadcast without
+    /// broadcasting it. Whose the transaction is is not read.
+    ///
+    /// Any zone, any path — but **not** any peer: an arrival from a peer
+    /// this node handed the transaction to resolves nothing and releases
+    /// nothing (F-10, §49). A stem arrival is not recorded at all: a stem
+    /// is not circulation, so a stem that loops back to this node leaves
+    /// its hold standing, to end at a broadcast or at its embargo's fire,
+    /// and either one broadcasts it once.
     ///
     /// **A decision leaving, not an input crossing.** The caller does not get
     /// the watch, the pending map, or a query surface over them; it gets the
-    /// verdicts that fired on this call and nothing else. The alternative —
+    /// transactions this call released and nothing else. The alternative —
     /// retaining a per-transaction outcome for a consumer to poll — would put
     /// a second copy of a fact the txpool already owns beside the txpool, with
-    /// no invalidation tied to the pool entry's own lifetime. That is the
-    /// shape that produced the `transit_for` literal and the `DEGRADED_FLOOR`
-    /// pin: a duplicate nothing forces to agree, going stale in silence.
-    ///
-    /// Usually empty, and allocating only when it is not: an arrival that
-    /// resolves nothing is the common case.
-    pub fn record_arrival(&mut self, txs: &[TxId], from: Option<ConnectionId>) -> Vec<TxId> {
-        let mut propagated = Vec::new();
-        for tx in txs {
-            if self.stem_watch.seen(tx, from) {
-                propagated.push(*tx);
-            }
+    /// no invalidation tied to the pool entry's own lifetime.
+    pub fn record_broadcast(&mut self, txs: &[TxId], from: ConnectionId) -> Circulating {
+        Circulating {
+            txs: self.release_held(txs, from),
         }
-        // The verdict disarms the embargo the stem armed (§92.5c item 1): no
-        // fire follows, and the state goes.
-        self.disarm(propagated, txs, from)
+    }
+
+    /// A refill answer from `from` held `txs`. A refill is never relayed: the
+    /// holds it ends are shown and not broadcast, and the returned ids are
+    /// the ones to show. An arrival from a peer this node handed the
+    /// transaction to ends nothing (F-10).
+    #[must_use = "the returned transactions circulate and are to be shown"]
+    pub fn record_refill(&mut self, txs: &[TxId], from: ConnectionId) -> Vec<TxId> {
+        self.refill_shows(txs, from)
     }
 
     /// Every successor with resolved observations — the §55 telemetry

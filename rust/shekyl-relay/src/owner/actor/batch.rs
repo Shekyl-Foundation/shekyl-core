@@ -304,7 +304,7 @@ impl<C: Clock + Clone + Send + Sync + 'static> Actor<C> {
                         txs = TxId::measured_list(&batch.parsed).as_deref(),
                         "transactions received"
                     );
-                    self.arrived(source, &batch.parsed, &stem, &fluffed);
+                    self.arrived(source, arrival, &batch.parsed, &stem, &fluffed);
                 }
                 // The session reads its next frame once the arrival is in
                 // the zone.

@@ -338,6 +338,29 @@ pub struct EmbargoWork {
     pub published: Vec<TxId>,
 }
 
+/// Transactions a broadcast showed this node while it held them unshown,
+/// each with the node's own bytes ([`Relay::record_broadcast`]). It is
+/// spent only by broadcasting them, which also shows them: the one step
+/// that makes a transaction shown from a broadcast arrival.
+#[derive(Debug, Default)]
+#[must_use = "a held transaction a broadcast showed is broadcast, or it is shown without being relayed"]
+pub struct Circulating {
+    pub(super) txs: Vec<(TxId, TxBlob)>,
+}
+
+impl Circulating {
+    /// The transactions, for the broadcast that shows them.
+    pub fn into_broadcast(self) -> Vec<(TxId, TxBlob)> {
+        self.txs
+    }
+
+    /// Their ids, in the order they arrived.
+    #[must_use]
+    pub fn ids(&self) -> Vec<TxId> {
+        self.txs.iter().map(|(tx, _)| *tx).collect()
+    }
+}
+
 /// One stem the zone asks for.
 ///
 /// The caller writes it, then [`Relay::commit_stem`] records the stem. A
@@ -1033,29 +1056,71 @@ impl Relay {
         self.embargoes.held.get(tx).and_then(|held| held.alternate)
     }
 
-    /// `txs` arrived from somewhere other than where this node sent them:
-    /// each one's embargo is disarmed and its state dropped. An arrival from
-    /// a peer of a transaction this node holds unsent means it circulates
-    /// already; that state goes too. Returns the ids now known to circulate,
-    /// for the FFI to mark shown (Q9).
-    pub(super) fn disarm(
-        &mut self,
-        propagated: Vec<TxId>,
-        txs: &[TxId],
-        from: Option<ConnectionId>,
-    ) -> Vec<TxId> {
-        let mut circulating = propagated;
-        for tx in &circulating {
-            self.embargoes.held.remove(tx);
-            self.embargoes.leave_lane(tx);
-        }
-        if from.is_some() {
-            for tx in txs {
-                if self.embargoes.unsent.remove(tx).is_some() {
-                    circulating.push(*tx);
-                }
+    /// A broadcast of `txs` arrived from `from`. Each one this node holds
+    /// unshown, in any state of the hold (sent and under its embargo,
+    /// waiting for a lane, in flight on a session, or this node's own not
+    /// yet sent), ends its hold here and comes back with the node's own
+    /// bytes, to be broadcast as on a first receipt: to every peer but
+    /// `from`, on the batch timers, and shown in the same step. Nothing
+    /// here reads whose it is.
+    ///
+    /// An arrival from a peer this node handed the transaction to resolves
+    /// nothing and releases nothing (F-10): the hold stands, and a third
+    /// peer's broadcast or the embargo's own fire ends it.
+    pub(super) fn release_held(&mut self, txs: &[TxId], from: ConnectionId) -> Vec<(TxId, TxBlob)> {
+        let mut released = Vec::new();
+        for tx in txs {
+            if self.handed(tx, from) {
+                continue;
+            }
+            self.stem_watch.seen(tx, Some(from));
+            let blob = if let Some(held) = self.embargoes.held.remove(tx) {
+                self.embargoes.leave_lane(tx);
+                Some(held.blob)
+            } else {
+                self.embargoes.unsent.remove(tx).map(|unsent| unsent.blob)
+            };
+            if let Some(blob) = blob {
+                released.push((*tx, blob));
             }
         }
-        circulating
+        released
+    }
+
+    /// `from` was handed `tx`: the stem watch's record of its successors
+    /// (F-10), or, with no observation open, the held row's own, the
+    /// session that holds its notice now or the first successor once a
+    /// re-stem moved away from it.
+    fn handed(&self, tx: &TxId, from: ConnectionId) -> bool {
+        if self.stem_watch.echoes(tx, Some(from)) {
+            return true;
+        }
+        self.embargoes.held.get(tx).is_some_and(|held| {
+            held.in_flight == Some(from) || (held.restemmed && held.first_successor == from)
+        })
+    }
+
+    /// A refill answer from `from` held `txs`: each is in that peer's shown
+    /// pool, so it circulates. The observations it resolves and this node's
+    /// holds of it end, and the returned ids are shown without being
+    /// relayed: a refill is never relayed. An arrival from a peer this node
+    /// handed the transaction to ends nothing (F-10).
+    pub(super) fn refill_shows(&mut self, txs: &[TxId], from: ConnectionId) -> Vec<TxId> {
+        let mut shown = Vec::new();
+        for tx in txs {
+            if self.handed(tx, from) {
+                continue;
+            }
+            let resolved = self.stem_watch.seen(tx, Some(from));
+            let held = self.embargoes.held.remove(tx).is_some();
+            if held {
+                self.embargoes.leave_lane(tx);
+            }
+            let unsent = self.embargoes.unsent.remove(tx).is_some();
+            if resolved || held || unsent {
+                shown.push(*tx);
+            }
+        }
+        shown
     }
 }

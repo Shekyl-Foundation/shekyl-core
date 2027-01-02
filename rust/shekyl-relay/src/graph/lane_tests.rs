@@ -853,7 +853,7 @@ fn a_sources_stem_that_waited_is_taken_before_its_stem_that_arrives_when_the_lan
 ///
 /// Red edit: one queue for both lanes in `admit_or_fire` (the second lane's
 /// newcomer is then turned away); or leave the id queued in `fire`,
-/// `disarm` or `release` (the depth assertions).
+/// `release_held` or `release` (the depth assertions).
 #[test]
 fn the_waiting_queue_bound_is_derived_and_is_each_lanes_own() {
     let timer = EmbargoTimer::adopted(&DandelionParams::adopted_for_transit_ms(
@@ -892,7 +892,7 @@ fn the_waiting_queue_bound_is_derived_and_is_each_lanes_own() {
     assert_eq!(z.waiting_for(second), 1, "the other lane has its own room");
 
     // Seen circulating, dropped by the pool, and fired: each leaves.
-    let circulating = z.record_arrival(&[filler(0).0], Some(id(8)));
+    let circulating = z.record_broadcast(&[filler(0).0], id(8)).ids();
     assert_eq!(circulating, vec![filler(0).0]);
     z.release(&filler(1).0);
     assert_eq!(z.waiting_for(first), expected - 2);
@@ -933,7 +933,7 @@ fn a_stem_that_waits_is_charged_to_nobody() {
     let work = z.wait_stem(&stem_of(&again, lane, Some(id(9))), 0, &mut rng);
     assert!(work.stems.is_empty());
     assert_eq!(
-        z.record_arrival(&[again.0], Some(lane)),
+        z.record_broadcast(&[again.0], lane).ids(),
         vec![again.0],
         "the successor had its own copy: the transaction circulates"
     );

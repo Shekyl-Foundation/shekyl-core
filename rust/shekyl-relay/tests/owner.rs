@@ -570,6 +570,194 @@ fn a_relayed_stem_is_held_to_its_embargo_deadline_then_re_stemmed() {
     a_stem_is_held_to_its_deadline_then_re_stemmed(false);
 }
 
+/// Whose the transaction a broadcast brings is, in
+/// [`a_broadcast_shows_it_and_the_node_broadcasts_it`].
+#[derive(Clone, Copy, Debug)]
+enum Whose {
+    /// A stranger's, seen here for the first time.
+    Stranger,
+    /// This node's own, stemmed and under its embargo.
+    Own,
+    /// A stem this node relayed, under its embargo.
+    Relayed,
+}
+
+/// One transaction reaches this node by broadcast from an inbound peer,
+/// and the peers it then goes to, by name, of five: two outbound, the
+/// inbound peer a relayed stem came from, the broadcaster, and one more
+/// inbound peer. Each of the other four must read it, and the broadcaster
+/// must not. For [`Whose::Own`] and
+/// [`Whose::Relayed`] it was stemmed first and is held under its embargo,
+/// so the pool answers the broadcast [`Admit::Held`].
+fn a_broadcast_shows_it_and_the_node_broadcasts_it(whose: Whose) -> Vec<&'static str> {
+    let rig = Rig::build(Build {
+        draws: Draws::Fixed(FIXED_WORD),
+        ..Build::default()
+    });
+    let mut one = rig.outbound(1);
+    let mut two = rig.outbound(2);
+    let mut source = rig.inbound(1);
+    let mut broadcaster = rig.inbound(2);
+    let mut witness = rig.inbound(3);
+    thread::sleep(SETTLE);
+    rig.freeze();
+    rig.advance(Duration::from_secs(1));
+    let tx = id_of(&blob(6));
+    match whose {
+        Whose::Stranger => {}
+        Whose::Own => assert!(rig.relay.relay_local(tx, blob(6)), "the owner took it"),
+        Whose::Relayed => {
+            source.inject_blocking(new_transactions(vec![blob(6)], false));
+            support::wait_until("the blob was admitted", || rig.pool.admits().len() == 1);
+        }
+    }
+    if !matches!(whose, Whose::Stranger) {
+        support::wait_until("the stem was recorded", || {
+            rig.snapshot().stem_in_flight == 1
+        });
+        let read = rig.batches_after_one(&mut [&mut one, &mut two], "the stem");
+        let stems: Vec<&support::Batch> = read.iter().flatten().collect();
+        assert_eq!(stems.len(), 1, "{whose:?}: one stem to one successor");
+        assert!(!stems[0].fluff, "{whose:?}: the first send is a stem");
+        assert!(rig.pool.shown().is_empty(), "{whose:?}: held unshown");
+        rig.pool.script(&blob(6), Admit::Held(tx));
+    }
+
+    broadcaster.inject_blocking(new_transactions(vec![blob(6)], true));
+    support::wait_until("the broadcast showed it", || rig.pool.shown() == vec![tx]);
+    let mut went = Vec::new();
+    for (name, wire) in [
+        ("outbound 1", &mut one),
+        ("outbound 2", &mut two),
+        ("stem source", &mut source),
+        ("witness", &mut witness),
+    ] {
+        let batch = rig.read_batch_within(wire, 10);
+        assert!(batch.fluff, "{whose:?}: {name} reads a broadcast");
+        assert_eq!(batch.txs, vec![blob(6)], "{whose:?}: to {name}");
+        went.push(name);
+    }
+    assert!(
+        rig.quiet(&mut broadcaster),
+        "{whose:?}: the broadcast's source does not get it back"
+    );
+    assert_eq!(
+        rig.snapshot().stem_in_flight,
+        0,
+        "{whose:?}: the hold ended"
+    );
+    went
+}
+
+/// **A held transaction a broadcast shows is broadcast as on a first
+/// receipt** (Rick, 2027-01-02): a stranger's transaction seen first by
+/// broadcast, this node's own under its embargo, and a stem it relayed
+/// under its embargo each go to every peer but the broadcast's source, the
+/// successor that was handed the stem included. Nothing tells a peer which
+/// of the three it was.
+///
+/// What edit reds this: the relay as it was, showing a held transaction on
+/// a broadcast without broadcasting it (`arrived` marking shown what
+/// `record_broadcast` releases, and fluffing only the admitted ones). The
+/// own and relayed cases then read nothing at the first peer.
+#[test]
+fn a_stranger_an_own_and_a_relayed_transaction_go_to_the_same_peers() {
+    let stranger = a_broadcast_shows_it_and_the_node_broadcasts_it(Whose::Stranger);
+    assert_eq!(
+        stranger,
+        vec!["outbound 1", "outbound 2", "stem source", "witness"],
+        "a first receipt goes to every peer but its source"
+    );
+    assert_eq!(
+        a_broadcast_shows_it_and_the_node_broadcasts_it(Whose::Own),
+        stranger,
+        "this node's own goes where a stranger's does"
+    );
+    assert_eq!(
+        a_broadcast_shows_it_and_the_node_broadcasts_it(Whose::Relayed),
+        stranger,
+        "a relayed stem goes where a stranger's does"
+    );
+}
+
+/// **A broadcast from the peer this node handed the stem to resolves
+/// nothing and broadcasts nothing** (F-10): the transaction stays held and
+/// unshown, its embargo still runs, and no peer reads it.
+///
+/// What edit reds this: drop the handed-peer check in `release_held`
+/// (`Relay::handed`). The successor's echo then ends the hold and the
+/// transaction is broadcast.
+#[test]
+fn a_broadcast_from_the_successor_broadcasts_nothing() {
+    let rig = Rig::build(Build {
+        draws: Draws::Fixed(FIXED_WORD),
+        ..Build::default()
+    });
+    let mut one = rig.outbound(1);
+    let mut two = rig.outbound(2);
+    let mut witness = rig.inbound(3);
+    thread::sleep(SETTLE);
+    rig.freeze();
+    rig.advance(Duration::from_secs(1));
+    let tx = id_of(&blob(6));
+    assert!(rig.relay.relay_local(tx, blob(6)), "the owner took it");
+    support::wait_until("the stem was recorded", || {
+        rig.snapshot().stem_in_flight == 1
+    });
+    let mut read = rig.batches_after_one(&mut [&mut one, &mut two], "the stem");
+    let (second, first) = (read.pop().expect("two"), read.pop().expect("two"));
+    let (successor, mut other) = match (first.len(), second.len()) {
+        (1, 0) => (one, two),
+        (0, 1) => (two, one),
+        other => panic!("one stem to one successor, read {other:?}"),
+    };
+    rig.pool.script(&blob(6), Admit::Held(tx));
+    successor.inject_blocking(new_transactions(vec![blob(6)], true));
+    support::wait_until("the echo reached the pool", || rig.pool.admits().len() == 1);
+    thread::sleep(SETTLE);
+    assert!(rig.pool.shown().is_empty(), "the echo shows nothing");
+    assert_eq!(rig.snapshot().stem_in_flight, 1, "the embargo still runs");
+    assert!(
+        rig.quiet(&mut other),
+        "the other outbound peer reads nothing"
+    );
+    assert!(rig.quiet(&mut witness), "the inbound peer reads nothing");
+}
+
+/// **This node's own transaction, held and never sent, is broadcast when a
+/// broadcast shows it** (`RelayPlan::NoOwnEdge`: a hidden connector is
+/// configured and no session hides this node's address). It goes to every
+/// peer but the broadcast's source, as a stranger's would.
+///
+/// What edit reds this: the relay as it was, marking a held origin shown
+/// on a broadcast without broadcasting it. The witnesses then read nothing.
+#[test]
+fn an_own_transaction_never_sent_is_broadcast_when_a_broadcast_shows_it() {
+    let rig = Rig::build(Build {
+        hidden: true,
+        ..Build::default()
+    });
+    let mut clearnet = rig.outbound(1);
+    let mut broadcaster = rig.inbound(2);
+    let mut witness = rig.inbound(3);
+    let tx = id_of(&blob(4));
+    assert!(rig.relay.relay_local(tx, blob(4)), "the owner took it");
+    thread::sleep(SETTLE);
+    assert!(rig.quiet(&mut clearnet), "fixture: held, nothing sent");
+    rig.pool.script(&blob(4), Admit::Held(tx));
+    broadcaster.inject_blocking(new_transactions(vec![blob(4)], true));
+    support::wait_until("the broadcast showed it", || rig.pool.shown() == vec![tx]);
+    for (name, wire) in [("outbound", &mut clearnet), ("witness", &mut witness)] {
+        let batch = rig.read_batch_within(wire, 10);
+        assert!(batch.fluff, "{name} reads a broadcast");
+        assert_eq!(batch.txs, vec![blob(4)], "to {name}");
+    }
+    assert!(
+        rig.quiet(&mut broadcaster),
+        "the broadcast's source does not get it back"
+    );
+}
+
 #[test]
 fn stopping_the_owner_refuses_a_local_origin() {
     let rig = Rig::build(Build::default());
