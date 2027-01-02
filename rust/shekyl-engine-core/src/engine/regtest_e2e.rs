@@ -2319,9 +2319,20 @@ impl Drop for RegtestDaemon {
         // A failing test keeps it too: the daemon's logs are the evidence
         // the failure needs, and that is decided here, in the code, not by
         // an environment toggle any run could pick up (#1221). Every other
-        // spawn deletes it.
+        // spawn deletes it. A kept directory is marked, or the next test
+        // process's first fixture call would sweep it as a dead process's
+        // and the evidence would be gone with the next run.
         if self.keep_data || std::thread::panicking() {
-            eprintln!("keeping regtest data dir {}", self.data_dir.display());
+            match shekyl_os_account::test_fixture::keep(&self.data_dir) {
+                Ok(()) => eprintln!(
+                    "keeping regtest data dir {} until it is removed by hand",
+                    self.data_dir.display()
+                ),
+                Err(error) => eprintln!(
+                    "keeping regtest data dir {}, not marked kept ({error}): the next test run removes it",
+                    self.data_dir.display()
+                ),
+            }
             return;
         }
         drop(std::fs::remove_dir_all(&self.data_dir));
@@ -2332,7 +2343,8 @@ impl Drop for RegtestDaemon {
 ///
 /// Spawns one regtest daemon and leaves its data directory when the daemon
 /// is dropped. `scripts/bench/capture_kept_chain.py` opens that directory.
-/// The assertion is the keep: if `Drop` deleted the directory, this fails.
+/// The assertion is the keep: if `Drop` deleted the directory, or left it
+/// unmarked for the next test run's sweep, this fails.
 /// The directory is the product; remove it when the capture is done. The
 /// path is printed as the daemon drops.
 ///
@@ -2354,6 +2366,12 @@ async fn capture_chain_keeps_its_datadir() {
     assert!(
         data_dir.is_dir(),
         "Drop keeps the data directory the capture reads"
+    );
+    assert!(
+        data_dir
+            .join(shekyl_os_account::test_fixture::KEPT_MARKER)
+            .is_file(),
+        "Drop marks it kept, or the next test run's sweep removes it"
     );
 }
 

@@ -479,6 +479,15 @@ mod tests {
 
     use super::*;
 
+    /// Gives `dir` this account's group. A new directory takes its parent's
+    /// group on FreeBSD (the temporary directory's is `wheel`), and an
+    /// account outside a directory's group may not set its set-group-id
+    /// bit: the chmod is refused with `EPERM`.
+    fn take_own_group(dir: &Path) {
+        std::os::unix::fs::chown(dir, None, Some(crate::effective_gid()))
+            .expect("give the directory this account's group");
+    }
+
     fn mode_of(dir: &Path) -> u32 {
         std::fs::metadata(dir)
             .expect("metadata")
@@ -501,6 +510,7 @@ mod tests {
 
         let dir = base.path().join("d");
         std::fs::create_dir(&dir).expect("a directory");
+        take_own_group(&dir);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o2700)).expect("chmod");
         let facts = DirectoryFacts::inspect(&dir).expect("a directory");
         assert_eq!(facts.mode(), mode_of(&dir));
@@ -557,6 +567,7 @@ mod tests {
         let base = tempfile::tempdir().expect("a directory");
         let dir = base.path().join("d");
         std::fs::create_dir(&dir).expect("a directory");
+        take_own_group(&dir);
         let me = DirectoryFacts::inspect(&dir).expect("a directory").uid();
         for mode in [0o700, 0o2700, 0o1700] {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(mode)).expect("chmod");
