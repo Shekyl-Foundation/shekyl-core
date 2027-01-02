@@ -1,0 +1,141 @@
+build	step	score	false_alarms	own_sends	caught_per_100	cycle_low	cycle_high	false_alarms_seen_per_hour	cycles	caught_any_burst_per_100
+paced	high	size	hour	115	1.34446	1.2837	1.41207	1.00884	3	2.77376
+paced	high	size	day	115	0	0	0	0	3	0
+paced	high	spacing	hour	115	0	0	0	2.5	3	0
+paced	high	spacing	day	115	0	0	0	0.166667	3	0
+paced	high	order	hour	115	0	0	0	1	3	0
+paced	high	order	day	115	0	0	0	0.333333	3	0
+paced	high	order_any	hour	115	0.0801933	0.0395726	0.1332	1.05059	3	0.119299
+paced	high	order_any	day	115	0	0	0	0	3	0
+paced	high	combined	hour	115	0	0	0	0.666667	3	3.47826
+paced	high	combined	day	115	0	0	0	0.166667	3	0.869565
+paced	high	best:size	hour	115	1.34446	1.2837	1.41207	1.00884	3	2.77376
+paced	high	best:size	day	115	0	0	0	0	3	0
+paced	high	mixed_only_sends		76					3	
+paced	high	sends_in_no_burst		0					3	
+paced	idle	size	hour	97	1.0072	0.767263	1.55752	0.910879	3	2.95323
+paced	idle	size	day	97	0	0	0	0	3	0
+paced	idle	spacing	hour	97	0	0	0	1.47224	3	0
+paced	idle	spacing	day	97	0	0	0	0.368061	3	0
+paced	idle	order	hour	97	0	0	0	5.33688	3	0
+paced	idle	order	day	97	0	0	0	2.02433	3	0
+paced	idle	order_any	hour	97	0.0326627	0.0189322	0.0435078	0.9182	3	0.0833029
+paced	idle	order_any	day	97	0	0	0	0	3	0
+paced	idle	combined	hour	97	0	0	0	2.02433	3	1.03093
+paced	idle	combined	day	97	0	0	0	0.920151	3	0
+paced	idle	best:size	hour	97	1.0072	0.767263	1.55752	0.910879	3	2.95323
+paced	idle	best:size	day	97	0	0	0	0	3	0
+paced	idle	mixed_only_sends		63					3	
+paced	idle	sends_in_no_burst		0					3	
+paced	low	size	hour	117	1.47496	1.41509	1.54799	1.02542	3	2.95889
+paced	low	size	day	117	0	0	0	0	3	0
+paced	low	spacing	hour	117	0	0	0	3.33333	3	0
+paced	low	spacing	day	117	0	0	0	0.333333	3	0
+paced	low	order	hour	117	0	0	0	1.16667	3	0
+paced	low	order	day	117	0	0	0	0.333333	3	0
+paced	low	order_any	hour	117	0.0448942	0.0315956	0.0572082	1.01465	3	0.0948335
+paced	low	order_any	day	117	0	0	0	0	3	0
+paced	low	combined	hour	117	0	0	0	1.33333	3	0.854701
+paced	low	combined	day	117	0	0	0	1.16667	3	0.854701
+paced	low	best:size	hour	117	1.47496	1.41509	1.54799	1.02542	3	2.95889
+paced	low	best:size	day	117	0	0	0	0	3	0
+paced	low	mixed_only_sends		66					3	
+paced	low	sends_in_no_burst		0					3	
+paced	start	size	hour	6	1.27778	1.27778	1.27778	1.45667	1	3.83333
+paced	start	size	day	6	0	0	0	0	1	0
+paced	start	spacing	hour	6	0	0	0	0	1	0
+paced	start	spacing	day	6	0	0	0	0	1	0
+paced	start	order	hour	6	0	0	0	8	1	0
+paced	start	order	day	6	0	0	0	0	1	0
+paced	start	order_any	hour	6	0	0	0	1.75762	1	0.221922
+paced	start	order_any	day	6	0	0	0	0	1	0
+paced	start	combined	hour	6	0	0	0	6	1	0
+paced	start	combined	day	6	0	0	0	0	1	0
+paced	start	best:size	hour	6	1.27778	1.27778	1.27778	1.45667	1	3.83333
+paced	start	best:size	day	6	0	0	0	0	1	0
+paced	start	mixed_only_sends		4					1	
+paced	start	sends_in_no_burst		0					1	
+paced	typical	size	hour	111	1.26519	0.967586	1.79171	1.00835	3	2.7066
+paced	typical	size	day	111	0	0	0	0	3	0
+paced	typical	spacing	hour	111	0	0	0	1.83333	3	0
+paced	typical	spacing	day	111	0	0	0	0.666667	3	0
+paced	typical	order	hour	111	0	0	0	0.833333	3	0
+paced	typical	order	day	111	0	0	0	0.166667	3	0
+paced	typical	order_any	hour	111	0.0463947	0	0.06739	1.0283	3	0.110874
+paced	typical	order_any	day	111	0	0	0	0	3	0
+paced	typical	combined	hour	111	0	0	0	0.5	3	8.10811
+paced	typical	combined	day	111	0	0	0	0	3	1.8018
+paced	typical	best:size	hour	111	1.26519	0.967586	1.79171	1.00835	3	2.7066
+paced	typical	best:size	day	111	0	0	0	0	3	0
+paced	typical	mixed_only_sends		72					3	
+paced	typical	sends_in_no_burst		0					3	
+unpaced	high	size	hour	110	0.98271	0.116959	1.42857	1.10415	3	1.53612
+unpaced	high	size	day	110	0	0	0	0	3	0
+unpaced	high	spacing	hour	110	0	0	0	3	3	0
+unpaced	high	spacing	day	110	0	0	0	0.166667	3	0
+unpaced	high	order	hour	110	0	0	0	1.33333	3	0
+unpaced	high	order	day	110	0	0	0	0.166667	3	0
+unpaced	high	order_any	hour	110	0.0669231	0	0.168421	2.06403	3	0.221312
+unpaced	high	order_any	day	110	0	0	0	0	3	0
+unpaced	high	combined	hour	110	0	0	0	0.333333	3	3.63636
+unpaced	high	combined	day	110	0	0	0	0.166667	3	0.909091
+unpaced	high	best:size	hour	110	0.98271	0.116959	1.42857	1.10415	3	1.53612
+unpaced	high	best:size	day	110	0	0	0	0	3	0
+unpaced	high	mixed_only_sends		84					3	
+unpaced	high	sends_in_no_burst		0					3	
+unpaced	idle	size	hour	107	0.858007	0	1.09252	0.893109	4	1.09032
+unpaced	idle	size	day	107	0	0	0	0	4	0
+unpaced	idle	spacing	hour	107	0	0	0	2.15655	4	0
+unpaced	idle	spacing	day	107	0	0	0	0.539137	4	0
+unpaced	idle	order	hour	107	0	0	0	1.79712	4	0
+unpaced	idle	order	day	107	0	0	0	1.07827	4	0
+unpaced	idle	order_any	hour	107	0.0347777	0	0.0411039	0.884003	4	0.0873047
+unpaced	idle	order_any	day	107	0	0	0	0	4	0
+unpaced	idle	combined	hour	107	0	0	0	1.25799	4	0
+unpaced	idle	combined	day	107	0	0	0	0	4	0
+unpaced	idle	best:size	hour	107	0.858007	0	1.09252	0.893109	4	1.09032
+unpaced	idle	best:size	day	107	0	0	0	0	4	0
+unpaced	idle	mixed_only_sends		70					4	
+unpaced	idle	sends_in_no_burst		0					4	
+unpaced	low	size	hour	111	0.969732	0.55991	1.20321	1.0029	3	1.6502
+unpaced	low	size	day	111	0	0	0	0	3	0
+unpaced	low	spacing	hour	111	0	0	0	1.66667	3	0
+unpaced	low	spacing	day	111	0	0	0	0.666667	3	0
+unpaced	low	order	hour	111	0	0	0	0.833333	3	0
+unpaced	low	order	day	111	0	0	0	0.166667	3	0
+unpaced	low	order_any	hour	111	0.0270398	0.017796	0.0324097	1.01688	3	0.0665553
+unpaced	low	order_any	day	111	0	0	0	0	3	0
+unpaced	low	combined	hour	111	0	0	0	0.833333	3	4.5045
+unpaced	low	combined	day	111	0	0	0	0.166667	3	0.900901
+unpaced	low	best:size	hour	111	0.969732	0.55991	1.20321	1.0029	3	1.6502
+unpaced	low	best:size	day	111	0	0	0	0	3	0
+unpaced	low	mixed_only_sends		80					3	
+unpaced	low	sends_in_no_burst		0					3	
+unpaced	start	size	hour	10	1.34766	1.34766	1.34766	1.4375	1	1.79688
+unpaced	start	size	day	10	0	0	0	0	1	0
+unpaced	start	spacing	hour	10	0	0	0	4	1	0
+unpaced	start	spacing	day	10	0	0	0	2	1	0
+unpaced	start	order	hour	10	0	0	0	8	1	0
+unpaced	start	order	day	10	0	0	0	8	1	0
+unpaced	start	order_any	hour	10	0.0860456	0.0860456	0.0860456	0.748597	1	0.0860456
+unpaced	start	order_any	day	10	0	0	0	0	1	0
+unpaced	start	combined	hour	10	0	0	0	8	1	0
+unpaced	start	combined	day	10	0	0	0	6	1	0
+unpaced	start	best:size	hour	10	1.34766	1.34766	1.34766	1.4375	1	1.79688
+unpaced	start	best:size	day	10	0	0	0	0	1	0
+unpaced	start	mixed_only_sends		6					1	
+unpaced	start	sends_in_no_burst		0					1	
+unpaced	typical	size	hour	112	0.76019	0.507937	1.0296	1.00467	3	1.31063
+unpaced	typical	size	day	112	0	0	0	0	3	0
+unpaced	typical	spacing	hour	112	0	0	0	1.16667	3	0
+unpaced	typical	spacing	day	112	0	0	0	0.166667	3	0
+unpaced	typical	order	hour	112	0	0	0	1.5	3	0
+unpaced	typical	order	day	112	0	0	0	0.5	3	0
+unpaced	typical	order_any	hour	112	0.021023	0	0.0465315	1.00514	3	0.0742515
+unpaced	typical	order_any	day	112	0	0	0	0	3	0
+unpaced	typical	combined	hour	112	0	0	0	1.66667	3	6.25
+unpaced	typical	combined	day	112	0	0	0	0	3	2.67857
+unpaced	typical	best:size	hour	112	0.76019	0.507937	1.0296	1.00467	3	1.31063
+unpaced	typical	best:size	day	112	0	0	0	0	3	0
+unpaced	typical	mixed_only_sends		81					3	
+unpaced	typical	sends_in_no_burst		0					3	

@@ -472,7 +472,7 @@ impl<F: ShardFacts, H: HolderSource> Fetches<F, H> {
         // log level: a level raised while a fetch runs then shows the rest
         // of its attempts with their caller.
         let asked_for = tracing::error_span!("shard_fetch", lane = lane.word());
-        let read = self.scheduler.read(shard_id, sink, self.budget);
+        let read = self.scheduler.read_view(shard_id, sink, self.budget);
         match read.instrument(asked_for).await {
             Ok(read) => Ok(read),
             Err(ReadFailure::Exhausted { attempts }) => {

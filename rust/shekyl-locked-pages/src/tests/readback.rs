@@ -3,219 +3,10 @@
 // All rights reserved.
 // BSD-3-Clause
 
-//! The arena's tests. Each makes its own arena and keeps it for the rest of
-//! the test binary, as `start` keeps the process's: a handle borrows its
-//! arena for `'static`. Only `start_makes_one_arena_per_process` calls
-//! `start`.
-
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+//! What the operating system reports about the arena, and the child
+//! processes those reports run in.
 
 use super::*;
-
-/// The arenas the tests made, kept reachable for the rest of the run so
-/// that nothing reports them as leaked.
-static KEPT: Mutex<Vec<&'static Arena>> = Mutex::new(Vec::new());
-
-/// An arena for one test, kept for the rest of the run. Logic tests run it
-/// unprotected if the host will not lock it; the tests of the protection
-/// itself ask for `OnRefusal::Refuse`.
-fn kept(plan: &Plan, on_refusal: OnRefusal) -> &'static Arena {
-    let arena = Arena::new(plan, on_refusal).expect("the test arena maps");
-    let arena: &'static Arena = Box::leak(Box::new(arena));
-    KEPT.lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(arena);
-    arena
-}
-
-fn address<const N: usize>(slot: &LockedBytes<N>) -> usize {
-    slot.as_array().as_ptr().addr()
-}
-
-#[test]
-fn a_plan_rounds_lengths_to_the_slot_alignment_and_runs_to_pages() {
-    let plan = Plan::new()
-        .bytes::<32>(3)
-        .bytes::<20>(2) // 20 rounds to 32: one count of 5
-        .bytes::<2400>(1)
-        .bytes::<64>(0); // a count of zero takes no run
-    let layout = plan.layout(4096).expect("fits");
-    let runs: Vec<(usize, usize, usize)> = layout
-        .runs
-        .iter()
-        .map(|run| (run.stride, run.offset, run.count.as_usize()))
-        .collect();
-    assert_eq!(runs, vec![(32, 0, 5), (2400, 4096, 1)]);
-    assert_eq!(layout.body_len, 8192);
-}
-
-#[test]
-fn a_plan_too_long_to_map_is_refused_not_wrapped() {
-    let plan = Plan::new().bytes::<4096>(usize::MAX);
-    assert!(plan.layout(4096).is_none());
-    assert!(plan.locked_len().is_none());
-    let refused = Arena::new(&plan, OnRefusal::RunUnlocked).expect_err("cannot map");
-    assert_eq!(refused.step, Step::Map);
-    assert_eq!(refused.code, None);
-    assert_eq!(refused.needed, None);
-
-    // A slot index is a `u32`.
-    let plan = Plan::new().bytes::<16>(usize::try_from(u64::from(u32::MAX) + 1).expect("64-bit"));
-    assert!(plan.layout(4096).is_none());
-
-    // A step of zero is not a length to round to.
-    assert_eq!(os::round_up(8, 0), None);
-}
-
-#[test]
-fn a_slot_starts_zero_and_is_wiped_when_dropped() {
-    let arena = kept(&Plan::new().bytes::<32>(1), OnRefusal::RunUnlocked);
-    let mut slot = arena.bytes::<32>().expect("planned");
-    assert_eq!(slot.as_array(), &[0u8; 32]);
-    slot.as_array_mut().fill(0xa5);
-    let at = address(&slot);
-    drop(slot);
-
-    // The one slot is handed out again: the same bytes, now zero.
-    let again = arena.bytes::<32>().expect("given back");
-    assert_eq!(address(&again), at);
-    assert_eq!(again.as_array(), &[0u8; 32]);
-}
-
-#[test]
-fn a_full_length_is_all_held_and_an_unplanned_one_is_not_planned() {
-    let arena = kept(&Plan::new().bytes::<64>(2), OnRefusal::RunUnlocked);
-    let first = arena.bytes::<64>().expect("first");
-    let second = arena.bytes::<64>().expect("second");
-    assert_eq!(arena.bytes::<64>().map(drop), Err(Unavailable::AllHeld));
-    assert_eq!(arena.bytes::<128>().map(drop), Err(Unavailable::NotPlanned));
-    drop(first);
-    let third = arena.bytes::<64>().expect("a slot was given back");
-    drop((second, third));
-}
-
-#[test]
-fn slots_are_aligned_apart_and_inside_the_body() {
-    let arena = kept(
-        &Plan::new().bytes::<48>(100).bytes::<16>(300),
-        OnRefusal::RunUnlocked,
-    );
-    let wide: Vec<LockedBytes<48>> = (0..100).map(|_| arena.bytes().expect("planned")).collect();
-    let narrow: Vec<LockedBytes<16>> = (0..300).map(|_| arena.bytes().expect("planned")).collect();
-    let body = arena.mapping().body().as_ptr().addr();
-    let end = body + arena.locked_len();
-
-    let mut starts: Vec<(usize, usize)> = wide
-        .iter()
-        .map(|slot| (address(slot), 48))
-        .chain(narrow.iter().map(|slot| (address(slot), 16)))
-        .collect();
-    starts.sort_unstable();
-    for &(at, len) in &starts {
-        assert_eq!(at % SLOT_ALIGN, 0, "aligned");
-        assert!(at >= body && at + len <= end, "inside the body");
-    }
-    for pair in starts.windows(2) {
-        assert!(pair[0].0 + pair[0].1 <= pair[1].0, "no two slots overlap");
-    }
-}
-
-/// How many `Counted` values were dropped.
-static DROPPED: AtomicUsize = AtomicUsize::new(0);
-
-/// An inline value that counts its drops.
-struct Counted {
-    bytes: [u8; 40],
-}
-
-impl Drop for Counted {
-    fn drop(&mut self) {
-        DROPPED.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-#[test]
-fn a_held_value_is_written_in_place_dropped_once_and_wiped() {
-    // `Counted` is 40 bytes; a 48-byte run holds it.
-    let arena = kept(&Plan::new().values::<Counted>(1), OnRefusal::RunUnlocked);
-    let mut held = arena.hold(Counted { bytes: [0; 40] }).expect("planned");
-    held.bytes.fill(0x5a);
-    let at = (&raw const *held).addr();
-    assert_eq!(at % SLOT_ALIGN, 0);
-    let before = DROPPED.load(Ordering::SeqCst);
-    drop(held);
-    assert_eq!(DROPPED.load(Ordering::SeqCst), before + 1);
-
-    // The slot is the one 48-byte slot, and it is zero.
-    let again = arena.bytes::<48>().expect("the slot was given back");
-    assert_eq!(address(&again), at);
-    assert_eq!(again.as_array(), &[0u8; 48]);
-}
-
-#[test]
-fn the_receipt_signers_pattern_starts_empty_and_writes_in_place() {
-    let arena = kept(
-        &Plan::new().values::<Option<[u8; 64]>>(1),
-        OnRefusal::RunUnlocked,
-    );
-    let mut held = arena.hold::<Option<[u8; 64]>>(None).expect("planned");
-    assert!(held.is_none());
-    let key = held.insert([0u8; 64]);
-    key[0] = 7;
-    assert_eq!(held.as_ref().map(|key| key[0]), Some(7));
-}
-
-#[test]
-fn handles_cross_threads_and_slots_are_taken_and_given_back_concurrently() {
-    let arena = kept(&Plan::new().bytes::<32>(8), OnRefusal::RunUnlocked);
-    let threads: Vec<_> = (0u8..8)
-        .map(|n| {
-            std::thread::spawn(move || {
-                for _ in 0..50 {
-                    let mut slot = arena.bytes::<32>().expect("eight threads, eight slots");
-                    slot.as_array_mut().fill(n);
-                    assert!(
-                        slot.as_array().iter().all(|byte| *byte == n),
-                        "no other thread wrote it"
-                    );
-                }
-            })
-        })
-        .collect();
-    for thread in threads {
-        thread.join().expect("the thread ran");
-    }
-    let all: Vec<LockedBytes<32>> = (0..8)
-        .map(|_| arena.bytes().expect("all given back"))
-        .collect();
-    assert!(all.iter().all(|slot| slot.as_array() == &[0u8; 32]));
-}
-
-#[test]
-fn start_makes_one_arena_per_process() {
-    let plan = Plan::new().bytes::<32>(1);
-    let arena = start(&plan, OnRefusal::RunUnlocked).expect("the first start");
-    assert!(core::ptr::eq(arena, crate::arena().expect("started")));
-    assert_eq!(
-        start(&plan, OnRefusal::RunUnlocked).map(drop),
-        Err(StartError::AlreadyStarted)
-    );
-}
-
-#[test]
-fn debug_prints_no_byte_of_a_slot() {
-    let arena = kept(
-        &Plan::new().bytes::<16>(1).values::<[u8; 16]>(1),
-        OnRefusal::RunUnlocked,
-    );
-    let mut slot = arena.bytes::<16>().expect("planned");
-    slot.as_array_mut().fill(0x41);
-    assert_eq!(format!("{slot:?}"), "LockedBytes<16>(..)");
-    drop(slot);
-    let held = arena.hold([0x41u8; 16]).expect("planned");
-    assert_eq!(format!("{held:?}"), "Locked<16 bytes>(..)");
-}
 
 /// Linux: the kernel's own account of the arena's pages. The body is
 /// locked (`lo`), kept out of a core dump (`dd`) and wiped in a forked
@@ -223,7 +14,10 @@ fn debug_prints_no_byte_of_a_slot() {
 #[cfg(all(target_os = "linux", not(miri)))]
 #[test]
 fn linux_reports_the_body_locked_marked_and_the_guards_inaccessible() {
-    let arena = kept(&Plan::new().bytes::<4096>(2), OnRefusal::Refuse);
+    let arena = kept(
+        &one_unit(Need::new("two pages").bytes::<4096>(2)),
+        OnRefusal::Refuse,
+    );
     assert_eq!(arena.protection(), Protection::Protected);
     let body = arena.mapping().body().as_ptr().addr();
     let (first, last, page) = arena.mapping().guards();
@@ -337,9 +131,9 @@ fn run_marked_child(test: &str, env: &str, proofs: &[&str]) {
 #[test]
 fn a_lock_the_limit_does_not_allow_is_refused() {
     run_marked_child(
-        "tests::child_under_a_lock_limit_of_zero",
+        "tests::readback::child_under_a_lock_limit_of_zero",
         ZERO_LIMIT_CHILD,
-        &["test tests::child_under_a_lock_limit_of_zero ... ok"],
+        &["test tests::readback::child_under_a_lock_limit_of_zero ... ok"],
     );
 }
 
@@ -366,7 +160,7 @@ fn child_under_a_lock_limit_of_zero() {
     assert_eq!(set, 0, "the child lowered its lock limit");
     assert_eq!(lock_limit(), LockLimit::Bytes(0));
 
-    let plan = Plan::new().bytes::<32>(1);
+    let plan = one_unit(Need::new("one slot").bytes::<32>(1));
     let Err(refused) = Arena::new(&plan, OnRefusal::Refuse) else {
         panic!(
             "the lock was not refused at a limit of zero: the test runs as root or with \
@@ -383,8 +177,8 @@ fn child_under_a_lock_limit_of_zero() {
         Protection::Unprotected(why) => assert_eq!(why.step, Step::Lock),
         Protection::Protected => panic!("an arena past the lock limit reported protected"),
     }
-    // It still hands out slots.
-    let slot = arena.bytes::<32>().expect("planned");
+    // It still admits units and hands out their slots.
+    let slot = drawn::<32>(arena);
     assert_eq!(slot.as_array(), &[0u8; 32]);
 }
 
@@ -405,7 +199,10 @@ fn windows_reports_the_body_locked_and_the_guards_inaccessible() {
     // The dump step reads this process's error mode and the host's
     // `LocalDumps` policy, which a test binary does not control (the child
     // test below reads those back). Every step before it must hold.
-    let arena = kept(&Plan::new().bytes::<4096>(2), OnRefusal::RunUnlocked);
+    let arena = kept(
+        &one_unit(Need::new("two pages").bytes::<4096>(2)),
+        OnRefusal::RunUnlocked,
+    );
     assert!(
         matches!(
             arena.protection(),
@@ -478,7 +275,7 @@ fn windows_the_dump_step_reads_back_the_error_mode() {
     // its own `... ok` line; that print and the result line are the proof
     // it ran.
     run_marked_child(
-        "tests::child_under_error_modes",
+        "tests::readback::child_under_error_modes",
         ERROR_MODE_CHILD,
         &[
             "hardened; this host's LocalDumps policy:",
@@ -648,9 +445,9 @@ fn a_refusals_message_names_the_key_and_the_fix() {
 #[test]
 fn macos_a_core_limit_above_zero_is_unprotected() {
     run_marked_child(
-        "tests::child_under_core_limits",
+        "tests::readback::child_under_core_limits",
         CORE_LIMIT_CHILD,
-        &["test tests::child_under_core_limits ... ok"],
+        &["test tests::readback::child_under_core_limits ... ok"],
     );
 }
 
@@ -683,7 +480,7 @@ fn child_under_core_limits() {
         let mut mapping = os::Mapping::map(1).expect("maps");
         mapping.keep_out_of_dumps().map_err(|failure| failure.step)
     };
-    let plan = Plan::new().bytes::<32>(1);
+    let plan = one_unit(Need::new("one slot").bytes::<32>(1));
 
     // A soft limit of zero under a hard limit above it can be raised again.
     set(0, 1 << 20);
@@ -699,4 +496,88 @@ fn child_under_core_limits() {
     // Soft and hard at zero, as `harden_process` sets them.
     set(0, 0);
     assert_eq!(dump_step(), Ok(()));
+}
+
+/// The production `start` under `Refuse`, every service's choice, gives no
+/// `Unprotected` capability. A process starts once, so it runs in a child.
+#[cfg(all(not(miri), any(unix, windows)))]
+#[test]
+fn a_refusing_start_gives_no_unprotected_capability() {
+    run_marked_child(
+        "tests::readback::child_started_refusing",
+        REFUSING_CHILD,
+        &["test tests::readback::child_started_refusing ... ok"],
+    );
+}
+
+#[cfg(all(not(miri), any(unix, windows)))]
+const REFUSING_CHILD: &str = "SHEKYL_LOCKED_PAGES_REFUSING_CHILD";
+
+/// Whether a refusal of the hardened child's start comes from the host's
+/// own `LocalDumps` policy, which a test does not control. Each cause is
+/// named, so a cause added to [`DumpCause`] does not compile here until it
+/// is placed: a policy the host sets is allowed, and the child's own state
+/// (not hardened, or no cause at all) is not.
+#[cfg(all(not(miri), windows))]
+fn refused_by_host_dump_policy(refusal: &Refusal) -> bool {
+    if refusal.step != Step::ExcludeFromDump {
+        return false;
+    }
+    match &refusal.dump {
+        Some(
+            DumpCause::Captures { .. }
+            | DumpCause::KeyUnreadable { .. }
+            | DumpCause::ValueUnreadable { .. }
+            | DumpCause::ProgramUnnamed,
+        ) => true,
+        Some(DumpCause::NotHardened { .. }) | None => false,
+    }
+}
+
+/// The child of `a_refusing_start_gives_no_unprotected_capability`.
+/// Without its parent's mark it does nothing: it is not a test of its own.
+#[cfg(all(not(miri), any(unix, windows)))]
+#[test]
+#[ignore = "the child process of the refusing-start test; run by its parent"]
+#[allow(unsafe_code)]
+fn child_started_refusing() {
+    if std::env::var_os(REFUSING_CHILD).is_none() {
+        return;
+    }
+    // A service is hardened before its arena starts: on macOS the dump step
+    // holds only under a hard core limit of zero, and on Windows only once
+    // the error mode reads back hardened.
+    #[cfg(unix)]
+    {
+        let zero = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: sets this child process's own core limit from a struct it
+        // reads.
+        let set = unsafe { libc::setrlimit(libc::RLIMIT_CORE, &raw const zero) };
+        assert_eq!(set, 0, "the child lowered its core limit");
+    }
+    #[cfg(windows)]
+    shekyl_process::harden::harden_process().expect("the child hardens");
+    // A plan this small locks under any limit a test host sets; a host
+    // that refuses even this is reported as the refusal it is.
+    match start(&Plan::new().need(&TOY_UNIT, 1), OnRefusal::Refuse) {
+        Ok(started) => {
+            assert!(started.unprotected().is_none(), "Refuse gives none");
+            let mut reservation = started.arena().reserve(&TOY_UNIT).expect("room");
+            drop(HeapSecret::<32>::zeroed_in(&mut reservation));
+        }
+        // Windows: the dump step also reads the host's `LocalDumps` policy,
+        // which a test does not control. A policy that captures the arena
+        // refuses the start, and a refused start gives no capability either.
+        #[cfg(windows)]
+        Err(StartError::Refused(refusal)) if refused_by_host_dump_policy(&refusal) => {
+            println!("this host's LocalDumps policy refused the start: {refusal}");
+        }
+        Err(StartError::Refused(refusal)) => {
+            panic!("the host refused a one-page arena: {refusal}")
+        }
+        Err(StartError::AlreadyStarted) => panic!("the child started twice"),
+    }
 }
