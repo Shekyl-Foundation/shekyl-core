@@ -922,46 +922,117 @@ mod tests {
         Esr10,
     }
 
+    /// One narration of the reader test: one scenario's stage of a mode's
+    /// report, or the full report.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Stage {
+        /// The mode's report over its `n`th scenario's fold alone.
+        Scenario(usize),
+        Full,
+    }
+
+    /// Whether a cell's stage moved its reference's: a line of the
+    /// reference's stage that the reference's full report also prints is
+    /// missing from the cell's stage. Only such lines are compared. A line
+    /// over the stage's one scenario where the full report prints a figure
+    /// over the set (a median, a maximum, a total) is not one, and a line
+    /// the cell's stage adds proves nothing until a line of the report goes.
+    fn stage_moved(full: &str, reference: &str, cell: &str) -> bool {
+        use std::collections::{HashMap, HashSet};
+        let printed: HashSet<&str> = full.lines().collect();
+        let mut kept: HashMap<&str, usize> = HashMap::new();
+        for line in cell.lines() {
+            *kept.entry(line).or_default() += 1;
+        }
+        let mut own: HashMap<&str, usize> = HashMap::new();
+        for line in reference.lines().filter(|line| printed.contains(line)) {
+            *own.entry(line).or_default() += 1;
+        }
+        own.iter()
+            .any(|(line, &n)| kept.get(line).copied().unwrap_or(0) < n)
+    }
+
+    #[test]
+    fn a_stage_moves_only_on_a_line_the_full_report_prints() {
+        let full = "title\nbaseline 10 GB\ngrowth 30 GB\nmax 30 GB\n";
+        let reference = "title\nbaseline 10 GB\nmax 10 GB\n";
+        // Its own row moved.
+        assert!(stage_moved(
+            full,
+            reference,
+            "title\nbaseline 11 GB\nmax 11 GB\n"
+        ));
+        // Only the stage's maximum moved: the full report prints the set's.
+        assert!(!stage_moved(
+            full,
+            reference,
+            "title\nbaseline 10 GB\nmax 12 GB\n"
+        ));
+        // A line added, none gone.
+        assert!(!stage_moved(
+            full,
+            reference,
+            "title\nbaseline 10 GB\nmax 10 GB\nextra\n"
+        ));
+        // A repeated line counts each time.
+        assert!(stage_moved("a\na\n", "a\na\n", "a\nb\n"));
+        assert!(!stage_moved(full, reference, reference));
+    }
+
     /// E16-7 per mode (the review of 2026-10-30): each field a mode
     /// declares as read moves that mode's report at its declared value, on
     /// the arm it is declared for. A field whose effect needs another
-    /// setting is compared against a cell with that setting alone. The
-    /// cells run in parallel; each is a full `--stage2` narration, or
-    /// `--esr10`'s reach probe.
+    /// setting is compared against a cell with that setting alone.
+    ///
+    /// Scenario by scenario (Rick, 2027-01-02, issue #2199): a field passes
+    /// at the first scenario whose own report lines move
+    /// ([`stage_moved`]), and only the fields that have not moved go on to
+    /// the next. A field still unmoved after every scenario gets the full
+    /// narration, and fails if that equals its reference's. The same holds
+    /// on all three modes: `--stage2` and its flat-fee control over the
+    /// nine scenarios, `--esr10`'s reach probe over its four. Each batch
+    /// runs in parallel; each narration runs once.
     #[test]
-    #[ignore = "one full --stage2 narration per declared field on both arms, and one --esr10 probe per field; run with --release --ignored; nightly economics-sim-ignored"]
+    #[ignore = "--stage2 on both arms and --esr10's reach probe, scenario by scenario, per declared field; run with --release --ignored; nightly economics-sim-ignored"]
     fn every_declared_reader_moves_its_report() {
         use crate::engine::SimParams;
-        let narrate = |overrides: Vec<Override>, mode: Mode| -> String {
-            let mut run = SimParams::with_overrides(overrides).expect("a declared value passes");
+        use crate::esr10::REACH_SCENARIOS;
+        let stage2: Vec<String> = crate::scenarios::all_scenarios(&SimParams::default())
+            .into_iter()
+            .map(|config| config.name)
+            .collect();
+        let scenarios = |mode: Mode| -> Vec<&str> {
+            match mode {
+                Mode::Esr10 => REACH_SCENARIOS.to_vec(),
+                Mode::Stage2 | Mode::Stage2Control => stage2.iter().map(String::as_str).collect(),
+            }
+        };
+        let narrate = |overrides: &[Override], mode: Mode, stage: Stage| -> String {
+            let mut run =
+                SimParams::with_overrides(overrides.to_vec()).expect("a declared value passes");
             if mode == Mode::Stage2Control {
                 run.fee = SimParams::section_12_14_control().fee;
             }
             let mut out = String::new();
-            if mode == Mode::Esr10 {
-                crate::esr10::run_reach_probe(&mut out, &run).expect("String sink");
-            } else {
-                crate::stage2::run_stage2(&mut out, &run).expect("String sink");
+            match (mode, stage) {
+                (Mode::Esr10, Stage::Full) => crate::esr10::run_reach_probe(&mut out, &run),
+                (Mode::Esr10, Stage::Scenario(n)) => {
+                    crate::esr10::run_reach_probe_on(&mut out, &run, &[REACH_SCENARIOS[n]])
+                }
+                (_, Stage::Full) => crate::stage2::run_stage2(&mut out, &run).map(|_| ()),
+                (_, Stage::Scenario(n)) => {
+                    crate::stage2::run_stage2_scenario(&mut out, &run, &stage2[n])
+                }
             }
+            .expect("String sink");
             out
         };
         let parse = |path: &str, value: u64| {
             Override::parse(&format!("{path}={value}")).expect("well-formed")
         };
-        // Every narration the test needs, once: each arm's reference (the
-        // baseline, or a field's companion alone) and each field's cell.
-        let mut narrations: Vec<(Vec<Override>, Mode)> = Vec::new();
-        let mut index = |overrides: Vec<Override>, mode: Mode| -> usize {
-            if let Some(i) = narrations
-                .iter()
-                .position(|(o, m)| *o == overrides && *m == mode)
-            {
-                return i;
-            }
-            narrations.push((overrides, mode));
-            narrations.len() - 1
-        };
-        let mut pairs: Vec<(String, usize, usize)> = Vec::new();
+        // Each field: its name, its mode, its reference (the baseline, or
+        // its companion alone) and its cell.
+        let mut fields: Vec<(String, Mode, Vec<Override>, Vec<Override>)> = Vec::new();
         for (control, (mode, reads)) in [
             (Mode::Stage2, stage2_reach(false)),
             (Mode::Stage2Control, stage2_reach(true)),
@@ -974,26 +1045,114 @@ mod tests {
                     .unwrap_or_default();
                 let mut cell = base.clone();
                 cell.push(parse(r.path, r.moves_at));
-                let (b, c) = (index(base, control), index(cell, control));
-                pairs.push((format!("{mode}: {}={}", r.path, r.moves_at), b, c));
+                fields.push((
+                    format!("{mode}: {}={}", r.path, r.moves_at),
+                    control,
+                    base,
+                    cell,
+                ));
             }
         }
-        // A cell whose fold panics is a failure named with the rest, not the
-        // end of the run.
-        let text: Vec<Option<String>> = crate::parallel::map(&narrations, |(overrides, mode)| {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                narrate(overrides.clone(), *mode)
-            }))
-            .ok()
-        });
-        let unmoved: Vec<String> = pairs
+        // Every narration, run once. A fold that panics is a failure named
+        // with the rest, not the end of the run.
+        type Key = (Vec<Override>, Mode, Stage);
+        let mut texts: Vec<(Key, Option<String>)> = Vec::new();
+        let run = |texts: &mut Vec<(Key, Option<String>)>, wanted: Vec<Key>| {
+            let mut fresh: Vec<Key> = Vec::new();
+            for key in wanted {
+                if !texts.iter().any(|(k, _)| *k == key) && !fresh.contains(&key) {
+                    fresh.push(key);
+                }
+            }
+            let out = crate::parallel::map(&fresh, |(overrides, mode, stage)| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    narrate(overrides, *mode, *stage)
+                }))
+                .ok()
+            });
+            texts.extend(fresh.into_iter().zip(out));
+        };
+        let text = |texts: &[(Key, Option<String>)], overrides: &[Override], mode, stage| {
+            texts
+                .iter()
+                .find(|((o, m, s), _)| o.as_slice() == overrides && *m == mode && *s == stage)
+                .and_then(|(_, t)| t.clone())
+        };
+        // Where each field moved: a scenario's name, or the full report.
+        let mut moved: Vec<Option<String>> = vec![None; fields.len()];
+        let mut unmoved: Vec<String> = Vec::new();
+        let mut panicked = vec![false; fields.len()];
+        let mut open: Vec<usize> = (0..fields.len()).collect();
+        let stages = fields
             .iter()
-            .filter_map(|(name, b, c)| match (&text[*b], &text[*c]) {
-                (Some(base), Some(cell)) if base == cell => Some(name.clone()),
-                (Some(_), Some(_)) => None,
-                _ => Some(format!("{name} (the fold panicked)")),
-            })
-            .collect();
+            .map(|(_, mode, _, _)| scenarios(*mode).len())
+            .max()
+            .unwrap_or(0);
+        for n in 0..stages {
+            let here: Vec<usize> = open
+                .iter()
+                .copied()
+                .filter(|&i| n < scenarios(fields[i].1).len())
+                .collect();
+            // The references' full reports run in the first batch, first:
+            // they are the longest narrations.
+            let mut wanted: Vec<Key> = Vec::new();
+            if n == 0 {
+                for (_, mode, base, _) in &fields {
+                    wanted.push((base.clone(), *mode, Stage::Full));
+                }
+            }
+            for &i in &here {
+                let (_, mode, base, cell) = &fields[i];
+                wanted.push((base.clone(), *mode, Stage::Scenario(n)));
+                wanted.push((cell.clone(), *mode, Stage::Scenario(n)));
+            }
+            run(&mut texts, wanted);
+            for &i in &here {
+                let (name, mode, base, cell) = &fields[i];
+                match (
+                    text(&texts, base, *mode, Stage::Full),
+                    text(&texts, base, *mode, Stage::Scenario(n)),
+                    text(&texts, cell, *mode, Stage::Scenario(n)),
+                ) {
+                    (Some(full), Some(reference), Some(stage)) => {
+                        if stage_moved(&full, &reference, &stage) {
+                            moved[i] = Some(scenarios(*mode)[n].to_string());
+                        }
+                    }
+                    _ => {
+                        unmoved.push(format!("{name} (the fold panicked)"));
+                        panicked[i] = true;
+                    }
+                }
+            }
+            open.retain(|&i| moved[i].is_none() && !panicked[i]);
+        }
+        run(
+            &mut texts,
+            open.iter()
+                .map(|&i| (fields[i].3.clone(), fields[i].1, Stage::Full))
+                .collect(),
+        );
+        for &i in &open {
+            let (name, mode, base, cell) = &fields[i];
+            match (
+                text(&texts, base, *mode, Stage::Full),
+                text(&texts, cell, *mode, Stage::Full),
+            ) {
+                (Some(reference), Some(report)) if reference == report => {
+                    unmoved.push(name.clone())
+                }
+                (Some(_), Some(_)) => moved[i] = Some("the full report".into()),
+                _ => unmoved.push(format!("{name} (the fold panicked)")),
+            }
+        }
+        for (i, (name, ..)) in fields.iter().enumerate() {
+            if let Some(at) = &moved[i] {
+                eprintln!("{name}: moved at {at}");
+            }
+        }
+        eprintln!("{} narrations for {} fields", texts.len(), fields.len());
         assert!(
             unmoved.is_empty(),
             "declared but the report did not move:\n  {}",
