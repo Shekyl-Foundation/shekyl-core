@@ -269,7 +269,8 @@ impl Drop for Frozen {
     }
 }
 
-/// The attempt line `log` has for attempt `n`, as the scheduler logs it.
+/// The attempt line `log` has for attempt `n`, as the scheduler logs it:
+/// counted from 1.
 fn attempt_line(log: &str, n: usize) -> Option<&str> {
     let field = format!("attempt={n} ");
     log.lines()
@@ -450,7 +451,7 @@ fn a_challenge_read_recovers_after_the_holders_tor_is_replaced() {
         let log = captured.text();
         eprintln!("the read after the replacement took {took:?}:\n{log}");
 
-        let first_dial = attempt_line(&log, 0).expect("the read logged its first attempt");
+        let first_dial = attempt_line(&log, 1).expect("the read logged its first attempt");
         assert!(
             first_dial.contains("an attempt failed") && first_dial.contains("dial timed out"),
             "the first dial after the replacement did not time out, so the test proved \
@@ -464,7 +465,7 @@ fn a_challenge_read_recovers_after_the_holders_tor_is_replaced() {
         let read = after.expect("the redial is served");
         assert_eq!(read.holder, holder.id, "the same holder served the redial");
         assert!(
-            attempt_line(&log, 1).is_some_and(|line| line.contains("served the shard")),
+            attempt_line(&log, 2).is_some_and(|line| line.contains("served the shard")),
             "the redial served the shard"
         );
         assert!(
