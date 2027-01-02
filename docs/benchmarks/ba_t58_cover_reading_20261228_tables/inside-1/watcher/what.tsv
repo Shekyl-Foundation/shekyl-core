@@ -1,0 +1,41 @@
+build	step	against	score	tx_bursts	other_bursts	auc	cycle_low	cycle_high
+paced	high	block	size	864	20	0.67066	0.592735	0.742369
+paced	high	block	spacing	864	20	0.391262	0.333333	0.473375
+paced	high	sync	size	864	17	0.753506	0.680144	0.81685
+paced	high	sync	spacing	864	17	0.556032	0.478503	0.611552
+paced	idle	block	size	374	25	0.703369	0.701416	0.707204
+paced	idle	block	spacing	374	25	0.432086	0.27551	0.495495
+paced	idle	sync	size	374	29	0.764752	0.7543	0.786054
+paced	idle	sync	spacing	374	29	0.730684	0.69697	0.769397
+paced	low	block	size	483	17	0.690294	0.664384	0.75
+paced	low	block	spacing	483	17	0.501279	0.207143	0.945205
+paced	low	sync	size	483	26	0.725991	0.695431	0.783571
+paced	low	sync	spacing	483	26	0.679965	0.582953	0.787857
+paced	start	block	size	28	0		nan	nan
+paced	start	block	spacing	28	0		nan	nan
+paced	start	sync	size	28	6	0.872024	0.872024	0.872024
+paced	start	sync	spacing	28	6	0.511905	0.511905	0.511905
+paced	typical	block	size	648	19	0.671865	0.59434	0.721081
+paced	typical	block	spacing	648	19	0.491797	0.293825	0.540566
+paced	typical	sync	size	648	20	0.730208	0.675314	0.771248
+paced	typical	sync	spacing	648	20	0.553549	0.400676	0.652058
+unpaced	high	block	size	620	1	0.816129	0.792929	0.792929
+unpaced	high	block	spacing	620	1	0.0129032	0.0151515	0.0151515
+unpaced	high	sync	size	620	13	0.832258	0.778281	0.905828
+unpaced	high	sync	spacing	620	13	0.694293	0.557239	0.78733
+unpaced	idle	block	size	297	4	0.351431	0.214876	0.514851
+unpaced	idle	block	spacing	297	4	0.361953	0.157025	0.559406
+unpaced	idle	sync	size	297	14	0.807359	0.786667	0.844059
+unpaced	idle	sync	spacing	297	14	0.667629	0.603333	0.729339
+unpaced	low	block	size	390	2	0.787179	0.75	0.829457
+unpaced	low	block	spacing	390	2	0.553846	0.448529	0.666667
+unpaced	low	sync	size	390	15	0.804103	0.809302	0.819118
+unpaced	low	sync	spacing	390	15	0.791453	0.746324	0.866667
+unpaced	start	block	size	26	0		nan	nan
+unpaced	start	block	spacing	26	0		nan	nan
+unpaced	start	sync	size	26	0		nan	nan
+unpaced	start	sync	spacing	26	0		nan	nan
+unpaced	typical	block	size	496	4	0.623992	0.427326	0.864865
+unpaced	typical	block	spacing	496	4	0.659274	0.340909	0.77907
+unpaced	typical	sync	size	496	19	0.819026	0.812984	0.817568
+unpaced	typical	sync	spacing	496	19	0.702886	0.654393	0.754735

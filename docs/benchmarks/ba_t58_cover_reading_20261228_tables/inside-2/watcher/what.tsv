@@ -1,0 +1,41 @@
+build	step	against	score	tx_bursts	other_bursts	auc	cycle_low	cycle_high
+paced	high	block	size	1143	22	0.624692	0.629754	0.671695
+paced	high	block	spacing	1143	22	0.521952	0.440733	0.85906
+paced	high	sync	size	1143	28	0.700647	0.681573	0.752916
+paced	high	sync	spacing	1143	28	0.680852	0.532708	0.839565
+paced	idle	block	size	407	12	0.628686	0.624273	0.710526
+paced	idle	block	spacing	407	12	0.570229	0.507994	0.661184
+paced	idle	sync	size	407	19	0.710526	0.707641	0.742138
+paced	idle	sync	spacing	407	19	0.660028	0.612957	0.703947
+paced	low	block	size	625	24	0.641967	0.604545	0.719745
+paced	low	block	spacing	625	24	0.516267	0.36879	0.657025
+paced	low	sync	size	625	30	0.700747	0.62787	0.783439
+paced	low	sync	spacing	625	30	0.822027	0.80828	0.831858
+paced	start	block	size	27	0		nan	nan
+paced	start	block	spacing	27	0		nan	nan
+paced	start	sync	size	27	3	0.679012	0.679012	0.679012
+paced	start	sync	spacing	27	3	0.345679	0.345679	0.345679
+paced	typical	block	size	858	29	0.638815	0.600328	0.764286
+paced	typical	block	spacing	858	29	0.372036	0.291545	0.403846
+paced	typical	sync	size	858	25	0.715781	0.629529	0.826648
+paced	typical	sync	spacing	858	25	0.736317	0.565934	0.861308
+unpaced	high	block	size	704	2	0.81321	0.763566	0.853556
+unpaced	high	block	spacing	704	2	0.50071	0.0920502	0.903101
+unpaced	high	sync	size	704	8	0.81685	0.816425	0.85272
+unpaced	high	sync	spacing	704	8	0.644886	0.605475	0.681172
+unpaced	idle	block	size	315	7	0.27415	0.237069	0.449541
+unpaced	idle	block	spacing	315	7	0.263039	0.193182	0.330275
+unpaced	idle	sync	size	315	13	0.808669	0.767241	0.834862
+unpaced	idle	sync	spacing	315	13	0.534799	0.310345	0.634047
+unpaced	low	block	size	426	3	0.45579	0.28178	0.782609
+unpaced	low	block	spacing	426	3	0.374022	0.311594	0.389831
+unpaced	low	sync	size	426	11	0.778276	0.766949	0.782609
+unpaced	low	sync	spacing	426	11	0.775715	0.525424	0.974638
+unpaced	start	block	size	31	0		nan	nan
+unpaced	start	block	spacing	31	0		nan	nan
+unpaced	start	sync	size	31	0		nan	nan
+unpaced	start	sync	spacing	31	0		nan	nan
+unpaced	typical	block	size	510	5	0.610588	0.483957	0.806962
+unpaced	typical	block	spacing	510	5	0.412549	0.317291	0.515823
+unpaced	typical	sync	size	510	14	0.845518	0.823377	0.873663
+unpaced	typical	sync	spacing	510	14	0.715266	0.684848	0.778481
