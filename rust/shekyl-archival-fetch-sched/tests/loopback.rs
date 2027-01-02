@@ -35,6 +35,7 @@ use shekyl_p_serve::test_support::{self, TestEndpoint};
 use shekyl_p_serve::{PassSigner, TestReceiptKeySigner};
 use shekyl_types::{ArchivalLength, BlockHash, BlockHeight, PCanonicalId, ShardId};
 use tokio::net::TcpListener;
+use tokio::sync::mpsc;
 
 const OWN_HEIGHT: u64 = 10_000;
 const CLOSE_HEIGHT: u64 = 9_000;
@@ -2275,11 +2276,58 @@ async fn a_fetch_the_limit_cuts_is_unanswered_and_no_fetch_is_none() {
     );
 }
 
-/// Yield until the tasks a view spawned have run to their first await.
-async fn settle() {
-    for _ in 0..50 {
-        tokio::task::yield_now().await;
-    }
+/// What a spawned descriptor ask has reported. `Started` is the fetch being
+/// called, which is the ask task's first poll. `Ended` is the answer being
+/// ready; the scheduler drops the endpoint from its set in that same poll,
+/// before this task yields back to the test.
+#[derive(Debug, PartialEq, Eq)]
+enum AskMark {
+    Started,
+    Ended,
+}
+
+/// A descriptor fetch that records its ask and tells `marks` when the ask
+/// has started and, when `answer` is `Some`, when that answer is ready.
+/// `None` never ends: a view that waited for it would not return.
+fn marking_fetch(
+    steps: &Steps,
+    marks: &mpsc::UnboundedSender<AskMark>,
+    answer: Option<(DescriptorAsk, Duration)>,
+) -> DescriptorFetch {
+    let steps = Arc::clone(steps);
+    let marks = marks.clone();
+    Arc::new(move |onion: String| {
+        steps.lock().unwrap().push(Step::Fetch(onion));
+        let _sent = marks.send(AskMark::Started);
+        let marks = marks.clone();
+        Box::pin(async move {
+            match answer {
+                Some((answer, took)) => {
+                    tokio::time::sleep(took).await;
+                    let _sent = marks.send(AskMark::Ended);
+                    answer
+                }
+                None => std::future::pending().await,
+            }
+        })
+    })
+}
+
+/// The next mark, or a failure once [`VIEW_ENDS_WITHIN`] has passed with
+/// none. On a paused clock that bound is the auto-advance, so a missing
+/// ask fails the test instead of parking it.
+async fn next_mark(marks: &mut mpsc::UnboundedReceiver<AskMark>) -> AskMark {
+    tokio::time::timeout(VIEW_ENDS_WITHIN, marks.recv())
+        .await
+        .expect("the ask did not report within the view's bound")
+        .expect("the ask's watch is open")
+}
+
+/// Run a task the view spawned and left queued. These tests use the
+/// current-thread runtime, whose queue is FIFO: one yield runs every task
+/// that was queued ahead of this one through its first await.
+async fn poll_spawned() {
+    tokio::task::yield_now().await;
 }
 
 /// A view over one scheduler of `client` and `holders`, reading one holder
@@ -2303,15 +2351,17 @@ const VIEW_ENDS_WITHIN: Duration = Duration::from_secs(10);
 /// bring one ask for the holder's onion, and the view's refusal comes at
 /// the dial's bound, not the ask's, with an ask that never ends.
 ///
-/// Red edits: drop the ask (no fetch in the steps); await the ask in the
-/// read in place of spawning it (the view outlasts [`VIEW_ENDS_WITHIN`]).
-#[tokio::test]
+/// Red edits: drop the ask (no `Started`, and no fetch in the steps); await
+/// the ask in the read in place of spawning it (the view outlasts
+/// [`VIEW_ENDS_WITHIN`]).
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_view_left_on_a_failed_dial_asks_for_the_descriptor_and_does_not_wait() {
     for (connect, dialled) in [(Connect::Silent, "DialTimeout"), (Connect::Refuse, "Dial")] {
         let steps: Steps = Arc::default();
+        let (marks_tx, mut marks) = mpsc::unbounded_channel();
         let proxy = socks_after_greeting(Arc::clone(&steps), connect).await;
         let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
-            .with_descriptor_fetch(recorded_fetch(&steps, None));
+            .with_descriptor_fetch(marking_fetch(&steps, &marks_tx, None));
         let key = placeholder_key();
         let holders = Arc::new(Holders::new(1, &key));
         let onion = holders.holders.lock().unwrap()[0]
@@ -2336,7 +2386,11 @@ async fn a_view_left_on_a_failed_dial_asks_for_the_descriptor_and_does_not_wait(
             format!("{stall:?}").starts_with(dialled),
             "{connect:?}: the dial failed as {dialled}, got {stall:?}"
         );
-        settle().await;
+        assert_eq!(
+            next_mark(&mut marks).await,
+            AskMark::Started,
+            "{connect:?}: the ask started after the view returned"
+        );
         let steps = steps.lock().unwrap().clone();
         assert_eq!(shape(&steps), ["dial", "fetch"], "{connect:?}: {steps:?}");
         assert_eq!(
@@ -2347,20 +2401,22 @@ async fn a_view_left_on_a_failed_dial_asks_for_the_descriptor_and_does_not_wait(
     }
 }
 
-/// **One ask is out for a holder's onion at a time, and it is out until it
-/// ends.** A second view of the same holder while its ask is out asks
+/// **One ask is out for a holder's endpoint at a time, and it is out until
+/// it ends.** A second view of the same holder while its ask is out asks
 /// nothing; a view after the ask ended asks again.
 ///
 /// Red edits: skip the check for an ask already out (the second view
-/// asks); keep the onion out after its ask ends (the third view asks
+/// asks); keep the endpoint out after its ask ends (the third view asks
 /// nothing).
-#[tokio::test]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_holder_has_one_descriptor_ask_out_at_a_time() {
     let out_for = Duration::from_secs(5);
     let steps: Steps = Arc::default();
+    let (marks_tx, mut marks) = mpsc::unbounded_channel();
     let proxy = silent_after_greeting(Arc::clone(&steps)).await;
-    let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
-        .with_descriptor_fetch(scripted_fetch(&steps, &[DescriptorAsk::Received], out_for));
+    let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts()).with_descriptor_fetch(
+        marking_fetch(&steps, &marks_tx, Some((DescriptorAsk::Received, out_for))),
+    );
     let key = placeholder_key();
     let desk = view_desk(client, Arc::new(Holders::new(1, &key)), 1);
     let view = || async {
@@ -2370,17 +2426,21 @@ async fn a_holder_has_one_descriptor_ask_out_at_a_time() {
             .unwrap_err()
     };
     view().await;
-    settle().await;
+    assert_eq!(next_mark(&mut marks).await, AskMark::Started);
     view().await;
-    settle().await;
+    poll_spawned().await;
+    assert!(
+        marks.try_recv().is_err(),
+        "the second view found the first ask out"
+    );
     assert_eq!(
         shape(&steps.lock().unwrap()),
         ["dial", "fetch", "dial"],
         "the second view found the first ask out"
     );
-    tokio::time::sleep(out_for + Duration::from_secs(1)).await;
+    assert_eq!(next_mark(&mut marks).await, AskMark::Ended);
     view().await;
-    settle().await;
+    assert_eq!(next_mark(&mut marks).await, AskMark::Started);
     assert_eq!(
         shape(&steps.lock().unwrap()),
         ["dial", "fetch", "dial", "dial", "fetch"],
@@ -2394,13 +2454,14 @@ async fn a_holder_has_one_descriptor_ask_out_at_a_time() {
 /// holder's ask goes out and the second's does not.
 ///
 /// Red edit: skip the slot check (the second holder is asked for too).
-#[tokio::test]
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn descriptor_asks_out_are_bounded_by_the_clients_slots() {
     let steps: Steps = Arc::default();
+    let (marks_tx, mut marks) = mpsc::unbounded_channel();
     let proxy = silent_after_greeting(Arc::clone(&steps)).await;
     let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
         .with_slots(std::num::NonZeroUsize::MIN)
-        .with_descriptor_fetch(recorded_fetch(&steps, None));
+        .with_descriptor_fetch(marking_fetch(&steps, &marks_tx, None));
     let key = placeholder_key();
     let holders = Holders::new(2, &key);
     for (tag, holder) in (1u8..).zip(holders.holders.lock().unwrap().iter_mut()) {
@@ -2415,7 +2476,9 @@ async fn descriptor_asks_out_are_bounded_by_the_clients_slots() {
         matches!(&refusal, ViewRefusal::Unavailable { attempts, .. } if attempts.len() == 2),
         "{refusal:?}"
     );
-    settle().await;
+    assert_eq!(next_mark(&mut marks).await, AskMark::Started);
+    poll_spawned().await;
+    assert!(marks.try_recv().is_err(), "the second holder was not asked");
     assert_eq!(shape(&steps.lock().unwrap()), ["dial", "fetch", "dial"]);
 }
 
@@ -2427,15 +2490,18 @@ async fn descriptor_asks_out_are_bounded_by_the_clients_slots() {
 ///
 /// Red edits: ask on every read (the plain read asks); ask after any stall,
 /// or whenever a holder is left (the head stall asks, before the 404 does).
-#[tokio::test]
+/// Each case yields once after the read returns, so an ask spawned on the
+/// test's own task has been polled before the "nothing was asked" check.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn only_a_view_left_on_a_failed_dial_asks() {
     let key = placeholder_key();
 
     // A read that is not a view, on a dial that times out.
     let steps: Steps = Arc::default();
+    let (marks_tx, mut marks) = mpsc::unbounded_channel();
     let proxy = silent_after_greeting(Arc::clone(&steps)).await;
     let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
-        .with_descriptor_fetch(recorded_fetch(&steps, None));
+        .with_descriptor_fetch(marking_fetch(&steps, &marks_tx, None));
     let scheduler = FetchScheduler::new(
         Arc::new(Facts::new()),
         Arc::new(Holders::new(1, &key)),
@@ -2446,7 +2512,8 @@ async fn only_a_view_left_on_a_failed_dial_asks() {
         .await
         .unwrap_err();
     assert!(matches!(err, ReadFailure::Exhausted { .. }), "{err:?}");
-    settle().await;
+    poll_spawned().await;
+    assert!(marks.try_recv().is_err(), "a read that is not a view");
     assert_eq!(
         shape(&steps.lock().unwrap()),
         ["dial"],
@@ -2455,9 +2522,10 @@ async fn only_a_view_left_on_a_failed_dial_asks() {
 
     // A view whose dial succeeded and whose head never came.
     let steps: Steps = Arc::default();
+    let (marks_tx, mut marks) = mpsc::unbounded_channel();
     let proxy = socks_after_greeting(Arc::clone(&steps), Connect::Accept).await;
     let client = PFetchClient::with_timeouts(proxy, ephemeral_timeouts())
-        .with_descriptor_fetch(recorded_fetch(&steps, None));
+        .with_descriptor_fetch(marking_fetch(&steps, &marks_tx, None));
     let desk = view_desk(client, Arc::new(Holders::new(1, &key)), 1);
     let refusal = desk.view(SHARD, ViewCaller::Host).await.unwrap_err();
     assert!(
@@ -2468,7 +2536,8 @@ async fn only_a_view_left_on_a_failed_dial_asks() {
         ),
         "{refusal:?}"
     );
-    settle().await;
+    poll_spawned().await;
+    assert!(marks.try_recv().is_err(), "a stall after the dial");
     assert_eq!(
         shape(&steps.lock().unwrap()),
         ["dial"],
@@ -2485,9 +2554,10 @@ async fn only_a_view_left_on_a_failed_dial_asks() {
     )
     .await;
     let steps: Steps = Arc::default();
+    let (marks_tx, mut marks) = mpsc::unbounded_channel();
     let client = client_for(&endpoint, ephemeral_timeouts())
         .await
-        .with_descriptor_fetch(recorded_fetch(&steps, None));
+        .with_descriptor_fetch(marking_fetch(&steps, &marks_tx, None));
     let desk = view_desk(client, Arc::new(Holders::new(1, signer.public_key())), 1);
     let refusal = desk.view(SHARD, ViewCaller::Host).await.unwrap_err();
     assert!(
@@ -2498,7 +2568,8 @@ async fn only_a_view_left_on_a_failed_dial_asks() {
         ),
         "{refusal:?}"
     );
-    settle().await;
+    poll_spawned().await;
+    assert!(marks.try_recv().is_err(), "a 404");
     assert!(steps.lock().unwrap().is_empty(), "a 404");
 
     // A view refused before any dial: this node's own Tor is down.
@@ -2506,11 +2577,13 @@ async fn only_a_view_left_on_a_failed_dial_asks() {
     let closed = listener.local_addr().unwrap();
     drop(listener);
     let steps: Steps = Arc::default();
+    let (marks_tx, mut marks) = mpsc::unbounded_channel();
     let client = PFetchClient::with_timeouts(closed, ephemeral_timeouts())
-        .with_descriptor_fetch(recorded_fetch(&steps, None));
+        .with_descriptor_fetch(marking_fetch(&steps, &marks_tx, None));
     let desk = view_desk(client, Arc::new(Holders::new(1, &key)), 1);
     let refusal = desk.view(SHARD, ViewCaller::Host).await.unwrap_err();
     assert!(matches!(refusal, ViewRefusal::TorDown), "{refusal:?}");
-    settle().await;
+    poll_spawned().await;
+    assert!(marks.try_recv().is_err(), "this node's own Tor");
     assert!(steps.lock().unwrap().is_empty(), "this node's own Tor");
 }
